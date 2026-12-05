@@ -1,0 +1,747 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CUDA 性能优化清单与归约算子（L8–L9） · 完整讲义版 · GPU MODE</title>
+  <meta name="description" content="内存合并、分块、粗化、占用率、分支发散、私有化与数值非确定性" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>完整讲义版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/cuda-perf-reductions/" class="">交互精学版</a>
+        <a href="./" class="active">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures" target="_blank" rel="noopener">原仓库 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">总览与 CUDA 基础</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">P0</span><span>课程总览与 125 讲目录</span></a>
+<a class="nav-link" href="../cuda-basics-profiling/"><span class="nav-part">P1</span><span>CUDA 入门与 Profiling</span></a>
+<a class="nav-link active" href="../cuda-perf-reductions/"><span class="nav-part">P2</span><span>性能优化清单与归约</span></a>
+<div class="sidebar-group-title">核心算子与编译器</div>
+<a class="nav-link" href="../attention-kernels/"><span class="nav-part">P3</span><span>FlashAttention 与长序列</span></a>
+<a class="nav-link" href="../triton-compiler-fused/"><span class="nav-part">P4</span><span>Triton、编译器与融合核</span></a>
+<div class="sidebar-group-title">量化与微架构</div>
+<a class="nav-link" href="../quantization-numerics/"><span class="nav-part">P5</span><span>量化、稀疏与数值学</span></a>
+<a class="nav-link" href="../uarch-cute-dsl/"><span class="nav-part">P6</span><span>SASS、CuTe 与形式化</span></a>
+<div class="sidebar-group-title">分布式与前沿框架</div>
+<a class="nav-link" href="../distributed-serving/"><span class="nav-part">P7</span><span>NCCL、Iris 与推理优化</span></a>
+<a class="nav-link" href="../nextgen-dsl-backends/"><span class="nav-part">P8</span><span>前沿框架与跨平台后端</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Part 2 · 完整讲义版</div>
+        <h1 class="chapter-title">CUDA 性能优化清单与归约算子（L8–L9）</h1>
+        <p class="chapter-subtitle">内存合并、分块、粗化、占用率、分支发散、私有化与数值非确定性</p>
+        <div class="chapter-meta">
+          <span>原仓库：<a href="https://github.com/gpu-mode/lectures" target="_blank" rel="noopener">gpu-mode/lectures ↗</a></span>
+          <span>·</span>
+          <a href="../guide/cuda-perf-reductions/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本模块对应 GPU MODE 课程 <strong>Lecture 8（CUDA Performance Checklist）</strong> 与 <strong>Lecture 9（Reductions）</strong>，主讲人为 Mark Saroufim，核心理论框架源自 <em>Programming Massively Parallel Processors (PMPP)</em> 第 5–6、9–10 章与 NVIDIA 经典优化指南<button type="button" class="fn-ref" id="fnref-1" data-fn="1">[1]</button><span class="fn-inline" id="fn-inline-1" hidden><strong>[注 1]</strong> 上游代码仓库：<code>upstream/lecture_008/</code> 与 <code>upstream/lecture_009/</code>。Lecture 8 侧重以 Nsight Compute (<code>ncu</code>) 驱动的系统化 CUDA 性能排障清单；Lecture 9 将这套清单完整应用于并行归约（Parallel Reduction）算子的迭代优化，并深入剖析 GPU 浮点非结合性与非确定性问题。</span>。</p>
+<p>这两讲构成了 GPU 算子优化的方法论基石：Lecture 8 建立了面向 SM、Warp、Cache Sector、Shared Memory Bank 与原子操作的<strong>系统性诊断清单</strong>；Lecture 9 则以深度学习中最基础的聚合原语——<strong>归约（Reduction）</strong>——为载体，完整演示如何将一个存在严重分支发散与非合并访存的朴素核函数，逐步演进为共享内存分块、线程粗化、Warp Shuffle 寄存器规约及多流多卡流水线实现，并揭示并行化背后不可忽视的 IEEE 754 数值陷阱。</p>
+<hr>
+<h2 id="lecture-8-cuda-性能优化清单performance-checklist">Lecture 8: CUDA 性能优化清单（Performance Checklist）</h2>
+<p>在 Lecture 8 中，Mark Saroufim 给出了一个极简但高效的 Profiling 工作流（见 <code>upstream/lecture_008/README.md</code>）：</p>
+<pre><code class="hljs language-bash">nvcc -o benchmark file.cu
+ncu benchmark
+</code></pre>
+<p>优化 GPU 核函数的第一原则是<strong>基于硬件计数器（Nsight Compute, <code>ncu</code>）定位瓶颈</strong>，区分当前核函数受限于<strong>访存带宽（Memory-bound）</strong>、<strong>计算吞吐（Compute-bound）</strong>还是<strong>延迟与调度（Latency-bound）</strong>。下面按 <code>upstream/lecture_008/</code> 中的 7 项核心机制逐一拆解完整的 CUDA 性能检查清单。</p>
+<h3 id="81-内存合并memory-coalescing">8.1 内存合并（Memory Coalescing）</h3>
+<p>GPU 全局内存（HBM/GDDR）并非按单字节响应单个线程的访存请求，而是由 <strong>Warp（32 个线程）</strong> 统一发出内存事务，硬件内存控制器以 <strong>32 字节扇区（Sector）</strong> 为最小传输粒度（L1/L2 Cache Line 为 128 字节，由 4 个 32 字节 Sector 组成）。</p>
+<ul>
+<li><strong>合并访问（Coalesced Access）</strong>：当一个 Warp 内连续的 32 个线程访问连续的 32 个 <code>float</code>（共 $32 \times 4 = 128\text{ B}$）且地址对齐时，硬件将其合并为 <strong>1 条 128B 缓存行（4 个 32B Sector）</strong> 事务，有效带宽利用率达到 100%。</li>
+<li><strong>跨步访问（Strided / Non-Coalesced Access）</strong>：若线程按步长 $s > 1$ 访问数组，同一 Warp 的请求会分散到多个不同的 32B 扇区中。尽管只使用其中部分元素，硬件仍须搬运整个 32B 扇区，造成严重的<strong>总线带宽浪费（Over-fetching）</strong>。</li>
+</ul>
+<h4>上游源码对比：<code>coalesce.cu</code></h4>
+<p><code>upstream/lecture_008/coalesce.cu</code> 直接对比了步长为 2 的非合并拷贝与步长为 1 的合并拷贝（数组长度 $n = 2^{24}$）：</p>
+<pre><code class="hljs">// upstream/lecture_008/coalesce.cu
+__global__ void copyDataNonCoalesced(float *in, float *out, int n) {
+    int index = blockIdx.x * blockDim.x + threadIdx.x;
+    if (index &lt; n) {
+        out[index] = in[(index * 2) % n];
+    }
+}
+
+__global__ void copyDataCoalesced(float *in, float *out, int n) {
+    int index = blockIdx.x * blockDim.x + threadIdx.x;
+    if (index &lt; n) {
+        out[index] = in[index];
+    }
+}
+</code></pre>
+<p>在 <code>copyDataNonCoalesced</code> 中，同一 Warp 的 32 个线程读取 <code>in[0], in[2], in[4], ..., in[62]</code>，跨越了 256 字节（8 个 32B Sector），其中 50% 的搬运字节被丢弃，有效读取带宽直接减半。</p>
+<h4>结构体数组（AoS）vs 数组结构体（SoA）与 <code>float4</code> 向量化访存</h4>
+<p>在实际工程中，导致非合并访存的两大常见来源与优化手段如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模式 / 优化技术</th>
+<th style="text-align:left">内存排布与指令特征</th>
+<th style="text-align:left">对 32B Sector 与指令发射的影响</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>AoS（Array of Structures）</strong></td>
+<td style="text-align:left"><code>struct Particle { float x, y, z, w; }; Particle p[N];</code> 仅读取 <code>p[tid].x</code> 时步长为 16B（4 floats）</td>
+<td style="text-align:left">单 Warp 跨越 512B（16 个 Sector），75% 传输带宽被 <code>y, z, w</code> 浪费</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>SoA（Structure of Arrays）</strong></td>
+<td style="text-align:left"><code>struct Particles { float *x, *y, *z, *w; };</code> 仅读取 <code>x[tid]</code> 时步长为 4B</td>
+<td style="text-align:left">单 Warp 仅需 4 个 Sector（128B），100% 有效载荷</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>向量化加载（<code>float4</code> / <code>LDG.E.128</code>）</strong></td>
+<td style="text-align:left"><code>reinterpret_cast&lt;float4*&gt;(in)[idx]</code>，单线程一次加载 128 bit（16B）</td>
+<td style="text-align:left">将指令发射数降为 $1/4$，减少地址计算与 LSU 指令槽压力，更容易打满 HBM 带宽</td>
+</tr>
+</tbody>
+</table></div>
+<p>使用 <code>float4</code> 向量化访问时必须确保<strong>起始指针按 16 字节对齐</strong>且处理尾部不足 4 个元素的边界情况：</p>
+<pre><code class="hljs">__global__ void copyFloat4(const float* __restrict__ in, float* __restrict__ out, int n) {
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    int vec_n = n / 4;
+    const float4* in4 = reinterpret_cast&lt;const float4*&gt;(in);
+    float4* out4 = reinterpret_cast&lt;float4*&gt;(out);
+    if (idx &lt; vec_n) {
+        out4[idx] = in4[idx]; // 编译为单条 LDG.E.128 / STG.E.128
+    }
+    // 尾部标量处理
+    int tail = vec_n * 4 + idx;
+    if (tail &lt; n) {
+        out[tail] = in[tail];
+    }
+}
+</code></pre>
+<hr>
+<h3 id="82-共享内存分块shared-memory-tiling与-bank-冲突">8.2 共享内存分块（Shared Memory Tiling）与 Bank 冲突</h3>
+<p>全局内存（HBM）延迟高达数百个时钟周期，而片上<strong>共享内存（Shared Memory, SMEM）</strong> 位于 SM 内部，带宽极高且延迟仅约 20–30 个时钟周期。当数据存在<strong>时间/空间复用</strong>（如矩阵乘法、卷积、滑窗算子）时，必须通过 <strong>Tiling（分块）</strong> 将数据块从全局内存一次性加载到 SMEM，并在片上多次复用。</p>
+<h4>上游源码对比：<code>tiling.cu</code></h4>
+<p><code>upstream/lecture_008/tiling.cu</code> 对比了朴素 GEMM 与 <code>TILE_WIDTH = 16</code> 的共享内存分块 GEMM：</p>
+<pre><code class="hljs">// upstream/lecture_008/tiling.cu
+__global__ void matrixMulSimple(float* A, float* B, float* C, int width) {
+    int col = blockIdx.x * blockDim.x + threadIdx.x;
+    int row = blockIdx.y * blockDim.y + threadIdx.y;
+    if (col &lt; width &amp;&amp; row &lt; width) {
+        float value = 0;
+        for (int k = 0; k &lt; width; ++k) {
+            value += A[row * width + k] * B[k * width + col];
+        }
+        C[row * width + col] = value;
+    }
+}
+
+#define TILE_WIDTH 16
+
+__global__ void matrixMulTiled(float* A, float* B, float* C, int width) {
+    __shared__ float As[TILE_WIDTH][TILE_WIDTH];
+    __shared__ float Bs[TILE_WIDTH][TILE_WIDTH];
+
+    int bx = blockIdx.x, by = blockIdx.y;
+    int tx = threadIdx.x, ty = threadIdx.y;
+    int Row = by * blockDim.y + ty;
+    int Col = bx * blockDim.x + tx;
+
+    float value = 0;
+    for (int m = 0; m &lt; width / TILE_WIDTH; ++m) {
+        As[ty][tx] = A[Row * width + (m * TILE_WIDTH + tx)];
+        Bs[ty][tx] = B[(m * TILE_WIDTH + ty) * width + Col];
+        __syncthreads();
+
+        for (int k = 0; k &lt; TILE_WIDTH; ++k) {
+            value += As[ty][k] * Bs[k][tx];
+        }
+        __syncthreads();
+    }
+
+    if (Row &lt; width &amp;&amp; Col &lt; width) {
+        C[Row * width + Col] = value;
+    }
+}
+</code></pre>
+<p>注意循环内的两次 <code>__syncthreads()</code> 缺一不可：</p>
+<ol>
+<li>第一次同步确保当前 Tile 的 <code>As</code> 与 <code>Bs</code> 已全部写入 SMEM，防止后续点积读到未就绪数据（RAW 竞争）；</li>
+<li>第二次同步确保所有线程已完成当前 Tile 的乘累加计算，防止跑得快的 Warp 在下一轮迭代中覆盖仍在读取的 <code>As</code>/<code>Bs</code>（WAR 竞争）。</li>
+</ol>
+<p>通过分块，每个输入元素从全局内存读取一次后在 SMEM 中被复用 <code>TILE_WIDTH</code> 次，全局内存流量下降为原来的 $1 / \text{TILE\_WIDTH}$。</p>
+<h4>共享内存 Bank 冲突（Bank Conflicts）与 Padding 技巧</h4>
+<p>NVIDIA GPU 的共享内存被划分为 <strong>32 个独立的存储体（Banks）</strong>，相邻的 <strong>4 字节（32-bit 字）</strong> 按循环方式映射到连续的 Bank：</p>
+<p>\[\text{Bank ID} = \left\lfloor \frac{\text{Byte Address}}{4} \right\rfloor \bmod 32\]</p>
+<ul>
+<li><strong>无冲突（Conflict-Free）</strong>：同一 Warp 的 32 个线程分别访问 32 个不同的 Bank，硬件可在 <strong>1 个共享内存周期</strong>内并行完成全部读写。</li>
+<li><strong>广播（Broadcast）</strong>：同一 Warp 的多个线程同时读取<strong>同一个 32-bit 地址</strong>时，硬件自动执行广播，不产生 Bank 冲突。</li>
+<li><strong>N-way Bank Conflict</strong>：若同一 Warp 中有 $N$ 个线程访问<strong>同一 Bank 内的不同地址</strong>，共享内存访问将被串行化为 $N$ 个事务，有效 SMEM 带宽降至 $1/N$。最典型的病态场景是对 <code>__shared__ float tile[32][32]</code> 按列访问（<code>tile[tx][col]</code>），相邻线程地址步长为 32 个 <code>float</code>，全部落入同一个 Bank，引发 <strong>32-way Bank Conflict</strong>。</li>
+<li><strong>Padding 消除冲突</strong>：只需将共享内存第二维增加 1 个元素：<pre><code class="hljs">__shared__ float tile[32][33]; // 每行步长变为 33 floats
+</code></pre>
+此时按列访问时，线程 <code>tx</code> 访问的 Bank 为 $(tx \times 33 + \text{col}) \bmod 32 = (tx + \text{col}) \bmod 32$，32 个线程恰好分散到 32 个不同 Bank，彻底消除冲突。对于更高维或 Tensor Core MMA 访存，现代核函数还会采用 <strong>XOR Swizzling</strong> 避免额外内存开销。</li>
+</ul>
+<hr>
+<h3 id="83-线程粗化thread-coarsening">8.3 线程粗化（Thread Coarsening）</h3>
+<p>GPU 编程直觉往往是“一个线程处理一个输出元素”，但在许多场景下，过度细粒度的并行会带来冗余开销：重复的索引计算、多余的边界数据加载、过多的同步屏障以及过高的跨 Block 原子操作竞争。<strong>线程粗化（Thread Coarsening）</strong> 指让单个线程按粗化因子 $C$（Coarsening Factor）串行处理多个输出元素。</p>
+<h4>上游源码对比：<code>coarsening.cu</code></h4>
+<p><code>upstream/lecture_008/coarsening.cu</code> 演示了粗化因子为 2 的向量加法对比，并使用 <code>cudaEvent_t</code> 进行精确计时：</p>
+<pre><code class="hljs">// upstream/lecture_008/coarsening.cu
+#define N 1024
+#define THREADS_PER_BLOCK 256
+
+// Original vector addition kernel without coarsening
+__global__ void VecAdd(float* A, float* B, float* C)
+{
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i &lt; N)
+        C[i] = A[i] + B[i];
+}
+
+// Vector addition kernel with thread coarsening (coarsening factor = 2)
+__global__ void VecAddCoarsened(float* A, float* B, float* C)
+{
+    int i = (blockIdx.x * blockDim.x + threadIdx.x) * 2;
+    if (i &lt; N)
+        C[i] = A[i] + B[i];
+    if (i + 1 &lt; N)
+        C[i + 1] = A[i + 1] + B[i + 1];
+}
+</code></pre>
+<p><strong>重要工程细节（合并访存与粗化步长）</strong>：在 <code>VecAddCoarsened</code> 中，相邻线程访问 <code>i = 2*tid</code> 与 <code>i + 1 = 2*tid + 1</code>，实际第一条加载指令中 Warp 内相邻线程步长为 2（访问 <code>A[0], A[2], A[4], ...</code>），若未触发 <code>float2</code> 向量化合并，会在单条指令上破坏严格合并性。在生产核函数（如 Lecture 9 的 <code>reduce_coarsening.cu</code>）中，通常采用 <strong>Grid-Stride 或 Block-Stride 步长</strong>（<code>index = base + tile * blockDim.x</code>），确保每一轮迭代内 Warp 访存严格保持步长 1 合并。</p>
+<p><strong>线程粗化的双重权衡</strong>：</p>
+<ul>
+<li><strong>收益</strong>：提升指令级并行（ILP）、复用共享加载的数据（例如 GEMM 中一个线程计算 $8 \times 8$ 的输出微块，复用寄存器中的 <code>A</code>/<code>B</code> 片段）、减少启动的 Block 数量和跨 Block 规约竞争。</li>
+<li><strong>风险</strong>：过度粗化会增加每线程寄存器消耗（可能导致寄存器溢出到 Local Memory），同时当总 Block 数小于 GPU 的 SM 数量时，会造成 SM 闲置与尾部波次效应（Wave Quantization）。</li>
+</ul>
+<hr>
+<h3 id="84-占用率occupancy与-sm-资源约束">8.4 占用率（Occupancy）与 SM 资源约束</h3>
+<p><strong>占用率（Occupancy）</strong> 定义为单个 SM 上<strong>活跃 Warp 数量（Active Warps）</strong>与该架构 SM 支持的<strong>最大常驻 Warp 数量（Max Warps per SM）</strong>之比：</p>
+<p>\[\text{Occupancy} = \frac{\text{Active Warps per SM}}{\text{Max Warps per SM}}\]</p>
+<p>一个 SM 上能够同时常驻多少个 Thread Block，受限于四个硬件资源的最小值：</p>
+<ol>
+<li><strong>最大线程/Warp 数限制</strong>（如 NVIDIA H100 SM：2048 线程 / 64 Warps）；</li>
+<li><strong>最大常驻 Block 数限制</strong>（H100 SM：32 Blocks；A100 SM：32 Blocks；Ada/Turing：16–24 Blocks）；</li>
+<li><strong>寄存器文件（Register File）容量限制</strong>（SM 共有 65,536 个 32-bit 寄存器，按 Warp 粒度分配，且单线程上限为 255 个寄存器）；</li>
+<li><strong>共享内存（Shared Memory）容量限制</strong>（H100 SM 最大可配置为 228 KiB，A100 为 164 KiB）。</li>
+</ol>
+<h4>上游源码：<code>occupancy.cu</code></h4>
+<p><code>upstream/lecture_008/occupancy.cu</code> 展示了如何通过调整 <code>blockSize</code> 以及调用 CUDA Runtime API <code>cudaOccupancyMaxPotentialBlockSize</code> 自动查询能最大化理论占用率的启动配置：</p>
+<pre><code class="hljs">// upstream/lecture_008/occupancy.cu
+int blockSize = 1024;
+int numBlocks = (n + blockSize - 1) / blockSize;
+
+// Optimize grid dimensions based on device properties
+int minGridSize = 40;
+// cudaOccupancyMaxPotentialBlockSize(&amp;minGridSize, &amp;blockSize, copyDataCoalesced, 0, 0);
+
+std::cout &lt;&lt; &quot;Recommended block size: &quot; &lt;&lt; blockSize
+          &lt;&lt; &quot;, Minimum grid size: &quot; &lt;&lt; minGridSize &lt;&lt; std::endl;
+
+numBlocks = (n + blockSize - 1) / blockSize;
+copyDataCoalesced&lt;&lt;&lt;numBlocks, blockSize&gt;&gt;&gt;(in, out, n);
+</code></pre>
+<p>在 <code>coalesce.cu</code> 的注释中也可以看到对应实验线索：<code>int blockSize = 128; // int blockSize = 1024; // change this when talking about occupancy</code>。当 <code>blockSize</code> 过小（例如 32）时，可能先触达“每 SM 最大 Block 数（32）”上限，导致活跃线程数仅 $32 \times 32 = 1024$，占用率封顶 50%；而当 <code>blockSize = 1024</code> 且每个 Block 使用超过一半 SMEM 或寄存器时，单个 SM 只能放下 1 个 Block，也会出现悬崖式占用率下降（Occupancy Cliff）。</p>
+<p><strong>关键认知：高占用率 $\neq$ 高性能</strong>。Vasily Volkov 的经典研究 <em>Better Performance at Lower Occupancy</em> 指出：只要 SM 上有足够多的在途内存请求与独立指令（通过 ILP 和寄存器分块），在 25%–50% 占用率下即可完全打满 HBM 带宽与算力；反之，强行用 <code>--maxrregcount</code> 压低寄存器数量以换取 100% 占用率，往往会引发 <strong>Register Spilling（寄存器溢出到 Local Memory）</strong>，反而导致性能暴跌。</p>
+<hr>
+<h3 id="85-控制分支发散control-divergence">8.5 控制分支发散（Control Divergence）</h3>
+<p>GPU 采用 <strong>SIMT（Single Instruction, Multiple Threads）</strong> 执行模型：Warp 调度器向 Warp 内的 32 个线程广播同一条指令，并通过一个 32-bit 的 <strong>执行掩码（Active Execution Mask）</strong> 控制哪些线程实际提交结果。</p>
+<ul>
+<li>当同一 Warp 内所有 32 个线程走向 <code>if-else</code> 的<strong>同一分支</strong>时，无任何性能损失。</li>
+<li>当同一 Warp 内部分线程走 <code>if</code>、另一部分走 <code>else</code> 时，发生 <strong>Warp Divergence（分支发散）</strong>：Warp 调度器必须串行执行两条路径（执行 <code>if</code> 时屏蔽 <code>else</code> 线程，再切换掩码执行 <code>else</code> 路径），吞吐率降为 $1/2$（多路分支则降至 $1/k$）。自 Volta 架构引入独立线程调度（ITS, Independent Thread Scheduling）后，硬件为每线程维护独立 PC 与调用栈，但同 Warp 内的指令发射依然是串行化的，必须显式同步或等待重聚（Reconvergence）。</li>
+</ul>
+<h4>上游源码对比：<code>divergence.cu</code></h4>
+<p><code>upstream/lecture_008/divergence.cu</code> 构造了最典型的奇偶发散场景（每条 Warp 中偶数线程走 <code>if</code>，奇数线程走 <code>else</code>），并给出无分支（Branchless）改写方案：</p>
+<pre><code class="hljs">// upstream/lecture_008/divergence.cu
+__global__ void processArrayWithDivergence(int *data, int N) {
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx &lt; N) {
+        if (data[idx] % 2 == 0) {
+            data[idx] = data[idx] * 2;
+        } else {
+            data[idx] = data[idx] + 1;
+        }
+    }
+}
+
+__global__ void processArrayWithoutDivergence(int *data, int N) {
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx &lt; N) {
+        int isEven = !(data[idx] % 2);
+        data[idx] = isEven * (data[idx] * 2) + (!isEven) * (data[idx] + 1);
+    }
+}
+</code></pre>
+<p>对于短小的 <code>if-else</code> 体，现代 <code>nvcc</code> / <code>ptxas</code> 编译器常会自动将分支转换为 <strong>Warp 级谓词执行（Predication / <code>SELP</code> 指令）</strong>，此时两段代码的 SASS 可能接近甚至一致；但当分支体较长、包含内存访问或复杂控制流时，编译器会生成真正的分支指令（<code>BRA</code>），此时必须通过<strong>重排数据/线程映射</strong>（让同 Warp 线程处理相同条件，如 Lecture 9 中的顺序寻址归约）来消除发散。</p>
+<hr>
+<h3 id="86-访存延迟隐藏与-littles-law">8.6 访存延迟隐藏与 Little's Law</h3>
+<p>CPU 依靠大容量片上缓存与乱序执行（OoO）降低单线程访存延迟；GPU 则将硅片面积倾注于算术单元与庞大的寄存器文件，依靠<strong>零开销 Warp 切换（Zero-Overhead Context Switching）</strong>与<strong>大量在途访存请求</strong>来<strong>隐藏延迟（Latency Hiding）</strong>。</p>
+<p>根据排队论中的 <strong>Little's Law（利特尔法则）</strong>，为持续打满内存总线带宽，GPU 硬件管线中必须维持的<strong>在途字节数（Bytes in Flight）</strong>为：</p>
+<p>\[\text{Bytes}_{\text{in-flight}} = \text{Bandwidth} \times \text{Latency}\]</p>
+<p>以 NVIDIA H100 SXM（HBM3 带宽 $3.35\text{ TB/s}$，132 个 SM，时钟约 $1.83\text{ GHz}$，HBM 访问延迟约 $400\text{–}600$ 周期即 $\approx 250\text{–}330\text{ ns}$）为例：</p>
+<ul>
+<li>全卡需要维持约 $3.35 \times 10^{12} \times 300 \times 10^{-9} \approx 1.0\text{ MB}$ 的在途数据；</li>
+<li>分摊到 132 个 SM，每个 SM 需要维持约 <strong>7.6 KiB</strong> 的在途访存请求；</li>
+<li>若每个 Warp 每次仅发出一条 128B（32 线程 × 4B <code>float</code>）的合并加载，单个 SM 至少需要 <strong>60 个独立在途请求</strong>——这既可以通过 <strong>TLP（高 Occupancy，保持多个活跃 Warp）</strong> 实现，也可以通过 <strong>ILP（指令级并行，单线程发出 <code>float4</code> 或展开多条独立 <code>LDG</code> 指令）</strong> 实现。</li>
+</ul>
+<hr>
+<h3 id="87-私有化privatization">8.7 私有化（Privatization）</h3>
+<p>当大量线程并发对<strong>同一组全局内存地址</strong>执行读-改-写（如 <code>atomicAdd</code> 直方图统计）或反复读取重叠区域时，全局内存控制器与 L2 缓存分区会出现严重的<strong>原子操作串行化竞争（Atomic Contention）</strong>。<strong>私有化（Privatization）</strong> 的核心思想是为每个 Block（在 SMEM 中）或每个线程（在寄存器中）维护局部私有副本，待局部聚合完成后，再将结果一次性合并回全局内存。</p>
+<p><code>upstream/lecture_008/</code> 提供了三个层次的私有化示例：</p>
+<h4>1. 直方图原子操作私有化：<code>upstream/lecture_008/privatization</code></h4>
+<pre><code class="hljs">// upstream/lecture_008/privatization
+__global__ void histogram_update_naive(int *data, int *hist, int data_size, int hist_size) {
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx &lt; data_size) {
+        int data_value = data[idx];
+        if (data_value &lt; hist_size) {
+            atomicAdd(&amp;hist[data_value], 1); // 全局内存高频原子竞争点
+        }
+    }
+}
+
+__global__ void histogram_update_privatized(int *data, int *hist, int data_size, int hist_size) {
+    extern __shared__ int private_hist[];
+
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    int thread_id = threadIdx.x;
+
+    // 1. 初始化 Block 私有的共享内存直方图
+    for (int i = thread_id; i &lt; hist_size; i += blockDim.x) {
+        private_hist[i] = 0;
+    }
+    __syncthreads();
+
+    // 2. 在共享内存内执行高速局部原子更新
+    if (idx &lt; data_size) {
+        int data_value = data[idx];
+        if (data_value &lt; hist_size) {
+            atomicAdd(&amp;private_hist[data_value], 1);
+        }
+    }
+    __syncthreads();
+
+    // 3. 将局部直方图一次性归约回全局内存
+    for (int i = thread_id; i &lt; hist_size; i += blockDim.x) {
+        atomicAdd(&amp;hist[i], private_hist[i]);
+    }
+}
+</code></pre>
+<p>私有化将全卡 $N$ 次全局 <code>atomicAdd</code> 缩减为 $\text{GridDim} \times \text{hist\_size}$ 次，并把高频冲突转移到低延迟的片上共享内存原子单元中处理。</p>
+<h4>2. 寄存器私有化：<code>privatization.cu</code></h4>
+<p><code>upstream/lecture_008/privatization.cu</code> 展示了将全局内存读取显式暂存到线程私有寄存器变量（<code>float a_private = a[index]; float b_private = b[index];</code>）的写法。对于简单向量加法，编译器本身就会先加载到寄存器；但在多次复用同一元素或复杂循环中，将高频访问的数组元素缓存到寄存器（Register Caching）可避免编译器因指针别名（Pointer Aliasing）而反复重读全局内存（工程上还应配合 <code>const float* __restrict__</code> 提示编译器消除别名假设）。</p>
+<h4>3. 1D 滑动窗口共享内存私有化：<code>privatization2.cu</code></h4>
+<p><code>upstream/lecture_008/privatization2.cu</code> 对比了直接全局访存与共享内存缓存的 1D 滑动窗口求和（<code>windowSize = 5</code>）：</p>
+<pre><code class="hljs">// upstream/lecture_008/privatization2.cu
+__global__ void windowSumDirect(const float *input, float *output, int n, int windowSize) {
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    int halfWindow = windowSize / 2;
+    if (idx &lt; n) {
+        float sum = 0.0f;
+        for (int i = -halfWindow; i &lt;= halfWindow; ++i) {
+            int accessIdx = idx + i;
+            if (accessIdx &gt;= 0 &amp;&amp; accessIdx &lt; n) {
+                sum += input[accessIdx];
+            }
+        }
+        output[idx] = sum;
+    }
+}
+
+__global__ void windowSumPrivatized(const float *input, float *output, int n, int windowSize) {
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    int halfWindow = windowSize / 2;
+    __shared__ float sharedData[1024]; // Assuming blockDim.x &lt;= 1024
+
+    if (idx &lt; n) {
+        sharedData[threadIdx.x] = input[idx];
+        __syncthreads();
+
+        float sum = 0.0f;
+        for (int i = -halfWindow; i &lt;= halfWindow; ++i) {
+            int accessIdx = threadIdx.x + i;
+            if (accessIdx &gt;= 0 &amp;&amp; accessIdx &lt; blockDim.x &amp;&amp; (idx + i) &lt; n &amp;&amp; (idx + i) &gt;= 0) {
+                sum += sharedData[accessIdx];
+            }
+        }
+        output[idx] = sum;
+    }
+}
+</code></pre>
+<blockquote>
+<p><strong>工程纠错提示</strong>：仔细审视 <code>windowSumPrivatized</code> 的边界逻辑可发现两个经典陷阱（这也是写 Stencil/卷积核函数时的高频 Bug）：</p>
+<ol>
+<li><strong>缺少 Halo（光环）元素</strong>：当 <code>threadIdx.x &lt; halfWindow</code> 或 <code>threadIdx.x &gt;= blockDim.x - halfWindow</code> 时，条件 <code>accessIdx &gt;= 0 &amp;&amp; accessIdx &lt; blockDim.x</code> 会跳过相邻 Block 的边界元素，导致 Block 交界处输出与 <code>windowSumDirect</code> 不一致。正确做法是将 <code>sharedData</code> 扩充为 <code>blockDim.x + 2 * halfWindow</code> 并加载左右 Halo，或对越出 Block 范围的边界点回退读取 <code>input[idx + i]</code>（依赖 L1/L2 Cache）。</li>
+<li><strong>条件分支内的 <code>__syncthreads()</code></strong>：<code>__syncthreads()</code> 放在 <code>if (idx &lt; n)</code> 内部，当最后一个 Block 的有效元素数小于 <code>blockDim.x</code> 时，部分线程跳过 <code>__syncthreads()</code> 会导致未定义行为或死锁。应将 <code>__syncthreads()</code> 移至 <code>if</code> 之外。</li>
+</ol>
+</blockquote>
+<hr>
+<h2 id="lecture-9-并行归约reductions与数值非确定性">Lecture 9: 并行归约（Reductions）与数值非确定性</h2>
+<p>归约（Reduction）是将长度为 $N$ 的数组通过满足<strong>结合律（Associativity）</strong>的二元运算符 $\oplus$ 及对应的<strong>单位元（Identity Element）</strong>折叠为单个标量的基本算子（如 <code>sum</code>、<code>prod</code>、<code>max</code>、<code>min</code>、<code>argmax</code>、Softmax 分母、LayerNorm 均值/方差、Cross-Entropy Loss 等）。</p>
+<h3 id="91-归约的数学抽象torchreductionspy">9.1 归约的数学抽象：<code>torch_reductions.py</code></h3>
+<p><code>upstream/lecture_009/torch_reductions.py</code> 展示了归约算子的统一抽象形式：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># upstream/lecture_009/torch_reductions.py</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">reduce</span>(<span class="hljs-params">data, identity, op</span>):
+    result = identity
+    <span class="hljs-keyword">for</span> element <span class="hljs-keyword">in</span> data:
+        result = op(result, element)
+    <span class="hljs-keyword">return</span> result
+
+data = [<span class="hljs-number">1</span>, <span class="hljs-number">2</span>, <span class="hljs-number">3</span>, <span class="hljs-number">4</span>, <span class="hljs-number">5</span>]
+<span class="hljs-built_in">print</span>(reduce(data, <span class="hljs-number">0</span>, <span class="hljs-keyword">lambda</span> a, b: a + b))   <span class="hljs-comment"># Summation -&gt; 15</span>
+<span class="hljs-built_in">print</span>(reduce(data, <span class="hljs-number">1</span>, <span class="hljs-keyword">lambda</span> a, b: a * b))   <span class="hljs-comment"># Product   -&gt; 120</span>
+<span class="hljs-built_in">print</span>(reduce(data, <span class="hljs-built_in">float</span>(<span class="hljs-string">&#x27;-inf&#x27;</span>), <span class="hljs-built_in">max</span>))      <span class="hljs-comment"># Maximum   -&gt; 5</span>
+<span class="hljs-built_in">print</span>(reduce(data, <span class="hljs-built_in">float</span>(<span class="hljs-string">&#x27;inf&#x27;</span>), <span class="hljs-built_in">min</span>))       <span class="hljs-comment"># Minimum   -&gt; 1</span>
+</code></pre>
+<p>在 GPU 上并行执行归约，本质是将 $O(N)$ 步串行依赖改写为深度 $O(\log_2 N)$ 的<strong>归约树（Reduction Tree）</strong>。归约是典型的 <strong>Memory-Bound（访存受限）</strong> 算子：每个 <code>float</code> 元素仅执行约 1 次浮点加法（算术强度仅 $\approx 0.25\text{ FLOP/Byte}$），因此核函数性能的黄金标尺是<strong>有效 HBM 带宽利用率（Achieved Memory Bandwidth / Peak Bandwidth）</strong>。</p>
+<hr>
+<h3 id="92-并行归约树的七步演进">9.2 并行归约树的七步演进</h3>
+<p>下面沿着 <code>upstream/lecture_009/</code> 的全部 CUDA 实现并补全现代 Warp Shuffle 归约，系统梳理归约算子的 7 个演进阶段。</p>
+<h4>阶段 1：交错寻址朴素归约（<code>simple_reduce.cu</code>）</h4>
+<pre><code class="hljs">// upstream/lecture_009/simple_reduce.cu
+__global__ void SimpleSumReductionKernel(float* input, float* output) {
+    unsigned int i = 2 * threadIdx.x;
+    for (unsigned int stride = 1; stride &lt;= blockDim.x; stride *= 2) {
+        if (threadIdx.x % stride == 0) {
+            input[i] += input[i + stride];
+        }
+        __syncthreads();
+    }
+    if (threadIdx.x == 0) {
+        *output = input[0];
+    }
+}
+// Launch: SimpleSumReductionKernel&lt;&lt;&lt;1, size / 2&gt;&gt;&gt;(d_input, d_output); (size = 2048)
+</code></pre>
+<p><strong>性能缺陷诊断</strong>：</p>
+<ol>
+<li><strong>严重分支发散</strong>：第一轮所有线程都工作；第二轮仅偶数线程（<code>tid % 2 == 0</code>）工作；第三轮仅 4 的倍数线程工作……活跃线程均匀散布在<strong>全部 32 个 Warp</strong> 中，几乎每条 Warp 长期处于半休眠发散状态，硬件执行资源利用率极低。</li>
+<li><strong>取模运算开销</strong>：<code>threadIdx.x % stride</code> 引入昂贵的整数除法/取模指令。</li>
+<li><strong>全局内存反复原地读写且非合并</strong>：<code>i = 2 * threadIdx.x</code> 步长为 2，且每轮迭代均直接读写全局内存。</li>
+</ol>
+<h4>阶段 2：顺序寻址消除分支发散（<code>control_divergence_reduce.cu</code>）</h4>
+<p>将迭代顺序翻转：从最大步长 <code>stride = blockDim.x</code> 递减至 <code>1</code>，并让活跃线程集中在索引前缀 <code>threadIdx.x &lt; stride</code>：</p>
+<pre><code class="hljs">// upstream/lecture_009/control_divergence_reduce.cu
+__global__ void FixDivergenceKernel(float* input, float* output) {
+    unsigned int i = threadIdx.x; // 活跃线程紧密相邻
+    for (unsigned int stride = blockDim.x; stride &gt;= 1; stride /= 2) {
+        if (threadIdx.x &lt; stride) {
+            input[i] += input[i + stride];
+        }
+        __syncthreads();
+    }
+    if (threadIdx.x == 0) {
+        *output = input[0];
+    }
+}
+</code></pre>
+<p><strong>优化收益</strong>：</p>
+<ul>
+<li><strong>消除绝大部分 Warp 分支发散</strong>：以 1024 线程（32 Warps）为例，当 <code>stride = 512</code> 时，Warp 0–15 全部激活，Warp 16–31 全部退出（整 Warp 跳过，零发散）；直到最后 5 轮（<code>stride = 16, 8, 4, 2, 1</code>）才仅在 Warp 0 内发生发散。</li>
+<li><strong>合并访存</strong>：活跃线程连续访问 <code>input[0..stride-1]</code> 与 <code>input[stride..2*stride-1]</code>，全部满足 128B 缓存行合并。</li>
+</ul>
+<h4>阶段 3：共享内存归约 + 加载时首次相加（<code>shared_reduce.cu</code>）</h4>
+<p>将中间规约步骤搬入片上共享内存，同时在从全局内存加载到 SMEM 时直接执行第一次加法（First-Add-During-Load），避免一半线程在第一轮就闲置且不污染原输入数组 <code>input</code>：</p>
+<pre><code class="hljs">// upstream/lecture_009/shared_reduce.cu
+#define BLOCK_DIM 1024
+
+// This is the code from the book but I couldn't get this to run faster even with occupancy calculator
+// L1 throughput is dramatically increased though
+__global__ void SharedMemoryReduction(float* input, float* output) {
+    __shared__ float input_s[BLOCK_DIM];
+    unsigned int t = threadIdx.x;
+    input_s[t] = input[t] + input[t + BLOCK_DIM];
+    for (unsigned int stride = blockDim.x / 2; stride &gt;= 1; stride /= 2) {
+        __syncthreads();
+        if (threadIdx.x &lt; stride) {
+            input_s[t] += input_s[t + stride];
+        }
+    }
+    if (threadIdx.x == 0) {
+        *output = input_s[0];
+    }
+}
+</code></pre>
+<blockquote>
+<p><strong>解读 Mark Saroufim 在源码中的实战注释</strong>：在仅启动 1 个 Block（<code>size = 2048</code>，数据量仅 8 KiB）的微基准测试中，整个 <code>input</code> 数组完全驻留在现代 GPU 的 <strong>L1 Data Cache（容量 128–256 KiB）</strong> 中，因此 <code>FixDivergenceKernel</code> 的全局读写实际上全命中 L1，表现与 SMEM 接近甚至受限于启动开销而看不出加速；但当输入规模扩大到数十 MB、超越 L1/L2 容量且多 Block 并发运行时，使用 SMEM 与 First-Add-During-Load 能避免多次昂贵的全局内存写回与缓存一致性流量，同时显著提升 L1/SMEM 吞吐。</p>
+</blockquote>
+<h4>阶段 4：多 Block 分段归约（<code>segment_reduce.cu</code>）</h4>
+<p>单 Block 最多仅支持 1024 个线程，处理任意大数组（如 <code>size = 100000</code>）必须将输入切分为多个 Segment，由多个 Block 并行完成段内归约，再跨 Block 聚合：</p>
+<pre><code class="hljs">// upstream/lecture_009/segment_reduce.cu
+#define BLOCK_DIM 1024
+
+__global__ void SharedMemoryReduction(float* input, float* output, int n) {
+    __shared__ float input_s[BLOCK_DIM];
+    unsigned int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    unsigned int t = threadIdx.x;
+
+    // 1. 加载到共享内存，越界位置填充加法单位元 0.0f
+    if (idx &lt; n) {
+        input_s[t] = input[idx];
+    } else {
+        input_s[t] = 0.0f;
+    }
+    __syncthreads();
+
+    // 2. Block 内共享内存树状归约
+    for (unsigned int stride = blockDim.x / 2; stride &gt; 0; stride &gt;&gt;= 1) {
+        if (t &lt; stride &amp;&amp; idx + stride &lt; n) {
+            input_s[t] += input_s[t + stride];
+        }
+        __syncthreads();
+    }
+
+    // 3. 跨 Block 原子聚合
+    if (t == 0) {
+        atomicAdd(output, input_s[0]);
+    }
+}
+</code></pre>
+<p>跨 Block 聚合有两种工程策略：</p>
+<ul>
+<li><strong>单 Pass + <code>atomicAdd</code></strong>：如上代码，只需一次核函数启动（适合 Block 数不太庞大时），但因各 Block 完成顺序不固定，会引入<strong>浮点求和的非确定性</strong>。</li>
+<li><strong>两阶段归约（Two-Pass Reduction）</strong>：第一阶段每个 Block 将 <code>input_s[0]</code> 写入中间数组 <code>partial_sums[blockIdx.x]</code>（无原子操作、确定性顺序）；第二阶段再启动单个 Block（或递归）对 <code>partial_sums</code> 归约。</li>
+</ul>
+<h4>阶段 5：线程粗化归约（<code>reduce_coarsening.cu</code>）</h4>
+<p>在 <code>segment_reduce.cu</code> 中，每个线程只读 1 个元素就进入 SMEM 同步。通过引入 <code>COARSE_FACTOR</code>，先让每个线程在寄存器 <code>sum</code> 中串行累加多个元素（网格步长/块内步长），可大幅减少活跃 Block 数量、降低 <code>__syncthreads()</code> 总次数并成倍削减 <code>atomicAdd</code> 竞争：</p>
+<pre><code class="hljs">// upstream/lecture_009/reduce_coarsening.cu
+#define BLOCK_DIM 1024
+#define COARSE_FACTOR 2
+
+__global__ void CoarsenedReduction(float* input, float* output, int size) {
+    __shared__ float input_s[BLOCK_DIM];
+
+    unsigned int i = blockIdx.x * blockDim.x * COARSE_FACTOR + threadIdx.x;
+    unsigned int t = threadIdx.x;
+    float sum = 0.0f;
+
+    // 1. 线程级粗化：寄存器内合并访存累加
+    for (unsigned int tile = 0; tile &lt; COARSE_FACTOR; ++tile) {
+        unsigned int index = i + tile * blockDim.x;
+        if (index &lt; size) {
+            sum += input[index];
+        }
+    }
+
+    input_s[t] = sum;
+    __syncthreads();
+
+    // 2. Block 级共享内存归约
+    for (unsigned int stride = blockDim.x / 2; stride &gt; 0; stride &gt;&gt;= 1) {
+        if (t &lt; stride) {
+            input_s[t] += input_s[t + stride];
+        }
+        __syncthreads();
+    }
+
+    // 3. 跨 Block 归约
+    if (t == 0) {
+        atomicAdd(output, input_s[0]);
+    }
+}
+</code></pre>
+<p>注意此处 <code>index = i + tile * blockDim.x</code> 在每一轮 <code>tile</code> 内，相邻线程 <code>t</code> 和 <code>t + 1</code> 访问的地址相邻，完美保持了 <strong>100% 合并访存</strong>；此外，由于所有超出 <code>size</code> 的线程初始 <code>sum = 0.0f</code>，后续共享内存归约不再需要 <code>idx + stride &lt; n</code> 判断。</p>
+<h4>阶段 6：最后 1 个 Warp 展开与 <code>__shfl_down_sync</code> 寄存器归约</h4>
+<p>当树状归约进入最后 32 个元素（<code>stride &lt;= 16</code>）时，所有活跃线程都位于同一个 Warp（Warp 0）内。</p>
+<ul>
+<li><strong>传统优化（Unrolling the Last Warp）</strong>：在 Volta 之前，早期 CUDA 教程会展开最后 6 步并去掉 <code>__syncthreads()</code>（配合 <code>volatile __shared__</code>）；但自 Volta 引入独立线程调度（ITS）后，<strong>无同步的裸共享内存假设已不安全</strong>，必须使用 <code>__syncwarp()</code> 或直接使用 Warp Shuffle 指令。</li>
+<li><strong>现代标准（Warp-Level Shuffle Reduction）</strong>：利用 <code>__shfl_down_sync(0xffffffff, val, offset)</code> 直接在 Warp 内线程的<strong>寄存器之间</strong>交换数据，完全绕过共享内存，零 Bank 冲突、零 <code>__syncthreads()</code> 开销，且在最后 5 步后仅需将每个 Warp（最多 32 个 Warp）的结果写入极小的 <code>__shared__ float warpSums[32]</code>，由 Warp 0 再做一次 Warp Shuffle 即可完成整个 Block 的归约：</li>
+</ul>
+<pre><code class="hljs">__device__ __forceinline__ float warpReduceSum(float val) {
+    unsigned int mask = 0xffffffff;
+    #pragma unroll
+    for (int offset = 16; offset &gt; 0; offset &gt;&gt;= 1) {
+        val += __shfl_down_sync(mask, val, offset);
+    }
+    return val;
+}
+
+__global__ void BlockShuffleReduction(const float* __restrict__ input, float* __restrict__ output, int n) {
+    // 1. Grid-stride 线程粗化（寄存器累加）
+    float sum = 0.0f;
+    for (int idx = blockIdx.x * blockDim.x + threadIdx.x; idx &lt; n; idx += blockDim.x * gridDim.x) {
+        sum += input[idx];
+    }
+
+    // 2. 第一级：Warp 内寄存器 Shuffle 归约
+    sum = warpReduceSum(sum);
+
+    // 3. 每个 Warp 的 lane 0 将局部和写入共享内存（最多 32 个 float = 128B）
+    __shared__ float warpSums[32];
+    int lane = threadIdx.x &amp; 31;
+    int wid  = threadIdx.x &gt;&gt; 5;
+    if (lane == 0) {
+        warpSums[wid] = sum;
+    }
+    __syncthreads();
+
+    // 4. 第二级：仅由 Warp 0 对各 Warp 结果再做一次 Shuffle 归约
+    int numWarps = (blockDim.x + 31) &gt;&gt; 5;
+    sum = (threadIdx.x &lt; numWarps) ? warpSums[lane] : 0.0f;
+    if (wid == 0) {
+        sum = warpReduceSum(sum);
+        if (lane == 0) {
+            atomicAdd(output, sum);
+        }
+    }
+}
+</code></pre>
+<p>将此模式与 <code>float4</code> 向量化加载结合，即可在 A100/H100 上轻松达到 <strong>85%–95% 峰值 HBM 带宽</strong>，这也是 PyTorch/CUB <code>BlockReduce</code> 与 FlashAttention 内部归约的标准底层范式。</p>
+<h4>阶段 7：多流/多卡归约与 <code>torch.compile</code> 代码生成</h4>
+<ol>
+<li>
+<p><strong>多流与多设备异步流水线（<code>multistream-reduce.cu</code>）</strong>：
+<code>upstream/lecture_009/multistream-reduce.cu</code> 演示了如何借助 <code>cudaSetDevice(i)</code>、<code>cudaStreamCreate(&amp;streams[i])</code>、页锁定主机内存（Pinned Memory：<code>cudaMallocHost</code>）以及 <code>cudaMemcpyAsync</code> 在多个 GPU 上并行调度 H2D 传输、执行 <code>CoarsenedReduction</code> 核函数、D2H 传回结果，最后在 Host 端汇总：</p>
+<pre><code class="hljs">// upstream/lecture_009/multistream-reduce.cu (核心调度片段)
+for (int i = 0; i &lt; NUM_DEVICES; ++i) {
+    cudaSetDevice(i);
+    cudaMemcpyAsync(d_input[i], h_input, bytes, cudaMemcpyHostToDevice, streams[i]);
+}
+int numBlocks = (size + BLOCK_DIM * COARSE_FACTOR - 1) / (BLOCK_DIM * COARSE_FACTOR);
+for (int i = 0; i &lt; NUM_DEVICES; ++i) {
+    cudaSetDevice(i);
+    CoarsenedReduction&lt;&lt;&lt;numBlocks, BLOCK_DIM, 0, streams[i]&gt;&gt;&gt;(d_input[i], d_output[i], size);
+}
+for (int i = 0; i &lt; NUM_DEVICES; ++i) {
+    cudaMallocHost(&amp;d_output_host[i], sizeof(float));
+    cudaSetDevice(i);
+    cudaMemcpyAsync(d_output_host[i], d_output[i], sizeof(float), cudaMemcpyDeviceToHost, streams[i]);
+}
+</code></pre>
+<blockquote>
+<p><strong>工程注释</strong>：上游教学代码将完整的 <code>h_input</code> 拷贝给了每张卡（最终 <code>final_sum</code> 为单卡和的 <code>NUM_DEVICES</code> 倍）；实际多卡数据并行归约应按设备切分数据分片 <code>chunk = size / NUM_DEVICES</code>，各自异步拷入 <code>h_input + i * chunk</code> 并归约，若存在 NVLink 则可直接用 NCCL <code>AllReduce</code> 替代 Host 聚合。</p>
+</blockquote>
+</li>
+<li>
+<p><strong>查看 PyTorch 编译器生成的归约代码（<code>reduce_compile.py</code>）</strong>：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># TORCH_LOGS=&quot;output_code&quot; python reduce_compile.py</span>
+<span class="hljs-keyword">import</span> torch
+
+<span class="hljs-meta">@torch.compile</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">f</span>(<span class="hljs-params">a</span>):
+    c = torch.<span class="hljs-built_in">sum</span>(a)
+    <span class="hljs-keyword">return</span> c
+
+f(torch.randn(<span class="hljs-number">10</span>).cuda())
+</code></pre>
+<p>通过设置环境变量 <code>TORCH_LOGS=&quot;output_code&quot;</code>，TorchInductor 会打印其为 <code>torch.sum</code> 生成的 Triton 归约核函数源码（包含 <code>tl.sum</code>、规约维度 <code>RBLOCK</code> 分块及自动选择的持久化/分段归约策略），便于工程师直接对照手写 CUDA 与编译器生成的最优配置。</p>
+</li>
+</ol>
+<hr>
+<h3 id="93-浮点非结合性精度吞噬与-gpu-非确定性">9.3 浮点非结合性、精度吞噬与 GPU 非确定性</h3>
+<p>在数学实数域 $\mathbb{R}$ 中，加法满足结合律 $(a + b) + c = a + (b + c)$，因此任意形状的归约树都等价。但在 <strong>IEEE 754 有限精度浮点数</strong> 中，每一次加法都会产生舍入误差，<strong>浮点加法不满足结合律</strong>。</p>
+<h4>1. 低精度大数吃小数（Swamping）：<code>accuracy.py</code></h4>
+<pre><code class="hljs language-python"><span class="hljs-comment"># upstream/lecture_009/accuracy.py</span>
+<span class="hljs-keyword">import</span> torch
+large_value = torch.tensor([<span class="hljs-number">1000.0</span>], dtype=torch.float32)
+small_value = torch.tensor([<span class="hljs-number">1e-3</span>], dtype=torch.float32)
+
+result_float32 = large_value + small_value
+result_float16 = large_value.to(torch.float16) + small_value.to(torch.float16)
+
+<span class="hljs-built_in">print</span>(result_float32.item(), result_float16.to(torch.float32).item())
+<span class="hljs-comment"># 输出: 1000.0009765625 1000.0</span>
+</code></pre>
+<p>在 <code>float16</code>（1 位符号、5 位指数、10 位尾数）中，数值 $1000.0$ 落在区间 $[2^9, 2^{10}) = [512, 1024)$ 内，相邻两个可表示浮点数的间距（ULP, Unit in the Last Place）为 $2^{9 - 10} = 0.5$。任何小于 $0.25$ 的增量（如 $10^{-3}$）在加到 $1000.0$ 上时都会被彻底舍入吞噬！这正是为什么在大模型训练中，<strong>FP16/BF16 张量的归约（如 <code>sum</code>、<code>mean</code>、LayerNorm、Softmax 与梯度累积）内部必须使用 FP32 累加器</strong>。</p>
+<h4>2. 浮点非结合性与求和顺序敏感性：<code>nondeterminism.py</code> / <code>sensitivity.py</code></h4>
+<pre><code class="hljs language-python"><span class="hljs-comment"># upstream/lecture_009/nondeterminism.py (同 sensitivity.py)</span>
+numbers = [<span class="hljs-number">1e-20</span>] * <span class="hljs-number">10</span> + [<span class="hljs-number">1e20</span>, -<span class="hljs-number">1e20</span>]
+
+sum_left_to_right_adjusted = <span class="hljs-built_in">sum</span>(numbers)
+sum_right_to_left_adjusted = <span class="hljs-built_in">sum</span>(<span class="hljs-built_in">reversed</span>(numbers))
+
+<span class="hljs-built_in">print</span>(sum_left_to_right_adjusted, sum_right_to_left_adjusted)
+<span class="hljs-comment"># 输出: 0.0 9.999999999999997e-20</span>
+</code></pre>
+<ul>
+<li><strong>从左到右</strong>：先累加上 10 个 $10^{-20}$ 得到 $10^{-19}$，接着加上 $10^{20}$ 时被完全吞噬为 $10^{20}$，再减去 $10^{20}$ 得到 <strong><code>0.0</code></strong>。</li>
+<li><strong>从右到左</strong>：先计算 $-10^{20} + 10^{20} = 0.0$，再累加 10 个 $10^{-20}$，精确保留 <strong><code>9.999999999999997e-20</code></strong>。</li>
+</ul>
+<h4>3. GPU 并行归约的非确定性根源与工程对策</h4>
+<p>为什么同一个 PyTorch GPU 算子连续运行两次可能出现末位比特差异（Non-determinism）？根本原因是 <strong>浮点非结合性 $\times$ 动态线程块调度</strong>：</p>
+<ul>
+<li>当核函数使用跨 Block 的 <code>atomicAdd</code>（如 <code>segment_reduce.cu</code> 或 PyTorch 中部分反向传播如 <code>index_add_</code>、卷积/归约核函数）时，各个 SM 上 Block 的完成先后顺序受硬件调度、DRAM 刷新与温度功耗波动影响；</li>
+<li>每次运行的加法结合树顺序不同，舍入误差路径不同，最终产生比特级差异（在强化学习或长周期 LLM 训练中，微小误差经非线性层放大甚至可能导致 loss 曲线分叉）。</li>
+</ul>
+<p><strong>三大工程缓解方案</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">方案</th>
+<th style="text-align:left">核心机制</th>
+<th style="text-align:left">误差阶 / 确定性</th>
+<th style="text-align:left">性能代价</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>FP32 累加 + 树状/成对归约（Pairwise Summation）</strong></td>
+<td style="text-align:left">低精度输入加载后强转 FP32，在二叉树结构中将量级相近的局部和逐层合并</td>
+<td style="text-align:left">最坏相对误差从串行的 $O(N\epsilon)$ 降至 $O(\epsilon \log_2 N)$；固定树拓扑可确定</td>
+<td style="text-align:left">几乎零额外代价（GPU 归约天然是树状）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Kahan 补偿求和（Kahan Summation）</strong></td>
+<td style="text-align:left">维护一个低位舍入误差补偿变量 <code>c</code>，将每次丢失的低位尾数带入下一次加法</td>
+<td style="text-align:left">误差界降至 $O(\epsilon + N\epsilon^2)$，几乎与序列长度 $N$ 无关</td>
+<td style="text-align:left">每次累加需 4 次浮点运算而非 1 次（对内存受限算子可被访存延迟掩盖）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>PyTorch 确定性模式</strong></td>
+<td style="text-align:left"><code>torch.use_deterministic_algorithms(True)</code> + 环境变量 <code>CUBLAS_WORKSPACE_CONFIG=:4096:8</code></td>
+<td style="text-align:left">强制采用固定归约顺序（如两阶段归约，禁用乱序 <code>atomicAdd</code>），保证逐比特可复现</td>
+<td style="text-align:left">部分算子（如 <code>scatter_add</code>、大维度归约）性能下降 10%–50%</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Kahan 补偿求和核心逻辑（可嵌入线程粗化循环的寄存器累加阶段）</strong>：</p>
+<pre><code class="hljs">float sum = 0.0f;
+float c = 0.0f; // 误差补偿寄存器
+for (int idx = tid; idx &lt; n; idx += stride) {
+    float y = input[idx] - c; // 将上一轮丢失的低位误差补回
+    float t = sum + y;        // 高位累加（低位会被舍入丢失）
+    c = (t - sum) - y;        // 精确还原刚才丢失的舍入误差（取负号）
+    sum = t;
+}
+</code></pre>
+<p><em>(注意：使用 Kahan 求和时切勿开启 <code>--use_fast_math</code> 或允许编译器对 <code>(t - sum) - y</code> 进行代数化简，否则编译器会将其优化为 <code>0</code>！在 CUDA 中应使用 <code>__fadd_rn</code> / <code>__fsub_rn</code> 内建指令防止重排。)</em></p>
+<hr>
+<h2 id="本模块核心要点总结">本模块核心要点总结</h2>
+<ol>
+<li><strong>Checklist 驱动调优</strong>：面对一个 CUDA 核函数，按优先级检查 <strong>合并访存（32B Sector）→ 共享内存分块与 Bank 冲突 → 线程粗化与寄存器复用 → 分支发散 → 占用率与 Little's Law 延迟隐藏 → 原子操作私有化</strong>。</li>
+<li><strong>归约演进规律</strong>：从 <code>SimpleSumReductionKernel</code> 到 <code>BlockShuffleReduction</code>，每一步都精准命中清单中的一项硬件瓶颈——顺序寻址消发散、共享内存与 First-Add 减流量、粗化降同步与竞争、Warp Shuffle 彻底绕开 SMEM。</li>
+<li><strong>数值正确性是并行化的底线</strong>：GPU 归约永远要警惕 FP16/BF16 累加吞噬与 <code>atomicAdd</code> 引发的非确定性，优先使用 FP32 树状累加或两阶段确定性归约。</li>
+</ol>
+</article>
+      <section class="endnotes-section" id="footnotes"><h2>本节注释</h2><ol><li id="fn-1">上游代码仓库：<code>upstream/lecture_008/</code> 与 <code>upstream/lecture_009/</code>。Lecture 8 侧重以 Nsight Compute (<code>ncu</code>) 驱动的系统化 CUDA 性能排障清单；Lecture 9 将这套清单完整应用于并行归约（Parallel Reduction）算子的迭代优化，并深入剖析 GPU 浮点非结合性与非确定性问题。 <a class="fn-back" href="#fnref-1">↩ 返回正文</a></li></ol></section>
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../cuda-basics-profiling/"><span class="pager-dir">← 上一章 (Part 1)</span><span class="pager-title">CUDA 入门与 Profiling</span></a>
+        <a class="pager-card next" href="../attention-kernels/"><span class="pager-dir">下一章 (Part 3) →</span><span class="pager-title">FlashAttention 与长序列</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#lecture-8-cuda-性能优化清单performance-checklist">Lecture 8: CUDA 性能优化清单（Performance Checklist）</a></li><li class="toc-h3"><a href="#81-内存合并memory-coalescing">8.1 内存合并（Memory Coalescing）</a></li><li class="toc-h3"><a href="#82-共享内存分块shared-memory-tiling与-bank-冲突">8.2 共享内存分块（Shared Memory Tiling）与 Bank 冲突</a></li><li class="toc-h3"><a href="#83-线程粗化thread-coarsening">8.3 线程粗化（Thread Coarsening）</a></li><li class="toc-h3"><a href="#84-占用率occupancy与-sm-资源约束">8.4 占用率（Occupancy）与 SM 资源约束</a></li><li class="toc-h3"><a href="#85-控制分支发散control-divergence">8.5 控制分支发散（Control Divergence）</a></li><li class="toc-h3"><a href="#86-访存延迟隐藏与-littles-law">8.6 访存延迟隐藏与 Little's Law</a></li><li class="toc-h3"><a href="#87-私有化privatization">8.7 私有化（Privatization）</a></li><li class="toc-h2"><a href="#lecture-9-并行归约reductions与数值非确定性">Lecture 9: 并行归约（Reductions）与数值非确定性</a></li><li class="toc-h3"><a href="#91-归约的数学抽象torchreductionspy">9.1 归约的数学抽象：torch_reductions.py</a></li><li class="toc-h3"><a href="#92-并行归约树的七步演进">9.2 并行归约树的七步演进</a></li><li class="toc-h3"><a href="#93-浮点非结合性精度吞噬与-gpu-非确定性">9.3 浮点非结合性、精度吞噬与 GPU 非确定性</a></li><li class="toc-h2"><a href="#本模块核心要点总结">本模块核心要点总结</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/widgets.js"></script>
+</body>
+</html>

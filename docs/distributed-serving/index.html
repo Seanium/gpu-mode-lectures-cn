@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>多卡通信（NCCL/Iris）与推理/系统优化（L17/35/71/78） · 完整讲义版 · GPU MODE</title>
+  <meta name="description" content="DDP/NCCL 集合通信、SGLang 极致优化、FlexOlmo 与 Iris 多卡编程" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>完整讲义版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/distributed-serving/" class="">交互精学版</a>
+        <a href="./" class="active">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures" target="_blank" rel="noopener">原仓库 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">总览与 CUDA 基础</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">P0</span><span>课程总览与 125 讲目录</span></a>
+<a class="nav-link" href="../cuda-basics-profiling/"><span class="nav-part">P1</span><span>CUDA 入门与 Profiling</span></a>
+<a class="nav-link" href="../cuda-perf-reductions/"><span class="nav-part">P2</span><span>性能优化清单与归约</span></a>
+<div class="sidebar-group-title">核心算子与编译器</div>
+<a class="nav-link" href="../attention-kernels/"><span class="nav-part">P3</span><span>FlashAttention 与长序列</span></a>
+<a class="nav-link" href="../triton-compiler-fused/"><span class="nav-part">P4</span><span>Triton、编译器与融合核</span></a>
+<div class="sidebar-group-title">量化与微架构</div>
+<a class="nav-link" href="../quantization-numerics/"><span class="nav-part">P5</span><span>量化、稀疏与数值学</span></a>
+<a class="nav-link" href="../uarch-cute-dsl/"><span class="nav-part">P6</span><span>SASS、CuTe 与形式化</span></a>
+<div class="sidebar-group-title">分布式与前沿框架</div>
+<a class="nav-link active" href="../distributed-serving/"><span class="nav-part">P7</span><span>NCCL、Iris 与推理优化</span></a>
+<a class="nav-link" href="../nextgen-dsl-backends/"><span class="nav-part">P8</span><span>前沿框架与跨平台后端</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Part 7 · 完整讲义版</div>
+        <h1 class="chapter-title">多卡通信（NCCL/Iris）与推理/系统优化（L17/35/71/78）</h1>
+        <p class="chapter-subtitle">DDP/NCCL 集合通信、SGLang 极致优化、FlexOlmo 与 Iris 多卡编程</p>
+        <div class="chapter-meta">
+          <span>原仓库：<a href="https://github.com/gpu-mode/lectures" target="_blank" rel="noopener">gpu-mode/lectures ↗</a></span>
+          <span>·</span>
+          <a href="../guide/distributed-serving/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>随着模型参数量与上下文长度突破单卡显存和算力上限，GPU 系统工程的核心瓶颈已从单核（Single-Kernel）算子优化延伸至<strong>多卡互联通信、端到端推理调度、数据隔离下的模块化扩展，以及计算与通信的细粒度融合</strong>。本模块综合 GPU MODE 第 17、35、71、78 四讲内容，完整覆盖从底层集合通信库（NCCL）到现代推理框架（SGLang）、模块化混合专家架构（FlexOlmo）以及新一代 Triton 对称内存通信框架（Iris）的系统级核心技术。</p>
+<hr>
+<h2 id="lecture-17-gpu-集合通信pytorch-ddp-与-nccl-底层原理">Lecture 17: GPU 集合通信、PyTorch DDP 与 NCCL 底层原理</h2>
+<p>主讲人：Dan Johnson（Stanford / NVIDIA）<button type="button" class="fn-ref" id="fnref-1" data-fn="1">[1]</button><span class="fn-inline" id="fn-inline-1" hidden><strong>[注 1]</strong> 参考上游讲义：<code>upstream/lecture_017/slides.pdf</code>、<code>ddp_simple.py</code> 与 <code>ddp_example.py</code>。</span></p>
+<h3 id="171-集合通信原语与分布式数据并行ddp">17.1 集合通信原语与分布式数据并行（DDP）</h3>
+<p><strong>NCCL（NVIDIA Collective Communications Library）</strong> 是专为多 GPU 拓扑优化的点对点（Point-to-Point）与集合通信（Collective Communication）库。在分布式训练与推理中，常见集合通信原语的数据语义如下表所示（设通信组内共有 $P$ 张 GPU，每个 Rank 持有数据块大小为 $M$ 或 $M/P$）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">集合通信原语</th>
+<th style="text-align:left">输入分布</th>
+<th style="text-align:left">输出分布</th>
+<th style="text-align:left">典型深度学习场景</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Broadcast</strong></td>
+<td style="text-align:left">Root Rank 持有张量 $x$</td>
+<td style="text-align:left">所有 $P$ 个 Rank 均获得 $x$</td>
+<td style="text-align:left">参数初始化广播、状态同步</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Reduce</strong></td>
+<td style="text-align:left">每个 Rank 持有张量 $x_r$</td>
+<td style="text-align:left">Root Rank 获得 $\bigoplus_{r=0}^{P-1} x_r$</td>
+<td style="text-align:left">汇总指标、单点收集梯度</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>AllReduce</strong></td>
+<td style="text-align:left">每个 Rank 持有张量 $x_r$</td>
+<td style="text-align:left">所有 Rank 均获得 $\bigoplus_{r=0}^{P-1} x_r$</td>
+<td style="text-align:left">DDP 梯度同步、TP 前反向归约</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>ReduceScatter</strong></td>
+<td style="text-align:left">每个 Rank 持有 $P$ 份分片</td>
+<td style="text-align:left">Rank $r$ 仅获得第 $r$ 份分片的全局归约结果</td>
+<td style="text-align:left">ZeRO-2/3 / FSDP 梯度分片归约、Ring AllReduce 阶段一</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>AllGather</strong></td>
+<td style="text-align:left">Rank $r$ 持有分片 $x_r$</td>
+<td style="text-align:left">所有 Rank 获得拼接后的 $[x_0, \dots, x_{P-1}]$</td>
+<td style="text-align:left">FSDP 前向参数聚合、Sequence Parallelism、Ring AllReduce 阶段二</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Scatter</strong></td>
+<td style="text-align:left">Root Rank 持有 $P$ 份分片</td>
+<td style="text-align:left">Rank $r$ 获得对应第 $r$ 份分片</td>
+<td style="text-align:left">数据切分下发</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Gather</strong></td>
+<td style="text-align:left">Rank $r$ 持有分片 $x_r$</td>
+<td style="text-align:left">Root Rank 收集全部 $[x_0, \dots, x_{P-1}]$</td>
+<td style="text-align:left">汇总输出日志/张量</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>All-to-All</strong></td>
+<td style="text-align:left">Rank $r$ 持有发往各 Peer 的分片</td>
+<td style="text-align:left">每个 Rank 收到其他所有 Rank 发给自己的分片</td>
+<td style="text-align:left">MoE Expert Parallelism（Token 路由分发与回收）、分布式矩阵转置</td>
+</tr>
+</tbody>
+</table></div>
+<p>在<strong>分布式数据并行（Distributed Data Parallel, DDP）</strong>中，每张 GPU 持有完整的模型权重副本，并在不同的数据微批次（Micro-batch）上独立执行前向与反向传播。为了保证优化器更新后各 Rank 的参数完全一致，反向传播产生的本地梯度必须通过 <code>AllReduce</code> 求平均。</p>
+<p>课程通过极简示例 <code>ddp_simple.py</code> 演示了这一过程：模型为单参数线性计算 $y = w \cdot 7 \cdot x$（初始 $w = 5.0$）。两卡运行时，Rank 0 输入 $x = 0$，本地梯度 $\partial y / \partial w = 0$；Rank 1 输入 $x = 1$，本地梯度 $\partial y / \partial w = 7$。调用 <code>y.backward()</code> 后，DDP 自动触发 NCCL <code>AllReduce</code>，两张卡上的 <code>w.grad</code> 最终均同步为均值 $3.5$：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># upstream/lecture_017/ddp_simple.py</span>
+<span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> torch.distributed <span class="hljs-keyword">as</span> dist
+<span class="hljs-keyword">import</span> torch.nn <span class="hljs-keyword">as</span> nn
+<span class="hljs-keyword">from</span> torch.profiler <span class="hljs-keyword">import</span> profile
+<span class="hljs-keyword">from</span> torch.nn.parallel <span class="hljs-keyword">import</span> DistributedDataParallel <span class="hljs-keyword">as</span> DDP
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">ToyModel</span>(nn.Module):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self</span>):
+        <span class="hljs-built_in">super</span>(ToyModel, <span class="hljs-variable language_">self</span>).__init__()
+        <span class="hljs-variable language_">self</span>.w = nn.Parameter(torch.tensor(<span class="hljs-number">5.0</span>))
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, x</span>):
+        <span class="hljs-keyword">return</span> <span class="hljs-variable language_">self</span>.w * <span class="hljs-number">7.0</span> * x
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">demo_basic</span>():
+    dist.init_process_group(<span class="hljs-string">&quot;nccl&quot;</span>)
+    rank = dist.get_rank()
+    model = ToyModel().to(rank)
+    ddp_model = DDP(model, device_ids=[rank])
+
+    <span class="hljs-keyword">with</span> profile() <span class="hljs-keyword">as</span> prof:
+        x = torch.tensor(dist.get_rank(), dtype=torch.<span class="hljs-built_in">float</span>)
+        y = ddp_model(x)
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;rank <span class="hljs-subst">{rank}</span>: dy/dw=7*x: <span class="hljs-subst">{<span class="hljs-number">7.0</span>*x.item()}</span>&quot;</span>)
+        y.backward()
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;rank <span class="hljs-subst">{rank}</span>: reduced dy/dw: <span class="hljs-subst">{ddp_model.module.w.grad.item()}</span>&quot;</span>)
+    <span class="hljs-keyword">if</span> rank == <span class="hljs-number">0</span>:
+        prof.export_chrome_trace(<span class="hljs-string">&quot;trace_ddp_simple.json&quot;</span>)
+    dist.destroy_process_group()
+</code></pre>
+<h3 id="172-pytorch-ddp-内部机制autograd-hook梯度分桶与-cuda-stream-重叠">17.2 PyTorch DDP 内部机制：Autograd Hook、梯度分桶与 CUDA Stream 重叠</h3>
+<p>在 <code>ddp_example.py</code> 中，模型扩展为三层全连接网络（<code>SIZE = 4000</code>，每层权重约 64 MB），并设置 <code>bucket_cap_mb=25</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># upstream/lecture_017/ddp_example.py (核心片段)</span>
+model = ToyModel().to(rank)
+ddp_model = DDP(model, bucket_cap_mb=<span class="hljs-number">25</span>, device_ids=[rank])
+loss_fn = nn.MSELoss()
+optimizer = optim.SGD(ddp_model.parameters(), lr=<span class="hljs-number">0.001</span>)
+
+<span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">10</span>):
+    optimizer.zero_grad()
+    outputs = ddp_model(torch.randn(<span class="hljs-number">1000</span>, SIZE, device=rank))
+    labels = torch.randn(<span class="hljs-number">1000</span>, SIZE, device=rank)
+    loss_fn(outputs, labels).backward()
+    optimizer.step()
+</code></pre>
+<p>观察 Chrome Trace 可以发现，反向计算核函数与 <code>ncclKernel_AllReduce</code> 在时间轴上是<strong>重叠（Overlap）</strong>执行的。PyTorch DDP 底层实现这一机制依赖四大核心组件<button type="button" class="fn-ref" id="fnref-2" data-fn="2">[2]</button><span class="fn-inline" id="fn-inline-2" hidden><strong>[注 2]</strong> 参见 PyTorch 官方 DDP 设计文档：<code>https://pytorch.org/docs/master/notes/ddp.html</code> 与 Simon Boehm 的博客 <code>https://siboehm.com/articles/22/data-parallel-training</code>。</span>：</p>
+<ol>
+<li><strong>Autograd Hooks</strong>：在构造 <code>DDP(model)</code> 时，DDP 为所有需要梯度的参数注册反向传播钩子函数。每当某个参数的梯度计算完毕，钩子立即通知 <code>Reducer</code>。</li>
+<li><strong>梯度分桶（Gradient Bucketing）</strong>：若对每个小参数单独发起 <code>AllReduce</code>，将产生严重的通信启动延迟（Latency Bound）。<code>Reducer</code> 按反向传播的<strong>近似逆序</strong>将参数梯度连续打包进固定上限的桶（默认 <code>bucket_cap_mb=25</code> MB）。当桶内所有参数的梯度均就绪后，<code>Reducer</code> 立即对该整块连续缓冲区发起一次异步 <code>AllReduce</code>。</li>
+<li><strong>独立 CUDA Stream</strong>：CUDA Stream 是按序执行的 GPU 操作队列；不同 Stream 中的核函数可并发调度到空闲 SM 或拷贝引擎。PyTorch 在 <code>ProcessGroupNCCL.cpp</code> 中将 NCCL 通信核函数提交到<strong>独立的通信 Stream</strong>，通过 <code>cudaEventRecord</code> / <code>cudaStreamWaitEvent</code> 与默认计算 Stream 同步依赖。这样，当深层梯度在通信 Stream 执行 <code>AllReduce</code> 时，浅层反向 GEMM 仍在计算 Stream 上继续运行。</li>
+<li><strong>自定义通信钩子（<code>register_comm_hook</code>）</strong>：DDP 暴露了 <code>ddp_model.register_comm_hook(state, hook)</code> 接口，允许在 <code>Reducer</code> 触发桶归约时拦截默认 <code>AllReduce</code>，插入梯度压缩（如 FP16/BF16 降精度通信、PowerSGD 低秩分解）或自定义聚合逻辑，待异步 Future 完成后再将平均梯度写回各 <code>param.grad</code>。</li>
+</ol>
+<h3 id="173-nccl-cc-api-与-communicator-初始化模式">17.3 NCCL C/C++ API 与 Communicator 初始化模式</h3>
+<p>PyTorch 底层通过 <code>ProcessGroupNCCL.cpp</code> 调用标准 C 接口 <code>ncclAllReduce</code>：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-function">ncclResult_t <span class="hljs-title">ncclAllReduce</span><span class="hljs-params">(
+    <span class="hljs-type">const</span> <span class="hljs-type">void</span>* sendbuff,
+    <span class="hljs-type">void</span>* recvbuff,
+    <span class="hljs-type">size_t</span> count,
+    ncclDataType_t datatype,
+    ncclRedOp_t op,          <span class="hljs-comment">// 如 ncclSum, ncclProd, ncclMin, ncclMax, ncclAvg</span>
+    ncclComm_t comm,
+    cudaStream_t stream
+)</span></span>;
+</code></pre>
+<p>构建通信组对象（<code>ncclComm_t</code>）存在两种标准部署范式：</p>
+<ul>
+<li><strong>一卡一进程（1 GPU per CPU Process，主流集群/MPI/torchrun 模式）</strong>：
+<ol>
+<li>Root 进程调用 <code>ncclGetUniqueId(&amp;id)</code> 生成全局唯一标识；</li>
+<li>通过外部控制面（如 <code>MPI_Bcast</code> 或 PyTorch <code>TCPStore</code>）将 <code>id</code> 广播给所有进程；</li>
+<li>各进程分别调用 <code>cudaSetDevice(localRank)</code> 与 <code>ncclCommInitRank(&amp;comm, nRanks, id, myRank)</code> 初始化本地 Communicator；</li>
+<li>各进程在各自的 <code>cudaStream_t</code> 上发起 <code>ncclAllReduce</code>。</li>
+</ol>
+</li>
+<li><strong>单进程控多卡（Multiple GPUs on 1 CPU Process）</strong>：
+<ol>
+<li>单进程内无需广播 <code>uniqueId</code>，可直接调用封装函数 <code>ncclCommInitAll(comms, nDev, devs)</code> 批量初始化所有卡的 Communicator；</li>
+<li>发起集合通信时必须使用 <code>ncclGroupStart()</code> 与 <code>ncclGroupEnd()</code> 包裹循环内的多个 <code>ncclAllReduce</code> 调用，防止单线程按序提交导致跨卡死锁（Deadlock）。</li>
+</ol>
+</li>
+</ul>
+<h3 id="174-ring-allreduce-与-tree-allreduce-算法模型">17.4 Ring AllReduce 与 Tree AllReduce 算法模型</h3>
+<p>NCCL 支持多种底层集合通信算法，其中最核心的是 <strong>Ring AllReduce</strong> 与 <strong>Tree AllReduce</strong>：</p>
+<ol>
+<li>
+<p><strong>Ring AllReduce（<code>ReduceScatter</code> + <code>AllGather</code>）</strong>：</p>
+<ul>
+<li>将每个 Rank 上总大小为 $M$ 的张量划分为 $P$ 个等长分片（Chunk），每片大小为 $M / P$。全部 $P$ 张卡组成单向逻辑环（Rank $r$ 向 $(r+1)\bmod P$ 发送，从 $(r-1)\bmod P$ 接收）。</li>
+<li><strong>第一阶段（ReduceScatter，$P-1$ 步）</strong>：第 $s$ 步中，每个 Rank 将自己当前负责的 1 个分片发给下游邻居，同时接收上游发来的分片并与本地对应分片做规约累加。经过 $P-1$ 步后，每个 Rank 恰好持有 1 个包含全部 $P$ 卡求和结果的完整分片。</li>
+<li><strong>第二阶段（AllGather，$P-1$ 步）</strong>：每个 Rank 将自己持有的完整规约分片沿单向环依次向下游转发覆盖。经过 $P-1$ 步后，所有 Rank 均集齐全部 $P$ 个完整规约分片。</li>
+<li><strong>性能特征</strong>：每个 Rank 总共发送 $2(P-1) \cdot \frac{M}{P}$ 字节，总步数为 $2(P-1)$。当数据量 $M$ 较大时，单卡通信量趋近于与卡数 $P$ 无关的常数 $2M$，达到<strong>带宽最优（Bandwidth-Optimal）</strong>；但在节点数 $P$ 极大或消息很小时，$O(P)$ 的线性跳数延迟会成为瓶颈。</li>
+</ul>
+</li>
+<li>
+<p><strong>Tree AllReduce（<code>Reduce</code> + <code>Broadcast</code>）</strong>：</p>
+<ul>
+<li>将 $P$ 张卡组织成树状拓扑（如二叉树）。第一阶段数据自底向上逐层规约至根节点（Reduce），第二阶段根节点将最终结果自顶向下广播回全部节点（Broadcast）。</li>
+<li><strong>性能特征</strong>：通信跳数降为 $O(\log_2 P)$，大幅降低大规模集群与中小消息的延迟。为克服单二叉树中叶子节点空闲、根节点链路过载的问题，NCCL 引入了<strong>双二叉树（Double Binary Trees）</strong>算法：同时构造两棵互补二叉树，使任意非边界 Rank 在一棵树中作叶子、在另一棵树中作内部节点，将数据切半并行传输，从而同时兼顾 $O(\log_2 P)$ 延迟与满链路带宽利用率。</li>
+</ul>
+</li>
+</ol>
+<h3 id="175-互联拓扑与-nccl-底层执行引擎channelproxy-与三类协议">17.5 互联拓扑与 NCCL 底层执行引擎（Channel、Proxy 与三类协议）</h3>
+<p>集合通信的实际吞吐受物理拓扑层次强约束：</p>
+<ul>
+<li><strong>节点内（Intra-node / Scale-up）</strong>：优先通过 <strong>NVLink / NVSwitch</strong> 进行高带宽、低延迟的 GPU-to-GPU P2P 直连（如 Hopper 节点单卡双向 NVLink 带宽达 900 GB/s）；无 NVLink 时退化为 PCIe P2P 或经由主存（Host SHM）中转。</li>
+<li><strong>节点间（Inter-node / Scale-out）</strong>：优先使用支持 <strong>GPUDirect RDMA</strong> 的 <strong>InfiniBand（IB）</strong> 或 <strong>RoCE（RDMA over Converged Ethernet）</strong>，允许网卡直接读写 GPU HBM 而绕过 CPU 与主机内存拷贝；最差情况退化为基于内核协议栈的 IP/TCP 通信。</li>
+</ul>
+<p>在微架构执行层面，NCCL 具备三项关键内部机制：</p>
+<ul>
+<li><strong>Channels（通道）</strong>：NCCL 将单一逻辑通信环/树复制为多条并行的 <strong>Channel</strong>，每条 Channel 对应 GPU 上的一个 CUDA Thread Block（CTA）。多 Channel 并行执行数据搬运与归约，既能打满多条 NVLink/IB 物理链路，又可在大消息传输时形成流水线。</li>
+<li><strong>Proxy 线程</strong>：跨节点通信时，GPU 无法直接发起原生 IB Verbs/Socket 系统调用，因此 NCCL 在主机端维护异步 <strong>Proxy 线程</strong>。GPU 将就绪数据块写入 FIFO 缓冲并置位标志，CPU Proxy 线程轮询到后通过 RDMA 将数据发出，与 GPU 计算及本地归约形成流水线。</li>
+<li><strong>集合原语（Prims）与三类同步协议</strong>：NCCL 核函数内部通过统一的设备原语（如 <code>prims.send</code>、<code>prims.recv</code>、<code>prims.recvReduceSend</code>、<code>prims.recvCopySend</code>）移动与归约数据，每种原语均实现了三种底层同步协议（Protocols）：</li>
+</ul>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">协议名称</th>
+<th style="text-align:left">同步与打包机制</th>
+<th style="text-align:left">有效带宽上限</th>
+<th style="text-align:left">延迟特性</th>
+<th style="text-align:left">适用场景</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Simple</strong></td>
+<td style="text-align:left">批量拷贝完整数据块，再通过独立内存屏障（Memory Fence）与 Head/Tail 指针标志位同步</td>
+<td style="text-align:left">~100% 链路峰值</td>
+<td style="text-align:left">较高（需等待整块拷贝完成并刷出屏障）</td>
+<td style="text-align:left">大消息（带宽受限）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>LL（Low Latency）</strong></td>
+<td style="text-align:left">利用硬件 <strong>8 字节原子写</strong>，每 8 字节打包 <strong>4 字节数据 + 4 字节内联标志位（Flag）</strong>，无需独立同步屏障</td>
+<td style="text-align:left">≤50%（标志位占一半带宽）</td>
+<td style="text-align:left">极低（数据到达即同步完成）</td>
+<td style="text-align:left">极小消息（延迟受限）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>LL128（Low Latency 128）</strong></td>
+<td style="text-align:left">利用 NVLink / 缓存一致性链路的 <strong>128 字节原子写</strong>，每 128 字节打包 <strong>120 字节数据 + 8 字节标志位</strong></td>
+<td style="text-align:left">~93.75%（$120/128$）</td>
+<td style="text-align:left">接近 LL 的极低延迟</td>
+<td style="text-align:left">中小消息及高带宽 NVLink 互联</td>
+</tr>
+</tbody>
+</table></div>
+<p>由于 AllReduce 支持 3 种算法（Ring、Tree、CollNet/NVLS）与 3 种协议（Simple、LL、LL128），运行时共有 <strong>$3 \times 3 = 9$ 种执行路径</strong>；NCCL 内置的代价模型（Tuning Model）会根据消息字节数、GPU 数量和硬件拓扑自动选取最优组合。</p>
+<hr>
+<h2 id="lecture-35-sglang-推理引擎极致性能优化">Lecture 35: SGLang 推理引擎极致性能优化</h2>
+<p>主讲人：Yineng Zhang（Baseten / SGLang 核心团队成员）<button type="button" class="fn-ref" id="fnref-3" data-fn="3">[3]</button><span class="fn-inline" id="fn-inline-3" hidden><strong>[注 3]</strong> 参考上游讲义：<code>upstream/lecture_035/SGLang-Performance-Optimization-YinengZhang.pdf</code>。</span></p>
+<h3 id="351-sglang-架构演进与核心系统特性">35.1 SGLang 架构演进与核心系统特性</h3>
+<p><strong>SGLang</strong> 是由 LMSYS Org 孵化（Lianmin Zheng、Ying Sheng、Liangsheng Yin 发起）的高性能 LLM 与 VLM 开源推理框架，包含前端编程语言与后端推理引擎（对标 TensorRT-LLM 与 vLLM）。其核心演进与全栈推理优化体系包括：</p>
+<ul>
+<li><strong>RadixAttention 前缀缓存（2024.01 首发）</strong>：将多轮对话、Few-shot 提示词、思维树（Tree-of-Thoughts）与 Agent 工作流中的共享 KV Cache 组织为<strong>基数树（Radix Tree）</strong>，配合 LRU 淘汰策略实现跨请求、跨批次的零拷贝前缀自动复用，大幅削减 Prefill 计算量。</li>
+<li><strong>Compressed FSM 结构化输出加速（2024.02 首发）</strong>：将 JSON Schema/正则表达式编译为有限状态机（FSM），并将确定性的单分支状态边压缩合并，支持<strong>Jump-Forward（前向跳跃）解码</strong>——一次前向直接跳过多个固定语法 Token，避免逐 Token 调用 LLM 采样；后续工程生态进一步结合 <strong>xgrammar / outlines</strong> 实现超低 CPU 开销的词表掩码（Token Masking）。</li>
+<li><strong>CUDA Graph 捕获与 Padding</strong>：Decode 阶段单步计算耗时极短（亚毫秒级），逐算子发起 CUDA Kernel 的主机启动延迟会成为瓶颈。SGLang 预先针对离散的 Batch Size 阶梯捕获（Capture）Decode 计算图的 CUDA Graph，运行时将当前批大小向上 <strong>Padding</strong> 至最近捕获桶并直接 Replay，几乎消除单步 GPU 启动开销。</li>
+<li><strong>面向 MLA / MoE 的 DP Attention + Expert Parallelism（EP）</strong>：在 DeepSeek-V2/V3 等采用多头潜在注意力（MLA）与大规模 MoE 的模型上，若沿用传统张量并行（TP），低秩压缩后的 KV Cache 会在所有 TP Rank 间重复存储。采用<strong>数据并行注意力（DP Attention）+ 专家并行（EP）</strong>后，各卡处理不同请求批次的 Attention（零 KV 冗余、高 Batch 吞吐），进入 MoE 层前再通过 <code>All-to-All</code> 将 Token 分发到对应专家卡，最大化显存与计算效率。</li>
+</ul>
+<p>本讲重点深入剖析了 SGLang 面向 v0.4 版本的三大核心性能优化支柱：<strong>Zero-Overhead CPU 调度器</strong>、<strong>FlashInfer 后端深度优化</strong>以及 <strong>TurboMind 量化 GEMM 优化</strong>。</p>
+<h3 id="352-zero-overhead-cpu-调度器cpu-gpu-重叠优化">35.2 Zero-Overhead CPU 调度器（CPU-GPU 重叠优化）</h3>
+<p>在常规的同步推理引擎主循环中，CPU 必须等待当前步 GPU 采样并同步返回新 Token ID，再执行请求结束判断、KV Cache 分配、批次组装、元数据准备与下次 CUDA Graph 启动。研究表明<button type="button" class="fn-ref" id="fnref-4" data-fn="4">[4]</button><span class="fn-inline" id="fn-inline-4" hidden><strong>[注 4]</strong> 引用自讲义 Slide 8：<code>https://mlsys.wuklab.io/posts/scheduling_overhead/</code>。</span>，<strong>未经优化的推理引擎有超过 50% 的端到端时间浪费在 CPU 调度开销上</strong>——GPU 在每个 Decode Step 之间出现大量空闲气泡（Bubble）。</p>
+<p>SGLang 通过 <code>--enable-overlap</code> 引入<strong>零开销重叠调度器（Zero-Overhead CPU Scheduler）</strong>（PR <code>#1738</code>、<code>#1677</code>、<code>#1687</code>），核心思想是：在 GPU 执行第 $t$ 步前向传播的同时，CPU 立即利用 CUDA Graph 启动后的空闲周期提前完成第 $t+1$ 步的调度与元数据构建，并异步发射第 $t+1$ 步的 GPU 任务队列。</p>
+<p>实现该架构需要攻克三大核心工程难题：</p>
+<ol>
+<li><strong>解除步间数据依赖（延迟结束条件检查）</strong>：
+<ul>
+<li><em>难题</em>：第 $t+1$ 步调度理论上需要知道第 $t$ 步生成的 Token 是否为 <code>EOS</code>（或达到最大长度），而该结果在 GPU 尚未算完前不可知。</li>
+<li><em>解法</em>：将结束条件检查（Finish Condition Check）<strong>延迟 1 步</strong>。调度器乐观假设所有请求均未结束，立即将其纳入第 $t+1$ 步 Decode Batch；待第 $t$ 步结果异步传回后，若某请求实际已结束，再从第 $t+2$ 步剔除并丢弃多余的 1 个 Token。由于单次生成通常包含数十至数千 Token，多解码 1 个无效 Token 的算力代价几乎可以忽略。</li>
+</ul>
+</li>
+<li><strong>复用重叠与非重叠代码路径（Future Tokens 抽象）</strong>：
+<ul>
+<li><em>难题</em>：第 $t+1$ 步准备输入张量时，第 $t$ 步的新生成 Token 仍在 GPU 上尚未落盘，如何避免重写两套完全割裂的调度代码？</li>
+<li><em>解法</em>：引入全新的张量抽象 <strong>“Future Tokens”</strong>。CPU 调度器向第 $t+1$ 步的 <code>input_ids</code> 写入指向未来结果槽位的虚拟占位索引（Future Index）；GPU 流在执行第 $t+1$ 步 Embedding 之前，通过一个极轻量的设备端算子将占位索引直接替换为第 $t$ 步刚写出的真实 Token ID。由此，重叠版与非重叠版调度循环共享几乎全部业务逻辑代码。</li>
+</ul>
+</li>
+<li><strong>绕过 Python GIL 瓶颈</strong>：
+<ul>
+<li>当前实现仍采用单线程，充分榨干 CUDA Graph 异步发射后的 CPU 空闲窗口；</li>
+<li>后续路线图包括尝试无 GIL 的 <strong>Python 3.13（Free-threaded）</strong>、结合高速序列化的多进程架构以及更快的 HTTP Server，预计在 SGLang v0.4 全场景带来 <strong>10%–20%</strong> 的基础吞吐与延迟提升。</li>
+</ul>
+</li>
+</ol>
+<h3 id="353-flashinfer-后端深度集成jitfa3-paged-kv-与-stream-k-调度">35.3 FlashInfer 后端深度集成：JIT、FA3 Paged KV 与 Stream-K 调度</h3>
+<p>SGLang 自 v0.2 起默认集成 <strong>FlashInfer</strong>（由 Zihao Ye 创建）作为核心算子库，覆盖 <strong>Attention、Sampling、Norm 与 Activation</strong> 等关键核函数。针对推理场景的下一代优化（FlashInfer v0.2 预集成）包含三项核心技术：</p>
+<ul>
+<li><strong>面向注意力变体的 JIT 编译</strong>：受 PyTorch <code>FlexAttention</code> 启发，FlashInfer 设计了高度可定制的 CUDA/CUTLASS 模板与即时（JIT）编译器，根据具体模型的注意力变体规约（如滑动窗口、Logit Soft-Capping、不同 Mask 或位置编码）动态生成特化核函数，同时保留 AOT 预编译二进制。</li>
+<li><strong>支持 Paged KV Cache 的 FlashAttention-3</strong>：原版 Hopper FlashAttention-3（利用 WGMMA、TMA 与 Warp Specialization）仅支持连续内存排布的 KV 张量；FlashInfer 扩展了 FA3 核函数，使其原生支持推理引擎必需的 <strong>Paged KV Cache（分页显存管理）</strong>。</li>
+<li><strong>Stream-K 注意力调度器</strong>：受 GEMM 领域 Stream-K 思想启发，针对推理场景中不同请求序列长度方差极大的痛点（如长 Prompt 与短 Prompt 混批导致传统按 Request/Head 分配产生严重 SM 负载不均与长尾空转），Stream-K 调度器以全部请求的 Query/Output 和 Key/Value 序列长度作为输入，预先计算出<strong>工作量到 CTA 的均匀映射</strong>以及<strong>局部输出到最终输出的规约索引映射</strong>，最小化 SM 空闲时间。在输入长度分布高度不均的场景（如 ShareGPT）下收益尤为显著。</li>
+<li><strong>性能实测</strong>：对比 SGLang 原有 Triton Attention 后端，集成 FlashInfer v0.2 后在 ShareGPT 与 Random 基准测试中均显著降低了 <strong>TTFT（首字延迟，Time To First Token）</strong> 与 <strong>ITL（字间延迟，Inter-Token Latency）</strong>。</li>
+</ul>
+<h3 id="354-turbomind-量化-gemm-优化面向-tensor-core-的离线权重打包">35.4 TurboMind 量化 GEMM 优化：面向 Tensor Core 的离线权重打包</h3>
+<p><strong>TurboMind</strong> 是从上海人工智能实验室开源框架 <strong>LMDeploy</strong> 中抽离出的高性能 GEMM 优化引擎，专注于加速低比特权重量化线性层（如 <code>W4A16</code> / <code>FP16 × INT4</code>）与 MoE 矩阵乘。</p>
+<p><strong>Tensor Core 时代的混合精度对齐难题</strong>：在现代 GPU 上，标准 FP16 GEMM 遵循三级数据流：</p>
+<ol>
+<li>全局内存到共享内存：<code>GMEM -&gt; SMEM</code>；</li>
+<li>共享内存到寄存器：<code>SMEM -&gt; RMEM</code>（依赖硬件指令 <code>ldmatrix</code> / <code>LDSM</code> 高效完成行/列主序到 MMA 片段布局的转换）；</li>
+<li>寄存器送入 Tensor Core 执行 <code>MMA</code> 指令。</li>
+</ol>
+<p>然而，当权重位宽（如 INT4/INT8）与 Tensor Core 期望的输入位宽（FP16）不一致时，直接用 <code>LDSM</code> 加载低比特权重会导致寄存器内元素错位（Misaligned），迫使传统实现编写复杂的手工位重排（Bit-twiddling）或共享内存 Swizzling 逻辑，消耗大量寄存器与整数指令周期。</p>
+<p><strong>TurboMind 的核心创新——复用硬件 <code>LDSM</code> 流水线的离线权重打包（Weight Packing）</strong>：与其手工推导特定架构的复杂量化布局，不如直接利用标准 GEMM 管线在<strong>模型加载/离线阶段</strong>完成逆向重排：</p>
+<ol>
+<li>将 4-bit 权重按位扩展（Bit-extend）为 16-bit 占位形式；</li>
+<li>让该 16-bit 权重完整走一遍标准 FP16 GEMM 的 <code>GMEM -&gt; SMEM -&gt; RMEM (LDSM)</code> 加载管线，自动落入硬件 <code>MMA</code> 指令所要求的精确寄存器分布；</li>
+<li>在寄存器内将 16-bit 数据反扩展（Bit-unextend）压回 4-bit（并做轻量局部重排以利于反量化）；</li>
+<li>每个 Warp 将打包好的 4-bit 片段直接写回 GMEM 持久化存储。</li>
+</ol>
+<p><strong>实例解析（<code>mma.m16n8k16</code> 操作数 A）</strong>：考虑一个 $32 \times 32$ 权重块，可视为 $2 \times 2$ 个 $16 \times 16$ 的跨步（Strided）切片；每个 $16 \times 16$ 切片经过上述流程后被打包成一个连续的 $32 \times 8$ 分块，最终 2D 打包形状变为 $(2, 2 \times 32 \times 8) = (2, 512)$，对应原始逻辑坐标到打包坐标的映射变换为：</p>
+<p>\[(m, n) \longmapsto \left(\frac{m}{16},\; n \times 16\right)\]</p>
+<p>该设计的工程优势极为突出：</p>
+<ul>
+<li>存储布局直接对应 Tensor Core 指令的寄存器排布，推理时可<strong>无 Bank Conflict 地朴素加载</strong>；</li>
+<li><strong>无需 Swizzling</strong>，显著降低寄存器文件压力；</li>
+<li>通用适配任意 MMA 布局（包括文档未公开的硬件布局）、任意 2 的幂次位宽（2/4/8-bit），且单次打包的 Fragment 数量可配置。</li>
+</ul>
+<p><strong>实测基准（32 种权重形状、覆盖 7B 至 72B 共 8 个主流 LLM，<code>FP16 × INT4</code> 非对称量化 <code>group_size=128</code> 约 4.25 有效位，对比 <code>cublasGemmEx FP16×FP16</code>）</strong>：</p>
+<ul>
+<li><strong>A100 与 RTX 4090</strong>：在所有测试配置下均不慢于 FP16 基准，中小 Batch 下大幅领先；</li>
+<li><strong>V100 与 RTX 2080</strong>：在合理 Decode Batch Size 下全面胜出，且在 Prefill 长度下显著快于“先反量化再调 FP16 GEMM”的回退方案；</li>
+<li><strong>H100</strong>：结合 TMA 与 WGMMA 的 Hopper 特化优化正在持续推进中。</li>
+</ul>
+<hr>
+<h2 id="lecture-71-flexolmo面向数据隔离与灵活编排的模块化-moe">Lecture 71: FlexOlmo——面向数据隔离与灵活编排的模块化 MoE</h2>
+<p>主讲人：Sewon Min（Ai2 / UC Berkeley，合作者 Weijia Shi、Akshita Bhagia、Kevin Farhat 等）<button type="button" class="fn-ref" id="fnref-5" data-fn="5">[5]</button><span class="fn-inline" id="fn-inline-5" hidden><strong>[注 5]</strong> 参考上游讲义：<code>upstream/lecture_071/ScaleML_FlexOlmo.pdf</code>。</span></p>
+<h3 id="711-中心化训练的现实困境与问题定义">71.1 中心化训练的现实困境与问题定义</h3>
+<p>传统混合专家模型（Mixture-of-Experts, MoE）主要以<strong>提升训练与推理计算效率</strong>为目标；而 FlexOlmo 提出了一个全新的系统视角：<strong>利用 MoE 架构在分布式、跨主体的隔离数据集上实现模块化语言模型训练</strong>。</p>
+<p>标准大模型训练隐含一个强假设——模型开发者能够集中获取全部数据，数据可用性呈二元状态（完全可用或完全不可用）。但在真实工业与科研场景中：</p>
+<ul>
+<li>数据所有者无法直接将私有数据交给模型开发者（商业机密、隐私合规、版权限制）；</li>
+<li>数据必须留存在特定物理机房/地域，禁止跨境或跨机构传输；</li>
+<li>不同领域的数据在不同时间点逐步可用，甚至带有有效期，且数据所有者可能随时要求<strong>退出（Opt-out）</strong>并撤回其数据贡献。</li>
+</ul>
+<p>在 FlexOlmo 之前，业界主要尝试过两类替代方案，但均存在结构性缺陷：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">方案</th>
+<th style="text-align:left">技术路径</th>
+<th style="text-align:left">主要缺陷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Option 1a: Model Soup（权重合并）</strong></td>
+<td style="text-align:left">各数据方独立微调/续训完整模型，再对参数做线性平均</td>
+<td style="text-align:left">面对分布互不相交（Disjoint）的多领域数据集时，参数空间发散，直接平均会导致严重性能退化</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Option 1b: Ensembling（多模型集成）</strong></td>
+<td style="text-align:left">推理时同时运行所有独立模型并融合输出概率</td>
+<td style="text-align:left">推理显存占用与计算量（FLOPs）随数据方数量 $N$ 线性膨胀，不可扩展</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Option 2: 标准 MoE 合并（如 BTX）</strong></td>
+<td style="text-align:left">将各独立模型的 FFN 提取为 MoE 的多个专家，共享 MHA 并新增 Router</td>
+<td style="text-align:left"><strong>合并后必须在所有数据集上进行联合再训练（Joint Training）</strong>以学习路由器并对齐专家，违背“数据不可共享”的核心前提</td>
+</tr>
+</tbody>
+</table></div>
+<p>因此，核心研究问题归结为：<strong>如何利用 MoE 的稀疏模块化优势，同时彻底消除合并后的联合数据访问需求？</strong></p>
+<h3 id="712-flexolmo-架构设计协同独立训练与非参数化路由器">71.2 FlexOlmo 架构设计：协同独立训练与非参数化路由器</h3>
+<p>FlexOlmo 通过两项互补的架构与训练创新，实现了<strong>“不共享数据即可贡献数据”</strong>以及<strong>“无需任何重训练即可自由增删专家（Opt-out）”</strong>：</p>
+<ol>
+<li>
+<p><strong>方案一：学会协同（Learning to Coordinate / MoE-aware Independent Training）</strong></p>
+<ul>
+<li>首先仅在<strong>公开数据（Public Data）</strong>上预训练一个基础稠密模型（含共享的 Norm、MHA 与公共专家 $E_{\text{pub}}$）。</li>
+<li>每个私有数据拥有者获取该公开基座后，在本地隔离环境中构造一个 <strong>2-专家 MoE</strong>（保留<strong>冻结的公开基座与公共专家 $E_{\text{pub}}$</strong>，仅新增 1 个可训练的领域专家 $E_i$ 与局部路由），仅在自己的私有领域数据上进行续训。</li>
+<li><strong>核心机理</strong>：冻结公共 MHA 与 $E_{\text{pub}}$ 锚定了统一的隐层表示空间；新专家 $E_i$ 在训练过程中被迫学习“何时由公共专家处理通用语言特征、何时由自身接管私有领域特征”，从而天然具备跨专家协同能力，避免了独立稠密微调带来的表示漂移（Representation Drift）。</li>
+</ul>
+</li>
+<li>
+<p><strong>方案二：非参数化路由器（Nonparametric Router）</strong></p>
+<ul>
+<li>标准 MoE 的路由器是一个 $h \times N$ 的线性投影矩阵，必须同时见到全部 $N$ 个领域的数据才能联合优化其决策边界。</li>
+<li>FlexOlmo 将路由器解耦为 <strong>$N$ 个彼此独立的向量</strong> $[r_{\text{pub}}, r_1, r_2, \dots, r_N]$（每个向量维度为 $h$，代表对应专家的领域表征方向）。</li>
+<li>各数据方在本地 2-专家训练阶段仅学习自己的路由向量 $r_i$（与共享的 $r_{\text{pub}}$ 配对）。</li>
+<li><strong>零训练合并（Merge）</strong>：直接将全部独立训练好的领域专家 FFN $\{E_{\text{pub}}, E_1, \dots, E_N\}$ 并联，并将其路由向量拼接为完整路由矩阵 $[r_{\text{pub}}, r_1, \dots, r_N]$，<strong>无需任何跨数据集联合再训练</strong>即可直接推理！</li>
+<li><strong>零成本退出（Opt-out）</strong>：当某数据所有者（例如 News 领域）要求撤回数据贡献时，只需在组合模型中直接移除专家 $E_k$ 及其对应路由列向量 $r_k$，立刻实现精确的数据移除，且无需重新训练。</li>
+</ul>
+</li>
+</ol>
+<h3 id="713-实验配置量化结果与系统权衡">71.3 实验配置、量化结果与系统权衡</h3>
+<p><strong>实验超参数与数据设置</strong>：</p>
+<ul>
+<li><strong>模型规模</strong>：基座 7B 参数，隐藏维度 $h = 4096$，32 个注意力头；Batch Size = 1024，序列长度 4096；峰值学习率 $9 \times 10^{-4}$，Warmup 2000 步，余弦退火调度。</li>
+<li><strong>训练语料</strong>：首先在共享公开数据上预训练 <strong>1T Tokens</strong>；随后在 7 个模拟真实私有领域的隔离数据集（<strong>Math、Code、Creative Writings、Papers、News、Reddit、Educational Text</strong>）上分别独立续训 <strong>50B Tokens</strong>。</li>
+</ul>
+<p><strong>关键实验结论</strong>：</p>
+<ul>
+<li><strong>单领域续训的灾难性遗忘</strong>：在单一私有领域上直接续训稠密模型虽能提升域内表现，但会显著损害域外任务性能。</li>
+<li><strong>对比既有合并方法</strong>：传统的 Model Merging（其中 BTM / Branch-Train-Merge 最具竞争力）有一定提升，但仍明显落后于联合训练。</li>
+<li><strong>FlexOlmo 性能突破</strong>：FlexOlmo 相比纯公开数据模型取得 <strong>+41% 的相对性能提升</strong>，并保留了<strong>完全无限制集中联合训练 90% 的收益</strong>。</li>
+<li><strong>Opt-out 鲁棒性验证</strong>：将 News 领域专家从合并后的 FlexOlmo 中直接剔除后，其余所有领域任务的评测分数几乎不受影响。</li>
+</ul>
+<p><strong>解耦 MoE 扩展的训练/推理系统权衡与开放问题</strong>：</p>
+<ul>
+<li><strong>训练侧优势</strong>：彻底消除跨机构超大集群的同步通信开销（AllReduce / 广域网带宽），各数据方只需单节点/小集群异步完成 50B Token 的单专家续训，训练效率极高。</li>
+<li><strong>推理侧权衡</strong>：由于所有专家共享冻结的 MHA，<strong>KV Cache 显存开销不随专家数 $N$ 增长</strong>，且每次前向激活的 FLOPs 恒定受限于 Top-$k$ 路由；但总静态权重显存按 $O(N)$ 增长，在大规模服务部署时需依赖 Expert Parallelism（EP）或按需专家换入/换出（Offloading）。</li>
+<li><strong>开放研究问题</strong>：如何利用细粒度 MoE（Fine-grained MoE）实现更细粒度的增量数据加入？当专家（数据集）数量 $N$ 扩展至数百上千时如何避免路由坍塌与显存爆炸？如何将该架构推广至持续学习（Continual Learning）并进一步提升非参数化路由器的判别精度？</li>
+</ul>
+<hr>
+<h2 id="lecture-78-iris在-triton-中实现原生的多卡融合编程">Lecture 78: Iris——在 Triton 中实现原生的多卡融合编程</h2>
+<p>主讲人：Muhammad Awad、Muhammad Osama &amp; Brandon Potter（AMD Research and Advanced Development, RAD）<button type="button" class="fn-ref" id="fnref-6" data-fn="6">[6]</button><span class="fn-inline" id="fn-inline-6" hidden><strong>[注 6]</strong> 参考上游讲义：<code>upstream/lecture_078/Awad-Osama-Potter - Iris Multi-GPU Programming Made Easier (GPU Mode) (1).pdf</code> 与开源仓库 <code>https://github.com/ROCm/iris</code>。</span></p>
+<h3 id="781-传统集合通信ncclrccl与-gpu-主动通信iris范式对比">78.1 传统集合通信（NCCL/RCCL）与 GPU 主动通信（Iris）范式对比</h3>
+<p><strong>Iris</strong> 是一个仅用约 <strong>370 行 Python/Triton 代码</strong>实现的开源多卡远程内存访问（Remote Memory Access, RMA）框架，仅依赖 Triton、PyTorch 与 HIP 运行时，将类似 NVSHMEM / ROC_SHMEM 的单边通信（One-Sided Communication）原语作为一等公民引入 Triton 内核编程。</p>
+<p>传统的分布式编程模型（NCCL / RCCL）与 Iris 范式在控制路径与执行粒度上存在本质差异：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">对比维度</th>
+<th style="text-align:left">传统集合通信（NCCL / RCCL）</th>
+<th style="text-align:left">Iris（GPU 主动细粒度通信）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>通信控制路径</strong></td>
+<td style="text-align:left"><strong>CPU 发起</strong>：主机线程按序提交 <code>A_KERNEL</code> → <code>RCCL/NCCL</code> → <code>B_KERNEL</code>，通过主机-设备 Channel 同步</td>
+<td style="text-align:left"><strong>GPU 发起</strong>：CPU 仅发射单个 <code>FUSED_KERNEL</code>，由 GPU Workgroup/CTA 在核内直接发起跨卡 <code>load</code>/<code>store</code>/原子操作</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>通信同步粒度</strong></td>
+<td style="text-align:left"><strong>批量同步（Bulk-Synchronous）</strong>：必须等待整个 <code>A_KERNEL</code> 全部完成并越过 Stream 屏障后，跨卡通信才能启动</td>
+<td style="text-align:left"><strong>Tile 级动态重叠</strong>：单个输出 Tile 刚在寄存器或局部显存算完，立刻推送至目标 Peer GPU，不等整张矩阵算完</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>中间缓冲区</strong></td>
+<td style="text-align:left">通常需要 Staging Buffer 及显式数据拷贝</td>
+<td style="text-align:left"><strong>零中间缓冲</strong>：数据直接从计算核写入远端应用张量的目标地址</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>算法适配性</strong></td>
+<td style="text-align:left">适合粗粒度、规则的整张量集合操作</td>
+<td style="text-align:left">天然适合分块算法（Tiled GEMM/Attention）、角色特化（Workgroup Specialization）与动态 MoE 路由</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="782-对称堆symmetric-heap与虚拟地址翻译机制">78.2 对称堆（Symmetric Heap）与虚拟地址翻译机制</h3>
+<p>Iris 基于<strong>分区全局地址空间（Partitioned Global Address Space, PGAS）</strong>模型在纯 Python 层实现了完整的<strong>对称堆（Symmetric Heap）</strong>。</p>
+<ol>
+<li><strong>主机端初始化与分配</strong>：各 Rank 集体调用 <code>iris_instance = iris.iris(heap_size=1 &lt;&lt; 30)</code> 申请固定大小的连续显存作为本地对称堆，并通过一次 <code>all_gather</code> 将所有 Rank 的堆基址（<code>Heap Base</code>，如 P0 为 <code>0xFFFCABC0</code>、P1 为 <code>0xFFFC0420</code>、P2 为 <code>0xFFFB5140</code>）汇总至设备数组 <code>heap_bases</code>。</li>
+<li><strong>PyTorch 风格对称张量分配</strong>：Iris 提供 <code>iris.full</code>、<code>iris.ones</code>、<code>iris.zeros</code>、<code>iris.zeros_like</code>、<code>iris.arange</code>、<code>iris.linspace</code>、<code>iris.empty</code>、<code>iris.randint</code>、<code>iris.rand</code>、<code>iris.randn</code> 等集体分配接口（全部采用 <code>torch.strided</code> 布局）。由于所有 Rank 按完全一致的顺序执行分配，任意对称张量在各 Rank 虚拟地址空间中相对其本地 <code>Heap Base</code> 的<strong>字节偏移（SymHeap Offset，例如 <code>0x448</code>）完全相同</strong>。</li>
+<li><strong>设备端指针翻译与 RMA 原语</strong>：给定本地指针 <code>pointer</code>、本地 Rank <code>from_rank</code> 与目标 Rank <code>to_rank</code>，只需 9 行 Triton 代码即可将本地虚拟地址翻译为远端 GPU 的物理映射地址（通过 xGMI / NVLink P2P 访问），再直接复用标准 <code>tl.load</code> / <code>tl.store</code> 发出硬件访存指令：</li>
+</ol>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">__translate</span>(<span class="hljs-params">ptr, from_rank, to_rank, heap_bases</span>):
+    from_base = tl.load(heap_bases + from_rank)
+    to_base = tl.load(heap_bases + to_rank)
+    offset = tl.cast(ptr, tl.uint64) - from_base
+    to_base_byte = tl.cast(to_base, tl.pointer_type(tl.int8))
+    translated_ptr_byte = to_base_byte + offset
+    translated_ptr = tl.cast(translated_ptr_byte, ptr.dtype)
+    <span class="hljs-keyword">return</span> translated_ptr
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">load</span>(<span class="hljs-params">pointer, to_rank, from_rank, heap_bases, mask=<span class="hljs-literal">None</span></span>):
+    translated_ptr = __translate(pointer, to_rank, from_rank, heap_bases)
+    result = tl.load(translated_ptr, mask=mask)
+    <span class="hljs-keyword">return</span> result
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">store</span>(<span class="hljs-params">pointer, value, from_rank, to_rank, heap_bases, mask=<span class="hljs-literal">None</span></span>):
+    translated_ptr = __translate(pointer, from_rank, to_rank, heap_bases)
+    tl.store(translated_ptr, value, mask=mask)
+</code></pre>
+<p>除了 <code>iris.load</code>、<code>iris.store</code> 和显式远端搬运 <code>iris.put</code> 外，Iris 还封装了全套跨卡原子操作，包括 <code>atomic_add</code>、<code>atomic_cas</code>、<code>atomic_xchg</code>、<code>atomic_xor</code>、<code>atomic_and</code>、<code>atomic_or</code>、<code>atomic_min</code>、<code>atomic_max</code>，并暴露显式的<strong>内存序（<code>sem</code>）</strong>与<strong>同步作用域（<code>scope</code>）</strong>参数：</p>
+<ul>
+<li><strong>内存序 <code>sem</code></strong>：<code>&quot;relaxed&quot;</code>、<code>&quot;acquire&quot;</code>、<code>&quot;release&quot;</code>、<code>&quot;acq_rel&quot;</code>（默认 <code>&quot;acq_rel&quot;</code>）；</li>
+<li><strong>同步作用域 <code>scope</code></strong>：<code>&quot;cta&quot;</code>（线程块内）、<code>&quot;gpu&quot;</code>（单卡全部 CU/SM，默认）、<code>&quot;sys&quot;</code>（跨卡系统级，确保跨 xGMI/NVLink 的缓存一致性），以及面向跨节点 RDMA 扩展规划的 <code>&quot;world&quot;</code> 作用域。</li>
+</ul>
+<h3 id="783-跨卡-producer-consumer-实战代码">78.3 跨卡 Producer-Consumer 实战代码</h3>
+<p>讲义用单页代码展示了完整的跨卡生产者-消费者同步范式：Rank 0 作为 Producer 通过 <code>iris.store</code> 将数据直写远端显存，随后以 <code>sem=&quot;release&quot;, scope=&quot;sys&quot;</code> 的远端原子 CAS 释放信号标志；Peer Rank 作为 Consumer 以 <code>sem=&quot;acquire&quot;, scope=&quot;sys&quot;</code> 自旋等待标志就绪后读取数据：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">main</span>():
+    dist.init_process_group(backend=<span class="hljs-string">&quot;nccl&quot;</span>)
+    iris_instance = iris.iris(heap_size=<span class="hljs-number">1</span> &lt;&lt; <span class="hljs-number">30</span>)
+    input_tensor = iris.randint(...)
+    flags = iris.zeros(...)
+    <span class="hljs-keyword">if</span> iris_instance.local_rank() == <span class="hljs-number">0</span>:
+        <span class="hljs-keyword">with</span> torch.cuda.stream(producer_stream):
+            producer_kernel[grid](input_tensor, flags, ...)
+    <span class="hljs-keyword">else</span>:
+        <span class="hljs-keyword">with</span> torch.cuda.stream(consumer_stream):
+            consumer_kernel[grid](input_tensor, flags, ...)
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">producer_kernel</span>(<span class="hljs-params">input_ptr, flag_ptr, ...</span>):
+    <span class="hljs-comment"># 1. 将生产的数据直接写入远端 Rank 的对称堆</span>
+    iris.store(input_ptr + offsets, input_data,
+               local_rank, to_rank, heap_bases, mask=mask)
+    <span class="hljs-comment"># 2. 跨卡 Release 语义原子置位，保证前述 store 对远端全局可见</span>
+    iris.atomic_cas(flag_ptr + pid, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>,
+                    local_rank, to_rank, heap_bases,
+                    sem=<span class="hljs-string">&quot;release&quot;</span>, scope=<span class="hljs-string">&quot;sys&quot;</span>)
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">consumer_kernel</span>(<span class="hljs-params">input_ptr, flag_ptr, ...</span>):
+    <span class="hljs-comment"># 1. Acquire 语义自旋等待 Producer 信号</span>
+    result = <span class="hljs-number">0</span>
+    <span class="hljs-keyword">while</span> result == <span class="hljs-number">0</span>:
+        result = iris.atomic_cas(flag_ptr + pid, <span class="hljs-number">1</span>, <span class="hljs-number">0</span>,
+                                 local_rank, local_rank, heap_bases,
+                                 sem=<span class="hljs-string">&quot;acquire&quot;</span>, scope=<span class="hljs-string">&quot;sys&quot;</span>)
+    <span class="hljs-comment"># 2. 安全读取已到达本地对称堆的数据</span>
+    data = iris.load(input_ptr + offsets, local_rank, local_rank, heap_bases, mask)
+</code></pre>
+<h3 id="784-gemm-all-scatter-融合与非融合模式谱系">78.4 GEMM + All-Scatter 融合与非融合模式谱系</h3>
+<p>以 <strong>GEMM + All-Scatter</strong>（每张 GPU 计算 $M \times K$ 与 $K \times (N/P)$ 的局部矩阵乘，并将产出结果分散发送给全部其余 GPU）为例，Iris 系统化地梳理并实现了从非融合到深度融合的完整架构谱系：</p>
+<ol>
+<li><strong>Unfused, Bulk-Synchronous（非融合批量同步）</strong>：
+<ul>
+<li>在同一条 <code>main_stream</code> 上先后启动 <code>persistent_gemm</code> 与 <code>persistent_all_scatter</code>。必须等全部 GEMM Tile 写回本地 HBM 且核函数退出后，通信核才能启动并读取 HBM 执行 <code>iris.put</code>。存在显式核间同步与二次 HBM 读写开销。</li>
+</ul>
+</li>
+<li><strong>Unfused, Producer-Consumer（非融合跨 Stream 生产者-消费者）</strong>：
+<ul>
+<li>在独立的 <code>gemm_stream</code> 和 <code>comm_stream</code> 上并发启动两个 Persistent Kernel，通过单卡共享的 <code>locks</code> 数组按 Tile 粒度同步：</li>
+<li>GEMM 核计算完一个 Tile 后，<strong>必须使用写通缓存修饰符 <code>cache_modifier=&quot;.wt&quot;</code></strong> 写回 HBM，确保数据越过本地 L1/L2 缓存直达全局内存，再以 <code>tl.atomic_cas(locks + tile_id, 0, 1, sem=&quot;release&quot;, scope=&quot;gpu&quot;)</code> 解锁；</li>
+<li>All-Scatter 核以 <code>while tl.atomic_cas(locks + tile_id, 1, 0, sem=&quot;acquire&quot;, scope=&quot;gpu&quot;) == 0: pass</code> 自旋等待对应 Tile 就绪后，立刻循环调用 <code>iris.put</code> 发往所有远端 Rank。</li>
+</ul>
+</li>
+<li><strong>Fused, Sequential（单核顺序直推）</strong>：
+<ul>
+<li>启动单个 <code>persistent_gemm_all_scatter[(num_cus,)]</code> 核函数。每个 Workgroup 在寄存器中算完一个输出 Tile <code>c = acc.to(C.type.element_ty)</code> 后，<strong>无需先落盘本地 HBM 再读出</strong>，直接在 Epilogue 中循环遍历 <code>remote_rank</code>：本卡执行 <code>tl.store</code>，远端卡直接调用 <code>iris.store</code> 从寄存器直推远端显存！</li>
+</ul>
+</li>
+</ol>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit()</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">persistent_gemm_all_scatter</span>(<span class="hljs-params">A, B, C, ...</span>):
+    pid = tl.program_id(<span class="hljs-number">0</span>)
+    <span class="hljs-keyword">for</span> tile_id <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(pid, total_tiles, GEMM_SMS):
+        acc = tl.zeros((BLOCK_SIZE_M, BLOCK_SIZE_N), dtype=acc_dtype)
+        <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, loop_k):
+            a = tl.load(A_BASE)
+            b = tl.load(B_BASE)
+            acc += tl.dot(a, b)
+            A_BASE += BLOCK_SIZE_K * stride_ak
+            B_BASE += BLOCK_SIZE_K * stride_bk
+        c = acc.to(C.<span class="hljs-built_in">type</span>.element_ty)
+        <span class="hljs-comment"># 直接从寄存器推送至本卡与所有远端卡的对称堆</span>
+        <span class="hljs-keyword">for</span> remote_rank <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(world_size):
+            <span class="hljs-keyword">if</span> remote_rank == cur_rank:
+                tl.store(c_global + global_offset, c, mask=sub_mask)
+            <span class="hljs-keyword">else</span>:
+                iris.store(c_global + global_offset, c,
+                           cur_rank, remote_rank, heap_bases, mask=sub_mask)
+</code></pre>
+<ol start="4">
+<li><strong>Fused, Workgroup-Specialized（单核 Workgroup 角色特化）</strong>：
+<ul>
+<li>启动单个覆盖全卡 CU/SM 的 Persistent Kernel，在核内按 <code>pid &lt; GEMM_SMS</code> 将全部 Workgroup 静态划分为 <strong>GEMM 专用组</strong>与 <strong>通信专用组（<code>COMM_SMS = NUM_SMS - GEMM_SMS</code>）</strong>；</li>
+<li>GEMM 组每产出一个 Tile 即以 <code>cache_modifier=&quot;.wt&quot;</code> 写出并 Release 锁；通信组以 Acquire 锁捕获就绪 Tile 并立即执行 <code>iris.put</code>，完全消除第二次核函数启动延迟，同时避免通信指令打断计算 Workgroup 的矩阵核心流水线：</li>
+</ul>
+</li>
+</ol>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit()</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">persistent_gemm_all_scatter_ws</span>(<span class="hljs-params">A, B, C, locks, GEMM_SMS, NUM_SMS, ...</span>):
+    pid = tl.program_id(<span class="hljs-number">0</span>)
+    <span class="hljs-keyword">if</span> pid &lt; GEMM_SMS:
+        <span class="hljs-keyword">for</span> tile_id <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(pid, total_tiles, GEMM_SMS):
+            <span class="hljs-comment"># ... 执行 GEMM 主循环得到 c ...</span>
+            tl.store(c_global + global_offset, c, mask=sub_mask, cache_modifier=<span class="hljs-string">&quot;.wt&quot;</span>)
+            tl.atomic_cas(locks + tile_id, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>, sem=<span class="hljs-string">&quot;release&quot;</span>, scope=<span class="hljs-string">&quot;gpu&quot;</span>)
+    <span class="hljs-keyword">else</span>:
+        COMM_SMS = NUM_SMS - GEMM_SMS
+        comm_pid = pid - GEMM_SMS
+        <span class="hljs-keyword">for</span> tile_id <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(comm_pid, total_tiles, COMM_SMS):
+            <span class="hljs-keyword">while</span> tl.atomic_cas(locks + tile_id, <span class="hljs-number">1</span>, <span class="hljs-number">0</span>, sem=<span class="hljs-string">&quot;acquire&quot;</span>, scope=<span class="hljs-string">&quot;gpu&quot;</span>) == <span class="hljs-number">0</span>:
+                <span class="hljs-keyword">pass</span>
+            <span class="hljs-keyword">for</span> remote_rank <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(world_size):
+                <span class="hljs-keyword">if</span> remote_rank != cur_rank:
+                    iris.put(c_global + global_offset, c_global + global_offset,
+                             cur_rank, remote_rank, heap_bases, mask=sub_mask)
+</code></pre>
+<p>此外，讲义还指出 <strong>Wave-Specialized（Warp/Wave 级特化）</strong> 模式目前在纯 Triton 语言中无法直接表达，需要借助更底层的 <strong>Gluon</strong> 方言实现。</p>
+<p><strong>核心工程洞察与生态路线</strong>：在仅 6 种不同矩阵尺寸的基准测试中，上述 4 种模式各有胜负（无单一“银弹”模式）——小矩阵偏重降低 Kernel 启动与同步延迟（Fused Sequential 占优），大矩阵且通信密集时 Workgroup Specialization 或跨 Stream 重叠可更充分利用计算与互联双引擎。Iris 的核心价值在于让开发者能在纯 Python/Triton 中以极低代码成本自由探索与切换所有通信融合范式。目前 Iris 仓库已实现 All-Load/All-Store、FlashDecode、Remote Atomics、4 种 GEMM+All-Scatter、GEMM+One-Shot All-Reduce 与 GEMM+Atomic All-Reduce，并正持续推进 GEMM+Ring All-Reduce、All-Gather+GEMM、GEMM+Reduce-Scatter、MoE、vLLM 集成及基于 RDMA（<code>world</code> 作用域）的多机 Scale-out 支持。</p>
+</article>
+      <section class="endnotes-section" id="footnotes"><h2>本节注释</h2><ol><li id="fn-1">参考上游讲义：<code>upstream/lecture_017/slides.pdf</code>、<code>ddp_simple.py</code> 与 <code>ddp_example.py</code>。 <a class="fn-back" href="#fnref-1">↩ 返回正文</a></li><li id="fn-2">参见 PyTorch 官方 DDP 设计文档：<code>https://pytorch.org/docs/master/notes/ddp.html</code> 与 Simon Boehm 的博客 <code>https://siboehm.com/articles/22/data-parallel-training</code>。 <a class="fn-back" href="#fnref-2">↩ 返回正文</a></li><li id="fn-3">参考上游讲义：<code>upstream/lecture_035/SGLang-Performance-Optimization-YinengZhang.pdf</code>。 <a class="fn-back" href="#fnref-3">↩ 返回正文</a></li><li id="fn-4">引用自讲义 Slide 8：<code>https://mlsys.wuklab.io/posts/scheduling_overhead/</code>。 <a class="fn-back" href="#fnref-4">↩ 返回正文</a></li><li id="fn-5">参考上游讲义：<code>upstream/lecture_071/ScaleML_FlexOlmo.pdf</code>。 <a class="fn-back" href="#fnref-5">↩ 返回正文</a></li><li id="fn-6">参考上游讲义：<code>upstream/lecture_078/Awad-Osama-Potter - Iris Multi-GPU Programming Made Easier (GPU Mode) (1).pdf</code> 与开源仓库 <code>https://github.com/ROCm/iris</code>。 <a class="fn-back" href="#fnref-6">↩ 返回正文</a></li></ol></section>
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../uarch-cute-dsl/"><span class="pager-dir">← 上一章 (Part 6)</span><span class="pager-title">SASS、CuTe 与形式化</span></a>
+        <a class="pager-card next" href="../nextgen-dsl-backends/"><span class="pager-dir">下一章 (Part 8) →</span><span class="pager-title">前沿框架与跨平台后端</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#lecture-17-gpu-集合通信pytorch-ddp-与-nccl-底层原理">Lecture 17: GPU 集合通信、PyTorch DDP 与 NCCL 底层原理</a></li><li class="toc-h3"><a href="#171-集合通信原语与分布式数据并行ddp">17.1 集合通信原语与分布式数据并行（DDP）</a></li><li class="toc-h3"><a href="#172-pytorch-ddp-内部机制autograd-hook梯度分桶与-cuda-stream-重叠">17.2 PyTorch DDP 内部机制：Autograd Hook、梯度分桶与 CUDA Stream 重叠</a></li><li class="toc-h3"><a href="#173-nccl-cc-api-与-communicator-初始化模式">17.3 NCCL C/C++ API 与 Communicator 初始化模式</a></li><li class="toc-h3"><a href="#174-ring-allreduce-与-tree-allreduce-算法模型">17.4 Ring AllReduce 与 Tree AllReduce 算法模型</a></li><li class="toc-h3"><a href="#175-互联拓扑与-nccl-底层执行引擎channelproxy-与三类协议">17.5 互联拓扑与 NCCL 底层执行引擎（Channel、Proxy 与三类协议）</a></li><li class="toc-h2"><a href="#lecture-35-sglang-推理引擎极致性能优化">Lecture 35: SGLang 推理引擎极致性能优化</a></li><li class="toc-h3"><a href="#351-sglang-架构演进与核心系统特性">35.1 SGLang 架构演进与核心系统特性</a></li><li class="toc-h3"><a href="#352-zero-overhead-cpu-调度器cpu-gpu-重叠优化">35.2 Zero-Overhead CPU 调度器（CPU-GPU 重叠优化）</a></li><li class="toc-h3"><a href="#353-flashinfer-后端深度集成jitfa3-paged-kv-与-stream-k-调度">35.3 FlashInfer 后端深度集成：JIT、FA3 Paged KV 与 Stream-K 调度</a></li><li class="toc-h3"><a href="#354-turbomind-量化-gemm-优化面向-tensor-core-的离线权重打包">35.4 TurboMind 量化 GEMM 优化：面向 Tensor Core 的离线权重打包</a></li><li class="toc-h2"><a href="#lecture-71-flexolmo面向数据隔离与灵活编排的模块化-moe">Lecture 71: FlexOlmo——面向数据隔离与灵活编排的模块化 MoE</a></li><li class="toc-h3"><a href="#711-中心化训练的现实困境与问题定义">71.1 中心化训练的现实困境与问题定义</a></li><li class="toc-h3"><a href="#712-flexolmo-架构设计协同独立训练与非参数化路由器">71.2 FlexOlmo 架构设计：协同独立训练与非参数化路由器</a></li><li class="toc-h3"><a href="#713-实验配置量化结果与系统权衡">71.3 实验配置、量化结果与系统权衡</a></li><li class="toc-h2"><a href="#lecture-78-iris在-triton-中实现原生的多卡融合编程">Lecture 78: Iris——在 Triton 中实现原生的多卡融合编程</a></li><li class="toc-h3"><a href="#781-传统集合通信ncclrccl与-gpu-主动通信iris范式对比">78.1 传统集合通信（NCCL/RCCL）与 GPU 主动通信（Iris）范式对比</a></li><li class="toc-h3"><a href="#782-对称堆symmetric-heap与虚拟地址翻译机制">78.2 对称堆（Symmetric Heap）与虚拟地址翻译机制</a></li><li class="toc-h3"><a href="#783-跨卡-producer-consumer-实战代码">78.3 跨卡 Producer-Consumer 实战代码</a></li><li class="toc-h3"><a href="#784-gemm-all-scatter-融合与非融合模式谱系">78.4 GEMM + All-Scatter 融合与非融合模式谱系</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/widgets.js"></script>
+</body>
+</html>
