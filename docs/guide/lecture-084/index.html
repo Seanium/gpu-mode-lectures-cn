@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 84: AI 数值学（Numerics and AI） · 交互精学版 · GPU MODE</title>
+  <meta name="description" content="Paulius Micikevicius · FP32/TF32/BF16/FP16/FP8(E4M3/E5M2)/MXFP4 表示、舍入误差、累加精度与缩放法则" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../lecture-084/" class="">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_084" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link active" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L84 · 交互精学版</div>
+        <h1 class="chapter-title">Lecture 84: AI 数值学（Numerics and AI）</h1>
+        <p class="chapter-subtitle">Paulius Micikevicius · FP32/TF32/BF16/FP16/FP8(E4M3/E5M2)/MXFP4 表示、舍入误差、累加精度与缩放法则</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_084" target="_blank" rel="noopener">gpu-mode/lectures/lecture_084 ↗</a></span>
+          <span>·</span>
+          <a href="../../lecture-084/">切换至完整讲义版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>现代深度学习算力缩放（AI Compute Scaling）的物理底色，是一场在<strong>硅片面积/显存带宽预算</strong>与<strong>数值动态范围/量化信噪比</strong>之间不断压榨极限的博弈。从 Volta 的 FP16 Tensor Core、Ampere 的 TF32/BF16、Hopper 的 FP8，一直到 Blackwell 的 <strong>OCP MXFP8 / MXFP4 与 NVIDIA NVFP4</strong>，每一次数据位宽减半都将显存带宽需求减半、并将同等晶体管预算下的 MAC 乘加器阵列密度提升至近 $2\times$～$4\times$。本精学指南将以数值分析与 GPU 硬件算术的严谨视角，完整拆解 Paulius Micikevicius 在 Lecture 84 中的核心原理，并对 <strong>NVFP4 击败 MXFP4 的数学根源</strong>、<strong>长内积 Swamping 停滞边界</strong>以及<strong>随机舍入（Stochastic Rounding）的无偏方差界</strong>给出逐步闭式推导。</p>
+<hr>
+<h2 id="1-全景学习地图与交互比特解剖">1. 全景学习地图与交互比特解剖</h2>
+<p>在进入代数推导之前，先建立完整的 AI 数值栈认知框架：神经网络训练与推理的底层张量计算可拆解为三个数值关卡——<strong>存储/访存表示（Storage Format）</strong>、<strong>乘加器输入解码与块缩放（MMA Input &amp; Microscaling）</strong>以及<strong>内积累加与优化器状态更新（Accumulation &amp; Weight Update）</strong>。低比特数值学的本质，是在每个关卡精准匹配所需的指数位 $E$（决定动态范围）与尾数位 $M$（决定局部精密度）。</p>
+<p>通过下方交互式工具，点击切换从 <code>FP32</code> 到 <code>FP4 E2M1</code> 的六种核心格式，直观对比符号位、指数位与尾数位的比特占比、最大正规数及机器精度 $\epsilon_{\text{mach}}$：</p>
+<div data-widget="gm-quant-bits"></div>
+<hr>
+<h2 id="2-现代-ai-浮点与微缩放格式完整规格总表">2. 现代 AI 浮点与微缩放格式完整规格总表</h2>
+<p>对于任意符合 IEEE-754 风格的 <code>ExMy</code> 二进制浮点编码（符号位 $S \in \{0,1\}$、无符号偏置指数 $e \in [0, 2^E-1]$、尾数整数 $m \in [0, 2^M-1]$，标准偏置 $B = 2^{E-1}-1$），其精确解码公式分为正规数与次正规数两支：</p>
+<p>\[
+x = \begin{cases}
+(-1)^S \cdot 2^{e - B} \cdot \left(1 + \dfrac{m}{2^M}\right), & 1 \le e \le e_{\max} \quad (\text{正规数 Normal}) \\[8pt]
+(-1)^S \cdot 2^{1 - B} \cdot \left(\dfrac{m}{2^M}\right), & e = 0,\; m \neq 0 \quad (\text{次正规数 Subnormal})
+\end{cases}
+\]</p>
+<p>其中标准 IEEE 格式保留 $e = 2^E - 1$ 给 $\pm\infty$ 和 <code>NaN</code>（故 $e_{\max} = 2^E - 2$）；而低比特 AI 格式（<code>FP8 E4M3</code> 与 <code>FP4 E2M1</code>）为了挽救珍贵的有限码位，主动突破了这一约束。下表给出全栈 9 种核心格式的<strong>精确位级与数值规格</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">格式名称</th>
+<th style="text-align:center">位布局 <code>(S, E, M)</code></th>
+<th style="text-align:center">偏置 $B$</th>
+<th style="text-align:center">最大有限值 $V_{\max}$</th>
+<th style="text-align:center">最小正规数 $V_{\min,\text{norm}}$</th>
+<th style="text-align:center">最小次正规数 $V_{\min,\text{sub}}$</th>
+<th style="text-align:center">动态范围（Binades / 数量级）</th>
+<th style="text-align:center">机器精度 $\epsilon_{\text{mach}} = 2^{-M}$</th>
+<th style="text-align:left">特殊编码规则与备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>FP64</strong> (<code>E11M52</code>)</td>
+<td style="text-align:center"><code>(1, 11, 52)</code></td>
+<td style="text-align:center">$1023$</td>
+<td style="text-align:center">$(2-2^{-52})\cdot 2^{1023} \approx 1.80\times 10^{308}$</td>
+<td style="text-align:center">$2^{-1022} \approx 2.23\times 10^{-308}$</td>
+<td style="text-align:center">$2^{-1074} \approx 4.94\times 10^{-324}$</td>
+<td style="text-align:center">$2098$ / $631.6$</td>
+<td style="text-align:center">$2^{-52} \approx 2.22\times 10^{-16}$</td>
+<td style="text-align:left">标准 IEEE-754 双精度</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FP32</strong> (<code>E8M23</code>)</td>
+<td style="text-align:center"><code>(1, 8, 23)</code></td>
+<td style="text-align:center">$127$</td>
+<td style="text-align:center">$(2-2^{-23})\cdot 2^{127} \approx 3.40\times 10^{38}$</td>
+<td style="text-align:center">$2^{-126} \approx 1.18\times 10^{-38}$</td>
+<td style="text-align:center">$2^{-149} \approx 1.40\times 10^{-45}$</td>
+<td style="text-align:center">$277.0$ / $83.4$</td>
+<td style="text-align:center">$2^{-23} \approx 1.19\times 10^{-7}$</td>
+<td style="text-align:left">主权重、Tensor Core 累加、Softmax</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>TF32</strong> (<code>E8M10</code>, 19b)</td>
+<td style="text-align:center"><code>(1, 8, 10)</code></td>
+<td style="text-align:center">$127$</td>
+<td style="text-align:center">$(2-2^{-10})\cdot 2^{127} \approx 3.40\times 10^{38}$</td>
+<td style="text-align:center">$2^{-126} \approx 1.18\times 10^{-38}$</td>
+<td style="text-align:center">$2^{-136} \approx 1.15\times 10^{-41}$</td>
+<td style="text-align:center">$264.0$ / $79.5$</td>
+<td style="text-align:center">$2^{-10} \approx 9.77\times 10^{-4}$</td>
+<td style="text-align:left">仅 Tensor Core 内部输入格式，显存仍存 FP32</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>BF16</strong> (<code>E8M7</code>)</td>
+<td style="text-align:center"><code>(1, 8, 7)</code></td>
+<td style="text-align:center">$127$</td>
+<td style="text-align:center">$(2-2^{-7})\cdot 2^{127} \approx 3.39\times 10^{38}$</td>
+<td style="text-align:center">$2^{-126} \approx 1.18\times 10^{-38}$</td>
+<td style="text-align:center">$2^{-133} \approx 9.18\times 10^{-41}$</td>
+<td style="text-align:center">$261.0$ / $78.6$</td>
+<td style="text-align:center">$2^{-7} = 7.81\times 10^{-3}$</td>
+<td style="text-align:left">与 FP32 同指数范围，免 Loss Scaling</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FP16</strong> (<code>E5M10</code>)</td>
+<td style="text-align:center"><code>(1, 5, 10)</code></td>
+<td style="text-align:center">$15$</td>
+<td style="text-align:center">$(2-2^{-10})\cdot 2^{15} = 65504$</td>
+<td style="text-align:center">$2^{-14} \approx 6.10\times 10^{-5}$</td>
+<td style="text-align:center">$2^{-24} \approx 5.96\times 10^{-8}$</td>
+<td style="text-align:center">$40.0$ / $12.0$</td>
+<td style="text-align:center">$2^{-10} \approx 9.77\times 10^{-4}$</td>
+<td style="text-align:left">尾数优于 BF16，训练需 Loss Scaling</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FP8 E5M2</strong> (OCP)</td>
+<td style="text-align:center"><code>(1, 5, 2)</code></td>
+<td style="text-align:center">$15$</td>
+<td style="text-align:center">$1.75\cdot 2^{15} = 57344$</td>
+<td style="text-align:center">$2^{-14} \approx 6.10\times 10^{-5}$</td>
+<td style="text-align:center">$2^{-16} \approx 1.53\times 10^{-5}$</td>
+<td style="text-align:center">$31.8$ / $9.6$</td>
+<td style="text-align:center">$2^{-2} = 0.25$</td>
+<td style="text-align:left">标准 IEEE 风格，含 $\pm\infty$ 与 6 个 NaN</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FP8 E4M3</strong> (OCP)</td>
+<td style="text-align:center"><code>(1, 4, 3)</code></td>
+<td style="text-align:center">$7$</td>
+<td style="text-align:center">$1.75\cdot 2^{8} = \mathbf{448}$</td>
+<td style="text-align:center">$2^{-6} = 0.015625$</td>
+<td style="text-align:center">$2^{-9} \approx 1.95\times 10^{-3}$</td>
+<td style="text-align:center">$17.8$ / $5.4$</td>
+<td style="text-align:center">$2^{-3} = 0.125$</td>
+<td style="text-align:left"><strong>无 $\pm\infty$</strong>，仅 2 个 NaN (<code>S.1111.111</code>)；多 1 个指数档</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>OCP MXFP4</strong> (<code>E2M1</code> + <code>UE8M0</code>)</td>
+<td style="text-align:center">元素 <code>(1, 2, 1)</code><br>块缩放 <code>(0, 8, 0)</code></td>
+<td style="text-align:center">元素 $1$<br>缩放 $127$</td>
+<td style="text-align:center">元素 $\mathbf{6.0}$<br>块级 $6\cdot 2^{127}$</td>
+<td style="text-align:center">元素 $1.0$<br>块级 $2^{-127}$</td>
+<td style="text-align:center">元素 $0.5$<br>块级 $2^{-128}$</td>
+<td style="text-align:center">块内 $3.58$ / $1.08$<br>全局 $\approx 258$</td>
+<td style="text-align:center">元素 $2^{-1} = 0.5$</td>
+<td style="text-align:left">32 元素共享 1 个 <code>UE8M0</code>（<code>0xFF</code>=NaN）；元素<strong>无 Inf/NaN</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>NVIDIA NVFP4</strong> (<code>E2M1</code> + <code>E4M3</code> + <code>FP32</code>)</td>
+<td style="text-align:center">元素 <code>(1, 2, 1)</code><br>块缩放 <code>(0/1, 4, 3)</code></td>
+<td style="text-align:center">元素 $1$<br>缩放 $7$</td>
+<td style="text-align:center">元素 $\mathbf{6.0}$<br>张量级 FP32</td>
+<td style="text-align:center">元素 $1.0$<br>张量级 FP32</td>
+<td style="text-align:center">元素 $0.5$<br>张量级 FP32</td>
+<td style="text-align:center">块内 $3.58$ / $1.08$<br>全局 $\approx 277$</td>
+<td style="text-align:center">元素 $2^{-1} = 0.5$<br>缩放 $2^{-3} = 0.125$</td>
+<td style="text-align:left">16 元素共享 <code>E4M3</code> 精细缩放 + 第 2 级 FP32 全局张量缩放</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p><strong>FP4 <code>E2M1</code> 全部 16 个离散编码精确清单</strong>：移除 $\pm\infty$ 与 <code>NaN</code> 后，4 个比特的 16 种模式全部映射为有限实数（含 $+0$ 与 $-0$）：
+\[\{\pm 0,\; \pm 0.5,\; \pm 1.0,\; \pm 1.5,\; \pm 2.0,\; \pm 3.0,\; \pm 4.0,\; \pm 6.0\}\]
+其中 <code>0.00.1</code> 是唯一的正次正规数（$2^{1-1}\times 0.1_2 = 0.5$），而 <code>0.11.1</code> 达到最大有限值（$2^{3-1}\times 1.1_2 = 4 \times 1.5 = 6.0$）。</p>
+</blockquote>
+<h3 id="硬件位布局与-nvfp4-两级微缩放two-level-microscaling层级图">硬件位布局与 NVFP4 两级微缩放（Two-Level Microscaling）层级图</h3>
+<pre><code class="hljs language-text">═══════════════════════════════════════════════════════════════════════════════════════
+1. 浮点格式位布局演进（MSB -&gt; LSB）
+═══════════════════════════════════════════════════════════════════════════════════════
+FP32 (32b):  [S| EEEEEEEE | MMMMMMMMMMMMMMMMMMMMMMM ]  (1 + 8 + 23 = 32)
+TF32 (19b):  [S| EEEEEEEE | MMMMMMMMMM              ]  (1 + 8 + 10 = 19, Tensor Core 内部)
+BF16 (16b):  [S| EEEEEEEE | MMMMMMM                 ]  (1 + 8 +  7 = 16, 与 FP32 同 E 宽)
+FP16 (16b):  [S| EEEEE    | MMMMMMMMMM              ]  (1 + 5 + 10 = 16, 与 TF32 同 M 宽)
+E5M2  (8b):  [S| EEEEE    | MM                      ]  (1 + 5 +  2 =  8, ~32 binades)
+E4M3  (8b):  [S| EEEE     | MMM                     ]  (1 + 4 +  3 =  8, 无 Inf, Max=448)
+E2M1  (4b):  [S| EE       | M                       ]  (1 + 2 +  1 =  4, 无 Inf/NaN, Max=6)
+
+═══════════════════════════════════════════════════════════════════════════════════════
+2. OCP MXFP4 vs NVIDIA NVFP4 内存块与两级微缩放硬件数据流（Blackwell Tensor Core）
+═══════════════════════════════════════════════════════════════════════════════════════
+[OCP MXFP4] 32 元素/块 (总 4.25 bits/elem):
+  +-------------------------------------------------------------------+  +----------+
+  | e0 | e1 | e2 | ... 32 x FP4(E2M1) = 128 bits (16 Bytes) ... | e31 |  | UE8M0(8b)|
+  +-------------------------------------------------------------------+  +----------+
+                                                                              | (仅 2^k)
+  反量化值: x_i = e_i * 2^(E_block - 127)
+
+[NVIDIA NVFP4] 16 元素微块 + 两级缩放 (总 4.50 bits/elem):
+  Level-2 全局张量级缩放 (整个 Tensor 仅 1 个标量):  [ S_tensor : FP32 (32b) ]
+                                                            |
+          +-------------------------------------------------+--------------------+
+          v                                                                      v
+  Level-1 微块级缩放 (每 16 个连续 K 维元素共享 1 个 E4M3):
+  +---------------------------------+  +----------+     +---------------------------------+  +----------+
+  | e0..e15: 16 x E2M1 (64b / 8B)   |  | E4M3(8b) |     | e16..e31: 16 x E2M1 (64b / 8B)  |  | E4M3(8b) |
+  +---------------------------------+  +----------+     +---------------------------------+  +----------+
+                \                          /
+                 v                        v
+        +--------------------------------------------+
+        | Blackwell 5th-Gen Tensor Core (tcgen05.mma)|
+        |  1. 块内点积: P_b = sum_{i=0..15} a_i * b_i |
+        |  2. 硬件融合块缩放: P_b * (S_A,b * S_B,b)    |  &lt;-- 硬件流水线原生执行，无 GEMM 降速
+        |  3. 跨块累加至 FP32 累加器 (TMEM)           |
+        |  4. Epilogue 乘以 (S_tensor,A * S_tensor,B) |
+        +--------------------------------------------+
+</code></pre>
+<hr>
+<h2 id="3-核心推导一为什么梯度偏爱动态范围e而权重激活偏爱精密度m">3. 核心推导一：为什么梯度偏爱动态范围（$E$），而权重/激活偏爱精密度（$M$）？</h2>
+<p>混合精度训练之所以演化出“<strong>前向 <code>E4M3</code> / 反向 <code>E5M2</code>（传统 FP8）</strong>”以及“<strong>BF16 取代 FP16、FP32 主权重必备</strong>”的铁律，根源在于前向张量与反向梯度具有截然不同的统计分布与算术作用：</p>
+<ol>
+<li>
+<p><strong>反向激活梯度的跨层指数跨度（动态范围主导）</strong>：
+反向传播是深层网络雅可比矩阵的连乘：
+\[\frac{\partial L}{\partial x^{(l)}} = \left(\prod_{k=l}^{L-1} J^{(k)\top}\right) \frac{\partial L}{\partial x^{(L)}}\]
+跨几十层乃至上百层连乘后，不同网络层、不同时间步的梯度幅值可以横跨 $10^{-10}$ 至 $10^{0}$ 以上（超过 30～40 个 binades）。</p>
+<ul>
+<li>在 <strong>FP16</strong>（最小次正规数 $2^{-24} \approx 5.96\times 10^{-8}$）下，所有幅值小于 $2^{-25}$ 的梯度在向偶数舍入（RTNE）下直接下溢归零，造成梯度信息永久丢失。</li>
+<li>引入 <strong>Loss Scaling 因子 $S$</strong> 后，对损失乘 $S$ 使每个梯度变为 $S \cdot g$，在 $\log_2$ 轴上整体右移 $\log_2 S$ 个 binades。例如取 $S = 2^{12} = 4096$，即可将原本位于 $[2^{-36}, 2^{-12}]$ 的梯度整体搬运至 $[2^{-24}, 2^{0}]$，同时避开上溢（$< 65504$）。</li>
+<li>而 <strong>BF16</strong> 的 $E=8$ 原生提供 $2^{-133} \approx 9.18 \times 10^{-41}$ 的下界，直接覆盖全部非零梯度而无需动态调整 $S$。</li>
+</ul>
+</li>
+<li>
+<p><strong>权重更新中的 Update Skipping 阈值（尾数精密度主导）</strong>：
+设某权重在步长 $t$ 的幅值为 $|w|$，单步更新量为 $\Delta w = -\eta g$（学习率 $\eta \sim 10^{-4}$，梯度 $g$ 量级常远小于权重）。在尾数为 $M$ 位的浮点格式下，权重 $w$ 所在 binade 的最小步长（Unit in the Last Place, ULP）为：
+\[\text{ULP}(w) = 2^{\lfloor \log_2 |w| \rfloor - M} \approx |w| \cdot 2^{-M}\]
+在向最近偶数舍入（RTNE）下，只要更新量满足：
+\[|\Delta w| < \frac{1}{2}\,\text{ULP}(w) \approx |w| \cdot 2^{-(M+1)}\]
+则浮点减法 <code>fl(w + Δw)</code> 将<strong>精确等于 <code>w</code></strong>——即 Paulius 在 Slide 32 指出的 <strong>Update Skipping（更新跳过）</strong>：</p>
+<ul>
+<li><strong>纯 FP16 权重（$M=10$）</strong>：当 $|\Delta w / w| < 2^{-11} \approx 4.88 \times 10^{-4}$ 时更新彻底归零；</li>
+<li><strong>纯 BF16 权重（$M=7$）</strong>：当 $|\Delta w / w| < 2^{-8} \approx 3.91 \times 10^{-3}$ 时更新彻底归零——在 AdamW 学习率 $\eta = 10^{-4}$ 的大模型训练中，几乎 <strong>100% 的参数更新都会被 BF16 直接吞噬</strong>！</li>
+<li><strong>FP32 主权重（$M=23$）</strong>：阈值骤降至 $2^{-24} \approx 5.96 \times 10^{-8}$，确保微小梯度得以跨数千步稳定累积。</li>
+</ul>
+</li>
+</ol>
+<div class="callout"><p><strong>工程直觉：为什么 MXFP8 训练可以彻底淘汰 E5M2、全链路统一用 E4M3？</strong><br>
+如 Slide 39 引用 <code>arXiv:2506.08027</code> 所示，传统逐张量 FP8 需要用 <code>E5M2</code> 存梯度，是因为整张梯度张量跨度高达 30+ binades，单缩放因子压不进 <code>E4M3</code> 的 18 binades。一旦升级为 <strong>OCP MXFP8（每 32 元素自带独立 <code>E8M0</code> 指数缩放）</strong>，块级缩放因子独自承担了 254 binades 的全局动态范围，块内 32 个相邻元素的局部动态范围远小于 18 binades——此时 <code>E4M3</code> 的 3 位尾数比 <code>E5M2</code> 减少一半相对量化步长（量化噪声功率骤降 $4\times$ / 6 dB），从而在激活梯度上全面胜出。</p>
+</div>
+<hr>
+<h2 id="4-核心推导二严格证明-nvfp4block16-e4m3为何击败-ocp-mxfp4block32-ue8m0">4. 核心推导二：严格证明 NVFP4（Block=16, E4M3）为何击败 OCP MXFP4（Block=32, UE8M0）</h2>
+<p>在 4-bit 浮点（<code>E2M1</code>）时代，元素本身只有 8 个非负离散点 $\{0, 0.5, 1, 1.5, 2, 3, 4, 6\}$（$V_{\max} = 6$），每一个采样点都极其昂贵。<strong>NVIDIA NVFP4</strong>（<code>arXiv:2509.25149</code>）相较于 <strong>OCP MXFP4</strong> 做了三项协同微架构创新：① 缩放因子由 <code>UE8M0</code> 升级为 <code>FP8 E4M3</code>；② 块尺寸由 $B=32$ 缩小至 $B=16$；③ 引入第二级 FP32 张量级全局缩放 $S_{\text{tensor}}$。下面用严格的数学推导揭示前两项创新带来的量化误差飞跃。</p>
+<h3 id="41-定理一ue8m0-2-的幂次缩放最高浪费-50-动态范围最坏-2times-误差-602-db-sqnr-损失">4.1 定理一：<code>UE8M0</code> 2 的幂次缩放最高浪费 50% 动态范围（最坏 $2\times$ 误差 / 6.02 dB SQNR 损失）</h3>
+<p>记块内待量化数据的绝对值最大值为 $a = \text{amax} = \max_{i=1..B} |x_i| > 0$。采用“不溢出最大化利用范围”的经典编码配方（Slide 44），理想解码缩放因子为 $s^* = a / V_{\max}$（等价于理想编码乘数 $c^* = V_{\max} / a$），将块内元素缩放至 $y_i = x_i / s^* \in [-V_{\max}, +V_{\max}]$。</p>
+<p>若缩放因子格式仅能取离散集合 $\mathcal{S}$ 中的合法值，则为防止最大值上溢，必须向上取整（Ceiling）选取不小于 $s^*$ 的最小合法解码缩放因子：</p>
+<p>\[s = \min \{ \tilde{s} \in \mathcal{S} \mid \tilde{s} \ge s^* \}\]</p>
+<p>定义<strong>动态范围利用率（Range Utilization）</strong>为 $\rho = s^* / s \in (0, 1]$，则缩放后的最大元素仅达到 $\rho \cdot V_{\max}$，而区间 $(\rho V_{\max}, V_{\max}]$ 内的所有 FP4 码位被彻底闲置；与此同时，有效量化步长被放大为理想步长的 $\gamma = 1/\rho = s / s^* \ge 1$ 倍！</p>
+<p><strong>情形 A：<code>UE8M0</code> 纯 2 的幂次缩放（$\mathcal{S}_{\text{E8M0}} = \{2^k \mid k \in \mathbb{Z}\}$）</strong>
+令 $s^* = 2^k \cdot (1 + \delta)$，其中 $\delta \in (0, 1)$。由于只能选 $2$ 的整数次幂，为防止溢出必须选 $s = 2^{k+1}$！于是：</p>
+<p>\[\gamma_{\text{E8M0}} = \frac{s}{s^*} = \frac{2^{k+1}}{2^k (1 + \delta)} = \frac{2}{1 + \delta} \xrightarrow{\delta \to 0^+} \mathbf{2.0}\]</p>
+<p>\[\rho_{\text{E8M0}} = \frac{s^*}{s} = \frac{1 + \delta}{2} \xrightarrow{\delta \to 0^+} \mathbf{0.50} \quad (\text{高达 } \mathbf{50\%} \text{ 的动态范围彻底浪费！})\]</p>
+<p>在均匀近似量化噪声模型 $\mathbb{E}[e^2] \propto \Delta^2$ 下，量化步长放大 $\gamma$ 倍会导致均方量化误差（MSE）放大 $\gamma^2$ 倍：</p>
+<ul>
+<li><strong>最坏情况（$\delta \to 0^+$）</strong>：$\gamma = 2 \implies$ 量化步长翻倍，MSE 恶化高达 <strong>$4\times$</strong>，信噪比（SQNR）暴跌 $10\log_{10}(4) = \mathbf{6.02\text{ dB}}$（相当于凭空损失了整整 <strong>1 bit</strong> 有效精度——在 4-bit 格式中等于直接跌回 3-bit！）；</li>
+<li><strong>在 <code>E2M1</code> 离散网格上的灾难体现</strong>：当 $a = 3.01$ 时，$s^* = 3.01 / 6 = 0.5017$ 刚超过 $0.5 = 2^{-1}$，<code>UE8M0</code> 被迫上调至 $s = 1.0$（编码乘数 $c = 1.0$），于是块内所有值都被压缩在 $[-3.01, +3.01]$ 内，<strong><code>E2M1</code> 最大的两个档位 <code>4.0</code> 与 <code>6.0</code>（占全部 7 个非零正档位的 $2/7 = 28.6\%$！）完全无法触及</strong>！同理，在 Paulius Slide 45 的算例 $a = 3.6$ 中，<code>UE8M0</code> 仍被迫取 $s = 1.0$，最大样本 <code>6.0</code> 被彻底闲置，$3.6$ 被粗糙舍入为 $4.0$（相对误差 $11.11\%$）。</li>
+</ul>
+<p><strong>情形 B：<code>FP8 E4M3</code> 浮点缩放（每个 2 的幂次区间有 $2^3 = 8$ 个等距刻度）</strong>
+在任意正规 binade $[2^k, 2^{k+1})$ 内，<code>E4M3</code> 的合法解码缩放因子为 $s_j = 2^k (1 + j/8)$（$j = 0, 1, \dots, 7$），相邻刻度间距恒为 $\Delta s = 2^k / 8$。因此对任意 $s^* \in (s_j, s_{j+1}]$，步长放大系数严格受控于：</p>
+<p>\[\gamma_{\text{E4M3}} = \frac{s_{j+1}}{s^*} < \frac{1 + (j+1)/8}{1 + j/8} \le \frac{9}{8} = \mathbf{1.125} \quad (j = 0 \text{ 取最大})\]</p>
+<ul>
+<li><strong>最坏情况范围浪费</strong>从 $50\%$ 断崖式压缩至 $1 - 8/9 = \mathbf{11.1\%}$；</li>
+<li><strong>最坏情况 SQNR 损失</strong>从 $6.02\text{ dB}$ 压缩至 $20\log_{10}(9/8) = \mathbf{1.02\text{ dB}}$（节省整整 <strong>5.0 dB</strong>！）；</li>
+<li>回到 $a = 3.6$ 算例（Slide 45）：理想编码乘数 $c^* = 6 / 3.6 = 1.6667$，<code>E4M3</code> 可精准选出 $c = 1.625 = 1.101_2$（对应 $1.625 \times 3.6 = 5.85 \to 6.0$），解码值 $6 / 1.625 = 3.6923$，相对误差仅 $2.56\%$，误差直接缩小 <strong>$4.33\times$</strong>！</li>
+</ul>
+<h3 id="42-缩小块尺寸b32-to-16的极值统计收益与第二级-fp32-缩放">4.2 缩小块尺寸（$B=32 \to 16$）的极值统计收益与第二级 FP32 缩放</h3>
+<p>将块尺寸从 32 减半至 16 的收益可通过极值分布量化：设块内元素近似服从高斯分布 $\mathcal{N}(0, \sigma^2)$，则 $B$ 个独立样本的期望最大值近似为 $\mathbb{E}[\text{amax}_B] \approx \sigma \sqrt{2 \ln(2B)}$：</p>
+<ul>
+<li>从 $B=32$ 降至 $B=16$，即使对无重尾的标准高斯张量，$\text{amax}$ 也会收缩约 $10\%$；</li>
+<li>更关键的是面对 LLM 激活与权重中的<strong>稀疏重尾离群值（Heavy-Tailed Outliers）</strong>（见课件 Slides 57–59 对 <code>DeepSeek-R1-Distill-Llama-8B</code> <code>Layer1.up_proj</code> 的实测）：一个离群值在 $B=32$ 下会污染其余 <strong>31 个正常元素</strong>，而在 $B=16$ 下<strong>爆炸半径严格减半</strong>，仅影响其余 <strong>15 个元素</strong>，其余半数元素所在的相邻微块得以使用更小的缩放因子保留完整低幅值细节。</li>
+</ul>
+<p><strong>为什么 NVFP4 必须配备第二级 FP32 全局张量缩放 $S_{\text{tensor}}$？</strong>
+因为 <code>E4M3</code> 仅有 4 位指数（正规范围 $[2^{-6}, 448]$，动态范围约 18 binades），远小于 <code>UE8M0</code> 的 254 binades。如果某张梯度张量或低方差权重张量的块级 <code>amax</code> 整体落在 $10^{-5}$ 量级，直接用 <code>E4M3</code> 存块缩放因子会发生严重下溢！NVFP4 采用两级缩放完美化解这一矛盾：</p>
+<p>\[x_{b, i} \approx S_{\text{tensor}}^{(\text{FP32})} \cdot S_{\text{block}, b}^{(\text{E4M3})} \cdot q_{b, i}^{(\text{E2M1})}\]</p>
+<p>令全局张量缩放因子 $S_{\text{tensor}} = \frac{\text{amax}_{\text{tensor}}}{V_{\max,\text{E4M3}} \cdot V_{\max,\text{E2M1}}} = \frac{\text{amax}_{\text{tensor}}}{448 \times 6}$，即可把整张张量最大的那个块缩放因子精准锚定在 <code>E4M3</code> 的顶部 <code>448</code>，从而让全部 18 binades 的 <code>E4M3</code> 动态范围完整覆盖张量内不同微块之间的幅值差异！</p>
+<h3 id="43-存储账本对比effective-bits-per-element">4.3 存储账本对比（Effective Bits per Element）</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">指标</th>
+<th style="text-align:center">OCP MXFP4 (<code>B=32, UE8M0</code>)</th>
+<th style="text-align:center">NVIDIA NVFP4 (<code>B=16, E4M3 + FP32</code>)</th>
+<th style="text-align:left">工程权衡结论</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">每块元素比特</td>
+<td style="text-align:center">$32 \times 4 = 128\text{ bits}$</td>
+<td style="text-align:center">$16 \times 4 = 64\text{ bits}$</td>
+<td style="text-align:left">离群值爆炸半径减半</td>
+</tr>
+<tr>
+<td style="text-align:left">每块元数据比特</td>
+<td style="text-align:center">$8\text{ bits}$ (<code>UE8M0</code>)</td>
+<td style="text-align:center">$8\text{ bits}$ (<code>E4M3</code>) + 均摊 $\approx 0$ (<code>FP32</code>)</td>
+<td style="text-align:left">缩放元数据占比 $+0.25\text{ b/elem}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>每元素有效位宽</strong></td>
+<td style="text-align:center"><strong>$4.25\text{ bits/elem}$</strong></td>
+<td style="text-align:center"><strong>$4.50\text{ bits/elem}$</strong></td>
+<td style="text-align:left">显存带宽仅增 <strong>$5.88\%$</strong></td>
+</tr>
+<tr>
+<td style="text-align:left">最坏缩放范围浪费</td>
+<td style="text-align:center">高达 <strong>$50.0\%$</strong>（损失 $6.02\text{ dB}$）</td>
+<td style="text-align:center">不超过 <strong>$11.1\%$</strong>（损失 $1.02\text{ dB}$）</td>
+<td style="text-align:left">换取大幅领先的 PTQ 与端到端预训练收敛质量</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="5-核心推导三长内积-swamping-停滞界与随机舍入stochastic-rounding无偏性证明">5. 核心推导三：长内积 Swamping 停滞界与随机舍入（Stochastic Rounding）无偏性证明</h2>
+<p>在 Transformer 矩阵乘法 $C = A B$（内积归约维 $K \in [4096, 32768]$）以及低精度梯度更新中，有两个决定性的底层数值现象：<strong>累加器淹没停滞（Swamping Stall）</strong>与<strong>舍入偏差累积（Rounding Bias Accumulation）</strong>。</p>
+<h3 id="51-内积维度-k-的-swamping-停滞界推导">5.1 内积维度 $K$ 的 Swamping 停滞界推导</h3>
+<p>考虑沿 $K$ 维执行同符号累加 $S_k = \text{fl}(S_{k-1} + x_k)$，假设每一项量级相近（不妨归一化为 $x_k = 1.0$）。当累加和 $S$ 增长到 $2^p$ 时，所在 binade $[2^p, 2^{p+1})$ 的最小步长（ULP）为：</p>
+<p>\[\text{ULP}(2^p) = 2^{p - M}\]</p>
+<p>在 IEEE 向最近偶数舍入（RTNE）下，当新增项 $1.0$ 小于或等于半个 ULP（且 $2^p$ 尾数末位为偶数 <code>0</code>，恰处于 tie-to-even 边界）时，加法彻底停滞：</p>
+<p>\[1.0 \le \frac{1}{2}\,\text{ULP}(2^p) = 2^{p - M - 1} \iff p \ge M + 1 \iff S_{\text{stall}} = 2^{M + 1}\]</p>
+<p>代入不同累加精度格式的尾数位数 $M$，即可得到触目惊心的停滞维度 $K_{\text{stall}}$：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">累加器格式</th>
+<th style="text-align:center">尾数位数 $M$</th>
+<th style="text-align:center">精确停滞条件（归一化）</th>
+<th style="text-align:center">同号单位项停滞步数 $K_{\text{stall}} = 2^{M+1}$</th>
+<th style="text-align:left">对 LLM GEMM（$K = 4096 \sim 16384$）的工程影响</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>FP8 <code>E5M2</code></strong></td>
+<td style="text-align:center">$2$</td>
+<td style="text-align:center"><code>1.0 + 2^-3 == 1.0</code></td>
+<td style="text-align:center">$8$</td>
+<td style="text-align:left">极短累加即发生严重淹没（如 Slide 52 <code>32 + 4 = 32</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>BF16</strong></td>
+<td style="text-align:center">$7$</td>
+<td style="text-align:center"><code>1.0 + 2^-8 == 1.0</code></td>
+<td style="text-align:center"><strong>$256$</strong></td>
+<td style="text-align:left">绝对不可用作矩阵乘累加器</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FP16</strong></td>
+<td style="text-align:center">$10$</td>
+<td style="text-align:center"><code>1.0 + 2^-11 == 1.0</code></td>
+<td style="text-align:center"><strong>$2,048$</strong></td>
+<td style="text-align:left">超过 $K=2048$ 即彻底卡死！早期 FP16 累加必须拆块</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Hopper FP8 WGMMA 内部累加</strong></td>
+<td style="text-align:center">$13$（14-bit 有效位）</td>
+<td style="text-align:center"><code>1.0 + 2^-14 == 1.0</code></td>
+<td style="text-align:center">$16,384$（且每 4 条 WGMMA 周期性晋升 FP32）</td>
+<td style="text-align:left">需显式 FP32 Promotion（如 DeepSeek-V3 论文中指出的 Hopper FP8 硬件精度陷阱）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FP32</strong></td>
+<td style="text-align:center">$23$</td>
+<td style="text-align:center"><code>1.0 + 2^-24 == 1.0</code></td>
+<td style="text-align:center"><strong>$16,777,216$</strong></td>
+<td style="text-align:left">完全覆盖所有现代 LLM 隐藏层维度，成为 Tensor Core 黄金累加标准</td>
+</tr>
+</tbody>
+</table></div>
+<div class="callout"><p><strong>硬件微架构联系：为什么树形分块归约（Tree / Tiled Reduction）比串行累加更准？</strong><br>
+如 Slide 52 的 <code>(32 + 3.5) + 4 = 32</code> vs <code>32 + (3.5 + 4) = 40</code> 所示，串行线性累加使部分和 $S$ 迅速膨胀，导致后续小项反复被大累加和淹没（最坏误差 $O(K \epsilon_{\text{mach}})$）。相反，采用<strong>成对树形归约（Pairwise / Tree Reduction）</strong>或先在局部小分块内累加再合并（如 Tensor Core MMA 沿 $K$ 维每 16/32 个元素先在内部高位宽宽累加树求和，再加到 FP32 寄存器），可以将累加误差界从 $O(K\epsilon)$ 压缩至 $O(\epsilon \log_2 K)$——这正是高性能 CUDA/Triton 内核中分块归约同时赢下<strong>并行吞吐</strong>与<strong>数值精度</strong>的双重原因。</p>
+</div>
+<h3 id="52-随机舍入stochastic-rounding-sr的无偏性与方差界严格证明">5.2 随机舍入（Stochastic Rounding, SR）的无偏性与方差界严格证明</h3>
+<p>在低比特训练（尤其是 <strong>NVFP4 反向梯度量化</strong> <code>arXiv:2509.25149</code> 或低精度权重更新）中，标准确定性舍入（RTNE）存在致命缺陷：当大量小梯度持续落在同一区间且满足 $|\Delta w| < \Delta / 2$ 时，RTNE 每次都确定性地向 $0$ 舍入，产生<strong>系统性一阶偏置（Systematic Bias）</strong>，导致训练完全停滞。</p>
+<p><strong>随机舍入（Stochastic Rounding, SR）的定义</strong>：
+设实数 $x$ 落入目标浮点格式相邻两个离散网格点 $[x_l, x_u]$ 之间，局部网格间距 $\Delta = x_u - x_l > 0$，记相对位置 $p = \dfrac{x - x_l}{\Delta} \in [0, 1]$。随机舍入按如下概率分布输出随机变量 $\text{SR}(x)$：</p>
+<p>\[
+\text{SR}(x) = \begin{cases}
+x_u, & \text{以概率 } p = \dfrac{x - x_l}{\Delta} \\[6pt]
+x_l, & \text{以概率 } 1 - p = \dfrac{x_u - x}{\Delta}
+\end{cases}
+\]</p>
+<p><strong>证明一：严格零偏置（Unbiasedness）</strong></p>
+<p>\[
+\begin{aligned}
+\mathbb{E}[\text{SR}(x)] &= x_u \cdot \frac{x - x_l}{\Delta} + x_l \cdot \frac{x_u - x}{\Delta} \\
+&= \frac{x_u x - x_u x_l + x_l x_u - x_l x}{\Delta} \\
+&= \frac{(x_u - x_l)\,x}{\Delta} = \frac{\Delta \cdot x}{\Delta} = x
+\end{aligned}
+\]</p>
+<p>即使某步微小更新 $\delta \ll \Delta / 2$（在 RTNE 下 100% 被抹零），在 SR 下仍以概率 $\delta / \Delta$ 向前迈出一步 $\Delta$，经过 $T$ 步独立更新后的期望累计位移严格等于 $T \cdot \delta$，<strong>彻底消除低精度更新停滞</strong>！</p>
+<p><strong>证明二：方差严格上界 $\text{Var}(\text{SR}(x)) \le \Delta^2 / 4$</strong>
+令舍入误差 $\varepsilon = \text{SR}(x) - x$。由于 $\mathbb{E}[\varepsilon] = 0$，且 $\varepsilon$ 仅取两值：以概率 $p$ 取 $(1-p)\Delta$，以概率 $1-p$ 取 $-p\Delta$，故其方差为：</p>
+<p>\[
+\begin{aligned}
+\text{Var}(\text{SR}(x)) = \mathbb{E}[\varepsilon^2] &= p \cdot [(1 - p)\Delta]^2 + (1 - p) \cdot (-p\Delta)^2 \\
+&= \Delta^2 \, p(1 - p)\big[(1 - p) + p\big] \\
+&= \Delta^2 \, p(1 - p)
+\end{aligned}
+\]</p>
+<p>由基本不等式 $p(1-p) = \frac{1}{4} - \left(p - \frac{1}{2}\right)^2 \le \frac{1}{4}$（当且仅当 $p = \frac{1}{2}$ 即中点处取等号），立即得到：</p>
+<p>\[\text{Var}(\text{SR}(x)) \le \frac{\Delta^2}{4}, \qquad \text{RMSE}_{\text{avg}}\left(\frac{1}{T}\sum_{t=1}^T \text{SR}(x_t)\right) \le \frac{\Delta}{2\sqrt{T}}\]</p>
+<p>正因如此，NVIDIA 在 Blackwell 硬件及 NVFP4 预训练配方中，明确将<strong>硬件随机舍入（Hardware SR）应用于反向传播梯度量化</strong>（防止大量微小梯度被 FP4 粗网格系统性截断），而在前向激活/权重中保留 RTNE（因为前向误差直接注入当前步损失，更看重最小化单步瞬时方差而非跨步期望无偏性）。</p>
+<hr>
+<h2 id="6-gpu-内核工程排障清单编译器fma-与分布重塑">6. GPU 内核工程排障清单：编译器、FMA 与分布重塑</h2>
+<p>结合 Paulius 在 Slides 8、47、50–53 中的一线实战经验，编写高性能数值 GPU 内核时必须警惕以下四个隐蔽陷阱：</p>
+<ol>
+<li><strong>无符号整数循环索引引发的寄存器暴涨（Slide 8）</strong>：
+在 CUDA C++ 中，C++ 标准把 <code>uint32_t</code> / <code>size_t</code> 的加法溢出定义为合法的模 $2^{32}$ / $2^{64}$ 回绕。当编译器（<code>nvcc</code> / PTXAS）计算数组寻址偏移 <code>base + (uint32_t)(i + offset) * stride</code> 时，无法证明 <code>i + offset</code> 不会发生 32-bit 回绕，因此无法将其合并为单条带常量位移的 <code>LDG</code> 访存指令，被迫保留额外中间寄存器。在 Paulius 的实测中，<strong>128 元素/线程的 LayerNorm 核函数寄存器占用从 143 飙升至 168</strong>——跨过 128/168 寄存器分档阈值，直接导致每个 SM 的活跃 Warp 数大幅下降。<strong>准则</strong>：除非确实需要位掩码操作，GPU 核函数内的循环计数器与张量偏移索引优先使用有符号 <code>int32_t</code> / <code>int64_t</code>。</li>
+<li><strong>FMA 融合导致的 Kahan 负值/非零异常（Slide 53）</strong>：
+对于形如 <code>sqrt(x * x - y * y)</code> 或方差计算 <code>E[x^2] - (E[x])^2</code> 的公式，当 $x = y$ 且 $x^2$ 不可精确表示时，编译器若自动收缩为 <code>fma(x, x, -__fmul_rn(y, y))</code>，可能得出微小的<strong>负数</strong>，直接让 <code>sqrt</code> 吐出 <code>NaN</code> 并污染整个训练 Batch！<strong>准则</strong>：涉及非负二次差或精确对称抵消的关键算子，需使用 <code>fmaxf(0.0f, ...)</code> 保护，或对局部乘法使用 <code>__fmul_rn</code> 禁用不期望的 FMA 收缩（全局调试可用 <code>--fmad=false</code>）。</li>
+<li><strong>非结合律引发的确定性（Determinism）漂移（Slide 50）</strong>：
+<code>atomicAdd</code>、动态工作队列（Persistent Kernel Work-Stealing）以及不同 GPU 架构的 MMA K-tile 大小都会改变累加括号顺序。在分布式多卡训练或回归测试中，不要期待跨架构或开原子归约下的 bit-exact 一致；若必须实现位级可复现，应固定 Split-K 规约树拓扑并使用确定性归约内核。</li>
+<li><strong>面向超低比特的分布重塑（Slide 47）</strong>：
+仅靠格式升级还不足以压榨 4-bit 极限——当 Transformer 某些通道持续出现超大离群值时，通过 <strong>SmoothQuant</strong>（通道尺度迁移）、<strong>AWQ</strong>（激活感知权重保护）、<strong>SVDQuant</strong>（低秩分支剥离离群值）或 <strong>RHT（随机哈达玛正交变换）</strong> 在数学等价前提下把尖峰能量摊薄到所有维度，是配合 NVFP4/MXFP4 实现接近无损精度的关键系统协同手段。</li>
+</ol>
+<div class="callout"><p><strong>全讲核心法则速查</strong><br>
+① <strong>精密度 $\neq$ 准确度</strong>：高尾数不代表误差小，缩放范围匹配同样关键；<br>
+② <strong>指数 $E$ 管下溢/上溢，尾数 $M$ 管更新跳过与量化信噪比</strong>；<br>
+③ <strong>缩小块尺寸 + 提高缩放因子精度（NVFP4 = 16 元素 + E4M3 + FP32）</strong> 同时打击离群值爆炸半径与 2 的幂次 50% 范围浪费；<br>
+④ <strong>累加必用高精度（FP32），超低比特反向梯度用随机舍入（SR）消除系统偏置</strong>。</p>
+</div>
+<hr>
+<h2 id="7-深度推导与自测实战题">7. 深度推导与自测实战题</h2>
+<details class="problem-details"><summary>练习 1：手算 FP8 E4M3 最大值与 FP16 次正规数精度衰减</summary><div class="details-body"><p><strong>题目</strong>：</p>
+<ol>
+<li>根据 OCP FP8 <code>E4M3</code> 规范（$\text{bias} = 7$，无 $\pm\infty$，仅 <code>S.1111.111</code> 为 NaN），手工解码位串 <code>0.1111.110</code> 与 <code>0.0000.001</code>，并计算 <code>E4M3</code> 的总动态范围（以 binades 和十进制数量级表示）。</li>
+<li>在 FP16（<code>E5M10</code>, $\text{bias}=15$）中，比较 <code>0.00000.1010000000</code> 与 <code>0.00000.0010100000</code> 两个次正规数的精确十进制值与有效精度位数（剩余可用尾数位），说明为何次正规数在 Range-Precision 图上呈现线性斜坡。</li>
+</ol>
+<p><strong>完整解答</strong>：</p>
+<ol>
+<li>
+<p><strong>OCP FP8 <code>E4M3</code> 解码</strong>：</p>
+<ul>
+<li>位串 <code>0.1111.110</code>：符号位 $S=0$，偏置指数 $e = 1111_2 = 15$，去偏置指数 $15 - 7 = 8$；尾数含隐含前导 1，为 $1.110_2 = 1 + 2^{-1} + 2^{-2} = 1.75$。因此：
+\[V_{\max} = 2^8 \times 1.75 = 256 \times 1.75 = \mathbf{448}\]</li>
+<li>位串 <code>0.0000.001</code>（最小正次正规数）：指数全 <code>0</code>，固定使用最小正规指数 $1 - \text{bias} = -6$，且无隐含前导 1，尾数为 $0.001_2 = 2^{-3}$。因此：
+\[V_{\min,\text{sub}} = 2^{-6} \times 2^{-3} = 2^{-9} = \frac{1}{512} \approx \mathbf{1.953125 \times 10^{-3}}\]</li>
+<li>动态范围：
+\[\text{DR}_{\text{binades}} = \log_2\!\left(\frac{448}{2^{-9}}\right) = \log_2(448 \times 512) = \log_2(229376) \approx \mathbf{17.81\text{ binades}}\]
+\[\text{DR}_{\text{decades}} = \log_{10}(229376) \approx \mathbf{5.36\text{ 个十进制数量级}}\]
+（与 Paulius 在 Slide 35 给出的“~18 binades”完全吻合！）</li>
+</ul>
+</li>
+<li>
+<p><strong>FP16 次正规数对比</strong>：</p>
+<ul>
+<li><code>0.00000.1010000000</code>：固定指数 $1 - 15 = -14$，尾数 $0.101_2 = 2^{-1} + 2^{-3} = 0.625$。
+\[\text{值} = 2^{-14} \times 0.625 = 2^{-15} \times 1.25 \approx 3.8147 \times 10^{-5}\]
+最高位 <code>1</code> 位于第 1 个小数位（代表 $2^{-15}$ binade），其右侧还有 <strong>9 位</strong>可自由变化的尾数位（精度 $= 9$ bits，共 $2^9 = 512$ 个样本）。</li>
+<li><code>0.00000.0010100000</code>：尾数右移 2 位变为 $0.00101_2 = 2^{-3} + 2^{-5}$。
+\[\text{值} = 2^{-14} \times (2^{-3} + 2^{-5}) = 2^{-17} \times 1.25 \approx 9.5367 \times 10^{-6}\]
+最高位 <code>1</code> 位于第 3 个小数位（代表 $2^{-17}$ binade），其右侧仅剩 <strong>7 位</strong>有效尾数位（精度 $= 7$ bits，共 $2^7 = 128$ 个样本）。</li>
+<li><strong>斜坡成因</strong>：每向左跨越 1 个次正规 binade（量级缩小 $2\times$），尾数高位就多消耗 1 个前导 <code>0</code>，有效精度位数严格减 1（样本数减半），故在（$\log_2 |x|$ vs 精度位数）坐标系中形成斜率为 $+1$ 的直线斜坡，直至 $2^{-24}$ 处仅剩 1 个点（精度 0 bit）。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>练习 2：定量对比 MXFP4 与 NVFP4 在含离群值 32 元素块上的量化误差</summary><div class="details-body"><p><strong>题目</strong>：
+给定一个长度为 32 的激活向量块 $x \in \mathbb{R}^{32}$：</p>
+<ul>
+<li>前半段（索引 $0 \dots 15$）：$x_0 = 3.10$（稀疏离群值），其余 15 个正常元素均为 $0.21$；</li>
+<li>后半段（索引 $16 \dots 31$）：全部 16 个正常元素均为 $0.21$。</li>
+</ul>
+<p>忽略第二级 FP32 缩放引入的舍入，采用“不溢出最大利用率”配方分别用 <strong>OCP MXFP4（$B=32$, <code>UE8M0</code>）</strong> 与 <strong>NVIDIA NVFP4（$B=16$, <code>E4M3</code>）</strong> 进行量化与反量化，精确计算：</p>
+<ol>
+<li>两种格式各自选出的编码缩放因子、量化码值与反量化结果；</li>
+<li>整个 32 元素块上的均方量化误差（MSE）与信噪比（SQNR, dB）。</li>
+</ol>
+<p><strong>完整解答</strong>：
+FP4 <code>E2M1</code> 的正样本集合为 $\{0, 0.5, 1, 1.5, 2, 3, 4, 6\}$（$V_{\max} = 6.0$）。首先计算原始信号的平均功率（每元素均方值）：
+\[P_{\text{sig}} = \frac{1}{32}\left(3.10^2 + 31 \times 0.21^2\right) = \frac{9.61 + 1.3671}{32} = \frac{10.9771}{32} \approx 0.34303\]</p>
+<p><strong>方案 A：OCP MXFP4（单个 $B=32$ 块 + <code>UE8M0</code> 缩放）</strong></p>
+<ul>
+<li>整块 $\text{amax} = 3.10$，理想编码乘数 $c^* = 6.0 / 3.10 \approx 1.9355$；</li>
+<li><code>UE8M0</code> 仅允许取 $2^k$，由于 $2 \times 3.10 = 6.20 > 6.0$ 溢出，被迫退回 <strong>$c = 1.0$</strong>（解码缩放 $s = 1.0$），不仅完全浪费了 <code>4.0</code> 与 <code>6.0</code> 两个高端码位，还大幅拉高了量化下溢门限；</li>
+<li>量化与反量化：
+<ul>
+<li>离群值 $x_0 = 3.10 \xrightarrow{\times 1.0} 3.10 \xrightarrow{\text{E2M1}} 3.0 \xrightarrow{/1.0} \hat{x}_0 = 3.00$，误差 $-0.10$；</li>
+<li>其余 31 个元素 $0.21 \xrightarrow{\times 1.0} 0.21 < 0.25 \xrightarrow{\text{E2M1}} \mathbf{0.0}$（<strong>全部被离群值冲刷下溢归零，Flush to 0！</strong>），误差 $-0.21$；</li>
+</ul>
+</li>
+<li>总 MSE 与 SQNR：
+\[\text{MSE}_{\text{MXFP4}} = \frac{(-0.10)^2 + 31 \times (-0.21)^2}{32} = \frac{0.01 + 1.3671}{32} = \frac{1.3771}{32} \approx \mathbf{4.303 \times 10^{-2}}\]
+\[\text{SQNR}_{\text{MXFP4}} = 10 \log_{10}\!\left(\frac{0.34303}{0.04303}\right) \approx \mathbf{9.02\text{ dB}}\]</li>
+</ul>
+<p><strong>方案 B：NVIDIA NVFP4（拆分为两个 $B=16$ 微块 + <code>E4M3</code> 缩放）</strong></p>
+<ul>
+<li><strong>微块 1（索引 $0 \dots 15$，$\text{amax}_1 = 3.10$）</strong>：
+<ul>
+<li>理想编码乘数 $c_1^* = 6.0 / 3.10 \approx 1.9355$；</li>
+<li><code>E4M3</code> 在 $[1, 2)$ 内的最大合法值为 <strong>$c_1 = 1.875$</strong>（$1.111_2 \times 2^0$，验证 $1.875 \times 3.10 = 5.8125 \le 6.0$，不溢出）；</li>
+<li>离群值 $x_0 = 3.10 \xrightarrow{\times 1.875} 5.8125 \xrightarrow{\text{E2M1}} 6.0 \xrightarrow{/1.875} \hat{x}_0 = 3.20$，误差 $+0.10$；</li>
+<li>同块内 15 个正常元素 $0.21 \xrightarrow{\times 1.875} 0.39375 > 0.25 \xrightarrow{\text{E2M1}} \mathbf{0.5} \xrightarrow{/1.875} \hat{x}_i = \frac{4}{15} \approx 0.26667$（<strong>成功避免下溢归零！</strong>），误差 $+0.05667$。</li>
+</ul>
+</li>
+<li><strong>微块 2（索引 $16 \dots 31$，$\text{amax}_2 = 0.21$ ——完全隔脱离群值爆炸半径！）</strong>：
+<ul>
+<li>理想编码乘数 $c_2^* = 6.0 / 0.21 \approx 28.5714$；</li>
+<li><code>E4M3</code> 在 $[16, 32)$ 内步长为 $2$（合法值 $16, 18, \dots, 28, 30$），最大不溢出值为 <strong>$c_2 = 28.0$</strong>（$1.110_2 \times 2^4$，验证 $28.0 \times 0.21 = 5.88 \le 6.0$）；</li>
+<li>全部 16 个元素 $0.21 \xrightarrow{\times 28.0} 5.88 \xrightarrow{\text{E2M1}} 6.0 \xrightarrow{/28.0} \hat{x}_i = \frac{3}{14} \approx 0.21429$，误差仅 $+0.00429$。</li>
+</ul>
+</li>
+<li><strong>总 MSE 与 SQNR</strong>：
+\[\text{MSE}_{\text{NVFP4}} = \frac{0.10^2 + 15 \times 0.05667^2 + 16 \times 0.00429^2}{32} = \frac{0.01 + 0.04817 + 0.00029}{32} \approx \mathbf{1.827 \times 10^{-3}}\]
+\[\text{SQNR}_{\text{NVFP4}} = 10 \log_{10}\!\left(\frac{0.34303}{0.001827}\right) \approx \mathbf{22.74\text{ dB}}\]</li>
+</ul>
+<p><strong>结论</strong>：在同一离群值场景下，NVFP4 凭借 <strong><code>E4M3</code> 精细缩放把微块 1 的小激活从下溢死亡区抢救出来</strong>，同时凭借 <strong>$B=16$ 微块把微块 2 彻底隔离出爆炸半径</strong>，最终将均方量化误差暴降 <strong>$23.6\times$</strong>，信噪比跃升 <strong>$+13.72\text{ dB}$</strong>！</p>
+</div></details>
+<details class="problem-details"><summary>练习 3：FP16 累加停滞与随机舍入（SR）跨步梯度累积收敛分析</summary><div class="details-body"><p><strong>题目</strong>：</p>
+<ol>
+<li>在 $K = 8192$ 维向量点积中，设 $a_k = b_k = 1.0$（$\forall k = 1, \dots, 8192$）。若以串行顺序在 <strong>FP16（RTNE）</strong> 累加器中执行 <code>acc = fl_fp16(acc + a_k * b_k)</code>，最终输出结果是多少？相比真实值 $8192$ 误差百分比多大？</li>
+<li>设某权重初值 $w_0 = 1.0$，在 <strong>BF16（$M=7$）</strong> 网格上连续进行 $T = 1000$ 步恒定梯度下降更新，每步真实更新量 $\delta = -1.0 \times 10^{-3}$。
+<ul>
+<li>若使用 <strong>RTNE</strong>，经过 1000 步后 $w_{1000}$ 为多少？</li>
+<li>若使用 <strong>随机舍入（SR）</strong>，求 $\mathbb{E}[w_{1000}]$、单步方差以及 1000 步累计误差的标准差上界。</li>
+</ul>
+</li>
+</ol>
+<p><strong>完整解答</strong>：</p>
+<ol>
+<li>
+<p><strong>FP16 串行累加停滞计算</strong>：</p>
+<ul>
+<li>在 FP16（$M=10$）中，当累加和 <code>acc</code> 达到 $2^{11} = \mathbf{2048}$ 时，所在区间 $[2048, 4096)$ 的步长为 $\text{ULP}(2048) = 2^{11 - 10} = 2.0$；</li>
+<li>第 2049 次加法计算 $2048 + 1.0 = 2049$，恰好处于 $2048$（尾数 <code>...0</code> 偶数）与 $2050$（尾数 <code>...1</code> 奇数）的正中点；</li>
+<li>依据 IEEE RTNE 规则向偶数舍入，结果精确停留在 <strong><code>2048.0</code></strong>！此后第 2050 步一直到第 8192 步全部被完全淹没。</li>
+<li>最终输出为 <strong><code>2048.0</code></strong>（真实值 $8192$），相对误差高达 <strong>$-75.0\%$</strong>！</li>
+</ul>
+</li>
+<li>
+<p><strong>BF16 权重更新：RTNE vs 随机舍入（SR）</strong>：</p>
+<ul>
+<li>在 $w_0 = 1.0$ 左侧紧邻区间 $[0.5, 1.0)$ 内，BF16（$M=7$）的步长为 $\Delta = 2^{-1 - 7} = 2^{-8} = 0.00390625$（注：向右为 $2^{-7}=0.0078125$，向左降档后立即进入 $[0.5, 1.0)$，步长 $\Delta = 2^{-8}$）。</li>
+<li><strong>RTNE 结果</strong>：由于 $|\delta| = 0.001 < \frac{1}{2}\Delta = 0.001953125$，每一步更新 <code>fl_bf16(1.0 - 0.001)</code> 都精确舍入回 $1.0$。经过 $T = 1000$ 步后：
+\[w_{1000}^{(\text{RTNE})} = \mathbf{1.000} \quad (\text{本应降至 } 0.000\text{，发生 100\% Update Skipping！})\]</li>
+<li><strong>随机舍入（SR）结果</strong>：
+<ul>
+<li>由无偏性定理，每步满足 $\mathbb{E}[w_t \mid w_{t-1}] = w_{t-1} + \delta$，由迭代期望法则（Tower Property）：
+\[\mathbb{E}[w_{1000}^{(\text{SR})}] = w_0 + 1000 \cdot (-10^{-3}) = \mathbf{0.000} \quad (\text{精确无偏！})\]</li>
+<li>在整个下降区间 $[0, 1.0]$ 内，最大网格步长出现在 $[0.5, 1.0]$ 区间，为 $\Delta_{\max} = 2^{-8} \approx 3.906 \times 10^{-3}$。每步条件方差受控于 $\text{Var}(\varepsilon_t \mid w_{t-1}) \le \Delta_{\max}^2 / 4$（且随着 $w_t$ 减小进入更低 binade，实际局部 $\Delta$ 还会指数级变小！）。</li>
+<li>由于各步舍入误差构成鞅差序列（$\mathbb{E}[\varepsilon_t \varepsilon_s] = 0$ for $t \neq s$），总累积误差方差满足：
+\[\text{Var}\!\left(w_{1000}^{(\text{SR})} - w_{1000}^{\text{exact}}\right) = \sum_{t=1}^{1000} \mathbb{E}[\varepsilon_t^2] \le 1000 \cdot \frac{\Delta_{\max}^2}{4} = 250 \times 2^{-16} \approx 3.815 \times 10^{-3}\]</li>
+<li>标准差上界为 $\sqrt{3.815 \times 10^{-3}} \approx \mathbf{0.0618}$（若计入下降至 $[0.25, 0.5)$、$[0.125, 0.25)$ 等更密 binade 的分段步长，实际标准差仅为约 $0.04$），相比 RTNE 彻底卡死在 $1.000$（误差 $1.000$）实现了数量级的收敛飞跃。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ol>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-042/"><span class="pager-dir">← 上一讲 (L42)</span><span class="pager-title">L42 Turing INT8 矩阵乘</span></a>
+        <a class="pager-card next" href="../lecture-037/"><span class="pager-dir">下一讲 (L37) →</span><span class="pager-title">L37 SASS 与 GPU 微架构</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-全景学习地图与交互比特解剖">1. 全景学习地图与交互比特解剖</a></li><li class="toc-h2"><a href="#2-现代-ai-浮点与微缩放格式完整规格总表">2. 现代 AI 浮点与微缩放格式完整规格总表</a></li><li class="toc-h3"><a href="#硬件位布局与-nvfp4-两级微缩放two-level-microscaling层级图">硬件位布局与 NVFP4 两级微缩放（Two-Level Microscaling）层级图</a></li><li class="toc-h2"><a href="#3-核心推导一为什么梯度偏爱动态范围e而权重激活偏爱精密度m">3. 核心推导一：为什么梯度偏爱动态范围（$E$），而权重/激活偏爱精密度（$M$）？</a></li><li class="toc-h2"><a href="#4-核心推导二严格证明-nvfp4block16-e4m3为何击败-ocp-mxfp4block32-ue8m0">4. 核心推导二：严格证明 NVFP4（Block=16, E4M3）为何击败 OCP MXFP4（Block=32, UE8M0）</a></li><li class="toc-h3"><a href="#41-定理一ue8m0-2-的幂次缩放最高浪费-50-动态范围最坏-2times-误差-602-db-sqnr-损失">4.1 定理一：UE8M0 2 的幂次缩放最高浪费 50% 动态范围（最坏 $2\times$ 误差 / 6.02 dB SQNR 损失）</a></li><li class="toc-h3"><a href="#42-缩小块尺寸b32-to-16的极值统计收益与第二级-fp32-缩放">4.2 缩小块尺寸（$B=32 \to 16$）的极值统计收益与第二级 FP32 缩放</a></li><li class="toc-h3"><a href="#43-存储账本对比effective-bits-per-element">4.3 存储账本对比（Effective Bits per Element）</a></li><li class="toc-h2"><a href="#5-核心推导三长内积-swamping-停滞界与随机舍入stochastic-rounding无偏性证明">5. 核心推导三：长内积 Swamping 停滞界与随机舍入（Stochastic Rounding）无偏性证明</a></li><li class="toc-h3"><a href="#51-内积维度-k-的-swamping-停滞界推导">5.1 内积维度 $K$ 的 Swamping 停滞界推导</a></li><li class="toc-h3"><a href="#52-随机舍入stochastic-rounding-sr的无偏性与方差界严格证明">5.2 随机舍入（Stochastic Rounding, SR）的无偏性与方差界严格证明</a></li><li class="toc-h2"><a href="#6-gpu-内核工程排障清单编译器fma-与分布重塑">6. GPU 内核工程排障清单：编译器、FMA 与分布重塑</a></li><li class="toc-h2"><a href="#7-深度推导与自测实战题">7. 深度推导与自测实战题</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 13: Ring Attention 与超长序列分布式注意力 · 交互精学版 · GPU MODE</title>
+  <meta name="description" content="Andreas Koepf · 环形 KV 通信隐藏、数值稳定 LogSumExp 合并与序列长度 FLOPS 缩放分析" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../lecture-013/" class="">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_013" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link active" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L13 · 交互精学版</div>
+        <h1 class="chapter-title">Lecture 13: Ring Attention 与超长序列分布式注意力</h1>
+        <p class="chapter-subtitle">Andreas Koepf · 环形 KV 通信隐藏、数值稳定 LogSumExp 合并与序列长度 FLOPS 缩放分析</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_013" target="_blank" rel="noopener">gpu-mode/lectures/lecture_013 ↗</a></span>
+          <span>·</span>
+          <a href="../../lecture-013/">切换至完整讲义版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本精学指南从分布式系统架构、数值线性代数与 GPU 硬件执行流水线三个维度，对 <strong>GPU MODE Lecture 13: Ring Attention</strong> 进行深度拆解。我们不仅严格补全幻灯片中省略的三个核心数学证明——<strong>零通信开销的临界序列长度推导</strong>、<strong>基于 Sigmoid 的数值无溢出 LogSumExp 块合并证明</strong>、以及<strong>因果掩码负载失衡与 Striped / Zig-Zag 均衡证明</strong>，还将完整刻画 4-GPU 双缓冲计算-通信重叠流水线与单卡 Flash-Decoding 的统一抽象。</p>
+<hr>
+<h2 id="一系统定位与学习地图为什么-flashattention-还不够">一、系统定位与学习地图：为什么 FlashAttention 还不够？</h2>
+<p>在现代大模型分布式并行体系（4D Parallelism：数据并行 DP、张量并行 TP、流水线并行 PP、上下文并行 CP）中，<strong>Ring Attention 是上下文并行（Context Parallelism, CP）的核心算法</strong>。它解决的是单卡 FlashAttention 无法独自突破的<strong>线性显存墙（Linear HBM Capacity Wall）</strong>。</p>
+<p>回顾注意力机制的三代显存与算力演进：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">层级</th>
+<th style="text-align:left">核心机制</th>
+<th style="text-align:center">激活显存复杂度（单卡）</th>
+<th style="text-align:left">核心瓶颈与适用范围</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Vanilla Attention</strong></td>
+<td style="text-align:left">显式物化 $S = QK^T$ 与 $P = \mathrm{softmax}(S)$ 至 HBM</td>
+<td style="text-align:center">$O(N^2)$</td>
+<td style="text-align:left">$N = 16\text{K}$ 时单层分数矩阵即耗尽 HBM</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FlashAttention (v1/v2/v3)</strong></td>
+<td style="text-align:left">片上 SRAM 分块 + Online Softmax，反向重计算</td>
+<td style="text-align:center">$O(N)$</td>
+<td style="text-align:left">单卡显存受限于 $Q, K, V, O, \mathrm{d}O, \text{LSE}$ 与 FFN 激活，$N \ge 10^5\text{–}10^6$ 触发 OOM</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Ring Attention (CP)</strong></td>
+<td style="text-align:left">沿序列维跨 $P$ 张 GPU 切分 + 环形 P2P 异步传递 KV + LSE 跨卡合并</td>
+<td style="text-align:center">$O(N / P)$</td>
+<td style="text-align:left">上下文长度随 GPU 数量 $P$ 线性扩展至百万乃至上亿 token</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="11-为什么二次方-flops-在大隐藏维度下来得更晚">1.1 为什么二次方 FLOPS 在大隐藏维度下“来得更晚”？</h3>
+<p>单层标准 Transformer（含 $Q, K, V, O$ 线性投影与 $4h$ 扩展的 FFN）的总前向 FLOPS 为：</p>
+<p>\[\mathrm{FLOPS}(s, h) = \underbrace{24 s h^2}_{\text{投影 } 8sh^2 + \text{FFN } 16sh^2} + \underbrace{4 s^2 h}_{\text{注意力 } QK^T(2s^2h) + PV(2s^2h)}\]</p>
+<p>将每 token 计算量写成关于基准序列长度 $s_1$ 的比值：</p>
+<p>\[\frac{\mathrm{FLOPS}(s_2) / s_2}{\mathrm{FLOPS}(s_1) / s_1} = \frac{24h^2 + 4 s_2 h}{24h^2 + 4 s_1 h} = \frac{6h + s_2}{6h + s_1}\]</p>
+<p>这一闭式表达式清晰揭示了 Lecture 13（Slide 9 与 <code>FLOPS_scaling_attention_sequence_length.ods</code>）的本质：</p>
+<ul>
+<li>当 $s \ll 6h$ 时，分母与分子均由线性项 $6h$ 主导，扩长序列对每 token 算力开销影响极小；</li>
+<li>只有当序列长度越过交叉点 <strong>$s = 6h$</strong>（对于 Llama-65B 的 $h=8192$，交叉点为 $s = 49{,}152$；对于 GPT-3 175B 的 $h=12288$，交叉点高达 $s = 73{,}728$），$O(s^2)$ 注意力算力才真正超过 FFN 与线性投影；</li>
+<li><strong>系统工程启示</strong>：正是因为 $O(s^2)$ 计算量在长序列下呈二次方膨胀，而跨卡传递 KV 的通信量仅呈 $O(s)$ 线性增长，才创造了<strong>用计算时间完全覆盖（hide）环形通信时间</strong>的物理可能！</li>
+</ul>
+<hr>
+<h2 id="二核心推导一零通信开销zero-overhead的临界序列长度">二、核心推导一：零通信开销（Zero-Overhead）的临界序列长度</h2>
+<p>Ring Attention 最具吸引力的系统特性在于：当每张 GPU 负责的序列块长度 $c = N / P$ 超过某个硬件临界阈值 $c_{\min}$ 时，<strong>跨设备 P2P 通信延迟可以被完全隐藏在本地 FlashAttention 计算时间之后，实现近乎 100% 的弱扩展效率</strong>。下面给出严格推导。</p>
+<h3 id="21-单步本地计算量-vs-单步-kv-通信量">2.1 单步本地计算量 vs 单步 KV 通信量</h3>
+<p>设总序列长度为 $N$，环形组内有 $P$ 张 GPU，每张 GPU 持有的局部序列块长度为 $c = N / P$。设模型隐藏维度（全部注意力头拼接后）为 $d = H_q \cdot d_h$，元素字节数为 $b_{\text{elem}}$（FP16/BF16 下 $b_{\text{elem}} = 2\text{ bytes}$）。</p>
+<p>在 Ring Attention 的任意一个通信-计算重叠步骤（Ring Step）中，每张 GPU 并行执行两项任务：</p>
+<ol>
+<li>
+<p><strong>计算任务（Compute Stream）</strong>：使用本地固定查询块 $Q_i \in \mathbb{R}^{c \times d}$ 与当前驻留的 $(K_j, V_j) \in \mathbb{R}^{c \times d}$ 计算局部精确注意力：</p>
+<ul>
+<li>分数矩阵乘 $S_{ij} = Q_i K_j^T$：每头执行 $(c \times d_h) \times (d_h \times c)$ GEMM，共 $2 H_q c^2 d_h = 2 c^2 d$ FLOPs；</li>
+<li>值矩阵乘 $O_{ij} = P_{ij} V_j$：每头执行 $(c \times c) \times (c \times d_h)$ GEMM，共 $2 H_q c^2 d_h = 2 c^2 d$ FLOPs；</li>
+<li><strong>单步总前向计算量</strong>（非因果全块）：
+\[\mathrm{FLOPs}_{\text{step}} = 4 c^2 d = 4 \left(\frac{N}{P}\right)^2 d\]</li>
+<li>若 GPU 的实际有效注意力计算吞吐为 $F_{\text{GPU}}$（单位：FLOP/s），则单步计算时间为：
+\[T_{\text{comp}} = \frac{4 c^2 d}{F_{\text{GPU}}}\]</li>
+</ul>
+</li>
+<li>
+<p><strong>通信任务（NCCL P2P Stream）</strong>：每张 GPU 同时向环上的下一跳发送当前的 $(K_j, V_j)$，并从上一跳接收下一轮所需的 $(K_{j-1}, V_{j-1})$：</p>
+<ul>
+<li>单向发送 $(K_j, V_j)$ 的字节数为 $2 c d \cdot b_{\text{elem}}$；</li>
+<li>同时单向接收 $(K_{j-1}, V_{j-1})$ 的字节数也为 $2 c d \cdot b_{\text{elem}}$；</li>
+<li><strong>全双工双向总通信字节数</strong>为：
+\[\mathrm{Bytes}_{\text{bi}} = 4 c d \cdot b_{\text{elem}} = 4 \left(\frac{N}{P}\right) d \cdot b_{\text{elem}}\]</li>
+<li>设互连链路的双向聚合带宽为 $B_{\text{bi}}$（单向带宽 $B_{\text{uni}} = B_{\text{bi}} / 2$，例如 H100 NVLink 4.0 标称 $900\text{ GB/s}$ 双向 = $450\text{ GB/s}$ TX + $450\text{ GB/s}$ RX），则单步通信时间为：
+\[T_{\text{comm}} = \frac{2 c d \cdot b_{\text{elem}}}{B_{\text{uni}}} = \frac{4 c d \cdot b_{\text{elem}}}{B_{\text{bi}}}\]</li>
+</ul>
+</li>
+</ol>
+<h3 id="22-零开销通信隐藏条件算术强度平衡点">2.2 零开销通信隐藏条件（算术强度平衡点）</h3>
+<p>要使通信完全隐藏在计算背后，必须满足 $T_{\text{comp}} \ge T_{\text{comm}}$：</p>
+<p>\[\frac{4 c^2 d}{F_{\text{GPU}}} \ge \frac{4 c d \cdot b_{\text{elem}}}{B_{\text{bi}}}\]</p>
+<p>两边消去公因子 $4 c d$，立即得到<strong>与隐藏维度 $d$ 无关</strong>的普适临界块长公式：</p>
+<p>\[c_{\min} = \frac{N}{P} \ge \frac{F_{\text{GPU}} \cdot b_{\text{elem}}}{B_{\text{bi}}} = \frac{F_{\text{GPU}} \cdot b_{\text{elem}}}{2 B_{\text{uni}}}\]</p>
+<p>若考虑以下两项现实架构因素，该公式进一步泛化为：</p>
+<ol>
+<li><strong>因果掩码（Causal Masking）</strong>：有效计算量减半为 $\mathrm{FLOPs}_{\text{step}}^{\text{causal}} = 2 c^2 d$（假设已通过 Striped/Zig-Zag 实现完美负载均衡），因此 $c_{\min}$ <strong>翻倍</strong>（$\times 2$）；</li>
+<li><strong>分组查询注意力（GQA, Grouped-Query Attention）</strong>：设查询头数与键值头数之比为 $g = H_q / H_{kv}$（例如 Llama-3 70B 中 $H_q = 64, H_{kv} = 8 \implies g = 8$），则传输的 KV 字节数缩小为原来的 $1/g$，而计算量不变，因此 $c_{\min}$ <strong>缩小为原来的 $1/g$</strong>！</li>
+</ol>
+<p>综合后的<strong>通用临界每卡序列长度公式</strong>为：</p>
+<p>\[c_{\min} = \frac{N}{P} \ge \frac{\alpha_{\text{mask}}}{g} \cdot \frac{F_{\text{GPU}} \cdot b_{\text{elem}}}{B_{\text{bi}}}\]</p>
+<p>其中非因果 $\alpha_{\text{mask}} = 1$，因果 $\alpha_{\text{mask}} = 2$。</p>
+<h3 id="23-nvidia-h100-sxm5-实测硬件参数代入nvlink-vs-infiniband">2.3 NVIDIA H100 SXM5 实测硬件参数代入（NVLink vs InfiniBand）</h3>
+<p>取 <strong>NVIDIA H100 SXM5</strong> 在 BF16（$b_{\text{elem}} = 2\text{ bytes}$）下的两个算力基准：</p>
+<ul>
+<li><strong>理论 Tensor Core 峰值</strong>：$F_{\text{peak}} = 989\text{ TFLOP/s} = 9.89 \times 10^{14}\text{ FLOP/s}$；</li>
+<li><strong>FlashAttention-2 实际持续有效算力</strong>：$F_{\text{eff}} \approx 650\text{ TFLOP/s}$（实测约 65% MFU）。</li>
+</ul>
+<p>对比节点内 <strong>NVLink 4.0</strong>（双向 $B_{\text{bi}} = 900\text{ GB/s}$，单向 $450\text{ GB/s}$）与跨节点 <strong>InfiniBand NDR 400 Gb/s</strong>（单卡配 1 张 400 Gb/s NIC，单向 $B_{\text{uni}} = 50\text{ GB/s}$，全双工双向 $B_{\text{bi}} = 100\text{ GB/s}$；若按保守半双工/单向 $50\text{ GB/s}$ 计入 $B_{\text{interconnect}}$ 则需再乘 $2$）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">互连拓扑与带宽参数</th>
+<th style="text-align:left">配置（掩码 / GQA）</th>
+<th style="text-align:center">按峰值 989 TFLOP/s 计 $c_{\min}$</th>
+<th style="text-align:center">按 FA-2 实测 650 TFLOP/s 计 $c_{\min}$</th>
+<th style="text-align:center">8-GPU 最小总序列长 $N_{\min}$</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>节点内 NVLink 4.0</strong> ($B_{\text{bi}} = 900\text{ GB/s}$)</td>
+<td style="text-align:left">Non-Causal, MHA ($g=1$)</td>
+<td style="text-align:center">$2{,}198\text{ tokens/GPU}$</td>
+<td style="text-align:center">$1{,}444\text{ tokens/GPU}$</td>
+<td style="text-align:center">$\sim 12\text{K–}18\text{K}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>节点内 NVLink 4.0</strong> ($B_{\text{bi}} = 900\text{ GB/s}$)</td>
+<td style="text-align:left">Causal, MHA ($g=1$)</td>
+<td style="text-align:center">$4{,}396\text{ tokens/GPU}$</td>
+<td style="text-align:center">$2{,}889\text{ tokens/GPU}$</td>
+<td style="text-align:center">$\sim 24\text{K–}36\text{K}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>节点内 NVLink 4.0</strong> ($B_{\text{bi}} = 900\text{ GB/s}$)</td>
+<td style="text-align:left">Causal, GQA ($g=8$)</td>
+<td style="text-align:center">$550\text{ tokens/GPU}$</td>
+<td style="text-align:center">$361\text{ tokens/GPU}$</td>
+<td style="text-align:center">$\sim 3\text{K–}4.5\text{K}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>跨节点 IB NDR</strong> ($B_{\text{bi}} = 100\text{ GB/s}, B_{\text{uni}} = 50\text{ GB/s}$)</td>
+<td style="text-align:left">Non-Causal, MHA ($g=1$)</td>
+<td style="text-align:center">$19{,}780\text{ tokens/GPU}$</td>
+<td style="text-align:center">$13{,}000\text{ tokens/GPU}$</td>
+<td style="text-align:center">$\sim 104\text{K–}158\text{K}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>跨节点 IB NDR</strong> ($B_{\text{bi}} = 100\text{ GB/s}, B_{\text{uni}} = 50\text{ GB/s}$)</td>
+<td style="text-align:left">Causal, MHA ($g=1$)</td>
+<td style="text-align:center">$39{,}560\text{ tokens/GPU}$</td>
+<td style="text-align:center">$26{,}000\text{ tokens/GPU}$</td>
+<td style="text-align:center">$\sim 208\text{K–}316\text{K}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>跨节点 IB NDR</strong> ($B_{\text{bi}} = 100\text{ GB/s}, B_{\text{uni}} = 50\text{ GB/s}$)</td>
+<td style="text-align:left">Causal, GQA ($g=8$)</td>
+<td style="text-align:center">$4{,}945\text{ tokens/GPU}$</td>
+<td style="text-align:center">$3{,}250\text{ tokens/GPU}$</td>
+<td style="text-align:center">$\sim 26\text{K–}40\text{K}$</td>
+</tr>
+</tbody>
+</table></div>
+<div class="callout"><p><strong>系统架构核心洞察：反向传播比前向传播更容易隐藏通信，且 GQA 是跨节点 Ring Attention 的加速器</strong></p>
+<ol>
+<li><strong>反向传播优势</strong>：注意力反向传播包含 5 次块级矩阵乘（重算 $S=QK^T$，以及 $\mathrm{d}V = P^T \mathrm{d}O$、$\mathrm{d}P = \mathrm{d}O V^T$、$\mathrm{d}Q = \mathrm{d}S K$、$\mathrm{d}K = \mathrm{d}S^T Q$），计算量为前向的 <strong>$2.5\times$</strong>（$10 c^2 d$ FLOPs），而环形传递的数据为 $(K, V, \mathrm{d}K, \mathrm{d}V)$，通信量仅为前向的 <strong>$2\times$</strong>。因此反向传播的算通比反而比前向高 $25\%$，只要前向能完全隐藏通信，反向必然也能完全隐藏。</li>
+<li><strong>带宽单位防坑</strong>：NVIDIA 规格表通常标注<strong>双向总带宽</strong>（如 H100 NVLink 900 GB/s），而 InfiniBand 网卡常按<strong>单向线速</strong>讨论（400 Gb/s = 50 GB/s）。在 Ring P2P 场景下，每张卡同时发出 $(K, V)$ 且接收 $(K, V)$，全双工链路天然跑满双向带宽——因此只要公式分子写 $4 c d \cdot b_{\text{elem}}$，分母就必须严格对应双向带宽 $B_{\text{bi}}$；若分子写单向载荷 $2 c d \cdot b_{\text{elem}}$，分母则对应单向带宽 $B_{\text{uni}}$。</li>
+<li><strong>GQA 红利</strong>：在 Llama-3 架构（$g = 8$）下，跨节点 InfiniBand 的零开销门槛从近 $40\text{K}$ tokens/GPU 骤降至不足 $5\text{K}$ tokens/GPU，使得 64 卡跨节点训练 512K–1M 上下文几乎零通信损耗。</li>
+</ol>
+</div>
+<h3 id="24-4-gpu-环形双缓冲计算-通信重叠流水线ascii-硬件时序图">2.4 4-GPU 环形双缓冲计算-通信重叠流水线（ASCII 硬件时序图）</h3>
+<p>为防止 NCCL 发送/接收覆盖正在被 FlashAttention 核函数读取的 KV 显存，工程实现必须采用<strong>双缓冲（Double Buffering）</strong>与<strong>双 CUDA Stream</strong>（Compute Stream + P2P Comm Stream）：</p>
+<pre><code class="hljs language-text">4-GPU Ring Topology:  GPU 0 ---&gt; GPU 1 ---&gt; GPU 2 ---&gt; GPU 3 ---&gt; (wrap to GPU 0)
+Each GPU holds fixed Q_r and two KV buffers: Buf_A (curr), Buf_B (next).
+
+Time  | Step 0 (t=0)            | Step 1 (t=1)            | Step 2 (t=2)            | Step 3 (t=3)
+------+-------------------------+-------------------------+-------------------------+------------------------
+GPU 0 |                         |                         |                         |
+Comp  | [FA(Q0, K0, V0)] + LSE  | [FA(Q0, K3, V3)] + LSE  | [FA(Q0, K2, V2)] + LSE  | [FA(Q0, K1, V1)] + LSE
+Comm  | TX(K0,V0)-&gt;G1           | TX(K3,V3)-&gt;G1           | TX(K2,V2)-&gt;G1           | (idle: last step)
+      | RX(K3,V3)&lt;-G3 -&gt; Buf_B  | RX(K2,V2)&lt;-G3 -&gt; Buf_A  | RX(K1,V1)&lt;-G3 -&gt; Buf_B  |
+------+-------------------------+-------------------------+-------------------------+------------------------
+GPU 1 |                         |                         |                         |
+Comp  | [FA(Q1, K1, V1)] + LSE  | [FA(Q1, K0, V0)] + LSE  | [FA(Q1, K3, V3)] + LSE  | [FA(Q1, K2, V2)] + LSE
+Comm  | TX(K1,V1)-&gt;G2           | TX(K0,V0)-&gt;G2           | TX(K3,V3)-&gt;G2           | (idle: last step)
+      | RX(K0,V0)&lt;-G0 -&gt; Buf_B  | RX(K3,V3)&lt;-G0 -&gt; Buf_A  | RX(K2,V2)&lt;-G0 -&gt; Buf_B  |
+------+-------------------------+-------------------------+-------------------------+------------------------
+GPU 2 |                         |                         |                         |
+Comp  | [FA(Q2, K2, V2)] + LSE  | [FA(Q2, K1, V1)] + LSE  | [FA(Q2, K0, V0)] + LSE  | [FA(Q2, K3, V3)] + LSE
+Comm  | TX(K2,V2)-&gt;G3           | TX(K1,V1)-&gt;G3           | TX(K0,V0)-&gt;G3           | (idle: last step)
+      | RX(K1,V1)&lt;-G1 -&gt; Buf_B  | RX(K0,V0)&lt;-G1 -&gt; Buf_A  | RX(K3,V3)&lt;-G1 -&gt; Buf_B  |
+------+-------------------------+-------------------------+-------------------------+------------------------
+GPU 3 |                         |                         |                         |
+Comp  | [FA(Q3, K3, V3)] + LSE  | [FA(Q3, K2, V2)] + LSE  | [FA(Q3, K1, V1)] + LSE  | [FA(Q3, K0, V0)] + LSE
+Comm  | TX(K3,V3)-&gt;G0           | TX(K2,V2)-&gt;G0           | TX(K1,V1)-&gt;G0           | (idle: last step)
+      | RX(K2,V2)&lt;-G2 -&gt; Buf_B  | RX(K1,V1)&lt;-G2 -&gt; Buf_A  | RX(K0,V0)&lt;-G2 -&gt; Buf_B  |
+------+-------------------------+-------------------------+-------------------------+------------------------
+Sync  |   &lt;-- comm.wait() --&gt;   |   &lt;-- comm.wait() --&gt;   |   &lt;-- comm.wait() --&gt;   |   Output O_r ready!
+      |   swap(Buf_A, Buf_B)    |   swap(Buf_A, Buf_B)    |   swap(Buf_A, Buf_B)    |
+</code></pre>
+<p>注意图中关键的同步原语细节：在发起下一轮 <code>isend/irecv</code> 前，必须通过 <code>torch.distributed.batch_isend_irecv</code> 将所有 P2P 操作打包提交，避免死锁（若所有卡同步调用阻塞式 <code>send</code> 再 <code>recv</code> 会瞬间陷入环形死锁！）；同时 <code>comm.wait()</code> 仅在当前步 FlashAttention 计算<strong>之后</strong>调用，确保 $T_{\text{step}} = \max(T_{\text{comp}}, T_{\text{comm}})$。</p>
+<hr>
+<h2 id="三核心推导二分块-logsumexp-合并的严格数学证明与-sigmoid-防溢出形式">三、核心推导二：分块 LogSumExp 合并的严格数学证明与 Sigmoid 防溢出形式</h2>
+<h3 id="31-从全局精确注意力到分块-lse-加权和">3.1 从全局精确注意力到分块 LSE 加权和</h3>
+<p>考虑某一行查询向量 $q \in \mathbb{R}^{1 \times d_h}$ 与被划分为 $P$ 个互不相交块的键/值矩阵 $\{ (K_j, V_j) \}_{j=1}^{P}$。令块 $j$ 的注意力 logits 向量为 $s^{(j)} = q K_j^T / \sqrt{d_h} \in \mathbb{R}^{1 \times c}$。</p>
+<p>定义块 $j$ 的<strong>局部指数和</strong>与<strong>局部 Log-Sum-Exp</strong>：</p>
+<p>\[Z_j = \sum_{k=1}^{c} e^{s^{(j)}_k}, \qquad \mathrm{LSE}_j = \log Z_j = m_j + \log \sum_{k=1}^{c} e^{s^{(j)}_k - m_j}, \quad m_j = \max_k s^{(j)}_k\]</p>
+<p>局部 FlashAttention 核函数在块 $j$ 上精确返回归一化输出 $O_j$ 与标量 $\mathrm{LSE}_j$：</p>
+<p>\[O_j = \frac{1}{Z_j} \sum_{k=1}^{c} e^{s^{(j)}_k} V_{j,k} \implies \sum_{k=1}^{c} e^{s^{(j)}_k} V_{j,k} = Z_j O_j = e^{\mathrm{LSE}_j} O_j\]</p>
+<p>因此，跨全序列 $P$ 个块的全局精确注意力输出 $O$ 可严格写为：</p>
+<p>\[O = \frac{\sum_{j=1}^{P} \sum_{k=1}^{c} e^{s^{(j)}_k} V_{j,k}}{\sum_{m=1}^{P} \sum_{k=1}^{c} e^{s^{(m)}_k}} = \frac{\sum_{j=1}^{P} e^{\mathrm{LSE}_j} O_j}{\sum_{m=1}^{P} e^{\mathrm{LSE}_m}} = \sum_{j=1}^{P} e^{\mathrm{LSE}_j - \mathrm{LSE}_{\text{total}}} O_j\]</p>
+<p>其中全局对数配分函数为 $\mathrm{LSE}_{\text{total}} = \log \sum_{m=1}^{P} e^{\mathrm{LSE}_m}$。这一恒等式同时证明了两个核心性质：</p>
+<ol>
+<li><strong>置换不变性（结合律 + 交换律）</strong>：任意次序合并这 $P$ 个分块，数学结果完全一致（这是 Ring Attention 可以按任意环形步进、Flash-Decoding 可以任意切分 Split-K 的理论基石）；</li>
+<li><strong>仅需 $O(1)$ 标量状态</strong>：每行只需维护一个累加向量 $O_{\text{acc}} \in \mathbb{R}^{d_h}$ 与一个标量 $\mathrm{LSE}_{\text{acc}} \in \mathbb{R}$，无需保存任何中间分数矩阵。</li>
+</ol>
+<h3 id="32-增量两块合并为何原始-expblocklse---lse-存在潜在溢出陷阱">3.2 增量两块合并：为何原始 <code>exp(block_lse - lse)</code> 存在潜在溢出陷阱？</h3>
+<p>在 Lecture 13 的 Notebook 结尾，<code>zhuzilin/ring-flash-attention</code> 早期版本使用了如下增量更新（记已有累加状态为 $(O_1, L_1)$，新到达块为 $(O_2, L_2)$）：</p>
+<pre><code class="hljs language-python">new_lse = lse + torch.log(<span class="hljs-number">1</span> + torch.exp(block_lse - lse))
+out = torch.exp(lse - new_lse) * out + torch.exp(block_lse - new_lse) * block_out
+</code></pre>
+<p>我们来检验它的<strong>数值边界条件</strong>：</p>
+<ul>
+<li>当 $L_2 \le L_1$ 时，$L_2 - L_1 \le 0 \implies e^{L_2 - L_1} \in (0, 1]$，完全安全；</li>
+<li><strong>致命边界情况</strong>：当 $L_2 \gg L_1$ 时（例如块 1 的所有键都被掩码或注意力分数极小，导致 $L_1 = -100$，而块 2 正常 $L_2 = +10$，则差值 $\Delta = L_2 - L_1 = 110 > 88.72$）：
+<ul>
+<li>FP32 中 $\exp(110) = \text{inf}$；</li>
+<li>于是 <code>new_lse</code> $= -100 + \log(1 + \text{inf}) = \text{inf}$；</li>
+<li>紧接着计算 <code>torch.exp(block_lse - new_lse)</code> 虽为 $0$，或若 $L_1$ 初始化不当 / 出现 $\text{inf} - \text{inf}$ 则直接炸出 <strong><code>NaN</code></strong>！在 FP16 下该溢出阈值更低至 $\Delta > \ln(65504) \approx 11.09$！</li>
+</ul>
+</li>
+</ul>
+<h3 id="33-工业级无溢出-sigmoid-合并形式现代-ring-flash-attn-标准实现">3.3 工业级无溢出 Sigmoid 合并形式（现代 <code>ring-flash-attn</code> 标准实现）</h3>
+<p>为了在<strong>任意有限实数</strong> $L_1, L_2 \in (-\infty, +\infty)$ 下彻底杜绝 <code>exp</code> 上溢与 <code>NaN</code>，将合并权重改写为逻辑斯蒂 Sigmoid 函数 $\sigma(x) = \frac{1}{1 + e^{-x}}$：</p>
+<p>\[w_1 = \frac{e^{L_1}}{e^{L_1} + e^{L_2}} = \frac{1}{1 + e^{-(L_1 - L_2)}} = \sigma(L_1 - L_2)\]</p>
+<p>\[w_2 = \frac{e^{L_2}}{e^{L_1} + e^{L_2}} = \frac{1}{1 + e^{-(L_2 - L_1)}} = \sigma(L_2 - L_1) = 1 - w_1\]</p>
+<p>代入输出合并公式，可进一步消除一次乘法，化简为<strong>线性插值（Lerp）形式</strong>：</p>
+<p>\[O_{\text{new}} = w_1 O_1 + w_2 O_2 = (1 - w_2) O_1 + w_2 O_2 = O_1 - \sigma(L_2 - L_1)\cdot(O_1 - O_2)\]</p>
+<p>同时，新的 $\mathrm{LSE}_{\text{new}}$ 满足：</p>
+<p>\[\frac{e^{L_1}}{e^{\mathrm{LSE}_{\text{new}}}} = \sigma(L_1 - L_2) \implies \mathrm{LSE}_{\text{new}} = L_1 - \log\bigl(\sigma(L_1 - L_2)\bigr) = L_1 - \mathrm{logsigmoid}(L_1 - L_2)\]</p>
+<p>等价地，写成对称的 $\max$ 保护形式为：</p>
+<p>\[\mathrm{LSE}_{\text{new}} = \max(L_1, L_2) + \log\left(1 + e^{-|L_1 - L_2|}\right)\]</p>
+<p>为什么 Sigmoid / LogSigmoid 形式在 FP32/BF16/FP16 下<strong>绝对安全</strong>？</p>
+<ul>
+<li>PyTorch 底层 <code>torch.sigmoid(x)</code> 与 <code>F.logsigmoid(x)</code> 会自动按 $x$ 的符号分支计算：
+<ul>
+<li>当 $x \ge 0$ 时计算 $\frac{1}{1 + e^{-x}}$（指数输入 $-x \le 0$，绝不溢出）；</li>
+<li>当 $x < 0$ 时计算 $\frac{e^x}{1 + e^x}$ 或 $x - \log(1 + e^x)$（指数输入 $x < 0$，绝不溢出）；</li>
+</ul>
+</li>
+<li>当 $L_2 - L_1 = +110$ 时：$\sigma(110) = 1.0$，$O_{\text{new}} = O_1 - 1.0 \cdot (O_1 - O_2) = O_2$，且 $\mathrm{LSE}_{\text{new}} = L_1 - \mathrm{logsigmoid}(-110) = L_1 - (-110) = L_2$，<strong>丝毫不产生 <code>inf</code> 或 <code>NaN</code></strong>！</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> torch.nn.functional <span class="hljs-keyword">as</span> F
+
+<span class="hljs-meta">@torch.jit.script</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">update_out_and_lse_safe</span>(<span class="hljs-params">
+    out: torch.Tensor,         <span class="hljs-comment"># FP32 accumulator [B, S_q, H, D]</span>
+    lse: torch.Tensor,         <span class="hljs-comment"># FP32 accumulator [B, S_q, H, 1]</span>
+    block_out: torch.Tensor,   <span class="hljs-comment"># BF16/FP16 local FlashAttn output</span>
+    block_lse: torch.Tensor,   <span class="hljs-comment"># FP32 local LSE [B, H, S_q]</span>
+</span>) -&gt; <span class="hljs-built_in">tuple</span>[torch.Tensor, torch.Tensor]:
+    block_out = block_out.to(torch.float32)
+    block_lse = block_lse.transpose(-<span class="hljs-number">2</span>, -<span class="hljs-number">1</span>).unsqueeze(dim=-<span class="hljs-number">1</span>)
+
+    <span class="hljs-comment"># Sigmoid-based numerically unconditional stable update:</span>
+    <span class="hljs-comment"># out = out - sigmoid(block_lse - lse) * (out - block_out)</span>
+    out = out - F.sigmoid(block_lse - lse) * (out - block_out)
+    lse = lse - F.logsigmoid(lse - block_lse)
+    <span class="hljs-keyword">return</span> out, lse
+</code></pre>
+<div class="callout"><p><strong>数值精度纪律（FP16 vs BF16 vs FP32 累加器陷阱）</strong></p>
+<p>在 <code>update_out_and_lse_safe</code> 中，<strong>绝对不可省去 <code>block_out.to(torch.float32)</code> 与 FP32 累加器 <code>out</code>/<code>lse</code></strong>：</p>
+<ul>
+<li><strong>BF16 陷阱</strong>：BF16 虽与 FP32 拥有相同的 8-bit 指数范围（不易溢出），但仅保留 <strong>7-bit 尾数</strong>（机器精度 $\epsilon \approx 2^{-7} \approx 7.8 \times 10^{-3}$）。在 $P = 16\text{–}64$ 步环形迭代中，反复执行 <code>out - w * (out - block_out)</code> 会导致严重的尾数舍入漂移（relative error 可放大至 $10^{-2}$ 级别）；</li>
+<li><strong>FP16 陷阱</strong>：FP16 最大正规数仅为 $65504$，不仅无法存放跨大范围的 <code>lse</code> 差值，中间差值 <code>out - block_out</code> 也容易在梯度缩放或异常激活通道处上溢；</li>
+<li><strong>正确实践</strong>：FlashAttention 内部 Tensor Core 累加与输出 LSE 本身就是 FP32，Ring Attention 外层仅需额外维持一份 FP32 的 <code>out</code> 缓冲（单卡仅占 $2\times$ 输出激活显存），待全部 $P$ 轮合并完毕后再一次性 <code>.to(q.dtype)</code> 转回 BF16/FP16。</li>
+</ul>
+</div>
+<hr>
+<h2 id="四核心推导三因果掩码负载失衡证明与-striped-zig-zag-均衡算法">四、核心推导三：因果掩码负载失衡证明与 Striped / Zig-Zag 均衡算法</h2>
+<h3 id="41-朴素连续切分naive-contiguous-sharding的负载失衡证明">4.1 朴素连续切分（Naive Contiguous Sharding）的负载失衡证明</h3>
+<p>考虑总长为 $N$ 的自回归序列，均匀连续切分到 $P$ 张 GPU 上，每块大小 $c = N / P$。Rank $r \in \{0, 1, \dots, P-1\}$ 持有查询块 $Q_r$（全局位置 $[rc, (r+1)c)$）及初始键值块 $(K_r, V_r)$。</p>
+<p>对于任意查询位置 $i \in [rc, (r+1)c)$ 与键位置 $j \in [sc, (s+1)c)$，因果掩码要求 $j \le i$：</p>
+<ul>
+<li>若 $s < r$：对块内所有 $(i, j)$ 恒有 $j < i$，<strong>完整计算块</strong>，有效计算单元数 $c^2$；</li>
+<li>若 $s = r$：对角线块，仅下三角有效，有效计算单元数 $\frac{1}{2} c^2$；</li>
+<li>若 $s > r$：对块内所有 $(i, j)$ 恒有 $j > i$，<strong>完全掩码跳过</strong>，计算单元数 $0$。</li>
+</ul>
+<p>因此，Rank $r$ 在整轮 Ring Attention 中的有效计算总量精确为：</p>
+<p>\[W_{\text{naive}}(r) = \left(r + \frac{1}{2}\right) c^2\]</p>
+<p>由此直接推导出朴素切分的三大定量瓶颈：</p>
+<ol>
+<li><strong>极值负载比</strong>：最忙设备（Rank $P-1$）与最闲设备（Rank $0$）的计算量之比为：
+\[\frac{W_{\text{naive}}(P - 1)}{W_{\text{naive}}(0)} = \frac{(P - 1/2) c^2}{(1/2) c^2} = 2P - 1\]
+按活跃计算轮次计，Rank $0$ 仅在 $1$ 轮中工作，而 Rank $P-1$ 在全部 $P$ 轮中满载，活跃步数相差 <strong>$P\times$</strong>；</li>
+<li><strong>同步环形步调瓶颈</strong>：由于每步必须等待环上最慢节点完成并同步切换 KV 缓冲：
+<ul>
+<li>Step $0$（对角线步）：所有 Rank 计算 $\frac{1}{2}c^2$，步耗时 $\propto 0.5 c^2$；</li>
+<li>Step $t \in \{1, \dots, P-1\}$：至少存在 $P - t \ge 1$ 个 Rank 需要计算完整块 $c^2$，步耗时 $\propto 1.0 c^2$；</li>
+<li>端到端总耗时 $T_{\text{naive}} \propto \left(P - \frac{1}{2}\right) c^2$；</li>
+</ul>
+</li>
+<li><strong>全局算力利用率</strong>：所有 $P$ 张 GPU 的总有效因果工作量为 $\sum_{r=0}^{P-1} (r + \frac{1}{2})c^2 = \frac{1}{2} P^2 c^2$，理想均摊耗时为 $T_{\text{ideal}} \propto \frac{1}{2} P c^2$。故全局平均硬件利用率为：
+\[\eta_{\text{naive}} = \frac{T_{\text{ideal}}}{T_{\text{naive}}} = \frac{\frac{1}{2} P c^2}{\left(P - \frac{1}{2}\right) c^2} = \frac{P}{2P - 1} \xrightarrow{P \to \infty} 50\%\]</li>
+</ol>
+<p>当 $P = 4$ 时利用率仅为 $4/7 \approx 57.1\%$；当 $P = 8$ 时降至 $8/15 \approx 53.3\%$；当 $P \to \infty$ 时近乎<strong>白白浪费 50% 的昂贵 GPU 算力</strong>！</p>
+<h3 id="42-解法一striped-attention-的精确索引推导为什么丢弃首-query-和尾-key">4.2 解法一：Striped Attention 的精确索引推导（为什么丢弃首 Query 和尾 Key？）</h3>
+<p><strong>Striped Attention</strong>（Brandon et al., 2023，Lecture 13 Slides 26–27）采用步长为 $P$ 的交错（取模）分配策略：</p>
+<ul>
+<li>Rank $r$ 的本地第 $a$ 个查询 token（$a \in \{0, \dots, c-1\}$）对应全局索引 $i = a P + r$；</li>
+<li>Rank $s$ 的本地第 $b$ 个键 token（$b \in \{0, \dots, c-1\}$）对应全局索引 $j = b P + s$。</li>
+</ul>
+<p>将两者代入因果掩码条件 $j \le i$：</p>
+<p>\[b P + s \le a P + r \iff (b - a) P \le r - s\]</p>
+<p>由于 $r, s \in \{0, \dots, P-1\}$，差值满足 $-(P-1) \le r - s \le P - 1$，因此上述不等式严格等价于两种简单情形：</p>
+<ol>
+<li><strong>情形 A（$s \le r$，即 $r - s \in [0, P-1]$）</strong>：
+\[(b - a) P \le r - s < P \iff b \le a\]
+这正是本地索引 $(a, b)$ 上的<strong>标准下三角因果掩码</strong>！直接调用 <code>FlashAttn(Q_r, K_s, V_s, causal=True)</code> 即可，有效计算量 $\frac{c(c+1)}{2}$。</li>
+<li><strong>情形 B（$s > r$，即 $r - s \in [-(P-1), -1]$）</strong>：
+\[(b - a) P \le r - s < 0 \iff b \le a - 1\]
+这要求<strong>严格下三角掩码</strong>（主对角线 $a = b$ 必须被掩码掉！）：
+<ul>
+<li>当 $a = 0$ 时没有任何 $b \ge 0$ 满足 $b \le -1$，故第 0 个查询 $Q_r[0]$ 在本块无有效键；</li>
+<li>当 $b = c - 1$ 时没有任何 $a \le c - 1$ 满足 $c - 1 \le a - 1$，故最后一个键 $K_s[c-1]$ 不会被任何查询关注；</li>
+<li>令偏移后的局部索引 $a' = a - 1 \in [0, c-2]$，则条件 $b \le a - 1$ 恰好化为 <strong>$b \le a'$</strong>！</li>
+<li><strong>完美解释 Slide 27 的核函数复用技巧</strong>：只需切片丢弃第一个 Query 与最后一个 Key/Value，直接调用标准因果 FlashAttention 核函数 <code>FlashAttn(Q_r[1:], K_s[:-1], V_s[:-1], causal=True)</code>，有效计算量 $\frac{c(c-1)}{2}$！</li>
+</ul>
+</li>
+</ol>
+<p>此时，Rank $r$ 的总有效计算单元数为：</p>
+<p>\[W_{\text{striped}}(r) = (r + 1) \cdot \frac{c(c+1)}{2} + (P - 1 - r) \cdot \frac{c(c-1)}{2} = \frac{1}{2} P c^2 + \left(r - \frac{P - 1}{2}\right) c\]</p>
+<p>最大偏差项仅为 $O(c)$，相对于主项 $\frac{1}{2} P c^2$ 的相对不平衡度为 $O(1/c) \approx 0.02\%$（当 $c = 4096$），几乎达到 100% 均衡！</p>
+<h3 id="43-解法二zig-zag-ring-attention-的精确-100-均衡证明">4.3 解法二：Zig-Zag Ring Attention 的精确 100% 均衡证明</h3>
+<p>在 <code>zhuzilin/ring-flash-attention</code> 工程实践中，比 Striped Attention 更常用的是 <strong>Zig-Zag Ring Attention</strong>（对称折返分片）。其核心思想极其优雅：</p>
+<ol>
+<li>将长度为 $N$ 的序列切分为 <strong>$2P$ 个连续子块</strong> $C_0, C_1, \dots, C_{2P-1}$，每个子块长度为 $m = \frac{N}{2P} = \frac{c}{2}$；</li>
+<li>采用<strong>首尾对称配对（Zig-Zag）</strong>，将子块 $C_r$ 与镜像子块 $C_{2P - 1 - r}$ 分配给 Rank $r$：
+\[\text{Rank } r \text{ 持有：} \quad Q_r = \big[\, Q^{(r)},\; Q^{(2P-1-r)} \,\big], \qquad (K_r, V_r) = \big[\, (K^{(r)}, V^{(r)}),\; (K^{(2P-1-r)}, V^{(2P-1-r)}) \,\big]\]</li>
+</ol>
+<p>我们来<strong>严格证明每张 GPU、每一个 Ring Step 都达到精确 100% 负载均衡</strong>：</p>
+<ul>
+<li>
+<p><strong>总工作量证明</strong>：子块 $k \in \{0, \dots, 2P-1\}$ 所需的有效因果计算单元数为 $(k + \frac{1}{2}) m^2$。Rank $r$ 同时负责子块 $r$ 与子块 $2P - 1 - r$，其总工作量为：
+\[W_{\text{zigzag}}(r) = \left[ \left(r + \frac{1}{2}\right) + \left(2P - 1 - r + \frac{1}{2}\right) \right] m^2 = 2P \cdot \left(\frac{N}{2P}\right)^2 = \frac{N^2}{2P} = W_{\text{ideal}}\]
+与 Rank 编号 $r$ <strong>完全无关</strong>，误差严格为 $0$！</p>
+</li>
+<li>
+<p><strong>逐轮同步负载均衡证明</strong>：考虑任意非自身交互步（Rank $r$ 收到 Rank $s$ 的 KV，$r \ne s$），观察 $Q_r$ 的两半 $(r, 2P-1-r)$ 与 $K_s$ 的两半 $(s, 2P-1-s)$ 的大小关系：</p>
+<ul>
+<li><strong>若 $s < r$</strong>（从而 $2P - 1 - s > 2P - 1 - r$）：
+<ul>
+<li>$Q^{(r)}$ 可看 $K^{(s)}$（因 $s < r$），不能看 $K^{(2P-1-s)}$（因 $r < 2P-1-s$）；</li>
+<li>$Q^{(2P-1-r)}$ 可看 $K^{(s)}$（因 $s < 2P-1-r$），不能看 $K^{(2P-1-s)}$（因 $2P-1-r < 2P-1-s$）；</li>
+<li><strong>结论</strong>：本轮仅需计算 <strong><code>FlashAttn(Q_r, K_s[:m], V_s[:m], causal=False)</code></strong>（完整 $Q_r$ 对前半块 $K_s$），工作量精确等于 $(2m) \times m = 2 m^2 = \frac{1}{2} c^2$！</li>
+</ul>
+</li>
+<li><strong>若 $s > r$</strong>（从而 $2P - 1 - s < 2P - 1 - r$）：
+<ul>
+<li>$Q^{(r)}$ 对 $K_s$ 的两半均被完全掩码跳过；</li>
+<li>$Q^{(2P-1-r)}$ 对 $K_s$ 的两半均完全有效（因 $s < 2P-1-r$ 且 $2P-1-s < 2P-1-r$）；</li>
+<li><strong>结论</strong>：本轮仅需计算 <strong><code>FlashAttn(Q_r[m:], K_s, V_s, causal=False)</code></strong>（后半块 $Q_r$ 对完整 $K_s$），工作量精确等于 $m \times (2m) = 2 m^2 = \frac{1}{2} c^2$！</li>
+</ul>
+</li>
+<li><strong>若 $s = r$</strong>（Step 0 本地块）：直接调用 <code>FlashAttn(Q_r, K_r, V_r, causal=True)</code>，工作量精确等于 $\frac{1}{2}(2m)^2 = 2m^2 = \frac{1}{2} c^2$！</li>
+</ul>
+</li>
+</ul>
+<p><strong>每一张 GPU 在每一个 Ring Step 的计算量都严格等于 $\frac{1}{2} c^2$，零气泡、零空闲、零不平衡！</strong></p>
+<h3 id="44-4-gpu-因果负载均衡对比图ascii-调度矩阵">4.4 4-GPU 因果负载均衡对比图（ASCII 调度矩阵）</h3>
+<p>对比 4-GPU 下 Naive Contiguous（Slide 25 的 <code>A..P</code> 网格）与 Zig-Zag 8-Chunk 对称分片在每一轮的计算负载（用 <code>▓</code> 表示有效计算，<code>·</code> 表示被因果掩码跳过）：</p>
+<pre><code class="hljs language-text">=== (A) Naive Contiguous Sharding (P=4, 4x4 Grid A..P) ===
+       K0   K1   K2   K3         Per-Rank Active Work:
+  Q0 [ ◺A | ·B | ·C | ·D ]  --&gt;  Rank 0: 0.5 blocks (IDLE in Rounds 2, 3, 4!)
+  Q1 [ ▓E | ◺F | ·G | ·H ]  --&gt;  Rank 1: 1.5 blocks (IDLE in Rounds 3, 4!)
+  Q2 [ ▓I | ▓J | ◺K | ·L ]  --&gt;  Rank 2: 2.5 blocks (IDLE in Round 4!)
+  Q3 [ ▓M | ▓N | ▓O | ◺P ]  --&gt;  Rank 3: 3.5 blocks (BOTTLENECK every round!)
+  Wall-clock = 0.5 + 1.0 + 1.0 + 1.0 = 3.5 blocks (Utilization = 2.0 / 3.5 = 57.1%)
+
+=== (B) Zig-Zag Ring Attention (P=4, 2P=8 Sub-chunks C0..C7) ===
+  Rank 0 owns [C0, C7]   Rank 1 owns [C1, C6]
+  Rank 2 owns [C2, C5]   Rank 3 owns [C3, C4]
+
+  Step | Rank 0 [C0,C7]       | Rank 1 [C1,C6]       | Rank 2 [C2,C5]       | Rank 3 [C3,C4]
+  -----+----------------------+----------------------+----------------------+---------------------
+   t=0 | self causal (0.5 blk)| self causal (0.5 blk)| self causal (0.5 blk)| self causal (0.5 blk)
+   t=1 | Q[C7] x KV[C3,C4]    | Q[C1,C6] x KV[C0]    | Q[C2,C5] x KV[C1]    | Q[C3,C4] x KV[C2]
+       |  (0.5 blk, full)     |  (0.5 blk, full)     |  (0.5 blk, full)     |  (0.5 blk, full)
+   t=2 | Q[C7] x KV[C2,C5]    | Q[C6] x KV[C3,C4]    | Q[C2,C5] x KV[C0]    | Q[C3,C4] x KV[C1]
+       |  (0.5 blk, full)     |  (0.5 blk, full)     |  (0.5 blk, full)     |  (0.5 blk, full)
+   t=3 | Q[C7] x KV[C1,C6]    | Q[C6] x KV[C2,C5]    | Q[C5] x KV[C3,C4]    | Q[C3,C4] x KV[C0]
+       |  (0.5 blk, full)     |  (0.5 blk, full)     |  (0.5 blk, full)     |  (0.5 blk, full)
+  -----+----------------------+----------------------+----------------------+---------------------
+  Wall-clock = 0.5 + 0.5 + 0.5 + 0.5 = 2.0 blocks (Utilization = 2.0 / 2.0 = 100.0%!)
+</code></pre>
+<h3 id="45-三种-ring-attention-变体工程对比">4.5 三种 Ring Attention 变体工程对比</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">维度</th>
+<th style="text-align:center">Naive Ring Attention</th>
+<th style="text-align:center">Striped Attention</th>
+<th style="text-align:center">Zig-Zag Ring Attention</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>因果负载平衡度</strong></td>
+<td style="text-align:center">极差（最慢/最快 $= 2P-1$，利用率 $\to 50\%$）</td>
+<td style="text-align:center">近乎完美（偏差 $O(1/c)$）</td>
+<td style="text-align:center"><strong>精确 100%（零偏差）</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>非对角轮次核函数模式</strong></td>
+<td style="text-align:center">稠密全块或完全跳过</td>
+<td style="text-align:center">每轮均为因果半块（<code>causal=True</code>，有边界切片 <code>Q[1:], K[:-1]</code>）</td>
+<td style="text-align:center"><strong>稠密全块（<code>causal=False</code>）</strong>，Tensor Core 调度更规整、无对角掩码分支开销</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Token 内存局部性与 RoPE 兼容性</strong></td>
+<td style="text-align:center">连续段，最友好</td>
+<td style="text-align:center">Token 步长 $P$ 交错，需额外重排与非连续位置索引</td>
+<td style="text-align:center">仅 2 个连续子段，重排开销极低，对 RoPE / 变长打包（varlen）极友好</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>单轮通信字节数</strong></td>
+<td style="text-align:center">$2cd \cdot b_{\text{elem}}$</td>
+<td style="text-align:center">$2cd \cdot b_{\text{elem}}$</td>
+<td style="text-align:center">$2cd \cdot b_{\text{elem}}$（完全一致）</td>
+</tr>
+</tbody>
+</table></div>
+<div class="callout"><p><strong>为什么工业界（如 Llama-3 405B 128K 训练与 Megatron-Core CP）普遍首选 Zig-Zag 而非 Striped？</strong></p>
+<p>除了精确 100% 均衡与仅需 2 段连续切片外，<strong>核函数执行效率</strong>是决定性因素：在 Striped Attention 中，所有 $P$ 轮都必须开启 <code>causal=True</code>（存在对角线 Tile 内部半满计算和索引边界判断，且 <code>Q[1:], K[:-1]</code> 会破坏 128-byte 对齐影响 TMA / <code>cp.async</code> 向量化加载）；而 Zig-Zag 在全部 $P - 1$ 个非自身轮次中都是<strong>规整的 <code>causal=False</code> 稠密矩阵乘</strong>，且起始地址天然满足 128-byte 对齐，因此在 H100 上能获得显著更高的 FlashAttention 持续 TFLOP/s。</p>
+</div>
+<hr>
+<h2 id="五统一视角从-ring-attention-到-flash-decoding">五、统一视角：从 Ring Attention 到 Flash-Decoding</h2>
+<p>Lecture 13 的最后两页（Slides 28–29）将视角从多卡训练（Ring Attention）切换至单卡长上下文推理（Flash-Decoding），二者在数学本质上是<strong>完全同构的 KV 维规约算法</strong>，只是并行硬件层级与瓶颈不同：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">对比维度</th>
+<th style="text-align:left">Ring Attention（多卡训练 / Prefill）</th>
+<th style="text-align:left">Flash-Decoding（单卡 Decode）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>核心瓶颈</strong></td>
+<td style="text-align:left">HBM <strong>显存容量墙</strong>（单卡放不下百万 token 激活）</td>
+<td style="text-align:left"><strong>SM 并行度不足</strong>（$S_q = 1$、小 Batch 下仅启动极少 Thread Blocks，HBM 带宽利用率极低）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>并行切分轴</strong></td>
+<td style="text-align:left">沿 $Q$ 与 $K, V$ 序列维跨 <strong>多张 GPU</strong> 切分</td>
+<td style="text-align:left">沿 $K, V$ 序列维（Split-K）跨 <strong>单卡多个 SM / Thread Blocks</strong> 切分</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>状态传输介质</strong></td>
+<td style="text-align:left">NVLink / InfiniBand（P2P 环形通信）</td>
+<td style="text-align:left">片外 HBM（Split-K 中间局部输出 <code>partial_O</code> 与 <code>partial_LSE</code> 缓冲）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>最终合并算子</strong></td>
+<td style="text-align:left">每步调用 <code>update_out_and_lse</code>（Sigmoid / LSE 归约）</td>
+<td style="text-align:left">Stage 2 轻量级 Reduction Kernel（完全相同的 LSE 加权归约）</td>
+</tr>
+</tbody>
+</table></div>
+<p>无论是在 64 张 H100 上训练 1M 上下文，还是在 1 张 H100 的 132 个 SM 上解码 128K KV Cache，支撑分布式与并行精确注意力的底层不变式永远只有那条核心公式：</p>
+<p>\[O = \sum_{j} e^{\mathrm{LSE}_j - \mathrm{LSE}_{\text{total}}} O_j\]</p>
+<hr>
+<h2 id="六深度推导与自测思考题">六、深度推导与自测思考题</h2>
+<details class="problem-details"><summary>自测题 1：H100 跨节点 InfiniBand 与 GQA 下的零通信开销临界长度精确测算</summary><div class="details-body"><p><strong>题目</strong>：某集群使用 32 张 NVIDIA H100 SXM5（分布在 4 个节点，每节点 8 卡），节点内采用 NVLink 4.0（双向 900 GB/s），节点间每张 GPU 配备 1 张 400 Gb/s InfiniBand NDR 网卡（全双工单向 50 GB/s，双向 100 GB/s）。现训练一个类 Llama-3 70B 模型（BF16，$H_q = 64, H_{kv} = 8, d_h = 128$），采用 <strong>Zig-Zag 因果 Ring Attention</strong>，假设本地 FlashAttention-2 核函数的持续有效算力为 $F_{\text{eff}} = 640\text{ TFLOP/s}$。</p>
+<ol>
+<li>若不考虑分层拓扑，直接将 32 张 GPU 连成逻辑大环（瓶颈受限于跨节点 InfiniBand 链路），求实现<strong>零通信开销</strong>所需的最小每卡序列块长 $c_{\min}$ 及最小总上下文长度 $N_{\min} = 32 c_{\min}$；</li>
+<li>若模型改为 MHA（$H_{kv} = 64, g = 1$），$N_{\min}$ 将变为多少？说明 GQA 对超长上下文跨节点扩展的架构意义。</li>
+</ol>
+<p><strong>参考解答</strong>：</p>
+<ol>
+<li>
+<p><strong>Zig-Zag 因果 GQA 情形</strong>：</p>
+<ul>
+<li>GQA 压缩比 $g = H_q / H_{kv} = 64 / 8 = 8$；</li>
+<li>因果掩码下 Zig-Zag 每步平均有效前向计算量（恰好等于每步实际计算量）：
+\[\mathrm{FLOPs}_{\text{step}} = 2 c^2 d, \qquad d = H_q d_h = 8192\]
+计算耗时：
+\[T_{\text{comp}} = \frac{2 c^2 d}{F_{\text{eff}}}\]</li>
+<li>单步环形通信发送与接收 $(K_j, V_j)$，其维度为 $d_{kv} = H_{kv} d_h = d / g$，BF16 下 $b_{\text{elem}} = 2$ bytes：
+<ul>
+<li>单向发送字节数 $= 2 c (d / g) \cdot b_{\text{elem}}$；</li>
+<li>跨节点瓶颈由单向链路带宽 $B_{\text{uni}} = 50\text{ GB/s}$（等价于全双工双向 $B_{\text{bi}} = 100\text{ GB/s}$）决定：
+\[T_{\text{comm}} = \frac{2 c (d / g) \cdot b_{\text{elem}}}{B_{\text{uni}}} = \frac{4 c (d / g) \cdot b_{\text{elem}}}{B_{\text{bi}}}\]</li>
+</ul>
+</li>
+<li>令 $T_{\text{comp}} \ge T_{\text{comm}}$：
+\[\frac{2 c^2 d}{F_{\text{eff}}} \ge \frac{2 c (d / g) \cdot b_{\text{elem}}}{B_{\text{uni}}} \implies c_{\min} = \frac{F_{\text{eff}} \cdot b_{\text{elem}}}{g \cdot B_{\text{uni}}}\]</li>
+<li>代入数值：
+\[c_{\min} = \frac{640 \times 10^{12} \times 2}{8 \times 50 \times 10^9} = \frac{1.28 \times 10^{15}}{4 \times 10^{11}} = 3{,}200\text{ tokens/GPU}\]</li>
+<li>32 卡集群最小总上下文长度：
+\[N_{\min} = 32 \times 3{,}200 = 102{,}400 \approx 100\text{K tokens}\]
+也就是说，只要上下文长度达到 128K，即便直接跑跨节点 InfiniBand 逻辑大环，也能实现近乎 100% 通信隐藏！</li>
+</ul>
+</li>
+<li>
+<p><strong>MHA（$g = 1$）情形</strong>：</p>
+<ul>
+<li>$c_{\min}^{\text{MHA}} = 8 \times 3{,}200 = 25{,}600\text{ tokens/GPU}$；</li>
+<li>$N_{\min}^{\text{MHA}} = 32 \times 25{,}600 = 819{,}200 \approx 800\text{K tokens}$。</li>
+<li><strong>架构意义</strong>：在 MHA 下，128K 上下文在 32 卡上跑 Ring Attention 会严重受限于 InfiniBand 带宽（通信时间是计算时间的 $6.4\times$）；而 GQA 不仅缩减了推理期的 KV Cache 显存，还将训练期 Context Parallelism 的跨节点通信量直接降低了 $g = 8\times$，使跨节点长上下文训练成为可能。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>自测题 2：证明 <code>out - sigmoid(L2 - L1) * (out - block_out)</code> 与朴素指数加权的代数等价性，并分析 <code>L1 = -inf</code> 边界行为</summary><div class="details-body"><p><strong>题目</strong>：</p>
+<ol>
+<li>严格证明以下更新式：
+\[O_{\text{new}} = O_1 - \sigma(L_2 - L_1)(O_1 - O_2), \qquad L_{\text{new}} = L_1 - \mathrm{logsigmoid}(L_1 - L_2)\]
+与精确块合并公式 $O_{\text{new}} = \frac{e^{L_1} O_1 + e^{L_2} O_2}{e^{L_1} + e^{L_2}}$ 及 $L_{\text{new}} = \log(e^{L_1} + e^{L_2})$ 恒等。</li>
+<li>在实际工程中，若第一步收到的是一个<strong>完全被因果掩码遮蔽的块</strong>（或初始状态设为 $O_1 = 0, L_1 = -\infty$），上述 Sigmoid 写法会出现什么数值行为？工程上应如何处理首块初始化？</li>
+</ol>
+<p><strong>参考解答</strong>：</p>
+<ol>
+<li>
+<p><strong>代数等价证明</strong>：</p>
+<ul>
+<li>由 $\sigma(x) = \frac{1}{1 + e^{-x}}$，分子分母同乘 $e^{L_2}$ 得：
+\[\sigma(L_2 - L_1) = \frac{1}{1 + e^{L_1 - L_2}} = \frac{e^{L_2}}{e^{L_1} + e^{L_2}}\]</li>
+<li>因此：
+\[O_1 - \sigma(L_2 - L_1)(O_1 - O_2) = \bigl(1 - \sigma(L_2 - L_1)\bigr) O_1 + \sigma(L_2 - L_1) O_2 = \frac{e^{L_1}}{e^{L_1} + e^{L_2}} O_1 + \frac{e^{L_2}}{e^{L_1} + e^{L_2}} O_2\]</li>
+<li>对 $L_{\text{new}}$：
+\[L_1 - \mathrm{logsigmoid}(L_1 - L_2) = L_1 - \log\left(\frac{e^{L_1}}{e^{L_1} + e^{L_2}}\right) = L_1 - \bigl(L_1 - \log(e^{L_1} + e^{L_2})\bigr) = \log(e^{L_1} + e^{L_2})\]
+证毕。</li>
+</ul>
+</li>
+<li>
+<p><strong><code>L1 = -inf</code> 边界陷阱分析</strong>：</p>
+<ul>
+<li>若将 $L_1$ 初始化为 $-\infty$，且块 2 正常（$L_2$ 为有限值），则 $L_1 - L_2 = -\infty$，于是 $\mathrm{logsigmoid}(-\infty) = -\infty$，计算 $L_{\text{new}} = L_1 - \mathrm{logsigmoid}(L_1 - L_2)$ 时会出现 <strong><code>(-inf) - (-inf) = NaN</code></strong>！</li>
+<li>若两个块都是 $-\infty$，则 $L_2 - L_1 = \text{NaN}$，同样污染全部状态。</li>
+<li><strong>工程标准处理（见 <code>zhuzilin/ring-flash-attention</code>）</strong>：
+<ol>
+<li>不使用 <code>L1 = -inf</code> 初始化，而是将 <code>out = None, lse = None</code>，在<strong>第一个有效块</strong>到达时直接赋值 <code>out = block_out.to(torch.float32)</code> 与 <code>lse = block_lse.transpose(-2, -1).unsqueeze(-1)</code>；</li>
+<li>对于因果掩码中完全为空的块（在 Naive Ring Attention 中出现），在调度层直接 <code>continue</code> 跳过核函数调用与 LSE 合并；</li>
+<li>若某行在局部块内全被自定义掩码遮蔽导致 <code>block_lse == -inf</code>，需额外通过 <code>torch.where(torch.isinf(block_lse), ...)</code> 或 <code>torch.logaddexp(lse, block_lse)</code> 防护。</li>
+</ol>
+</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>自测题 3：手工推演 $P=4, N=16$ 下 Striped Attention 的 <code>host_id &lt; round</code> 因果掩码边界</summary><div class="details-body"><p><strong>题目</strong>：设 $P = 4$ 台 GPU，总序列长度 $N = 16$（每张 GPU 持有 $c = 4$ 个 token）。采用 Striped Attention 重排后，各 GPU 持有的全局 token 索引为：</p>
+<ul>
+<li>Rank 0: <code>[0, 4, 8, 12]</code></li>
+<li>Rank 1: <code>[1, 5, 9, 13]</code></li>
+<li>Rank 2: <code>[2, 6, 10, 14]</code></li>
+<li>Rank 3: <code>[3, 7, 11, 15]</code></li>
+</ul>
+<p>请写出 Rank 1（$Q_1$ 对应全局索引 <code>[1, 5, 9, 13]</code>）与 Rank 2（$K_2$ 对应全局索引 <code>[2, 6, 10, 14]</code>）之间的 $4 \times 4$ 精确因果掩码矩阵（有效位置标 <code>1</code>，掩码位置标 <code>0</code>），并验证为什么丢弃 $Q_1$ 的第一个元素与 $K_2$ 的最后一个元素后，子矩阵恰好变为标准 $3 \times 3$ 因果下三角矩阵。</p>
+<p><strong>参考解答</strong>：</p>
+<p>对比 $Q_1 = [1, 5, 9, 13]$（行索引 $i$）与 $K_2 = [2, 6, 10, 14]$（列索引 $j$），逐元素检查 $j \le i$：</p>
+<pre><code class="hljs language-text">             K_2 (Rank 2):
+             j=2   j=6   j=10  j=14
+Q_1 i=1   [   0     0     0     0  ]  &lt;-- 全部被掩码！第 0 行 Q_1[0] 无任何有效键
+    i=5   [   1     0     0     0  ]
+    i=9   [   1     1     0     0  ]
+    i=13  [   1     1     1     0  ]
+                                ^
+                                +-- 全部被掩码！第 3 列 K_2[3] 不被任何查询关注
+</code></pre>
+<p>观察去掉第 0 行（<code>Q_1[1:] = [5, 9, 13]</code>）和最后一列（<code>K_2[:-1] = [2, 6, 10]</code>）后的 $3 \times 3$ 子矩阵：</p>
+<pre><code class="hljs language-text">             K_2[:-1]:
+             j=2   j=6   j=10
+Q_1[1:]:
+    i=5   [   1     0     0  ]
+    i=9   [   1     1     0  ]
+    i=13  [   1     1     1  ]
+</code></pre>
+<p>它<strong>精确地是一个标准的 $3 \times 3$ 因果下三角矩阵</strong>！</p>
+<ul>
+<li>因此在实现中，无需编写“严格下三角（主对角线为 0）”的特殊 FlashAttention 核函数，只需执行：
+<ol>
+<li><code>block_out_sub, block_lse_sub = flash_attn_func(Q_1[1:], K_2[:-1], V_2[:-1], causal=True)</code>；</li>
+<li>将 <code>block_out_sub</code> 与 <code>block_lse_sub</code> 仅合并到 <code>out[1:]</code> 与 <code>lse[1:]</code> 上，保持 <code>out[0], lse[0]</code> 不变即可！</li>
+</ol>
+</li>
+<li>同时可以看到，在 Rank 1 自己与 Rank 0（$s = 0 < r = 1$）交互时，$Q_1 = [1, 5, 9, 13]$ 对 $K_0 = [0, 4, 8, 12]$ 的主对角线满足 $0 \le 1, 4 \le 5, 8 \le 9, 12 \le 13$，直接是完整的 $4 \times 4$ 标准因果下三角矩阵（$10$ 个有效元素），而对 $K_2$ 则是 $6$ 个有效元素（差值恰为 $c = 4$），完美印证了前文推导的 $O(c)$ 微小偏差公式。</li>
+</ul>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-012/"><span class="pager-dir">← 上一讲 (L12)</span><span class="pager-title">L12 FlashAttention 手写实现</span></a>
+        <a class="pager-card next" href="../lecture-036/"><span class="pager-dir">下一讲 (L36) →</span><span class="pager-title">L36 CUTLASS & FlashAttention-3</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一系统定位与学习地图为什么-flashattention-还不够">一、系统定位与学习地图：为什么 FlashAttention 还不够？</a></li><li class="toc-h3"><a href="#11-为什么二次方-flops-在大隐藏维度下来得更晚">1.1 为什么二次方 FLOPS 在大隐藏维度下“来得更晚”？</a></li><li class="toc-h2"><a href="#二核心推导一零通信开销zero-overhead的临界序列长度">二、核心推导一：零通信开销（Zero-Overhead）的临界序列长度</a></li><li class="toc-h3"><a href="#21-单步本地计算量-vs-单步-kv-通信量">2.1 单步本地计算量 vs 单步 KV 通信量</a></li><li class="toc-h3"><a href="#22-零开销通信隐藏条件算术强度平衡点">2.2 零开销通信隐藏条件（算术强度平衡点）</a></li><li class="toc-h3"><a href="#23-nvidia-h100-sxm5-实测硬件参数代入nvlink-vs-infiniband">2.3 NVIDIA H100 SXM5 实测硬件参数代入（NVLink vs InfiniBand）</a></li><li class="toc-h3"><a href="#24-4-gpu-环形双缓冲计算-通信重叠流水线ascii-硬件时序图">2.4 4-GPU 环形双缓冲计算-通信重叠流水线（ASCII 硬件时序图）</a></li><li class="toc-h2"><a href="#三核心推导二分块-logsumexp-合并的严格数学证明与-sigmoid-防溢出形式">三、核心推导二：分块 LogSumExp 合并的严格数学证明与 Sigmoid 防溢出形式</a></li><li class="toc-h3"><a href="#31-从全局精确注意力到分块-lse-加权和">3.1 从全局精确注意力到分块 LSE 加权和</a></li><li class="toc-h3"><a href="#32-增量两块合并为何原始-expblocklse---lse-存在潜在溢出陷阱">3.2 增量两块合并：为何原始 exp(block_lse - lse) 存在潜在溢出陷阱？</a></li><li class="toc-h3"><a href="#33-工业级无溢出-sigmoid-合并形式现代-ring-flash-attn-标准实现">3.3 工业级无溢出 Sigmoid 合并形式（现代 ring-flash-attn 标准实现）</a></li><li class="toc-h2"><a href="#四核心推导三因果掩码负载失衡证明与-striped-zig-zag-均衡算法">四、核心推导三：因果掩码负载失衡证明与 Striped / Zig-Zag 均衡算法</a></li><li class="toc-h3"><a href="#41-朴素连续切分naive-contiguous-sharding的负载失衡证明">4.1 朴素连续切分（Naive Contiguous Sharding）的负载失衡证明</a></li><li class="toc-h3"><a href="#42-解法一striped-attention-的精确索引推导为什么丢弃首-query-和尾-key">4.2 解法一：Striped Attention 的精确索引推导（为什么丢弃首 Query 和尾 Key？）</a></li><li class="toc-h3"><a href="#43-解法二zig-zag-ring-attention-的精确-100-均衡证明">4.3 解法二：Zig-Zag Ring Attention 的精确 100% 均衡证明</a></li><li class="toc-h3"><a href="#44-4-gpu-因果负载均衡对比图ascii-调度矩阵">4.4 4-GPU 因果负载均衡对比图（ASCII 调度矩阵）</a></li><li class="toc-h3"><a href="#45-三种-ring-attention-变体工程对比">4.5 三种 Ring Attention 变体工程对比</a></li><li class="toc-h2"><a href="#五统一视角从-ring-attention-到-flash-decoding">五、统一视角：从 Ring Attention 到 Flash-Decoding</a></li><li class="toc-h2"><a href="#六深度推导与自测思考题">六、深度推导与自测思考题</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

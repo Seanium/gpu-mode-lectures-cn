@@ -1,0 +1,676 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 75: GPU 编程基石与 ThunderKittens · 完整讲义版 · GPU MODE</title>
+  <meta name="description" content="William Brandon &amp; Simran Arora · 现代 GPU 硬件吞吐瓶颈与 Tile-based CUDA C++ DSL（TK）设计哲学" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>完整讲义版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lecture-075/" class="">交互精学版</a>
+        <a href="./" class="active">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_075" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link active" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L75 · 完整讲义版</div>
+        <h1 class="chapter-title">Lecture 75: GPU 编程基石与 ThunderKittens</h1>
+        <p class="chapter-subtitle">William Brandon &amp; Simran Arora · 现代 GPU 硬件吞吐瓶颈与 Tile-based CUDA C++ DSL（TK）设计哲学</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_075" target="_blank" rel="noopener">gpu-mode/lectures/lecture_075 ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lecture-075/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲为 <strong>GPU MODE × ScaleML 2025</strong> 联合专场（Lecture 75），由两份深度互补的硬件与系统报告组成：上半场由 <strong>William Brandon</strong>（MIT 6.S894 联合主创、Anthropic 性能优化工程师）主讲 <strong><em>GPU Programming Fundamentals: A Hardware-First Perspective</strong><em>，从两个反直觉的 CUDA 启动配置谜题出发，自底向上剖析 SM 微架构、Warp 调度器、隐式 SIMD、时间复用与波次量化（Wave Quantization）；下半场由 <strong>Simran Arora</strong>（Stanford Hazy Research）主讲 <strong></em>Towards Simple Abstractions for Hardware-Efficient AI Kernel Programming (ThunderKittens)</strong></em>，从 H100 张量核心算力墙切入，系统阐述 16×16 Tile 抽象（ThunderKittens）、内存布局三原则、生产者-消费者异步调度模板（LCF）、整模型超大核（MegaKernels）以及面向 Hopper++ 硬件协同设计的线性注意力架构（BASED）。</p>
+<blockquote>
+<p><strong>内容结构说明</strong>：全文严格按两份原始幻灯片逐页完整整理，保留全部原始代码片段、硬件参数、公式推导、开源仓库链接与工程基准数据。第一部分对应 William Brandon 全部 45 页幻灯片（并补充与下篇衔接的 Roofline、共享内存 Bank 与 Tensor Core 分块层次工程说明）；第二部分对应 Simran Arora 全部 58 页幻灯片（并给出完整的 ThunderKittens C++ 嵌入式 DSL 核心原语与 LCF 模板代码说明）。</p>
+</blockquote>
+<hr>
+<h2 id="第一部分gpu-编程基础硬件优先视角william-brandon">第一部分：GPU 编程基础——硬件优先视角（William Brandon）</h2>
+<blockquote>
+<p><strong>原始讲义</strong>：<em>GPU Programming Fundamentals: A Hardware-First Perspective</em>（William Brandon, August 2025，共 45 页）</p>
+</blockquote>
+<h3 id="11-讲者背景与课程定位slides-15">1.1 讲者背景与课程定位（Slides 1–5）</h3>
+<p>本场报告面向<strong>任何未来可能编写 GPU 内核（Kernel）的开发者</strong>——无论使用何种编程语言或前端（CUDA、HIP、Triton、Mojo 等）。报告采取<strong>自底向上（Bottom-Up）</strong>的硬件优先构建路径：即便是有一定经验的内核工程师，也能借助物理硬件心智模型重新审视并发配置与性能退化问题。</p>
+<p>William Brandon 的研究与工程经历横跨三个方向：</p>
+<ol>
+<li><strong>深度学习编译器（Deep Learning Compilers）</strong>；</li>
+<li><strong>大语言模型效率研究</strong>，并与 <strong>Jonathan Ragan-Kelley</strong> 和 <strong>Nikita Lazarev</strong> 在 MIT 联合开设课程 <strong>6.S894（&quot;Accelerated Computing&quot;）</strong>；</li>
+<li><strong>前沿推理加速工程</strong>（在 Anthropic 优化 Claude 的运行性能）。</li>
+</ol>
+<p>MIT 6.S894 课程实验材料已全面公开，讲者特别推荐阅读前两个基础实验：</p>
+<ul>
+<li><strong>Lab 1</strong>：<code>http://bit.ly/4lMkoBz</code></li>
+<li><strong>Lab 2</strong>：<code>http://bit.ly/4mPB2Bu</code></li>
+</ul>
+<hr>
+<h3 id="12-cuda-的逻辑编程视图与两个性能谜题slides-617">1.2 CUDA 的逻辑编程视图与两个性能谜题（Slides 6–17）</h3>
+<p>在标准的 CUDA 编程模型中，一个核函数（Kernel）通过 <code>__global__</code> 声明，并在主机端使用三重尖括号语法指定<strong>线程块数量（Number of blocks）</strong>与<strong>每块线程数（Number of threads per block）</strong>来启动：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">my_kernel</span><span class="hljs-params">(...)</span> </span>{
+    ...
+}
+
+<span class="hljs-comment">// &lt;&lt;&lt;Number of &quot;blocks&quot;, Number of &quot;threads per block&quot;&gt;&gt;&gt;</span>
+my_kernel&lt;&lt;&lt;<span class="hljs-number">128</span>, <span class="hljs-number">1024</span>&gt;&gt;&gt;(...);
+</code></pre>
+<p>按照 CUDA 呈现给程序员的<strong>逻辑抽象视图</strong>，上述调用启动了一个由 <strong>128 个独立线程块（Blocks）</strong> 组成的网格（Grid），每个线程块内部包含 <strong>1024 个线程（Threads）</strong>，总计 $128 \times 1024 = 131,072$ 个并行线程。然而，这一逻辑视图虽然<strong>有用，却是不完整的（Useful, but incomplete）</strong>——它隐藏了底层物理执行拓扑，从而引发两个经典的反直觉性能谜题。</p>
+<h4>谜题一：线程数减少为 1/4，速度却常常几乎相同？（Slides 8–12）</h4>
+<p>对比以下两种启动配置（假设二者完成的总计算量相同，且每个线程块分配到相同数量的工作负载）：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-comment">// 配置 A：128 个 block × 1024 线程/block = 131,072 线程</span>
+my_kernel&lt;&lt;&lt;<span class="hljs-number">128</span>, <span class="hljs-number">1024</span>&gt;&gt;&gt;(...);
+
+<span class="hljs-comment">// 配置 B：128 个 block × 256 线程/block = 32,768 线程（线程数减少 4×）</span>
+my_kernel&lt;&lt;&lt;<span class="hljs-number">128</span>, <span class="hljs-number">256</span>&gt;&gt;&gt;(...);
+</code></pre>
+<ul>
+<li><strong>实测现象</strong>：在许多实际核函数中，配置 A 与配置 B 的运行速度<strong>往往几乎相同（Often, ~same speed!）</strong>。</li>
+<li><strong>核心疑问</strong>：线程并发度骤降为原来的 $1/4$，为何硬件吞吐没有同比下降？</li>
+</ul>
+<h4>谜题二：Block 数量仅增加约 4%，速度却可能慢 2 倍？（Slides 13–16）</h4>
+<p>对比以下两种启动配置（在 NVIDIA H100 等典型高端 GPU 上）：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-comment">// 配置 A：128 个 block × 1024 线程/block</span>
+my_kernel&lt;&lt;&lt;<span class="hljs-number">128</span>, <span class="hljs-number">1024</span>&gt;&gt;&gt;(...);
+
+<span class="hljs-comment">// 配置 C：133 个 block × 1024 线程/block（仅增加 5 个 block，工作量增幅 &lt; 4%）</span>
+my_kernel&lt;&lt;&lt;<span class="hljs-number">133</span>, <span class="hljs-number">1024</span>&gt;&gt;&gt;(...);
+</code></pre>
+<ul>
+<li><strong>实测现象</strong>：总工作量仅增加约 $3.9\%$（$\approx 4\%$），但配置 C 的墙钟运行时间<strong>有时会变慢约 2 倍（Sometimes, ~2x slower!）</strong>。</li>
+<li><strong>核心疑问</strong>：为什么跨越某个极小的 Block 数量阈值会导致近乎翻倍的延迟悬崖？</li>
+</ul>
+<hr>
+<h3 id="13-gpu-的真实物理硬件结构sm-与-warp-调度器slides-1832">1.3 GPU 的真实物理硬件结构：SM 与 Warp 调度器（Slides 18–32）</h3>
+<p>要解开上述两个谜题，必须抛开纯逻辑抽象，直接回答：<strong>一台 GPU 在物理硅片上究竟是什么？</strong></p>
+<ol>
+<li><strong>GPU 是由大量“小方块”构成的阵列</strong>：这些物理微架构模块称为<strong>流式多处理器（Streaming Multiprocessors, SMs）</strong>。</li>
+<li><strong>SM 的数量级</strong>：现代数据中心 GPU 的 SM 数量级在 <strong>~100 个</strong>左右（例如 <strong>NVIDIA H100 SXM5</strong> 拥有 <strong>132 个 SM</strong>）。</li>
+<li><strong>单个 SM 的内部结构</strong>：<code>1 SM = 4 个子分区</code>，在架构文档中常被称为<strong>象限（Quadrants）</strong>、<strong>分区（Partitions / Sub-cores）</strong>或<strong>线程束调度器（Warp Schedulers）</strong>。</li>
+<li><strong>什么是 Warp 调度器（Warp Scheduler）？</strong>
+<ul>
+<li><strong>本质类比（硬件同构视角）</strong>：<strong>一个 Warp 调度器本质上就像一个特化为执行 SIMD 指令的 CPU 核心（a CPU core specialized for running SIMD instructions）</strong>。</li>
+<li>具体体现在三个微架构属性上：
+<ul>
+<li><strong>顺序指令发射</strong>：按程序顺序持续发射指令流；</li>
+<li><strong>维护执行状态</strong>：保存当前运行程序的程序计数器（Program Counter, PC）与寄存器状态（Registers）；</li>
+<li><strong>驱动功能单元</strong>：连接各类硬件功能单元（Functional Units），用于执行算术运算（ALU/FMA/Tensor Core/SFU）以及访问主存/片上存储（LD/ST 单元）等。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h3 id="14-数量级核对十万级逻辑线程如何映射到百级物理调度器slides-3338">1.4 数量级核对：十万级逻辑线程如何映射到百级物理调度器？（Slides 33–38）</h3>
+<p>进行一次直接的硬件算术核对（Sanity Check）：</p>
+<ul>
+<li><strong>软件侧逻辑线程数</strong>：例如 <code>kernel&lt;&lt;&lt;128, 1024&gt;&gt;&gt;(...)</code> 一次性声明了 $128 \times 1024 = 131,072$ 个线程。</li>
+<li><strong>硬件侧物理调度器数</strong>：以 <strong>NVIDIA H100 GPU</strong> 为例，整卡仅有：</li>
+</ul>
+<p>\[132\text{ SMs} \times 4\text{ Warp Schedulers/SM} = 528\text{ 个物理 Warp 调度器}\]</p>
+<p>逻辑线程数（131,072）与物理调度器数（528）相差超过两个数量级。硬件通过<strong>三层映射机制</strong>弥合这一差距：</p>
+<h4>机制一：Warp 调度器执行隐式 SIMD 指令（每次 32 线程，Slide 35）</h4>
+<p>CPU 与 GPU 在向量并行表达方式上存在根本差异——CPU 采用<strong>显式 SIMD（Explicit SIMD）</strong>，程序员或编译器必须显式声明向量类型与向量内建函数；GPU 采用<strong>隐式 SIMD（Implicit SIMD / SIMT）</strong>，程序员编写标量风格代码，硬件调度器自动将每 <strong>32 个连续线程（1 个 Warp）</strong> 打包，用一条指令驱动 32 条标量数据通路同步执行：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">对比维度</th>
+<th style="text-align:left">CPU —— 显式 SIMD（以 AVX-512 为例）</th>
+<th style="text-align:left">GPU —— 隐式 SIMD（SIMT Warp）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>代码写法</strong></td>
+<td style="text-align:left"><code>fp32x16 x = {...};</code><br><code>fp32x16 y = {...};</code><br><code>fp32x16 z = vector_add_fp32x16(x, y);</code></td>
+<td style="text-align:left"><code>float x = ...;</code><br><code>float y = ...;</code><br><code>float z = x + y;</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>单条指令并行度</strong></td>
+<td style="text-align:left">单条指令发射 $\to$ 并行执行 <strong>16 次</strong>标量加法</td>
+<td style="text-align:left">单条指令发射 $\to$ 并行执行 <strong>32 次</strong>标量加法（服务 32 个连续线程）</td>
+</tr>
+</tbody>
+</table></div>
+<p>仅靠 32 路 SIMD，单个 SM 内的 4 个 Warp 调度器每个时钟周期就能同时驱动 $4 \times 32 = 128$ 个线程；整张 H100 在同一瞬间至少需要：</p>
+<ul>
+<li><strong>打满单个 SM 的最低线程数</strong>：$4\text{ Warp 调度器} \times 32\text{ 线程/Warp} = \mathbf{128\text{ 线程}}$；</li>
+<li><strong>打满整卡 H100 的最低线程数</strong>：$132\text{ SMs} \times 128\text{ 线程/SM} = \mathbf{16,896\text{ 线程}}$。</li>
+</ul>
+<blockquote>
+<p><strong>注</strong>：$16,896$ 只是填满发射槽位的<strong>绝对下界</strong>；为了掩盖指令流水线延迟与片外显存访存延迟，实际通常需要更多常驻线程（提升 Occupancy / TLP）。</p>
+</blockquote>
+<h4>机制二：时间复用（TLP）与单 Warp 指令级重叠（ILP）（Slides 36–37）</h4>
+<p>指令从发射到结果写回存在多周期的<strong>指令延迟（Instruction Latency）</strong>（例如 FP32 FMA 约 4 周期，SMEM 加载约 20–30 周期，HBM 访存高达数百周期）。Warp 调度器通过两种手段隐藏延迟：</p>
+<ol>
+<li><strong>线程级并行——跨 Warp 时间复用（Slide 36）</strong>：当调度器向 <code>threads 0–31</code>（Warp 0）发射一条高延迟指令后，无需空等其完成，下一周期即可切换至 <code>threads 32–63</code>（Warp 1）发射指令，随后再切回 <code>threads 0–31</code> 形成交错执行（CPU 的同步多线程 SMT 同样具备类似思想，但 GPU 依靠超大容量物理寄存器文件实现<strong>零开销上下文切换</strong>）：</li>
+</ol>
+<pre><code class="hljs language-text">Time (cycles) ---&gt;
+Issue: [Warp 0 (0-31)] [Warp 1 (32-63)] [Warp 0 (0-31)] [Warp 1 (32-63)] ...
+       |&lt;---- Instruction Latency -----&gt;|
+                       |&lt;---- Instruction Latency -----&gt;|
+</code></pre>
+<ol start="2">
+<li><strong>指令级并行——单 Warp 内无依赖指令重叠（Slide 37）</strong>：即使在单个 Warp 内部，只要指令间不存在数据依赖（pattern 合适，例如循环展开后的独立访存或独立 FMA 链），调度器也可以在第一条指令的延迟窗口内连续发射 <code>threads 0–31</code> 的后续独立指令（与 CPU 流水线/乱序重叠同理）：</li>
+</ol>
+<pre><code class="hljs language-text">Time (cycles) ---&gt;
+Issue: [Warp 0 op0] [Warp 0 op1] [Warp 0 op2] [Warp 0 op3] ...
+       |&lt;------ op0 Latency ------&gt;|
+                    |&lt;------ op1 Latency ------&gt;|
+</code></pre>
+<h4>机制三：超出 SM 容量的 Block 串行分波执行（Slides 34, 41）</h4>
+<p>当 Grid 中的线程块总数超过 GPU 上 SM 所能同时驻留的容量时，硬件线程块调度器（GigaThread Engine）会将多出来的 Block <strong>排队串行（Run serially）</strong>分批派发到空闲 SM 上。</p>
+<ul>
+<li><strong>示例（Slide 41）</strong>：在拥有 <strong>132 个 SM</strong> 的 H100 上启动 <strong>396 个 Block</strong>（假设每个 SM 同时驻留 1 个 Block），则每个 SM 依次执行 $396 / 132 = \mathbf{3}$ 个 Block（即 <strong>3 个完整波次 / Waves</strong>）。</li>
+</ul>
+<hr>
+<h3 id="15-谜题揭晓与微架构补充讨论slides-3945">1.5 谜题揭晓与微架构补充讨论（Slides 39–45）</h3>
+<p>掌握上述三条硬件机制后，开篇的两个谜题迎刃而解：</p>
+<ol>
+<li>
+<p><strong>解开谜题一（<code>&lt;&lt;&lt;128, 1024&gt;&gt;&gt;</code> vs <code>&lt;&lt;&lt;128, 256&gt;&gt;&gt;</code> 速度相近，Slides 39–40）</strong>：</p>
+<ul>
+<li>两种配置均启动 128 个 Block，恰好一对一映射到 128 个 SM 上。</li>
+<li>在单个 SM 内，<code>1024</code> 线程对应 32 个 Warp（每个调度器分到 8 个 Warp），而 <code>256</code> 线程对应 8 个 Warp（每个调度器分到 2 个 Warp），<strong>二者都已超过打满单 SM 发射槽位所需的 128 线程基线</strong>。</li>
+<li>当核函数本身具备一定指令级并行（ILP）或较短依赖链时，每个调度器 2 个 Warp 已经足以将 128 个 SM 的功能单元或带宽打满，因此再把线程数提高 4 倍到 1024 往往不会带来额外加速。</li>
+</ul>
+</li>
+<li>
+<p><strong>解开谜题二（<code>&lt;&lt;&lt;128, 1024&gt;&gt;&gt;</code> vs <code>&lt;&lt;&lt;133, 1024&gt;&gt;&gt;</code> 慢近 2 倍，Slides 42–43）</strong>：</p>
+<ul>
+<li>在 <strong>132 个 SM</strong> 的 H100 上，假设每个 1024 线程的 Block 占满单个 SM 的常驻资源（每次每 SM 运行 1 个 Block）。</li>
+<li>启动 <strong>128 个 Block</strong> 时，$128 \le 132$，全部 Block 在<strong>第 1 个波次（Wave 1）</strong>内并发完成（耗时 $1T$）。</li>
+<li>启动 <strong>133 个 Block</strong> 时（增幅 $< 4\%$），前 132 个 Block 填满 132 个 SM 形成 Wave 1，<strong>多出的第 133 个 Block 必须等待某个 SM 空闲后才能进入 Wave 2 串行执行</strong>！结果整卡 131 个 SM 空转等待那 1 个 SM 跑完第 2 个 Block，总延迟直接跳升至接近 $2T$（<strong>波次量化效应 / Wave Quantization / Tail Effect</strong>）。</li>
+</ul>
+</li>
+<li>
+<p><strong>Bonus 硬件微架构问答（Slides 44–45）</strong>：</p>
+<ul>
+<li><strong>不同线程存在不同控制流（分支分歧 / Warp Divergence）怎么办？</strong>
+<ul>
+<li>一阶近似机制是<strong>掩码执行（Masking / Predicated Execution）</strong>：由于一个 Warp 内 32 个线程共享指令发射流，遇到 <code>if/else</code> 分歧时，硬件依次执行两个分支路径，并在执行其中一条路径时通过活跃掩码（Active Mask）屏蔽掉不满足条件的线程通道（Lane）。</li>
+</ul>
+</li>
+<li><strong>既然 Warp 调度器就像核心，为什么硬件还要把 4 个调度器聚合成 SM，而不是直接堆砌独立调度器？</strong>
+<ul>
+<li>核心原因在于<strong>片上共享暂存内存（Shared Scratchpad Memory / Shared Memory）</strong>：将 4 个 Warp 调度器聚合在同一个 SM 内，使属于同一线程块（CTA）的多个 Warp 能够共享同一块低延迟、高带宽的片上 SRAM，以及共享 L1 指令/数据缓存与块内屏障同步，从而实现数据分块复用（Tiling）。</li>
+</ul>
+</li>
+<li><strong>更前沿的硬件特性（Q&amp;A 延伸）</strong>：
+<ul>
+<li><strong>Thread Block Clusters</strong>（Hopper 架构引入，允许跨 SM 直接访问分布式共享内存 DSMEM）；</li>
+<li><strong>Tensor Cores</strong>（专用矩阵乘加单元，按 Warp 或 Warpgroup 粒度执行 <code>MMA</code> / <code>WGMMA</code>）；</li>
+<li><strong>TMA（Tensor Memory Accelerator）</strong>（硬件异步多维张量搬运引擎，解耦地址计算与数据预取）。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ol>
+<h4>硬件优先视角下的内核瓶颈诊断延伸框架</h4>
+<p>将 William Brandon 的 SM/Warp 物理模型与现代 AI 计算内核（GEMM / Attention）的实测瓶颈结合，完整诊断链路涵盖五个层级：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">诊断维度</th>
+<th style="text-align:left">核心硬件机制</th>
+<th style="text-align:left">典型性能退化症状与优化动作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>1. Roofline 算力/带宽界定</strong></td>
+<td style="text-align:left">比较核函数算术强度 $\text{AI} = \text{FLOPs}/\text{Bytes}$ 与硬件脊点 $\text{AI}_{\text{ridge}} = \frac{\text{Peak TFLOP/s}}{\text{HBM BW}}$</td>
+<td style="text-align:left">$\text{AI} < \text{AI}_{\text{ridge}}$ 受限显存带宽（需算子融合/Tiling）；$\text{AI} > \text{AI}_{\text{ridge}}$ 受限算力（需转入 Tensor Core / 消除发射停顿）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>2. 网格与波次量化</strong></td>
+<td style="text-align:left">Grid Block 数与 SM 数量（如 H100 132 SM）及每 SM 驻留 Block 数的整除关系</td>
+<td style="text-align:left">Tail Effect 导致近 2× 退化；优化：按 SM 数对齐分块，或采用<strong>持久化核函数（Persistent Kernel）</strong>动态领取 Tile 任务</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>3. 全局合并访存（Coalescing）</strong></td>
+<td style="text-align:left">Warp 内 32 线程访问连续对齐的 128B 缓存行（Cache Line）或 32B 扇区（Sector）</td>
+<td style="text-align:left">跨步/随机访存导致多倍内存事务放大；优化：重排张量主序（Row/Col Major）、向量化 <code>float4</code>/16B 载入或使用 Hopper TMA</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>4. 共享内存 Bank 冲突</strong></td>
+<td style="text-align:left">共享内存按 4B 宽度划分为 32 个物理 Bank（NVIDIA）；同周期不同地址落入同 Bank 触发串行化</td>
+<td style="text-align:left">$N$-way Bank Conflict 使 SRAM 有效带宽骤降为 $1/N$；优化：Padding 或 <strong>XOR Swizzling</strong>（128B 原子块重映射）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>5. Tensor Core 分块与异步流水</strong></td>
+<td style="text-align:left"><strong>Grid $\to$ CTA（SMEM Tile）$\to$ Warp/Warpgroup $\to$ MMA Atom</strong>（如 <code>m16n8k16</code> / <code>wgmma.m64nNk16</code>）</td>
+<td style="text-align:left">同步加载导致 Tensor Core 周期性空转；优化：双缓冲/多级环形缓冲区 + <code>cp.async</code> 或 TMA + Warp Specialization 重叠搬运与计算</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="第二部分面向硬件高效-ai-内核的简洁抽象thunderkittenssimran-arora">第二部分：面向硬件高效 AI 内核的简洁抽象——ThunderKittens（Simran Arora）</h2>
+<blockquote>
+<p><strong>原始讲义</strong>：<em>Towards simple abstractions for hardware-efficient AI kernel programming</em>（Simran Arora, ScaleML 2025，共 58 页）</p>
+</blockquote>
+<h3 id="21-动机为何-ai-软件抽象价值数十亿美元slides-14">2.1 动机：为何 AI 软件抽象价值数十亿美元？（Slides 1–4）</h3>
+<p>现代大模型沿着“<strong>海量参数模型 + 海量算力训练</strong>”的规模化路径高速演进（Slide 3 引用 NVIDIA 首席科学家 Bill Dally 2023 年算力增长曲线），使底层内核效率直接演变为巨大的经济问题：</p>
+<ul>
+<li><strong>硬件支出规模</strong>：NVIDIA 2025 年第二季度单季营收已超过 <strong>470 亿美元（&gt; 47Bn USD）</strong>。</li>
+<li><strong>集群运行成本</strong>：核心 AI 内核往往在价值<strong>数亿美元（100M+ USD 级）</strong>的 GPU 集群上连续运行数月之久（同时覆盖训练与推理阶段）。</li>
+<li><strong>跨代硬件性能塌方</strong>：针对上一代 GPU 精心调优的“硬件高效算法”，在迁移至下一代架构（如 <strong>Ampere $\to$ Hopper</strong>、<strong>Hopper $\to$ Blackwell</strong>）时往往会出现严重的性能退化。</li>
+<li><strong>核心结论</strong>：<strong>低效软件直接浪费了价值数十亿美元的算力——AI 算力极其昂贵！</strong></li>
+</ul>
+<p>下半场报告围绕四个主题展开（Slide 4）：</p>
+<ol>
+<li><strong>AI 硬件导论</strong>（Introduction to AI hardware）；</li>
+<li><strong>ThunderKittens：面向 AI 内核的 Tile 级编程抽象</strong>（Tile-based programming for AI kernels）；</li>
+<li><strong>硬件真正偏爱怎样的模型架构？</strong>（What architecture does the hardware prefer?）；</li>
+<li><strong>未来关键方向</strong>（Key directions）。</li>
+</ol>
+<hr>
+<h3 id="22-ai-硬件基础内存层级张量核心黄金法则与-gpu-并行模型slides-521">2.2 AI 硬件基础：内存层级、张量核心黄金法则与 GPU 并行模型（Slides 5–21）</h3>
+<h4>处理器、存储层级与三大硬件性能指标（Slides 5–8）</h4>
+<ul>
+<li><strong>基本计算模型（Slide 5）</strong>：处理器包含<strong>取指/译码单元（Fetch/Decode）</strong>、<strong>算术逻辑执行单元（ALU / Execution Unit）</strong>以及<strong>执行状态（Execution State：寄存器 R0, R1, R2...）</strong>。处理器通过不同线程（Executors）执行指令，指令修改执行状态；<strong>核函数（Kernel）</strong>是运行在硬件上的基本软件单元，负责<strong>加载数据（Load） $\to$ 执行计算（Compute） $\to$ 写回结果（Store）</strong>。</li>
+<li><strong>存储层级与缓存（Slides 6–7）</strong>：主存与处理器之间存在显著的<strong>内存访问延迟（Memory access latency）</strong>；引入<strong>存储层级与缓存（Memory Hierarchy / Caching）</strong>的核心目标，是降低高频复用数据的访问延迟。</li>
+<li><strong>三大硬件性能指标（Slide 8）</strong>：
+<ol>
+<li><strong>内存带宽（Memory bandwidth）</strong>：单位时间内处理器与内存之间能够搬运的数据量；</li>
+<li><strong>计算带宽（Compute bandwidth）</strong>：单位时间内处理器能够完成的浮点运算次数（FLOP/s）；</li>
+<li><strong>通信带宽（Comms bandwidth）</strong>：单位时间内设备之间能够传输的字节数（Bytes/s）。</li>
+</ol>
+<ul>
+<li><em>关键强调</em>：上述三项均是<strong>物理硬件属性</strong>，而非软件或算法本身的属性。</li>
+</ul>
+</li>
+</ul>
+<h4>GPU 存储/计算层级与张量核心的绝对主导地位（Slides 9–13）</h4>
+<p>在物理芯片上（Slides 9–10），GPU 由众多 <strong>SM（Streaming Multiprocessors）</strong>、片上 <strong>L2 Cache</strong>、片外高带宽内存 <strong>HBM</strong> 以及板级供电电路（电感、电容、功率级）组成。每个 SM 内部并非只有一种执行单元，而是包含多种吞吐差异悬殊的专用计算单元。</p>
+<p>以 <strong>NVIDIA H100</strong> 为例，单卡不同执行单元的峰值算力对比如下（Slide 12）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">H100 执行单元类型</th>
+<th style="text-align:left">典型运算</th>
+<th style="text-align:center">峰值算力（TFLOP/s）</th>
+<th style="text-align:center">相对 Tensor Core 的算力占比</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>SFU（特殊函数单元）</strong></td>
+<td style="text-align:left"><code>exp</code>、<code>log</code>、<code>rsqrt</code> 等超越函数</td>
+<td style="text-align:center"><strong>7.5 TFLOPs</strong></td>
+<td style="text-align:center">$\approx 0.76\%$（慢 <strong>132×</strong>）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FMA（通用标量/向量核心）</strong></td>
+<td style="text-align:left">FP32 乘加（原页标注 <code>60 FLOPs</code>，实际为 60+ TFLOPs）</td>
+<td style="text-align:center"><strong>~60 TFLOPs</strong></td>
+<td style="text-align:center">$\approx 6.1\%$（慢 <strong>16.5×</strong>）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Tensor Cores（张量核心）</strong></td>
+<td style="text-align:left">BF16 矩阵乘加（MMA / WGMMA）</td>
+<td style="text-align:center"><strong>989 TFLOPs</strong></td>
+<td style="text-align:center"><strong>100%</strong>（绝对主力）</td>
+</tr>
+</tbody>
+</table></div>
+<p>由此得出两句直击本质的硬件定律（Slides 12–13）：</p>
+<ul>
+<li><strong>本质现状</strong>：<strong>“从效果上看，只有当 Tensor Cores 在运转时，GPU 才算运行在 100%；一旦 Tensor Cores 停工，GPU 几乎等于运行在 0%。”</strong></li>
+<li><strong>硬件感知 AI 的黄金法则（Golden Rule）</strong>：<strong>最大化利用 Tensor Cores！</strong></li>
+<li><strong>历史演进趋势（Slide 13）</strong>：从 2016 年到 2022 年（<code>P100 → V100 → A100 → H100</code>），通用计算算力曲线增长平缓，而 Tensor Core 算力从不足 125 TFLOPs 飙升至近 1000 TFLOPs——在 H100 上，BF16 Tensor Core 算力已经达到通用算力的 <strong>16 倍</strong>。</li>
+</ul>
+<h4>非张量核心开销的压制：分块（Tile）与算子融合（Fuse）（Slide 14）</h4>
+<p>既然矩阵乘（Matmul）极快，真正的工程挑战就转变为：<strong>如何最小化非 Tensor Core 操作的延迟与访存开销？</strong></p>
+<p>以 Slide 14 中的复合计算流为例：</p>
+<ol>
+<li>从全局张量 $X$ 中切出数据块 $X'$ 载入片上高速存储（<strong>Tile data!</strong>）；</li>
+<li>$Z_1 = \text{Cumsum}(X')$（非 Tensor Core 操作）；</li>
+<li>$Z_2 = \text{Matmul}(Z_1, Y)$（<strong>Tensor Core 操作！</strong>）；</li>
+<li>$Z_3 = \exp(X')$（非 Tensor Core / SFU 操作）；</li>
+<li>$Z_4 = \text{Add}(Z_2, Z_3)$（非 Tensor Core 操作）。</li>
+</ol>
+<p>通过<strong>数据分块（Tiling）</strong>与<strong>算子融合（Kernel Fusion）</strong>，所有中间结果 $X', Z_1, Z_2, Z_3$ 均驻留在寄存器与共享内存中，避免反复读写 HBM，同时尽可能将非 Tensor Core 指令流水化重叠到 Tensor Core 计算周期中。</p>
+<h4>GPU 并行计算的五级简化模型（Slides 15–21）</h4>
+<p>Simran Arora 沿 GPU 执行层级自底向上梳理了从单线程到多卡集群的完整抽象链条，并指出每一级的核心性能权衡：</p>
+<ol>
+<li><strong>Threads &amp; Warps（线程与线程束，Slide 15）</strong>：数万个线程并发运行，每组线程（Warp）同步执行相同指令。此层核心概念是<strong>内存布局（Memory Layouts）</strong>——即<strong>逻辑张量元素如何映射到各个物理线程的寄存器归属</strong>。</li>
+<li><strong>Blocks（线程块，Slides 16–17）</strong>：多个 Warp 组成 Block，可在共享内存中高速交换数据。此层核心矛盾是<strong>占用率权衡（Occupancy Tradeoff）</strong>：同时并行执行的线程越多 $\leftrightarrow$ 每个线程可独享的片上资源（寄存器、共享内存）就越少。</li>
+<li><strong>Grid（网格与核函数启停开销，Slides 18–19）</strong>：GPU 并行执行大量 Block。墙钟时间（Wall-clock time）不仅包含有效的 <code>Kernel execution</code>，还夹杂着 <code>Kernel launch</code>、<code>Block launch</code>、<code>Block teardown</code> 与 <code>Kernel teardown</code> 等控制开销。</li>
+<li><strong>Model（多层多算子模型，Slide 20）</strong>：真实机器学习模型包含大量层（Layer），每层又包含多个算子（Attention 的 $Q, K, V$ 投影与注意力计算、MLP 等），逐算子启动会不断放大启停与 HBM 落盘代价。</li>
+<li><strong>Multi-GPU（多卡协同，Slide 21）</strong>：多张 GPU 通过<strong>纵向扩展网络（Scale-up，如机内 NVLink / XGMI）</strong>与<strong>横向扩展网络（Scale-out，如跨机 InfiniBand / Ethernet）</strong>协同运行超大规模 AI 任务。</li>
+</ol>
+<hr>
+<h3 id="23-thunderkittenstile-级-ai-内核编程抽象slides-2245">2.3 ThunderKittens：Tile 级 AI 内核编程抽象（Slides 22–45）</h3>
+<h4>核心痛点：算法映射硬件之难与“理论效率 $\neq$ 墙钟效率”（Slides 22–26）</h4>
+<ul>
+<li><strong>跨代退化实证（Slide 23）</strong>：在 A100 上大获成功的 <strong>FlashAttention</strong>（Dao, Fu et al., 2022），直接迁移到 Hopper H100 GPU 时 <strong>TFLOPS 利用率骤降 47%</strong>；整个社区花费了整整 <strong>2 年时间</strong>才在 H100 上写出逼近峰值性能的新一代内核（FlashAttention-3）。连主流 Transformer 都如此艰难，更遑论层出不穷的新型序列架构！</li>
+<li><strong>替代架构井喷（Slide 24）</strong>：学术界提出了海量替代 Transformer 的候选架构——S4、DSS、GSS、S4D、Liquid S4、H3、S5、BIGS、Hyena、RWKV、RetNet、M2、Mamba、Based、GLA、GateLoop、Hawk/Griffin、Linear Transformers 等。</li>
+<li><strong>理论效率 $\neq$ 墙钟效率（Slide 25）</strong>：在 Zoology 基准测试（<code>https://github.com/HazyResearch/zoology</code>，序列长度 4096，批大小 256）中，综合对比<strong>信息召回准确率（Information Recall Accuracy）</strong>、<strong>工作内存占用（Working Memory Size, bytes）</strong>与<strong>真实墙钟耗时（Wall-clock time, ms）</strong>可见：理论计算量（FLOPs）更低的架构往往因为无法喂饱 Tensor Core 或存在高昂状态落盘代价，在真实硬件上反而更慢。</li>
+<li><strong>核心研究问题（Slide 26）</strong>：
+<blockquote>
+<p><strong>“我们能用多精简的一组编程抽象，就能为广泛多样的 AI 工作负载编写既简洁又极速的内核？”</strong></p>
+</blockquote>
+</li>
+</ul>
+<h4>编程边界与抽象帕累托前沿（Slides 27–30）</h4>
+<p>Slide 27 展示了现实中巅峰性能内核的惊人代码复杂度——包括 AMD <code>hipBLASLt</code> BF16 GEMM、AMD <code>AITER</code> FA3、NVIDIA <code>CUTLASS</code> FA3 以及 Modular <code>Mojo</code> 在 MI300X 上的 GEMM 实现。Slide 28 提出内核抽象设计的边界决策问题：应当如何在<strong>基本计算块（Tile Layouts）</strong>、<strong>块级调度（Producer-Consumer Schedules）</strong>以及<strong>整模型融合（MegaKernels）</strong>三个层面上划定编程边界，并让抽象能够平滑扩展至多芯片硬件生态（Multi-silicon future）？</p>
+<p>Slide 29 总结了硬件感知 AI 面临的双重挑战：</p>
+<ol>
+<li><strong>模型架构选择（Architectural Choices）</strong>：例如并行扫描（Parallel Scans，无矩阵乘且中间状态物化开销高）、非结构化内存访问（Unstructured Memory Accesses）等对 GPU 极不友好的原语；</li>
+<li><strong>编程抽象选择（Programming Abstraction Choices）</strong>：在“简洁易用性（Simplicity and Usability）”与“极致性能（Performance）”的二维平面中，现有工具构成了一条权衡带：
+<ul>
+<li><code>PyTorch</code> $\to$ <code>torch.compile</code> $\to$ <code>Triton</code> $\to$ <code>CUTLASS / CK</code> $\to$ <code>Raw CUDA / HIP / Assembly</code>。</li>
+</ul>
+</li>
+</ol>
+<p><strong>ThunderKittens（TK）</strong> 精准锚定在<strong>右上角“理想区域”</strong>——兼具接近手写 CUDA/CUTLASS 的峰值性能与接近 PyTorch 的代码简洁度，且体量极度轻量化（Slide 30）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">内核开发框架</th>
+<th style="text-align:center">代码库体积（Library Size）</th>
+<th style="text-align:left">抽象层次与定位</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>CUTLASS</strong></td>
+<td style="text-align:center"><strong>22 MB</strong></td>
+<td style="text-align:left">极致通用 C++ 模板库，编译期布局代数极其复杂</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Triton</strong></td>
+<td style="text-align:center"><strong>12.6 MB</strong></td>
+<td style="text-align:left">块级 Python 编译器，自动调度但对 Hopper 异步原语控制受限</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>ThunderKittens (TK)</strong></td>
+<td style="text-align:center"><strong>&lt; 1 MB</strong></td>
+<td style="text-align:left">轻量头文件 C++ 嵌入式 Tile DSL，直接透明映射硬件原语</td>
+</tr>
+</tbody>
+</table></div>
+<h4>抽象支柱一：16×16 Tile 数据类型与内存布局三原则（Slides 31–33）</h4>
+<p>ThunderKittens 将 <strong>16×16 数据块（Tile）</strong> 确立为 GPU AI 内核编程的“基本物理量子”（Slide 31）：底层自动管理内存布局以<strong>消除 Shared Memory Bank 冲突</strong>并<strong>原生对齐 Tensor Core 矩阵指令</strong>。在 TK C++ API 中，核心数据结构按存储层级分为四类基础对象：</p>
+<ul>
+<li><strong>寄存器块（Register Tiles）</strong>：<code>rt&lt;T, rows, cols, layout&gt;</code>（如 <code>rt_bf&lt;16, 16&gt;</code>、<code>rt_fl&lt;64, 64&gt;</code>，由 $16\times 16$ 基本子块拼接而成）；</li>
+<li><strong>共享内存块（Shared Tiles）</strong>：<code>st&lt;T, rows, cols&gt;</code>（如 <code>st_bf&lt;64, 64&gt;</code>，自动应用 128B Swizzle 布局）；</li>
+<li><strong>寄存器/共享向量（Vectors）</strong>：<code>rv&lt;T, len&gt;</code> / <code>sv&lt;T, len&gt;</code>（用于 Softmax 行最大值 <code>row_max</code>、行求和 <code>row_sum</code> 等归约中间量）；</li>
+<li><strong>全局张量布局描述符（Global Layouts）</strong>：<code>gl&lt;T, b, d, r, c&gt;</code>（封装 HBM 指针、维度步长与 TMA Tensor Map 描述符）。</li>
+</ul>
+<p>Slide 32 系统总结了跨三级存储的<strong>内存布局三大原则（Principles of Memory Layouts）</strong>：</p>
+<ol>
+<li><strong>全局内存（Global Memory）</strong>：优先采用大粒度、合并且对齐的 Global $\to$ Shared 载入指令（减少指令发射次数、契合硬件事务宽度与 TMA 异步引擎）。</li>
+<li><strong>寄存器内存（Register Memory —— “急切寄存器布局 / Eager Register Layouts”）</strong>：让每个线程在寄存器中<strong>急切地直接按照 Tensor Core 矩阵乘指令所期望的元素归属排布数据</strong>（Slide 32 并列对比了 <strong>AMD <code>16×16×16</code> BF16 A 矩阵</strong>与 <strong>NVIDIA BF16 A 矩阵</strong>在不同线程 <code>Thread 0, 1, 16, 17</code> 之间的元素切分差异）。</li>
+<li><strong>共享内存（Shared Memory）</strong>：在线程从共享内存拉取数据到寄存器时<strong>最小化 Bank 冲突</strong>；全局载入的事务粒度与目标寄存器布局共同决定了无冲突的 Swizzle 方案。</li>
+</ol>
+<p><strong>跨硬件布局复杂度的极端案例：AMD MI355X 上的 FP6 GEMM（Slide 33）</strong></p>
+<ul>
+<li><strong>Global</strong>：从全局内存搬运至共享内存，期望采用最大 <strong>16 字节、4-Bank 粒度</strong>的加载指令；</li>
+<li><strong>Shared</strong>：共享内存物理上划分为 <strong>64 个 Bank</strong>；</li>
+<li><strong>Register</strong>：AMD 上形状为 <strong><code>32×32×64</code> 的 FP6 矩阵核心指令</strong>要求每个线程持有 <strong>6 个寄存器（对应 6 个 Bank 宽度的数据）</strong>。</li>
+<li><em>工程启示</em>：如果让算法开发者手工推导 4-Bank 载入、64-Bank SRAM 与 6-Register FP6 碎片之间的地址映射，心智负担将彻底失控；把布局封装进 Tile 类型正是 TK 的核心价值。</li>
+</ul>
+<h4>抽象支柱二：类 PyTorch 的 Tile 级算子原语（Slides 34–35）</h4>
+<p>在 16×16 Tile 数据类型之上，ThunderKittens 提供了一套模板化的、<strong>类 NumPy / PyTorch 风格的库函数</strong>（Slide 34），并遵循高度克制的类 ISA 设计哲学（Slide 35）：</p>
+<ul>
+<li><strong>无副作用、近乎硬件 ISA</strong>：TK 函数是对底层汇编指令（NVIDIA <strong>PTX</strong> / AMD <strong>CDNA ISA</strong>）的极薄封装，<strong>没有任何隐藏副作用</strong>；</li>
+<li><strong>统一三地址接口</strong>：所有 TK 函数均遵循 <code>func(dest, src1, src2)</code> 的规范形式（如 <code>warp::mma_AB(c_reg, a_reg, b_reg)</code>、<code>warpgroup::mma_AB(c_reg, a_smem, b_smem)</code>、<code>tma::load_async(s_tile, g_layout, barrier, coord)</code>、<code>warp::row_max(max_vec, s_reg)</code>）；</li>
+<li><strong>基于最小模板模式的可扩展性</strong>：同类操作（例如 <code>rowmax</code>、<code>rowmin</code>、<code>rowsum</code>）共享同一套极简模板归约模式（如行归约模板），极大压缩代码库体积；</li>
+<li><strong>优雅降级（Graceful Fallback）</strong>：如果某个算子或新硬件平台尚未被 TK 原生支持，开发者可以<strong>随时在同一个核函数中直接嵌入原生 CUDA / HIP 代码</strong>，不会像黑盒编译器那样陷入“无法表达即彻底卡死”的困境。</li>
+</ul>
+<p>以下展示一段典型的 ThunderKittens Warp 级 Tile 算子编写风格（融合矩阵乘与逐元素激活）：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&quot;kittens.cuh&quot;</span></span>
+<span class="hljs-keyword">using</span> <span class="hljs-keyword">namespace</span> kittens;
+
+<span class="hljs-comment">// 示例：单 Warp 视角的 ThunderKittens Tile 算子流（32 线程协同操作 16×16 及其倍数 Tile）</span>
+<span class="hljs-function">__device__ <span class="hljs-type">void</span> <span class="hljs-title">tk_warp_tile_example</span><span class="hljs-params">(
+    <span class="hljs-type">const</span> gl&lt;bf16, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>, <span class="hljs-number">-1</span>, <span class="hljs-number">-1</span>&gt; &amp;g_A,
+    <span class="hljs-type">const</span> gl&lt;bf16, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>, <span class="hljs-number">-1</span>, <span class="hljs-number">-1</span>&gt; &amp;g_B,
+    <span class="hljs-type">const</span> gl&lt;bf16, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>, <span class="hljs-number">-1</span>, <span class="hljs-number">-1</span>&gt; &amp;g_Out,
+    <span class="hljs-type">int</span> row_tile, <span class="hljs-type">int</span> col_tile, <span class="hljs-type">int</span> k_tiles
+)</span> </span>{
+    <span class="hljs-comment">// 1. 声明共享内存 Tile（自动 128B Swizzle）与寄存器 Tile（Eager MMA 布局）</span>
+    <span class="hljs-keyword">extern</span> __shared__ alignment_dummy __shm[];
+    <span class="hljs-function">shared_allocator <span class="hljs-title">al</span><span class="hljs-params">((<span class="hljs-type">int</span>*)&amp;__shm[<span class="hljs-number">0</span>])</span></span>;
+    st_bf&lt;<span class="hljs-number">64</span>, <span class="hljs-number">64</span>&gt; &amp;sA = al.allocate&lt;st_bf&lt;<span class="hljs-number">64</span>, <span class="hljs-number">64</span>&gt;&gt;();
+    st_bf&lt;<span class="hljs-number">64</span>, <span class="hljs-number">64</span>&gt; &amp;sB = al.allocate&lt;st_bf&lt;<span class="hljs-number">64</span>, <span class="hljs-number">64</span>&gt;&gt;();
+
+    rt_bf&lt;<span class="hljs-number">16</span>, <span class="hljs-number">16</span>&gt; rA;
+    rt_bf&lt;<span class="hljs-number">16</span>, <span class="hljs-number">16</span>, ducks::rt_layout::col&gt; rB; <span class="hljs-comment">// 满足 mma_AB 的列主序 B 片段布局</span>
+    rt_fl&lt;<span class="hljs-number">16</span>, <span class="hljs-number">16</span>&gt; rC;
+    rv_fl&lt;<span class="hljs-number">16</span>&gt; row_m;
+
+    warp::<span class="hljs-built_in">zero</span>(rC);                          <span class="hljs-comment">// 清零 FP32 累加器 Tile</span>
+
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> k = <span class="hljs-number">0</span>; k &lt; k_tiles; ++k) {
+        warp::<span class="hljs-built_in">load</span>(sA, g_A, {<span class="hljs-number">0</span>, <span class="hljs-number">0</span>, row_tile, k});
+        warp::<span class="hljs-built_in">load</span>(sB, g_B, {<span class="hljs-number">0</span>, <span class="hljs-number">0</span>, k, col_tile});
+        __syncthreads();
+
+        <span class="hljs-comment">// 从 Swizzled SMEM 无 Bank 冲突加载至 Eager Register Tile，直接发射 Tensor Core MMA</span>
+        warp::<span class="hljs-built_in">load</span>(rA, <span class="hljs-built_in">subtile_inplace</span>&lt;<span class="hljs-number">16</span>, <span class="hljs-number">16</span>&gt;(sA, {<span class="hljs-number">0</span>, <span class="hljs-number">0</span>}));
+        warp::<span class="hljs-built_in">load</span>(rB, <span class="hljs-built_in">subtile_inplace</span>&lt;<span class="hljs-number">16</span>, <span class="hljs-number">16</span>&gt;(sB, {<span class="hljs-number">0</span>, <span class="hljs-number">0</span>}));
+        warp::<span class="hljs-built_in">mma_AB</span>(rC, rA, rB, rC);        <span class="hljs-comment">// 映射到 PTX mma.sync.aligned.m16n8k16</span>
+        __syncthreads();
+    }
+
+    <span class="hljs-comment">// 类 PyTorch 的 Tile 归约与逐元素算子（统一 func(dest, src1, src2) 签名）</span>
+    warp::<span class="hljs-built_in">row_max</span>(row_m, rC);
+    warp::<span class="hljs-built_in">sub_row</span>(rC, rC, row_m);
+    warp::<span class="hljs-built_in">exp</span>(rC, rC);
+    warp::<span class="hljs-built_in">store</span>(g_Out, rC, {<span class="hljs-number">0</span>, <span class="hljs-number">0</span>, row_tile, col_tile});
+}
+</code></pre>
+<h4>抽象支柱三：数据流内核调度模板（LCF）与整模型超大核（MegaKernels）（Slides 36–40）</h4>
+<p>上升到 Block 与 Grid 层级后，现代 Hopper/Blackwell 架构上获得峰值吞吐的关键在于<strong>异步软件流水线（Software Pipelining）</strong>与<strong>工作线程特化（Warp / Worker Specialization）</strong>——让专职 Producer Warp 负责 TMA 异步搬运，Consumer Warpgroup 专职发射 <code>warpgroup::mma_AB</code>（WGMMA）并执行后处理写回。</p>
+<ul>
+<li><strong>调度模板化（Slides 36–37）</strong>：绝大多数 AI 内核的数据流骨架高度趋同。ThunderKittens 将这些骨架封装为可复用的 <strong>Load-Compute-Store（<code>lcf</code>）持久化生产者-消费者模板</strong>。开发者无需手工管理复杂的 <code>mbarrier</code> 相位翻转（Phase Parity）、环形缓冲区索引与寄存器重分配，只需填充业务回调函数：
+<ul>
+<li><code>setup</code>：初始化持久化网格任务坐标与累加器；</li>
+<li><code>producer::load</code>：使用 <code>tma::load_async</code> 将下一阶段输入块预取入环形 SMEM 槽位；</li>
+<li><code>consumer::compute</code>：在当前 SMEM 槽位上调用 <code>warpgroup::mma_AB</code> 与非线性算子；</li>
+<li><code>consumer::finish</code> / <code>storer::store</code>：规约输出并通过 <code>tma::store_async</code> 写回 HBM。</li>
+</ul>
+</li>
+<li><strong>Grid 级持久化执行（Slides 38–39）</strong>：通过常驻固定数量（如 132 个）的持久化线程块循环消费任务队列，彻底消除逐波次的 <code>Block launch</code> / <code>Block teardown</code> 气泡与尾波次量化损耗。</li>
+<li><strong>MegaKernels（Slide 40）</strong>：更进一步，在 ThunderKittens 之上构建跨整张模型计算图（乃至多卡协同）的<strong>单核超大核（MegaKernels）</strong>（作者：Benjamin Spector*, Jordan Juravsky*, Stuart Sul, Owen Dugan, Dylan Lim, Simran Arora, Chris Ré），将注意力、MLP、归一化、通信全部编译为片上持久化指令流，从根本上消灭算子间的 Kernel 启动开销与中间激活 HBM 落盘。</li>
+</ul>
+<h4>ThunderKittens 的设计哲学、性能基准与行业生态影响（Slides 41–45）</h4>
+<p>Slide 42 将 ThunderKittens 的成功归结为三条核心信条：</p>
+<ol>
+<li><strong>AI 工作负载高度集中于少数计算模式</strong>，因此 TK 只需极小规模的原语集合；</li>
+<li><strong>原语对底层硬件保持透明</strong>（不隐藏存储层级与 Tensor Core 指令边界）；</li>
+<li><strong>有意识地将原语集合限制在能够产生高性能的模式上</strong>（引导开发者自然落入高速路径）。</li>
+</ol>
+<p><strong>极简代码与 H100 实测性能（Slide 43）</strong>：
+ThunderKittens 在数十至百余行 C++ 模板代码内，即可在 <strong>NVIDIA H100</strong> 上为多种主流与前沿架构达到甚至超越专家手写库的性能：</p>
+<ul>
+<li><strong>FlashAttention-2 / FlashAttention-3</strong>：基于 <code>lcf</code> Warp-Specialized 流水线与 <code>warpgroup::mma_AB</code>，在 H100 上可实现 <strong>~700–750+ TFLOPs</strong>（BF16 前向与反向），大幅超越早期 PyTorch/Triton FA2 实现并与官方 CUTLASS FA3 持平；</li>
+<li><strong>Mamba-2（SSD 状态空间对偶）与 Based 线性注意力</strong>：将块内与块间状态转移映射为 16×16 / 64×64 Tensor Core GEMM，在 H100 上大幅领先 PyTorch 与 Triton 基线；</li>
+<li><strong>标准 BF16 GEMM</strong>：以极少代码量逼近 <code>cuBLAS</code> / <code>CUTLASS</code> 峰值利用率。</li>
+</ul>
+<p><strong>开源、学术与工业界影响力（Slides 44–45）</strong>：</p>
+<ul>
+<li><strong>开源社区</strong>：上线 1 年内斩获 <strong>2.6K+ GitHub Stars</strong>，并成为 <strong>Meta 与 GPU MODE 内核编程竞赛的三大官方推荐 DSL 之一</strong>；</li>
+<li><strong>学术研究</strong>：入选 <strong>ICLR 2025 Spotlight</strong>（12,000 篇投稿中的前 5.1%），被 Stanford、NVIDIA、UCSD、UT Austin、UC Berkeley、University of Italy 等机构广泛采用，并快速移植至多个异构硬件平台；</li>
+<li><strong>工业界落地</strong>：已在 <strong>Cursor、Cruise、Jump Trading、Together AI</strong> 等公司用于编写生产级自定义内核；</li>
+<li><strong>引领新一代高层高性能 DSL 浪潮（Slide 45）</strong>：站在 Triton、Halide、CUTLASS、FlashAttention 等先驱工作之上，<strong>ThunderKittens（2024 年 5 月）</strong> 开启了“类 Python / Tile 级简洁抽象直通峰值硬件性能”的密集演进波峰：随后涌现出 <strong>TileLang（2024 年 12 月）</strong>、<strong>Triton Linear Layouts（2025 年 1 月）</strong>、<strong>NVIDIA Pythonic CuTe DSL / CUTLASS 4.0（2025 年 5 月）</strong> 以及 <strong>Modular MAX Kernels Library</strong>。</li>
+</ul>
+<hr>
+<h3 id="24-硬件真正偏爱怎样的模型架构attention-vs-linear-attention-与-basedslides-4656">2.4 硬件真正偏爱怎样的模型架构？Attention vs Linear Attention 与 BASED（Slides 46–56）</h3>
+<p>在解决了“如何高效编写内核”之后，Simran Arora 提出了一个更根本的算法-硬件协同问题：<strong>既然 GPU 94% 以上的算力集中在 Tensor Core 且受限于 HBM 带宽，硬件本身最偏爱哪一类序列建模架构？</strong></p>
+<h4>标准 Softmax 注意力及其显存吞吐悬崖（Slides 47–48）</h4>
+<p>给定查询、键、值矩阵 $Q, K, V \in \mathbb{R}^{N \times d}$（序列长度 $N$，头维度 $d$），标准因果 Softmax 注意力定义为：</p>
+<p>\[y = \text{Softmax}(QK^\top) V, \qquad y_i = \frac{\sum_{j=1}^{i} e^{Q_i \cdot K_j} V_j}{\sum_{j=1}^{i} e^{Q_i \cdot K_j}}\]</p>
+<ul>
+<li><strong>复杂度</strong>：KV Cache 显存复杂度为 <strong>$O(Nd)$</strong>，总计算复杂度为 <strong>$O(N^2 d)$</strong>。</li>
+<li><strong>推理吞吐悬崖实测（Slide 48）</strong>：随着 KV Cache 规模增大，自回归解码迅速沦为 HBM 内存带宽瓶颈，峰值吞吐（tokens/s）急剧塌方：
+<ul>
+<li><strong>Llama 3.2 3B</strong>：吞吐从短上下文的峰值（$> 20\text{k tokens/s}$）随缓存增大依次跌落 <strong>$121\times \to 44\times \to 11\times \to 3\times \to 1\times$</strong>；</li>
+<li><strong>Llama 3.1 8B</strong>：吞吐从峰值（$> 10\text{k tokens/s}$）随缓存增大依次跌落 <strong>$113\times \to 45\times \to 12\times \to 4\times \to 1\times$</strong>。</li>
+</ul>
+</li>
+</ul>
+<h4>线性注意力（Linear Attention）与矩阵结合律（Slides 49–52）</h4>
+<p>线性注意力引入特征映射函数 $\phi(\cdot): \mathbb{R}^{N \times d} \to \mathbb{R}^{N \times f}$，用核内积近似指数相似度 $\phi(Q)\phi(K^\top) \approx \exp(QK^\top)$：</p>
+<p>\[y_i = \frac{\sum_{j=1}^{i} \phi(Q_i)^\top \phi(K_j) V_j}{\sum_{j=1}^{i} \phi(Q_i)^\top \phi(K_j)}\]</p>
+<p>利用矩阵乘法结合律，两种计算顺序带来截然不同的复杂度权衡（Slide 50）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">结合顺序</th>
+<th style="text-align:left">数学表达式</th>
+<th style="text-align:center">状态/缓存显存复杂度</th>
+<th style="text-align:center">计算复杂度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>先算 $Q \cdot K$（Attention 形式）</strong></td>
+<td style="text-align:left">$y_i = \bigl(\phi(Q_i^\top)\phi(K_{0:i})\bigr) V_{0:i}$</td>
+<td style="text-align:center">$O(Nd)$</td>
+<td style="text-align:center">$O(N^2 d)$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>先算 $K \cdot V$（循环状态形式）</strong></td>
+<td style="text-align:left">$y_i = \phi(Q_i^\top) \left(\sum_{j=1}^{i} \phi(K_j) V_j^\top\right)$</td>
+<td style="text-align:center"><strong>$O(df)$</strong>（与序列长度 $N$ 无关！）</td>
+<td style="text-align:center"><strong>$O(Ndf)$</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>核心设计挑战在于（Slides 51–52）：<strong>如何选择特征映射 $\phi(\cdot)$ 与状态结构，在模型信息召回质量（Quality）与硬件执行效率（Efficiency）之间取得最佳平衡？</strong>（代表工作包括 Dao et al. 2024 Mamba-2、Arora et al. 2023 Based、Zhang et al. 2024 等。）</p>
+<h4>BASED：面向 Hopper++ GPU 协同设计的线性注意力（Slides 53–56）</h4>
+<ul>
+<li><strong>反直觉的硬件实测结果（Slide 53，序列长度 4096，批大小 256）</strong>：
+<ul>
+<li>相比 Mamba，<strong>BASED</strong>（二阶泰勒展开特征映射线性注意力 + 局部滑动窗口注意力）可以使用高达 <strong>Mamba 8 倍的状态内存容量</strong>（从而大幅拉升上下文信息召回准确率 In-context Recall Accuracy）；</li>
+<li>与此同时，BASED 在 Hopper H100 GPU 上却实现了 <strong>Mamba 5 倍的硬件利用率（5× hardware utilization）</strong>，墙钟时间反而显著占优！</li>
+<li><strong>底层原因</strong>：Mamba-1 依赖低算术强度的标量/逐元素并行扫描（Parallel Scan），难以驱动 Tensor Core；而 BASED 的分块状态累积与查询投影完全规约为密集的矩阵乘法，可由 ThunderKittens 直接映射为高速 WGMMA Tensor Core 流水线。</li>
+</ul>
+</li>
+<li><strong>语言建模质量对比（Slide 55）</strong>：在 EleutherAI GPT-NeoX 框架下基于 <strong>Pile 10B 数据集训练 350M 参数模型</strong>的结果显示，<strong>BASED 的困惑度（Perplexity）已非常逼近完整 Softmax Attention</strong>。许多新兴架构都能在困惑度上逼近 Attention，真正决定其能否规模化落地的，是<strong>“硬件更偏爱哪一种架构”</strong>。</li>
+<li><strong>对新一代高效基础模型的深远影响（Slide 56）</strong>：BASED（2023 年 12 月）所确立的“<strong>大状态容量 + 分块 Tensor Core 矩阵化 + 局部注意力混合</strong>”范式深刻影响了后续一系列工业级与学术级模型：
+<ul>
+<li><strong>Mamba-v2</strong>（2024 年 6 月，提出 SSD 结构化状态空间对偶，将递归改写为分块 Matmul）；</li>
+<li><strong>RWKV-v6</strong>（2024 年 9 月）；</li>
+<li><strong>MiniMax</strong>（2025 年 1 月，大规模混合线性注意力商业模型）；</li>
+<li><strong>NVIDIA Nemotron-H</strong>、<strong>Tencent Hunyuan-T1</strong>、<strong>Liger Attention</strong>（2025 年 3 月）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="25-未来方向多卡互联带宽演进与开源生态slides-5758">2.5 未来方向：多卡互联带宽演进与开源生态（Slides 57–58）</h3>
+<p>当单卡算力通过 Tensor Core 与 Tile DSL 逼近硬件极限后，<strong>跨卡通信与内存系统</strong>成为下一代核心主战场（Slide 57）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">硬件平台</th>
+<th style="text-align:left">纵向扩展（Scale-Up，机内/机柜内）</th>
+<th style="text-align:left">横向扩展（Scale-Out，跨机柜/跨节点）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>NVIDIA GB200 NVL72</strong></td>
+<td style="text-align:left"><strong>72 颗超算芯片</strong>（每颗含 Blackwell GPU + Grace CPU），<strong>900 GB/s 单向</strong> NVLink 带宽</td>
+<td style="text-align:left"><strong>100 GB/s</strong>（NVL72 机柜 A $\leftrightarrow$ NVL72 机柜 B）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>AMD（MI300/MI350 系列）</strong></td>
+<td style="text-align:left"><strong>XGMI</strong> 点对点全互联 Mesh，<strong>64 GB/s</strong></td>
+<td style="text-align:left"><strong>50 GB/s</strong>（节点 $\leftrightarrow$ 节点）</td>
+</tr>
+</tbody>
+</table></div>
+<h4>核心贡献团队与开源项目地址（Slide 58）</h4>
+<p>报告最后致谢了 Hazy Research 的核心团队成员——Chris Ré、Sabri Eyuboglu（Based）、Ben Spector（TK, MegaKernels）、Will Hu（AMD TK）、Aaryan Singhal（TK, ThunderMittens）、Dan Fu（TK）、Jordan Juravsky（MegaKernels）、Stuart Sul（MegaKernels）、Conner Takehana（ThunderMittens）、Dylan Lim（MegaKernels）——并公布三大跨平台开源代码库：</p>
+<ul>
+<li><strong>NVIDIA CUDA 平台（Hopper / Blackwell）</strong>：<code>https://github.com/HazyResearch/ThunderKittens</code></li>
+<li><strong>Apple Silicon Metal 平台</strong>：<code>https://github.com/HazyResearch/ThunderMittens</code></li>
+<li><strong>AMD ROCm / HIP 平台（CDNA）</strong>：<code>https://github.com/HazyResearch/ThunderKittens-HIP</code></li>
+</ul>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-029/"><span class="pager-dir">← 上一讲 (L29)</span><span class="pager-title">L29 Triton 编译器内部原理</span></a>
+        <a class="pager-card next" href="../lecture-079/"><span class="pager-dir">下一讲 (L79) →</span><span class="pager-title">L79 Mirage (MPK) 超大核</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#第一部分gpu-编程基础硬件优先视角william-brandon">第一部分：GPU 编程基础——硬件优先视角（William Brandon）</a></li><li class="toc-h3"><a href="#11-讲者背景与课程定位slides-15">1.1 讲者背景与课程定位（Slides 1–5）</a></li><li class="toc-h3"><a href="#12-cuda-的逻辑编程视图与两个性能谜题slides-617">1.2 CUDA 的逻辑编程视图与两个性能谜题（Slides 6–17）</a></li><li class="toc-h3"><a href="#13-gpu-的真实物理硬件结构sm-与-warp-调度器slides-1832">1.3 GPU 的真实物理硬件结构：SM 与 Warp 调度器（Slides 18–32）</a></li><li class="toc-h3"><a href="#14-数量级核对十万级逻辑线程如何映射到百级物理调度器slides-3338">1.4 数量级核对：十万级逻辑线程如何映射到百级物理调度器？（Slides 33–38）</a></li><li class="toc-h3"><a href="#15-谜题揭晓与微架构补充讨论slides-3945">1.5 谜题揭晓与微架构补充讨论（Slides 39–45）</a></li><li class="toc-h2"><a href="#第二部分面向硬件高效-ai-内核的简洁抽象thunderkittenssimran-arora">第二部分：面向硬件高效 AI 内核的简洁抽象——ThunderKittens（Simran Arora）</a></li><li class="toc-h3"><a href="#21-动机为何-ai-软件抽象价值数十亿美元slides-14">2.1 动机：为何 AI 软件抽象价值数十亿美元？（Slides 1–4）</a></li><li class="toc-h3"><a href="#22-ai-硬件基础内存层级张量核心黄金法则与-gpu-并行模型slides-521">2.2 AI 硬件基础：内存层级、张量核心黄金法则与 GPU 并行模型（Slides 5–21）</a></li><li class="toc-h3"><a href="#23-thunderkittenstile-级-ai-内核编程抽象slides-2245">2.3 ThunderKittens：Tile 级 AI 内核编程抽象（Slides 22–45）</a></li><li class="toc-h3"><a href="#24-硬件真正偏爱怎样的模型架构attention-vs-linear-attention-与-basedslides-4656">2.4 硬件真正偏爱怎样的模型架构？Attention vs Linear Attention 与 BASED（Slides 46–56）</a></li><li class="toc-h3"><a href="#25-未来方向多卡互联带宽演进与开源生态slides-5758">2.5 未来方向：多卡互联带宽演进与开源生态（Slides 57–58）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/widgets.js"></script>
+</body>
+</html>

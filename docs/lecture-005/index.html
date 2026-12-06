@@ -1,0 +1,857 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 5: Python 程序员的 CUDA 进阶实战（Matmul） · 完整讲义版 · GPU MODE</title>
+  <meta name="description" content="Jeremy Howard · 从 Naive GEMM 到 Shared Memory 分块、Bank 冲突与内核调优实战" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>完整讲义版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lecture-005/" class="">交互精学版</a>
+        <a href="./" class="active">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_005" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link active" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L05 · 完整讲义版</div>
+        <h1 class="chapter-title">Lecture 5: Python 程序员的 CUDA 进阶实战（Matmul）</h1>
+        <p class="chapter-subtitle">Jeremy Howard · 从 Naive GEMM 到 Shared Memory 分块、Bank 冲突与内核调优实战</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_005" target="_blank" rel="noopener">gpu-mode/lectures/lecture_005 ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lecture-005/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲是 GPU MODE 课程的第 5 讲，由 Jeremy Howard 主讲，对应原始仓库中的完整实战 Notebook <a href="https://github.com/gpu-mode/lectures/blob/main/lecture_005/matmul_l5.ipynb"><code>upstream/lecture_005/matmul_l5.ipynb</code></a> 及其辅助模块 <code>upstream/utils.py</code>。本讲承接 Lecture 3 的 Python-to-CUDA 渐进式编程方法与 Lecture 4 的 GPU 计算/内存层级原理，围绕 <strong>二维矩阵乘法（GEMM）的 Shared Memory 分块（Tiling）实现与优化</strong> 展开：从纯 Python 嵌套循环模拟、Python 多线程 <code>Barrier</code> 同步仿真，一步步过渡到 CUDA 动态共享内存、静态共享内存、Numba CUDA 与 C++ 模板特化动态共享内存内核，并通过实测基准剖析编译器优化、内存边界零填充（Zero-Padding）与 PyTorch CUDA 调试工作流。</p>
+<hr>
+<h2 id="1-环境初始化辅助工具与测试张量setup">1. 环境初始化、辅助工具与测试张量（Setup）</h2>
+<p>Notebook 首先导入标准科学计算与 PyTorch 依赖，并构造一个轻量的 Python <code>dim3</code> 命名元组，用于在纯 Python 仿真环境中精确复现 CUDA 内置变量 <code>dim3(x, y, z)</code> 的三维坐标语义（默认 <code>y=1, z=1</code>）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> os,math,sys,torch,re,numpy <span class="hljs-keyword">as</span> np
+<span class="hljs-keyword">from</span> types <span class="hljs-keyword">import</span> SimpleNamespace <span class="hljs-keyword">as</span> ns
+<span class="hljs-keyword">from</span> collections <span class="hljs-keyword">import</span> namedtuple
+</code></pre>
+<pre><code class="hljs language-python">dim3 = namedtuple(<span class="hljs-string">&#x27;dim3&#x27;</span>, [<span class="hljs-string">&#x27;x&#x27;</span>,<span class="hljs-string">&#x27;y&#x27;</span>,<span class="hljs-string">&#x27;z&#x27;</span>], defaults=(<span class="hljs-number">1</span>,<span class="hljs-number">1</span>))
+</code></pre>
+<pre><code class="hljs language-python">d = dim3(<span class="hljs-number">2</span>,<span class="hljs-number">3</span>)
+d
+</code></pre>
+<p>执行输出：</p>
+<pre><code class="hljs language-text">dim3(x=2, y=3, z=1)
+</code></pre>
+<pre><code class="hljs language-python">d.x,d.y
+</code></pre>
+<p>执行输出：</p>
+<pre><code class="hljs language-text">(2, 3)
+</code></pre>
+<p>随后配置 NumPy 与 PyTorch 的张量打印精度和行宽，并将上级目录加入 <code>sys.path</code>，以便导入仓库根目录的 <code>utils.py</code>：</p>
+<pre><code class="hljs language-python">np.set_printoptions(precision=<span class="hljs-number">2</span>, linewidth=<span class="hljs-number">140</span>)
+torch.set_printoptions(precision=<span class="hljs-number">2</span>, linewidth=<span class="hljs-number">140</span>, sci_mode=<span class="hljs-literal">False</span>)
+</code></pre>
+<pre><code class="hljs language-python">sys.path.insert(<span class="hljs-number">0</span>, <span class="hljs-string">&#x27;..&#x27;</span>)
+</code></pre>
+<pre><code class="hljs language-python"><span class="hljs-keyword">from</span> utils <span class="hljs-keyword">import</span> show_img,load_cuda,cuda_begin,cdiv
+</code></pre>
+<pre><code class="hljs language-python">%load_ext wurlitzer
+</code></pre>
+<pre><code class="hljs language-python"><span class="hljs-comment"># os.environ[&#x27;CUDA_LAUNCH_BLOCKING&#x27;]=&#x27;1&#x27;</span>
+torch.manual_seed(<span class="hljs-number">42</span>);
+</code></pre>
+<blockquote>
+<p><strong>工程工具说明（<code>utils.py</code>、<code>wurlitzer</code> 与 <code>CUDA_LAUNCH_BLOCKING</code>）</strong>：</p>
+<ul>
+<li><code>%load_ext wurlitzer</code>：在 Jupyter Notebook 中捕获 C/C++/CUDA 扩展层通过 <code>printf</code>、<code>fprintf(stderr, ...)</code> 发出的底层标准输出与错误流，否则内核中的 <code>printf</code> 或 <code>gpuAssert</code> 输出会丢失在终端后台。</li>
+<li><code>os.environ['CUDA_LAUNCH_BLOCKING']='1'</code>：强制 CUDA Kernel 启动变为同步阻塞执行。调试阶段开启后，若内核发生非法访存（Illegal Memory Access）或断言失败，PyTorch 报错堆栈会精确定位到触发错误的核函数，而非延迟到后续某次异步同步调用才暴露。</li>
+<li><code>upstream/utils.py</code> 提供的核心基础设施如下（供完整复现本讲所有内联 CUDA 编译单元）：</li>
+</ul>
+</blockquote>
+<pre><code class="hljs language-python"><span class="hljs-comment"># upstream/utils.py 核心摘录</span>
+cuda_begin = <span class="hljs-string">r&#x27;&#x27;&#x27;
+#include &lt;torch/extension.h&gt;
+#include &lt;stdio.h&gt;
+#include &lt;c10/cuda/CUDAException.h&gt;
+
+#define CHECK_CUDA(x) TORCH_CHECK(x.device().is_cuda(), #x &quot; must be a CUDA tensor&quot;)
+#define CHECK_CONTIGUOUS(x) TORCH_CHECK(x.is_contiguous(), #x &quot; must be contiguous&quot;)
+#define CHECK_INPUT(x) CHECK_CUDA(x); CHECK_CONTIGUOUS(x)
+#define CUDA_ERR(ans) { gpuAssert((ans), __FILE__, __LINE__); }
+inline void gpuAssert(cudaError_t code, const char *file, int line, bool abort=true)
+{
+   if (code != cudaSuccess) 
+   {
+      fprintf(stderr,&quot;GPUassert: %s %s %d\n&quot;, cudaGetErrorString(code), file, line);
+      if (abort) exit(code);
+   }
+}
+__host__ __device__ inline unsigned int cdiv(unsigned int a, unsigned int b) { return (a+b-1)/b;}
+&#x27;&#x27;&#x27;</span>
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">load_cuda</span>(<span class="hljs-params">cuda_src, cpp_src, funcs, opt=<span class="hljs-literal">True</span>, verbose=<span class="hljs-literal">False</span>, name=<span class="hljs-literal">None</span></span>):
+    <span class="hljs-string">&quot;Simple wrapper for torch.utils.cpp_extension.load_inline&quot;</span>
+    <span class="hljs-keyword">if</span> name <span class="hljs-keyword">is</span> <span class="hljs-literal">None</span>: name = funcs[<span class="hljs-number">0</span>]
+    flags = <span class="hljs-string">&quot;-O3 -Xptxas -O3 -Xcompiler -O3&quot;</span> <span class="hljs-keyword">if</span> opt <span class="hljs-keyword">else</span> <span class="hljs-string">&quot;-O0 -Xptxas -O0 -Xcompiler -O0&quot;</span>
+    <span class="hljs-keyword">return</span> load_inline(cuda_sources=[cuda_src], cpp_sources=[cpp_src], functions=funcs,
+                       extra_cuda_cflags=[flags], verbose=verbose, name=name)
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">cdiv</span>(<span class="hljs-params">a,b</span>):
+    <span class="hljs-string">&quot;Int ceiling division of `a` over `b`&quot;</span>
+    <span class="hljs-keyword">return</span> (a+b-<span class="hljs-number">1</span>)//b
+</code></pre>
+<p>接着构造基准测试矩阵与边界切片测试矩阵：</p>
+<pre><code class="hljs language-python">m1 = torch.rand(<span class="hljs-number">5120</span>, <span class="hljs-number">256</span>)
+m1s = m1[:<span class="hljs-number">4</span>]
+m2 = torch.rand(<span class="hljs-number">256</span>,<span class="hljs-number">5120</span>)
+m2s = m2[:,:<span class="hljs-number">4</span>]
+</code></pre>
+<p>这里两组测试矩阵各有明确分工：</p>
+<ul>
+<li><strong>性能基准矩阵</strong>：<code>m1</code> 形状为 $(5120, 256)$，<code>m2</code> 形状为 $(256, 5120)$，输出矩阵形状为 $(5120, 5120)$（数据类型 <code>float32</code>），单次矩阵乘法总浮点运算量为 $2 \times 5120 \times 5120 \times 256 = 13{,}421{,}772{,}800 \approx 13.42\text{ GFLOP}$。</li>
+<li><strong>正确性与边界测试切片</strong>：<code>m1s</code> 形状为 $(4, 256)$，<code>m2s</code> 形状为 $(256, 4)$。行数 <code>4</code> 与列数 <code>4</code> <strong>均不能被分块宽度 <code>tw=16</code> 或 <code>tw=8</code> 整除</strong>，因此既能在纯 Python 模拟器中快速运行，又能直接暴露越界访存或共享内存边界填充错误。</li>
+</ul>
+<hr>
+<h2 id="2-回顾二维线程网格与-naive-cuda-矩阵乘法reminder">2. 回顾：二维线程网格与 Naive CUDA 矩阵乘法（Reminder）</h2>
+<h3 id="21-二维-python-仿真核函数2d-python-kernel">2.1 二维 Python 仿真核函数（2d Python kernel）</h3>
+<p>在进入共享内存之前，先回顾 Lecture 3 建立的二维 Grid/Block 线程映射模型。<code>blk_kernel2d</code> 用四重循环在 CPU 上逐块、逐线程模拟二维网格调度：外两层遍历 <code>(blockIdx.y, blockIdx.x)</code>，内两层遍历 <code>(threadIdx.y, threadIdx.x)</code>。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">blk_kernel2d</span>(<span class="hljs-params">f, blocks, threads, *args</span>):
+    <span class="hljs-keyword">for</span> i0 <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(blocks.y):
+        <span class="hljs-keyword">for</span> i1 <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(blocks.x):
+            <span class="hljs-keyword">for</span> j0 <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(threads.y):
+                <span class="hljs-keyword">for</span> j1 <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(threads.x): f(dim3(i1,i0), dim3(j1,j0), threads, *args)
+</code></pre>
+<p>单个线程执行的矩阵乘法逻辑 <code>matmul_bk</code> 按全局坐标 $(r, c)$ 计算输出元素 <code>out[r*w + c]</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_bk</span>(<span class="hljs-params">blockIdx, threadIdx, blockDim, m, n, out, h, w, k</span>):
+    r = blockIdx.y*blockDim.y + threadIdx.y
+    c = blockIdx.x*blockDim.x + threadIdx.x
+    
+    <span class="hljs-keyword">if</span> (r&gt;=h <span class="hljs-keyword">or</span> c&gt;=w): <span class="hljs-keyword">return</span>
+    o = <span class="hljs-number">0.</span>
+    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(k): o += m[r*k+i] * n[i*w+c]
+    out[r*w+c] = o
+</code></pre>
+<p>启动器 <code>matmul_2d</code> 按二维块尺寸 <code>tpb = dim3(16, 16)</code> 计算网格维度 <code>blocks = dim3(cdiv(w, tpb.x), cdiv(h, tpb.y))</code>（注意 <code>x</code> 轴对应列宽 <code>w</code>，<code>y</code> 轴对应行高 <code>h</code>），并将二维张量展平为一维数组传入，以对齐 C/CUDA 的行主序（Row-Major）线性指针偏移计算：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_2d</span>(<span class="hljs-params">m, n</span>):
+    h,k  = m.shape
+    k2,w = n.shape
+    <span class="hljs-keyword">assert</span> k==k2, <span class="hljs-string">&quot;Size mismatch!&quot;</span>
+    output = torch.zeros(h, w, dtype=m.dtype)
+    tpb = dim3(<span class="hljs-number">16</span>,<span class="hljs-number">16</span>)
+    blocks = dim3(cdiv(w,tpb.x), cdiv(h,tpb.y))
+    blk_kernel2d(matmul_bk, blocks, tpb,
+                 m.flatten(), n.flatten(), output.flatten(), h, w, k)
+    <span class="hljs-keyword">return</span> output
+</code></pre>
+<p>使用边界切片 <code>(4, 256) @ (256, 4)</code> 与 PyTorch 矩阵乘法 <code>@</code> 做数值校验：</p>
+<pre><code class="hljs language-python">torch.isclose(matmul_2d(m1s, m2s), m1s@m2s).<span class="hljs-built_in">all</span>()
+</code></pre>
+<p>执行输出：</p>
+<pre><code class="hljs language-text">tensor(True)
+</code></pre>
+<h3 id="22-朴素二维-cuda-矩阵乘法naive-cuda">2.2 朴素二维 CUDA 矩阵乘法（Naive CUDA）</h3>
+<p>将上述 Python 逻辑几乎逐行翻译为 CUDA C++ 内核 <code>matmul_k</code> 与 PyTorch C++ 绑定函数 <code>matmul</code>。每个线程独立遍历内积维 <code>i = 0 .. k-1</code>，直接从全局内存（Global Memory）读取 <code>m[r*k + i]</code> 和 <code>n[i*w + c]</code> 并累加到局部寄存器变量 <code>o</code>：</p>
+<pre><code class="hljs language-python">cuda_src = cuda_begin + <span class="hljs-string">r&#x27;&#x27;&#x27;
+__global__ void matmul_k(float* m, float* n, float* out, int h, int w, int k) {
+    int r = blockIdx.y*blockDim.y + threadIdx.y;
+    int c = blockIdx.x*blockDim.x + threadIdx.x;
+
+    if (r&gt;=h || c&gt;=w) return;
+    float o = 0;
+    for (int i = 0; i&lt;k; ++i) o += m[r*k+i] * n[i*w+c];
+    out[r*w+c] = o;
+}
+
+torch::Tensor matmul(torch::Tensor m, torch::Tensor n) {
+    CHECK_INPUT(m); CHECK_INPUT(n);
+    int h = m.size(0);
+    int w = n.size(1);
+    int k = m.size(1);
+    TORCH_CHECK(k==n.size(0), &quot;Size mismatch!&quot;);
+    auto output = torch::zeros({h, w}, m.options());
+
+    dim3 tpb(16,16);
+    dim3 blocks(cdiv(w, tpb.x), cdiv(h, tpb.y));
+    matmul_k&lt;&lt;&lt;blocks, tpb&gt;&gt;&gt;(
+        m.data_ptr&lt;float&gt;(), n.data_ptr&lt;float&gt;(), output.data_ptr&lt;float&gt;(), h, w, k);
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
+    return output;
+}
+&#x27;&#x27;&#x27;</span>
+</code></pre>
+<p>为了避免手写重复的 C++ 前向声明（供 <code>load_inline</code> 生成 pybind11 绑定），使用正则辅助函数 <code>get_sig</code> 自动从 <code>cuda_src</code> 中提取导出函数签名：</p>
+<pre><code class="hljs language-python">fname = <span class="hljs-string">&#x27;matmul&#x27;</span>
+</code></pre>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">get_sig</span>(<span class="hljs-params">fname, src</span>):
+    res = re.findall(<span class="hljs-string">rf&#x27;^(.+\s+<span class="hljs-subst">{fname}</span>\(.*?\))\s*{{?\s*$&#x27;</span>, src, re.MULTILINE)
+    <span class="hljs-keyword">return</span> res[<span class="hljs-number">0</span>]+<span class="hljs-string">&#x27;;&#x27;</span> <span class="hljs-keyword">if</span> res <span class="hljs-keyword">else</span> <span class="hljs-literal">None</span>
+</code></pre>
+<pre><code class="hljs language-python">cpp_src = get_sig(fname, cuda_src)
+cpp_src
+</code></pre>
+<p>执行输出：</p>
+<pre><code class="hljs language-text">&#x27;torch::Tensor matmul(torch::Tensor m, torch::Tensor n);&#x27;
+</code></pre>
+<p>通过 <code>load_cuda</code> 即时编译（JIT）并加载 CUDA 扩展，将数据搬运到 GPU 且保证内存连续（<code>contiguous().cuda()</code>），随后检验输出形状与数值精度：</p>
+<pre><code class="hljs language-python">module = load_cuda(cuda_src, cpp_src, [fname])
+</code></pre>
+<pre><code class="hljs language-python">m1c,m2c = m1.contiguous().cuda(),m2.contiguous().cuda()
+</code></pre>
+<pre><code class="hljs language-python">module.matmul(m1c,m2c).shape
+</code></pre>
+<p>执行输出：</p>
+<pre><code class="hljs language-text">torch.Size([5120, 5120])
+</code></pre>
+<pre><code class="hljs language-python">torch.isclose(module.matmul(m1c,m2c), m1c@m2c).<span class="hljs-built_in">all</span>()
+</code></pre>
+<p>执行输出：</p>
+<pre><code class="hljs language-text">tensor(True, device=&#x27;cuda:0&#x27;)
+</code></pre>
+<p>使用 <code>%%timeit -n 10</code> 计时，并务必在每次调用后显式执行 <code>torch.cuda.synchronize()</code>，避免仅测到 CPU 端的异步 Kernel Launch 时间而非真实 GPU 执行耗时：</p>
+<pre><code class="hljs language-python">%%timeit -n <span class="hljs-number">10</span>
+module.matmul(m1c,m2c)
+torch.cuda.synchronize()
+</code></pre>
+<p>执行输出：</p>
+<pre><code class="hljs language-text">6 ms ± 196 µs per loop (mean ± std. dev. of 7 runs, 10 loops each)
+</code></pre>
+<blockquote>
+<p><strong>原作者实测说明</strong>：当把内核启动调用本身注释掉（仅保留张量分配与 PyTorch C++ 绑定调用）时，测得耗时约为 <strong>50 µs（0.05 ms）</strong>，这就是该测试机上的固定调用开销（Kernel Launch + <code>torch::zeros</code> 分配开销）。相比之下，6 ms 的耗时绝大部分来自内核自身的全局内存访存与计算。</p>
+</blockquote>
+<hr>
+<h2 id="3-共享内存分块矩阵乘法从-python-逐步推导到同步模型shared-mem">3. 共享内存分块矩阵乘法：从 Python 逐步推导到同步模型（Shared mem）</h2>
+<p>在朴素矩阵乘法中，每个线程为计算 1 个输出元素都需要从全局内存读取 $2k$ 个浮点数；一个 $T \times T$ 的线程块为了算出 $T^2$ 个输出元素，重复读取了 $M$ 的同一批行和 $N$ 的同一批列。将 $M$ 与 $N$ 沿内积维 $k$ 切分为宽度为 <code>tw</code> 的分块（Tile），由线程块内的所有线程协作将当前阶段（Phase <code>ph</code>）对应的 $T \times T$ 子块加载到片上 <strong>Shared Memory（共享内存）</strong>，再从共享内存完成局部乘加，可将全局内存读取量降低为原来的 $1/T$。</p>
+<p>本节沿用 Jeremy Howard 的渐进式推导路径，先在 Python 中分三步建立完全等价的共享内存与屏障同步语义，再无缝映射至 CUDA。</p>
+<h3 id="31-第一步用共享缓冲区的切片模拟两块-shared-memorypython">3.1 第一步：用共享缓冲区的切片模拟两块 Shared Memory（Python）</h3>
+<p>CUDA 的动态共享内存（<code>extern __shared__ float shared[]</code>）只提供一整块连续的原始字节缓冲，需要手动通过指针偏移将其切分为 <code>ms</code> 和 <code>ns</code>。先用 PyTorch 张量切片验证“视图共享底层存储”的行为：</p>
+<pre><code class="hljs language-python">a = torch.zeros(<span class="hljs-number">5</span>)
+b,c = a[:<span class="hljs-number">3</span>],a[<span class="hljs-number">3</span>:]
+</code></pre>
+<pre><code class="hljs language-python">b[<span class="hljs-number">1</span>] = <span class="hljs-number">2</span>
+c[<span class="hljs-number">0</span>] = <span class="hljs-number">6</span>
+a
+</code></pre>
+<p>执行输出：</p>
+<pre><code class="hljs language-text">tensor([0., 2., 0., 6., 0.])
+</code></pre>
+<p>接着编写块级共享内存执行器 <code>blk_kernel2d_shar</code>：每启动一个 Block <code>(i1, i0)</code>，就为其分配一块长度为 <code>sh_sz</code> 的零初始化缓冲区 <code>shared</code>，该缓冲区在块内所有线程之间共享，块退出后释放：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">blk_kernel2d_shar</span>(<span class="hljs-params">f, blocks, threads, sh_sz, *args, **kwargs</span>):
+    <span class="hljs-keyword">for</span> i0 <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(blocks.y):
+        <span class="hljs-keyword">for</span> i1 <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(blocks.x):
+            shared = torch.zeros(sh_sz)
+            f(dim3(i1,i0), threads, shared, *args, **kwargs)
+</code></pre>
+<p>在第一版 Python 分块核函数 <code>matmul_tiled_bk</code> 中，外层按阶段 <code>ph</code> 遍历 <code>range(cdiv(k, tw))</code>；每个阶段显式拆成两个串行的双重线程循环：</p>
+<ol>
+<li><strong>填充共享内存阶段（<code>fill shared</code>）</strong>：所有线程 <code>(tr, tc)</code> 各自将 <code>m</code> 和 <code>n</code> 的一个元素搬入 <code>ms[tr*tw + tc]</code> 与 <code>ns[tr*tw + tc]</code>；若坐标越界（<code>r &gt;= h</code>、<code>c &gt;= w</code> 或 <code>idx + tc &gt;= k</code>、<code>idx + tr &gt;= k</code>），则<strong>必须写入 <code>0.</code></strong>（零填充），保证后续内积累加中越界位置不会贡献无效脏数据。</li>
+<li><strong>共享内存点积阶段（<code>do dotprods from shared</code>）</strong>：等待全块加载完毕后，每个线程 <code>(tr, tc)</code> 沿分块内积维 <code>i = 0 .. tw-1</code> 累加 <code>ms[tr*tw + i] * ns[tw*i + tc]</code> 到输出张量。</li>
+</ol>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_tiled_bk</span>(<span class="hljs-params">blockIdx, blockDim, shared, m, n, out, h, w, k, tw</span>):
+    shar_sz = tw*tw
+    ms,ns = shared[:shar_sz],shared[shar_sz:]
+
+    <span class="hljs-keyword">for</span> ph <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(cdiv(k,tw)):
+        idx = ph*tw
+        <span class="hljs-comment"># fill shared</span>
+        <span class="hljs-keyword">for</span> tr <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(blockDim.y):
+            <span class="hljs-keyword">for</span> tc <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(blockDim.x):
+                r,c = blockIdx.y*blockDim.y + tr, blockIdx.x*blockDim.x + tc
+                ms[tr*tw+tc] = m[ tc+idx + r*k] <span class="hljs-keyword">if</span> r&lt;h <span class="hljs-keyword">and</span> idx+tc&lt;k <span class="hljs-keyword">else</span> <span class="hljs-number">0.</span>
+                ns[tr*tw+tc] = n[(tr+idx)*w +c] <span class="hljs-keyword">if</span> c&lt;w <span class="hljs-keyword">and</span> idx+tr&lt;k <span class="hljs-keyword">else</span> <span class="hljs-number">0.</span>
+
+        <span class="hljs-comment"># do dotprods from shared</span>
+        <span class="hljs-keyword">for</span> tr <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(blockDim.y):
+            <span class="hljs-keyword">for</span> tc <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(blockDim.x):
+                r,c = blockIdx.y*blockDim.y + tr, blockIdx.x*blockDim.x + tc
+                <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(tw):
+                    <span class="hljs-keyword">if</span> r*w+c&lt;<span class="hljs-built_in">len</span>(out): out[r*w+c] += ms[tr*tw+i] * ns[tw*i+tc]
+</code></pre>
+<blockquote>
+<p><strong>代码细节审视</strong>：注意第 206 行 <code>if r*w+c&lt;len(out):</code> 仅用于当 <code>h=4, w=4</code> 时防止线性索引越界；更严格的条件应为 <code>if r&lt;h and c&lt;w:</code>（否则在 <code>c &gt;= w</code> 但 <code>r &lt; h-1</code> 的一般非整除矩形矩阵下，<code>r*w + c</code> 仍小于 <code>h*w</code> 而误写到下一行！）。在后续第 3.3 节多线程版和所有 CUDA 内核中，作者已修正为精确的二维边界守卫 <code>if (r &lt; h &amp;&amp; c &lt; w)</code>。</p>
+</blockquote>
+<p>启动函数与验证（注意传入共享内存元素总量为 <code>tw*tw*2</code>）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_2d</span>(<span class="hljs-params">m, n, tw=<span class="hljs-number">16</span></span>):
+    h,k  = m.shape
+    k2,w = n.shape
+    <span class="hljs-keyword">assert</span> k==k2, <span class="hljs-string">&quot;Size mismatch!&quot;</span>
+    output = torch.zeros(h, w, dtype=m.dtype)
+    tpb = dim3(tw,tw)
+    blocks = dim3(cdiv(w,tpb.x), cdiv(h,tpb.y))
+    blk_kernel2d_shar(matmul_tiled_bk, blocks, tpb, tw*tw*<span class="hljs-number">2</span>,
+                      m.flatten(), n.flatten(), output.flatten(),
+                      h, w, k, tw=tw)
+    <span class="hljs-keyword">return</span> output
+</code></pre>
+<pre><code class="hljs language-python">m1s.shape, m2.shape
+</code></pre>
+<p>执行输出：</p>
+<pre><code class="hljs language-text">(torch.Size([4, 256]), torch.Size([256, 5120]))
+</code></pre>
+<pre><code class="hljs language-python">torch.isclose(matmul_2d(m1s, m2s, tw=<span class="hljs-number">16</span>), m1s@m2s).<span class="hljs-built_in">all</span>()
+</code></pre>
+<p>执行输出：</p>
+<pre><code class="hljs language-text">tensor(True)
+</code></pre>
+<h3 id="32-第二步抽象单线程内核与-runthreadspython-runthreads">3.2 第二步：抽象单线程内核与 <code>run_threads</code>（Python run_threads）</h3>
+<p>将“遍历块内所有线程”的双重循环抽象为 <code>run_threads</code>，把每个阶段里的“数据加载”与“点积计算”分别封装成单线程函数 <code>fill_shared_tk</code> 和 <code>dotprod_tk</code>。这种拆分直观揭示了一个核心事实：<strong>在每个 <code>ph</code> 阶段内，全块线程必须在 <code>fill_shared_tk</code> 全部完成后才能进入 <code>dotprod_tk</code>，且在所有线程完成 <code>dotprod_tk</code> 后才能进入下一轮 <code>ph+1</code> 的 <code>fill_shared_tk</code></strong>。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">run_threads</span>(<span class="hljs-params">f, blockDim, *args, **kwargs</span>):
+    <span class="hljs-keyword">for</span> i0 <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(blockDim.y):
+        <span class="hljs-keyword">for</span> i1 <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(blockDim.x): f(i0, i1, *args, **kwargs)
+</code></pre>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_tiled_bk</span>(<span class="hljs-params">blockIdx, blockDim, shared, m, n, out, h, w, k, tw</span>):
+    shar_sz = tw*tw
+    ms,ns = shared[:shar_sz],shared[shar_sz:]
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">get_rc</span>(<span class="hljs-params">tr, tc</span>): <span class="hljs-keyword">return</span> blockIdx.y*blockDim.y + tr, blockIdx.x*blockDim.x + tc
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">fill_shared_tk</span>(<span class="hljs-params">tr, tc, ph</span>):
+        r,c = get_rc(tr, tc)
+        ms[tr*tw+tc] = m[ tc + ph*tw + r*k] <span class="hljs-keyword">if</span> r&lt;h <span class="hljs-keyword">and</span> (ph*tw+tc)&lt;k <span class="hljs-keyword">else</span> <span class="hljs-number">0.</span>
+        ns[tr*tw+tc] = n[(tr + ph*tw)*w +c] <span class="hljs-keyword">if</span> c&lt;w <span class="hljs-keyword">and</span> (ph*tw+tr)&lt;k <span class="hljs-keyword">else</span> <span class="hljs-number">0.</span>
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">dotprod_tk</span>(<span class="hljs-params">tr, tc</span>):
+        r,c = get_rc(tr, tc)
+        <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(tw):
+            <span class="hljs-keyword">if</span> r*w+c&lt;<span class="hljs-built_in">len</span>(out): out[r*w+c] += ms[tr*tw+i] * ns[tw*i+tc]
+
+    <span class="hljs-keyword">for</span> ph <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-built_in">int</span>(math.ceil(k/tw))):
+        run_threads(fill_shared_tk, blockDim, ph)
+        run_threads(dotprod_tk, blockDim)
+</code></pre>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_2d</span>(<span class="hljs-params">m, n, tw=<span class="hljs-number">16</span></span>):
+    h,k  = m.shape
+    k2,w = n.shape
+    <span class="hljs-keyword">assert</span> k==k2, <span class="hljs-string">&quot;Size mismatch!&quot;</span>
+    output = torch.zeros(h, w, dtype=m.dtype)
+    tpb = dim3(tw,tw)
+    blocks = dim3(cdiv(w,tpb.x), cdiv(h,tpb.y))
+    blk_kernel2d_shar(matmul_tiled_bk, blocks, tpb, tw*tw*<span class="hljs-number">2</span>,
+                      m.flatten(), n.flatten(), output.flatten(),
+                      h, w, k, tw=tw)
+    <span class="hljs-keyword">return</span> output
+</code></pre>
+<pre><code class="hljs language-python">m1s.shape, m2s.shape
+</code></pre>
+<p>执行输出：</p>
+<pre><code class="hljs language-text">(torch.Size([4, 256]), torch.Size([256, 4]))
+</code></pre>
+<pre><code class="hljs language-python">torch.isclose(matmul_2d(m1s, m2s, tw=<span class="hljs-number">16</span>), m1s@m2s).<span class="hljs-built_in">all</span>()
+</code></pre>
+<p>执行输出：</p>
+<pre><code class="hljs language-text">tensor(True)
+</code></pre>
+<h3 id="33-第三步用-python-真实多线程与-barrier-模拟-syncthreadspython-threads">3.3 第三步：用 Python 真实多线程与 <code>Barrier</code> 模拟 <code>__syncthreads()</code>（Python threads）</h3>
+<p>在 GPU 硬件中，并不存在一个“块主控循环”分别两次拉起所有线程——相反，块内所有线程<strong>同时并发执行同一个核函数</strong>，并依靠 <strong>块级屏障同步原语 <code>__syncthreads()</code></strong> 将执行时间线切割成有序阶段。为了在 Python 中 1:1 复现 CUDA 线程并发模型，引入标准库 <code>threading.Barrier</code> 与 <code>Thread</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> threading
+<span class="hljs-keyword">from</span> threading <span class="hljs-keyword">import</span> Barrier, Thread
+<span class="hljs-keyword">from</span> concurrent.futures <span class="hljs-keyword">import</span> ThreadPoolExecutor
+</code></pre>
+<p>先用 3 个并发线程演示 <code>Barrier(3)</code> 的屏障行为：所有线程必须全部完成第一阶段打印并抵达第一个 <code>sb.wait()</code>，才会被统一放行进入第二阶段；同理在第二个 <code>sb.wait()</code> 之后才进入第三阶段：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">g</span>(<span class="hljs-params">x, sb</span>):
+    <span class="hljs-built_in">print</span>(x)
+    sb.wait()
+    <span class="hljs-built_in">print</span>(-x)
+    sb.wait()
+    <span class="hljs-built_in">print</span>(x*<span class="hljs-number">10</span>)
+</code></pre>
+<pre><code class="hljs language-python">num = <span class="hljs-number">3</span>
+sb = Barrier(num)
+<span class="hljs-keyword">with</span> ThreadPoolExecutor(num) <span class="hljs-keyword">as</span> ex: <span class="hljs-built_in">list</span>(ex.<span class="hljs-built_in">map</span>(<span class="hljs-keyword">lambda</span> i: g(i,sb), <span class="hljs-built_in">range</span>(<span class="hljs-number">1</span>,num+<span class="hljs-number">1</span>)))
+</code></pre>
+<p>执行输出（各阶段内部线程到达顺序非确定，但阶段之间严格有序）：</p>
+<pre><code class="hljs language-text">1
+2
+3
+-3
+-1
+-2
+30
+20
+10
+</code></pre>
+<p>现在升级 <code>blk_kernel2d_shar</code>：为每个 Block 创建一块共享张量 <code>shar</code> 和一个容量为 <code>tpb.y * tpb.x</code> 的屏障 <code>syncb</code>，真正派生 <code>tpb.y * tpb.x</code> 个 OS 线程并发运行核函数 <code>f</code>，最后等待全部 <code>join()</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">blk_kernel2d_shar</span>(<span class="hljs-params">f, blocks, tpb, sh_sz, *args, **kwargs</span>):
+    <span class="hljs-keyword">for</span> i0 <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(blocks.y):
+        <span class="hljs-keyword">for</span> i1 <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(blocks.x):
+            shar = torch.zeros(sh_sz)
+            syncb = Barrier(tpb.y*tpb.x)
+            threads = [Thread(target=f, args=(dim3(i1,i0), dim3(p,o), tpb, shar, syncb, *args), kwargs=kwargs)
+                       <span class="hljs-keyword">for</span> o <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(tpb.y) <span class="hljs-keyword">for</span> p <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(tpb.x)]
+            <span class="hljs-keyword">for</span> tr <span class="hljs-keyword">in</span> threads: tr.start()
+            <span class="hljs-keyword">for</span> tr <span class="hljs-keyword">in</span> threads: tr.join()
+</code></pre>
+<p>此时 <code>matmul_tiled_bk</code> 的代码结构已经与最终的 CUDA C++ 内核<strong>逐行同构</strong>：</p>
+<ul>
+<li>将局部累加器 <code>p = 0.</code> 保存在线程私有变量（对应 GPU 寄存器），避免每轮 <code>ph</code> 反复读写全局内存 <code>out</code>；</li>
+<li>循环内必须放置 <strong>两次</strong> <code>syncb.wait()</code>：
+<ol>
+<li><strong>第一次 <code>syncb.wait()</code></strong>：确保所有线程均已完成 <code>ms</code> 与 <code>ns</code> 的写入后，才允许任何线程读取共享内存做点积（消除 <strong>RAW 写后读数据竞争</strong>）；</li>
+<li><strong>第二次 <code>syncb.wait()</code></strong>：确保所有线程均已完成当前 <code>ph</code> 的点积读取后，才允许快线程进入下一轮 <code>ph + 1</code> 覆盖写入 <code>ms</code> 与 <code>ns</code>（消除 <strong>WAR 读后写数据竞争</strong>）；</li>
+</ol>
+</li>
+<li>越界线程（<code>r &gt;= h</code> 或 <code>c &gt;= w</code>）<strong>绝不能提前 <code>return</code></strong>，因为它们必须参与每一轮 <code>syncb.wait()</code> 否则会导致整个线程块永久死锁（Deadlock）；它们只需在加载阶段按条件填入 <code>0.</code>，并在循环结束后通过 <code>if (r&lt;h and c&lt;w): out[r*w + c] = p</code> 阻止越界写回。</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_tiled_bk</span>(<span class="hljs-params">blockIdx, threadIdx, blockDim, shared, syncb, m, n, out, h, w, k, tw</span>):
+    tc,tr = threadIdx.x,threadIdx.y
+    r = blockIdx.y*blockDim.y + tr
+    c = blockIdx.x*blockDim.x + tc
+
+    shar_sz = tw*tw
+    ms,ns = shared[:shar_sz],shared[shar_sz:]
+
+    p = <span class="hljs-number">0.</span>
+    <span class="hljs-keyword">for</span> ph <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(cdiv(k,tw)):
+        ms[tr*tw+tc] = m[ tc + ph*tw + r*k] <span class="hljs-keyword">if</span> r&lt;h <span class="hljs-keyword">and</span> (ph*tw+tc)&lt;k <span class="hljs-keyword">else</span> <span class="hljs-number">0.</span>
+        ns[tr*tw+tc] = n[(tr + ph*tw)*w +c] <span class="hljs-keyword">if</span> c&lt;w <span class="hljs-keyword">and</span> (ph*tw+tr)&lt;k <span class="hljs-keyword">else</span> <span class="hljs-number">0.</span>
+        syncb.wait()
+        <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(tw): p += ms[tr*tw+i] * ns[tw*i+tc]
+        syncb.wait()
+
+    <span class="hljs-keyword">if</span> (r&lt;h <span class="hljs-keyword">and</span> c&lt;w): out[r*w + c] = p
+</code></pre>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_2d</span>(<span class="hljs-params">m, n, tw=<span class="hljs-number">16</span></span>):
+    h,k  = m.shape
+    k2,w = n.shape
+    <span class="hljs-keyword">assert</span> k==k2, <span class="hljs-string">&quot;Size mismatch!&quot;</span>
+    output = torch.zeros(h, w, dtype=m.dtype)
+    tpb = dim3(tw,tw)
+    blocks = dim3(cdiv(w,tpb.x), cdiv(h,tpb.y))
+    blk_kernel2d_shar(matmul_tiled_bk, blocks, tpb, tw*tw*<span class="hljs-number">2</span>,
+                      m.flatten(), n.flatten(), output.flatten(),
+                      h, w, k, tw=tw)
+    <span class="hljs-keyword">return</span> output
+</code></pre>
+<p>为了避免在 CPU 上为单个块创建 256 个 Python 线程太慢，这里用 <code>tw=8</code>（每块 64 个线程）在边界切片 <code>(4, 256) @ (256, 4)</code> 上验证完全并发执行下的正确性：</p>
+<pre><code class="hljs language-python">torch.isclose(matmul_2d(m1s, m2s, tw=<span class="hljs-number">8</span>), m1s@m2s).<span class="hljs-built_in">all</span>()
+</code></pre>
+<p>执行输出：</p>
+<pre><code class="hljs language-text">tensor(True)
+</code></pre>
+<hr>
+<h2 id="4-cuda-动态共享内存实现cuda-dynamic-shared">4. CUDA 动态共享内存实现（CUDA dynamic shared）</h2>
+<p>由于第 3.3 节的 Python 多线程核函数已经与 CUDA 语义完全一致，Jeremy Howard 在本节演示了直接向 ChatGPT 4 下达精确指令，将该 Python 函数自动翻译为 CUDA C++ 代码。原始提示词如下：</p>
+<blockquote>
+<p>Convert the following python code to CUDA C, keeping formatting and variable names the same where possible. You can remove <code>blockIdx, threadIdx, blockDim, shared</code> from the argument list, since they're already provided by CUDA. Change <code>syncb.wait()</code> to <code>__syncthreads</code>. Use <code>extern __shared__ float shared[]</code> to create the <code>shared</code> array. Use the C ternary operator to replace the Python equivalent where appropriate. If the Python code uses any non-standard functions, you can assume the same functions are also available to the translated C code with the same name and signature.</p>
+<p>（中文释义：将上述 Python 代码转换为 CUDA C，尽可能保留相同的格式与变量名。移除参数列表中的 <code>blockIdx, threadIdx, blockDim, shared</code>，因为 CUDA 内置提供了它们。将 <code>syncb.wait()</code> 替换为 <code>__syncthreads</code>。使用 <code>extern __shared__ float shared[]</code> 创建共享数组。在合适位置用 C 三元运算符替换 Python 条件表达式。若 Python 代码使用了非标准函数，可假设 C 代码中存在同名同签名的函数。）</p>
+</blockquote>
+<p>原作者指出，生成的代码<strong>第一次编译运行即通过校验</strong>，随后仅做了极少量命名清理（例如直接将动态共享内存数组命名为 <code>ms</code>，并用 <code>float *ns = &amp;ms[tw*tw];</code> 指向后半段）。</p>
+<pre><code class="hljs language-python">cuda_src = cuda_begin + <span class="hljs-string">r&#x27;&#x27;&#x27;
+__global__ void matmul_k(float *m, float *n, float *out, int h, int w, int k, int tw) {
+    int tc=threadIdx.x, tr=threadIdx.y;
+    int r=blockIdx.y*blockDim.y+tr, c=blockIdx.x*blockDim.x+tc;
+
+    extern __shared__ float ms[];
+    float *ns = &amp;ms[tw*tw];
+
+    float p = 0.0f;
+    for (int ph = 0; ph &lt; cdiv(k,tw); ++ph) {
+        int idx = ph*tw;
+        ms[tr*tw + tc] = r&lt;h &amp;&amp; idx+tc&lt;k ? m[ tc+idx + r*k ] : 0.0f;
+        ns[tr*tw + tc] = c&lt;w &amp;&amp; idx+tr&lt;k ? n[(tr+idx)*w + c] : 0.0f;
+        __syncthreads();
+        for (int i=0; i&lt;tw; ++i) p += ms[tr*tw + i] * ns[tw*i + tc];
+        __syncthreads();
+    }
+    if (r&lt;h &amp;&amp; c&lt;w) out[r*w + c] = p;
+}
+&#x27;&#x27;&#x27;</span>
+</code></pre>
+<p>在主机端启动函数 <code>matmul_dyn</code> 中，需要通过三重尖括号的<strong>第三个执行配置参数</strong> <code>matmul_k&lt;&lt;&lt;blocks, tpb, size&gt;&gt;&gt;(...)</code> 传入动态共享内存字节数 <code>size = TW * TW * 2 * sizeof(float)</code>。代码中还保留了一段注释，展示了如何通过 <code>cudaGetDeviceProperties(&amp;devProp, 0)</code> 在运行时查询当前 GPU 的 <code>maxThreadsPerBlock</code> 与 <code>sharedMemPerBlock</code> 以自适应计算 <code>TW</code>：</p>
+<pre><code class="hljs language-python">cuda_src += <span class="hljs-string">r&#x27;&#x27;&#x27;
+torch::Tensor matmul_dyn(torch::Tensor m, torch::Tensor n) {
+    CHECK_INPUT(m); CHECK_INPUT(n);
+    int h=m.size(0), w=n.size(1), k=m.size(1);
+    TORCH_CHECK(k==n.size(0), &quot;Size mismatch!&quot;);
+    auto output = torch::zeros({h, w}, m.options());
+
+    /*
+    // Commented out section demonstrating basic idea of dynamic size calculation
+    cudaDeviceProp devProp;
+    CUDA_ERR(cudaGetDeviceProperties(&amp;devProp, 0));
+    int maxThreads = devProp.maxThreadsPerBlock;
+    size_t requiredSize = static_cast&lt;size_t&gt;(maxThreads) * 2 * sizeof(float);
+    size_t size = min(devProp.sharedMemPerBlock, requiredSize);
+    int TW = std::sqrt(maxThreads);
+    */
+
+    // We just set size fixed for now
+    int TW = 16;
+    size_t size = TW*TW * 2 * sizeof(float);
+    dim3 tpb(TW,TW);
+    dim3 blocks(cdiv(w, tpb.x), cdiv(h, tpb.y));
+    matmul_k&lt;&lt;&lt;blocks,tpb,size&gt;&gt;&gt;(
+        m.data_ptr&lt;float&gt;(), n.data_ptr&lt;float&gt;(), output.data_ptr&lt;float&gt;(), h, w, k, TW);
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
+    return output;
+}
+&#x27;&#x27;&#x27;</span>
+</code></pre>
+<p>编译、校验正确性并测试性能：</p>
+<pre><code class="hljs language-python">fname = <span class="hljs-string">&#x27;matmul_dyn&#x27;</span>
+</code></pre>
+<pre><code class="hljs language-python">cpp_src = get_sig(fname, cuda_src)
+</code></pre>
+<pre><code class="hljs language-python">module = load_cuda(cuda_src, cpp_src, [fname], opt=<span class="hljs-literal">True</span>)
+</code></pre>
+<pre><code class="hljs language-python">torch.isclose(module.matmul_dyn(m1c,m2c), m1c@m2c).<span class="hljs-built_in">all</span>()
+</code></pre>
+<p>执行输出：</p>
+<pre><code class="hljs language-text">tensor(True, device=&#x27;cuda:0&#x27;)
+</code></pre>
+<pre><code class="hljs language-python">%%timeit -n <span class="hljs-number">10</span>
+module.matmul_dyn(m1c,m2c)
+torch.cuda.synchronize()
+</code></pre>
+<p>执行输出：</p>
+<pre><code class="hljs language-text">6.64 ms ± 319 µs per loop (mean ± std. dev. of 7 runs, 10 loops each)
+</code></pre>
+<p><strong>反直觉的实测结果</strong>：使用了 Shared Memory 分块的 <code>matmul_dyn</code> 耗时 <strong>6.64 ms</strong>，竟然比不使用 Shared Memory 的 Naive 版本（<strong>6.00 ms</strong>）还要慢约 10%！原因在于 <code>tw</code> 是作为运行时函数参数传入的，编译器在生成 SASS 机器码时无法确定内层循环 <code>for (int i=0; i&lt;tw; ++i)</code> 的迭代次数与 <code>tr*tw</code>、<code>tw*i</code> 的步长，导致<strong>无法自动展开（Unroll）内层乘加循环</strong>，同时每次迭代都需要额外的整数乘法地址计算和循环分支控制指令；而 Naive 版本在 L1/L2 Cache 命中以及更简单的寻址逻辑下反而占了便宜。下面我们立刻通过编译期常量验证这一判断。</p>
+<hr>
+<h2 id="5-cuda-静态共享内存实现cuda-static-shared">5. CUDA 静态共享内存实现（CUDA static shared）</h2>
+<p>将分块大小改为编译期常量 <code>constexpr int tw = 16;</code>，并在核函数内声明静态二维共享内存数组 <code>__shared__ float ms[tw][tw], ns[tw][tw];</code>。此时不仅代码下标从一维手动展平（<code>ms[tr*tw + i]</code>）变为直观的二维语法（<code>ms[tr][i]</code>），更重要的是 <code>nvcc</code> 在编译期完全知晓 <code>tw == 16</code>：</p>
+<pre><code class="hljs language-python">cuda_src = cuda_begin + <span class="hljs-string">r&#x27;&#x27;&#x27;
+constexpr int tw = 16;
+
+__global__ void matmul_ks(float *m, float *n, float *out, int h, int w, int k) {
+    __shared__ float ms[tw][tw], ns[tw][tw];
+    int tc=threadIdx.x, tr=threadIdx.y;
+    int r=blockIdx.y*blockDim.y+tr, c=blockIdx.x*blockDim.x+tc;
+
+    float p=0.0f;
+    for (int ph=0; ph &lt; cdiv(k,tw); ++ph) {
+        int idx = ph*tw;
+        ms[tr][tc] = r&lt;h &amp;&amp; idx+tc&lt;k ? m[ tc+idx + r*k ] : 0.0f;
+        ns[tr][tc] = c&lt;w &amp;&amp; idx+tr&lt;k ? n[(tr+idx)*w + c] : 0.0f;
+        __syncthreads();
+        for (int i=0; i&lt;tw; ++i) p += ms[tr][i] * ns[i][tc];
+        __syncthreads();
+    }
+    if (r&lt;h &amp;&amp; c&lt;w) out[r*w + c] = p;
+}
+
+torch::Tensor matmul_static(torch::Tensor m, torch::Tensor n) {
+    CHECK_INPUT(m); CHECK_INPUT(n);
+    int h=m.size(0), w=n.size(1), k=m.size(1);
+    TORCH_CHECK(k==n.size(0), &quot;Size mismatch!&quot;);
+    auto output = torch::zeros({h, w}, m.options());
+    dim3 tpb(tw,tw);
+    dim3 blocks(cdiv(w, tpb.x), cdiv(h, tpb.y));
+    matmul_ks&lt;&lt;&lt;blocks,tpb&gt;&gt;&gt;(m.data_ptr&lt;float&gt;(), n.data_ptr&lt;float&gt;(), output.data_ptr&lt;float&gt;(), h, w, k);
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
+    return output;
+}
+&#x27;&#x27;&#x27;</span>
+</code></pre>
+<p>编译、校验并测速：</p>
+<pre><code class="hljs language-python">fname = <span class="hljs-string">&#x27;matmul_static&#x27;</span>
+cpp_src = get_sig(fname, cuda_src)
+module = load_cuda(cuda_src, cpp_src, [fname])
+torch.isclose(module.matmul_static(m1c,m2c), m1c@m2c).<span class="hljs-built_in">all</span>()
+</code></pre>
+<p>执行输出：</p>
+<pre><code class="hljs language-text">tensor(True, device=&#x27;cuda:0&#x27;)
+</code></pre>
+<pre><code class="hljs language-python">%%timeit -n <span class="hljs-number">10</span>
+module.matmul_static(m1c,m2c)
+torch.cuda.synchronize()
+</code></pre>
+<p>执行输出：</p>
+<pre><code class="hljs language-text">4.34 ms ± 11.5 µs per loop (mean ± std. dev. of 7 runs, 10 loops each)
+</code></pre>
+<p>仅将 <code>tw</code> 变为编译期常量，耗时立刻从 <strong>6.64 ms 骤降至 4.34 ms</strong>（相对动态共享内存提速 <strong>34.6%</strong>，相对 Naive 版本提速 <strong>27.7%</strong>），且标准差从 <code>319 µs</code> 收敛至极稳定的 <code>11.5 µs</code>。其核心原因在于：<code>tw = 16</code> 为 2 的幂且在编译期已知，<code>nvcc</code> 将内层 16 次乘加循环完全展开，并将 <code>tr * 16</code>、<code>i * 16</code> 折叠为移位/立即数偏移，大幅降低了整数指令与分支开销。</p>
+<hr>
+<h2 id="6-numba-cuda-实现numba">6. Numba CUDA 实现（Numba）</h2>
+<p>为了横向对比纯 Python 生态中的 CUDA JIT 编译器，Notebook 接着用 <code>numba.cuda</code> 实现了同构的动态共享内存分块矩阵乘法。Numba 通过 <code>as_cuda_array</code>（遵循 <code>__cuda_array_interface__</code> 协议）零拷贝包装 PyTorch CUDA 张量，通过 <code>cuda.shared.array(0, dtype=np.float32)</code> 声明动态共享内存，并在核函数启动语法 <code>matmul_k_numba[blocks, tpb, 0, dyn_shared_mem_size](...)</code> 中将第 3 个参数设为默认流 <code>0</code>，第 4 个参数设为动态共享内存字节数 <code>2 * tw * tw * 4</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">from</span> numba <span class="hljs-keyword">import</span> cuda
+<span class="hljs-keyword">from</span> numba.cuda <span class="hljs-keyword">import</span> as_cuda_array <span class="hljs-keyword">as</span> ca
+</code></pre>
+<pre><code class="hljs language-python"><span class="hljs-meta">@cuda.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_k_numba</span>(<span class="hljs-params">m, n, out, tw</span>):
+    cbi,cbd,tid = cuda.blockIdx,cuda.blockDim,cuda.threadIdx
+    tc,tr = tid.x,tid.y
+    r,c = cbi.y * cbd.y + tr, cbi.x * cbd.x + tc
+    h,k  = m.shape
+    k2,w = n.shape
+
+    shar = cuda.shared.array(<span class="hljs-number">0</span>, dtype=np.float32)
+    ms,ns = shar[:tw*tw],shar[tw*tw:<span class="hljs-number">2</span>*tw*tw]
+
+    p = np.float32(<span class="hljs-number">0.0</span>)
+    <span class="hljs-keyword">for</span> ph <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(math.ceil(k/tw)):
+        idx = ph*tw
+        ms[tr*tw+tc] = m[r, tc+idx] <span class="hljs-keyword">if</span> r&lt;h <span class="hljs-keyword">and</span> idx+tc&lt;k <span class="hljs-keyword">else</span> <span class="hljs-number">0.</span>
+        ns[tr*tw+tc] = n[tr+idx, c] <span class="hljs-keyword">if</span> c&lt;w <span class="hljs-keyword">and</span> idx+tr&lt;k <span class="hljs-keyword">else</span> <span class="hljs-number">0.</span>
+        cuda.syncthreads()
+        <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(tw): p += ms[tr*tw+i] * ns[i*tw+tc]
+        cuda.syncthreads()
+    <span class="hljs-keyword">if</span> r &lt; h <span class="hljs-keyword">and</span> c &lt; w: out[r, c] = p
+</code></pre>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_2d_numba</span>(<span class="hljs-params">m, n, tw=<span class="hljs-number">16</span></span>):
+    h,k  = m.shape
+    k2,w = n.shape
+    <span class="hljs-keyword">assert</span> k==k2, <span class="hljs-string">&quot;Size mismatch!&quot;</span>
+    out = torch.zeros(h, w, dtype=m.dtype, device=m.device)
+    dyn_shared_mem_size = <span class="hljs-number">2</span> * tw * tw * <span class="hljs-number">4</span>
+    tpb = tw,tw
+    blocks = cdiv(w,tpb[<span class="hljs-number">0</span>]), cdiv(h,tpb[<span class="hljs-number">1</span>])
+    matmul_k_numba[blocks, tpb, <span class="hljs-number">0</span>, dyn_shared_mem_size](ca(m), ca(n), ca(out), tw) 
+    <span class="hljs-keyword">return</span> out
+</code></pre>
+<pre><code class="hljs language-python">torch.isclose(matmul_2d_numba(m1c,m2c), m1c@m2c).<span class="hljs-built_in">all</span>()
+</code></pre>
+<p>执行输出：</p>
+<pre><code class="hljs language-text">tensor(True, device=&#x27;cuda:0&#x27;)
+</code></pre>
+<pre><code class="hljs language-python">%%timeit -n <span class="hljs-number">10</span>
+matmul_2d_numba(m1c,m2c)
+torch.cuda.synchronize()
+</code></pre>
+<p>执行输出：</p>
+<pre><code class="hljs language-text">16.2 ms ± 68.1 µs per loop (mean ± std. dev. of 7 runs, 10 loops each)
+</code></pre>
+<p>Numba 版本耗时 <strong>16.2 ms</strong>（约为静态 CUDA C++ 版本的 3.7 倍），一方面源于 <code>tw</code> 为运行期变量无法循环展开，另一方面来自 Numba 生成的额外多维数组 stride 寻址、Python 侧 <code>ca(...)</code> 封装与启动开销，以及较保守的 LLVM NVPTX 后端优化。</p>
+<hr>
+<h2 id="7-进阶基于-c-模板特化的高性能动态共享内存内核extra-optimised-dynamic-cuda-with-template">7. 进阶：基于 C++ 模板特化的高性能动态共享内存内核（Extra: Optimised Dynamic CUDA with Template）</h2>
+<p>如何同时获得 <strong>“运行时按 GPU 硬件属性选择分块大小 <code>TW</code>”的灵活性</strong> 与 <strong>“编译期常量 <code>tw</code> 带来的循环展开与地址常量折叠”的高性能</strong>？工程上的标准范式是 <strong>C++ 非类型模板参数（Non-Type Template Parameter） + 运行时 <code>switch</code> 分发</strong>（PyTorch ATen、CUTLASS 与 FlashAttention 均广泛采用此模式）：</p>
+<ul>
+<li>内核定义为 <code>template&lt;int tw&gt; __global__ void matmul_k(...)</code>，保留 <code>extern __shared__ float ms[];</code> 的动态共享内存声明；</li>
+<li>主机端在运行时决定 <code>TW</code> 后，通过 <code>switch(TW)</code> 将控制流分发到预先实例化的 <code>matmul_k&lt;8&gt;</code>、<code>matmul_k&lt;16&gt;</code> 或 <code>matmul_k&lt;32&gt;</code>，配合 C++14 泛型 Lambda <code>auto f = [&amp;](auto kf) { ... };</code> 消除重复的核函数调用模板代码。</li>
+</ul>
+<pre><code class="hljs language-python">cuda_src = cuda_begin + <span class="hljs-string">r&#x27;&#x27;&#x27;
+template&lt;int tw&gt;
+__global__ void matmul_k(float *m, float *n, float *out, int h, int w, int k) {
+    int tc=threadIdx.x, tr=threadIdx.y;
+    int r=blockIdx.y*blockDim.y+tr, c=blockIdx.x*blockDim.x+tc;
+    extern __shared__ float ms[];
+    float *ns = &amp;ms[tw*tw];
+
+    float p = 0.0f;
+    for (int ph = 0; ph &lt; cdiv(k,tw); ++ph) {
+        int idx = ph*tw;
+        ms[tr*tw + tc] = r&lt;h &amp;&amp; idx+tc&lt;k ? m[ tc+idx + r*k ] : 0.0f;
+        ns[tr*tw + tc] = c&lt;w &amp;&amp; idx+tr&lt;k ? n[(tr+idx)*w + c] : 0.0f;
+        __syncthreads();
+        for (int i=0; i&lt;tw; ++i) p += ms[tr*tw + i] * ns[tw*i + tc];
+        __syncthreads();
+    }
+    if (r&lt;h &amp;&amp; c&lt;w) out[r*w + c] = p;
+}
+&#x27;&#x27;&#x27;</span>
+</code></pre>
+<pre><code class="hljs language-python">cuda_src += <span class="hljs-string">r&#x27;&#x27;&#x27;
+torch::Tensor matmul_dyn1(torch::Tensor m, torch::Tensor n) {
+    CHECK_INPUT(m); CHECK_INPUT(n);
+    int h=m.size(0), w=n.size(1), k=m.size(1);
+    TORCH_CHECK(k==n.size(0), &quot;Size mismatch!&quot;);
+    auto output = torch::zeros({h, w}, m.options());
+    int TW = 16; // TODO: Calculate this dynamically
+    size_t size = TW*TW*2 * sizeof(float) + 1;
+    dim3 tpb(TW,TW);
+    dim3 blocks(cdiv(w, tpb.x), cdiv(h, tpb.y));
+
+    auto f = [&amp;](auto kf) { kf&lt;&lt;&lt;blocks, tpb, size&gt;&gt;&gt;(
+        m.data_ptr&lt;float&gt;(), n.data_ptr&lt;float&gt;(), output.data_ptr&lt;float&gt;(), h, w, k);
+    };
+    switch(TW) {
+        case 8: f(matmul_k&lt;8&gt;); break;
+        case 16: f(matmul_k&lt;16&gt;); break;
+        case 32: f(matmul_k&lt;32&gt;); break;
+        default: break;
+    }
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
+    return output;
+}
+&#x27;&#x27;&#x27;</span>
+</code></pre>
+<blockquote>
+<p><strong>源码细节注记</strong>：<code>matmul_dyn1</code> 中第 576 行写作 <code>size_t size = TW*TW*2 * sizeof(float) + 1;</code>（末尾多加了 1 字节），这是原始 Notebook 中的实验遗留写法；在硬件分配时 CUDA 会将动态共享内存按架构粒度（通常 128 B 或 256 B）向上对齐，因此不影响正确性与运行速度，但在生产代码中建议写为严格的 <code>TW * TW * 2 * sizeof(float)</code>，并在 <code>default:</code> 分支加入 <code>TORCH_CHECK(false, &quot;Unsupported TW&quot;)</code> 防止静默跳过核函数启动。</p>
+</blockquote>
+<p>使用 <code>%%time</code> 记录包含三个模板实例化（<code>tw = 8, 16, 32</code>）的编译耗时，随后进行精度验证与基准测试：</p>
+<pre><code class="hljs language-python">%%time
+fname = <span class="hljs-string">&#x27;matmul_dyn1&#x27;</span>
+cpp_src = get_sig(fname, cuda_src)
+module = load_cuda(cuda_src, cpp_src, [fname], opt=<span class="hljs-literal">True</span>)
+func = <span class="hljs-built_in">getattr</span>(module, fname)
+</code></pre>
+<p>执行输出：</p>
+<pre><code class="hljs language-text">CPU times: user 93.2 ms, sys: 37.3 ms, total: 130 ms
+Wall time: 43.7 s
+</code></pre>
+<pre><code class="hljs language-python">torch.isclose(func(m1c,m2c), m1c@m2c).<span class="hljs-built_in">all</span>()
+</code></pre>
+<p>执行输出：</p>
+<pre><code class="hljs language-text">tensor(True, device=&#x27;cuda:0&#x27;)
+</code></pre>
+<pre><code class="hljs language-python">%%timeit -n <span class="hljs-number">10</span>
+func(m1c,m2c)
+torch.cuda.synchronize()
+</code></pre>
+<p>执行输出：</p>
+<pre><code class="hljs language-text">4.35 ms ± 13.6 µs per loop (mean ± std. dev. of 7 runs, 10 loops each)
+</code></pre>
+<p>模板化的动态共享内存版本取得了 <strong>4.35 ms</strong> 的耗时，与静态共享内存版本（<strong>4.34 ms</strong>）在误差范围内完全一致，成功消除了动态 <code>tw</code> 参数带来的 35% 性能回退；其代价是编译阶段 <code>nvcc</code> 必须为 <code>tw = 8, 16, 32</code> 分别生成并优化三份 PTX/SASS 机器码（实测编译 Wall time 为 <strong>43.7 s</strong>）。</p>
+<hr>
+<h2 id="8-性能汇总与-pytorch-cuda-调试工作流">8. 性能汇总与 PyTorch CUDA 调试工作流</h2>
+<h3 id="81-全讲各版本矩阵乘法基准对比">8.1 全讲各版本矩阵乘法基准对比</h3>
+<p>测试工作负载：<code>m1c (5120, 256) @ m2c (256, 5120)</code>，<code>float32</code>，总计算量 $\approx 13.42\text{ GFLOP}$，每次测量均包含 <code>torch.cuda.synchronize()</code>。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">实现版本</th>
+<th style="text-align:left">核心机制与分块配置</th>
+<th style="text-align:center">实测耗时（mean ± std）</th>
+<th style="text-align:center">等效 FP32 算力（推算）</th>
+<th style="text-align:left">关键技术结论</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">仅调用开销（无 Kernel）</td>
+<td style="text-align:left"><code>torch::zeros</code> + C++ 绑定开销</td>
+<td style="text-align:center"><code>~0.05 ms</code>（50 µs）</td>
+<td style="text-align:center">—</td>
+<td style="text-align:left">启动开销极小，远低于内核执行时间</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>module.matmul</code>（Naive 2D）</td>
+<td style="text-align:left"><code>tpb=(16,16)</code>，纯 Global Memory</td>
+<td style="text-align:center"><code>6.00 ms ± 196 µs</code></td>
+<td style="text-align:center"><code>~2.24 TFLOPS</code></td>
+<td style="text-align:left">每次乘加均读 GMEM，高度依赖 L1/L2 Cache</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>module.matmul_dyn</code></td>
+<td style="text-align:left">动态 SMEM，运行期参数 <code>int tw=16</code></td>
+<td style="text-align:center"><code>6.64 ms ± 319 µs</code></td>
+<td style="text-align:center"><code>~2.02 TFLOPS</code></td>
+<td style="text-align:left"><code>tw</code> 非编译期常量导致无法循环展开，反比 Naive 慢</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>module.matmul_static</code></td>
+<td style="text-align:left">静态 SMEM，<code>constexpr int tw=16</code></td>
+<td style="text-align:center"><code>4.34 ms ± 11.5 µs</code></td>
+<td style="text-align:center"><code>~3.09 TFLOPS</code></td>
+<td style="text-align:left">编译器完全展开内层循环并折叠地址偏移</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>matmul_2d_numba</code></td>
+<td style="text-align:left">Numba <code>@cuda.jit</code> 动态 SMEM，<code>tw=16</code></td>
+<td style="text-align:center"><code>16.2 ms ± 68.1 µs</code></td>
+<td style="text-align:center"><code>~0.83 TFLOPS</code></td>
+<td style="text-align:left">运行期维度、数组边界/步长寻址与 JIT 启动开销高</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>module.matmul_dyn1</code></td>
+<td style="text-align:left">模板 <code>template&lt;int tw&gt;</code> + 动态 SMEM</td>
+<td style="text-align:center"><code>4.35 ms ± 13.6 µs</code></td>
+<td style="text-align:center"><code>~3.09 TFLOPS</code></td>
+<td style="text-align:left">兼顾运行期分块选择与静态编译级性能（编译需 43.7 s）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>torch.matmul</code>（cuBLAS 参考）</td>
+<td style="text-align:left">2D 寄存器分块 + <code>float4</code> + 异步流水/Tensor Core</td>
+<td style="text-align:center">通常 <code>&lt; 0.5 ms</code>（视架构）</td>
+<td style="text-align:center"><code>30–300+ TFLOPS</code></td>
+<td style="text-align:left">相较本讲单元素/线程 SMEM 分块仍有 10× 以上优化空间</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="82-pytorch-cuda-内核调试与验证标准流程">8.2 PyTorch CUDA 内核调试与验证标准流程</h3>
+<p>编写手写分块 CUDA 内核时，最常见的故障集中在<strong>越界访存</strong>、<strong>共享内存竞争条件（Race Condition）</strong>与<strong>屏障死锁（<code>__syncthreads()</code> Deadlock）</strong>。结合本讲 Notebook 的实践与 NVIDIA 工具链，建议按以下四级递进流程排查：</p>
+<ol>
+<li><strong>纯 Python / 多线程 <code>Barrier</code> 逻辑先行验证</strong>：如第 3 节所示，先在小尺寸且<strong>非 <code>tw</code> 整数倍</strong>的切片张量（如 <code>4×256 @ 256×4</code>，<code>tw=8/16</code>）上跑通 Python 仿真与 <code>torch.isclose(..., m1s @ m2s).all()</code>，提前消灭索引公式错误与屏障遗漏。</li>
+<li><strong>PyTorch 同步报错与输出捕获</strong>：
+<ul>
+<li>启用 <code>os.environ['CUDA_LAUNCH_BLOCKING'] = '1'</code> 将异步错误立即定位于出错内核；</li>
+<li>在每个 <code>&lt;&lt;&lt;...&gt;&gt;&gt;</code> 后紧跟 <code>C10_CUDA_KERNEL_LAUNCH_CHECK();</code> 捕获非法网格/共享内存配置或同步启动错误；</li>
+<li>在 Jupyter 中加载 <code>%load_ext wurlitzer</code> 查看设备端 <code>printf</code> 调试日志。</li>
+</ul>
+</li>
+<li><strong><code>compute-sanitizer</code> 运行时内存与同步体检</strong>：对独立 Python 脚本运行 NVIDIA 官方动态检测器，精准定位越界、共享内存竞争和屏障发散：
+<ul>
+<li>越界与非法访存检查：<code>compute-sanitizer --tool memcheck python test_matmul.py</code></li>
+<li>共享内存 RAW/WAR 竞争检查（可立即抓出漏写第二个 <code>__syncthreads()</code>）：<code>compute-sanitizer --tool racecheck python test_matmul.py</code></li>
+<li>线程块屏障死锁/非法同步检查（可抓出提前 <code>return</code> 导致的分歧屏障）：<code>compute-sanitizer --tool synccheck python test_matmul.py</code></li>
+</ul>
+</li>
+<li><strong><code>cuda-gdb</code> 单步寄存器与共享内存检查</strong>：编译时在 <code>load_cuda(..., opt=False)</code> 中开启 <code>-G -O0</code>（设备调试符号，关闭优化），使用 <code>cuda-gdb --args python test_matmul.py</code> 在指定 <code>blockIdx</code> / <code>threadIdx</code> 上设置条件断点，逐条核对 <code>ms[tr][tc]</code>、<code>ns[tr][tc]</code> 与累加器 <code>p</code> 的数值变化。</li>
+</ol>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-004/"><span class="pager-dir">← 上一讲 (L04)</span><span class="pager-title">L04 计算与内存架构导论</span></a>
+        <a class="pager-card next" href="../lecture-008/"><span class="pager-dir">下一讲 (L08) →</span><span class="pager-title">L08 CUDA 性能优化清单</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-环境初始化辅助工具与测试张量setup">1. 环境初始化、辅助工具与测试张量（Setup）</a></li><li class="toc-h2"><a href="#2-回顾二维线程网格与-naive-cuda-矩阵乘法reminder">2. 回顾：二维线程网格与 Naive CUDA 矩阵乘法（Reminder）</a></li><li class="toc-h3"><a href="#21-二维-python-仿真核函数2d-python-kernel">2.1 二维 Python 仿真核函数（2d Python kernel）</a></li><li class="toc-h3"><a href="#22-朴素二维-cuda-矩阵乘法naive-cuda">2.2 朴素二维 CUDA 矩阵乘法（Naive CUDA）</a></li><li class="toc-h2"><a href="#3-共享内存分块矩阵乘法从-python-逐步推导到同步模型shared-mem">3. 共享内存分块矩阵乘法：从 Python 逐步推导到同步模型（Shared mem）</a></li><li class="toc-h3"><a href="#31-第一步用共享缓冲区的切片模拟两块-shared-memorypython">3.1 第一步：用共享缓冲区的切片模拟两块 Shared Memory（Python）</a></li><li class="toc-h3"><a href="#32-第二步抽象单线程内核与-runthreadspython-runthreads">3.2 第二步：抽象单线程内核与 run_threads（Python run_threads）</a></li><li class="toc-h3"><a href="#33-第三步用-python-真实多线程与-barrier-模拟-syncthreadspython-threads">3.3 第三步：用 Python 真实多线程与 Barrier 模拟 __syncthreads()（Python threads）</a></li><li class="toc-h2"><a href="#4-cuda-动态共享内存实现cuda-dynamic-shared">4. CUDA 动态共享内存实现（CUDA dynamic shared）</a></li><li class="toc-h2"><a href="#5-cuda-静态共享内存实现cuda-static-shared">5. CUDA 静态共享内存实现（CUDA static shared）</a></li><li class="toc-h2"><a href="#6-numba-cuda-实现numba">6. Numba CUDA 实现（Numba）</a></li><li class="toc-h2"><a href="#7-进阶基于-c-模板特化的高性能动态共享内存内核extra-optimised-dynamic-cuda-with-template">7. 进阶：基于 C++ 模板特化的高性能动态共享内存内核（Extra: Optimised Dynamic CUDA with Template）</a></li><li class="toc-h2"><a href="#8-性能汇总与-pytorch-cuda-调试工作流">8. 性能汇总与 PyTorch CUDA 调试工作流</a></li><li class="toc-h3"><a href="#81-全讲各版本矩阵乘法基准对比">8.1 全讲各版本矩阵乘法基准对比</a></li><li class="toc-h3"><a href="#82-pytorch-cuda-内核调试与验证标准流程">8.2 PyTorch CUDA 内核调试与验证标准流程</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/widgets.js"></script>
+</body>
+</html>

@@ -1,0 +1,857 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 8: CUDA 性能优化清单（Performance Checklist） · 完整讲义版 · GPU MODE</title>
+  <meta name="description" content="Mark Saroufim · Coalescing、Tiling、Thread Coarsening、Occupancy、Warp Divergence 与 Privatization" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>完整讲义版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lecture-008/" class="">交互精学版</a>
+        <a href="./" class="active">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_008" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link active" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L08 · 完整讲义版</div>
+        <h1 class="chapter-title">Lecture 8: CUDA 性能优化清单（Performance Checklist）</h1>
+        <p class="chapter-subtitle">Mark Saroufim · Coalescing、Tiling、Thread Coarsening、Occupancy、Warp Divergence 与 Privatization</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_008" target="_blank" rel="noopener">gpu-mode/lectures/lecture_008 ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lecture-008/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲由 Mark Saroufim 主讲，主题为 <strong>CUDA Performance Checklist（CUDA 性能优化清单）</strong>，对应上游仓库目录 <code>gpu-mode/lectures/lecture_008</code>。本讲将经典教材 <em>Programming Massively Parallel Processors (PMPP)</em> 中的底层硬件优化原则提炼为一份可直接用于日常内核排障的 <strong>6 项核心检查清单</strong>，并针对每一项检查点提供了极简、可独立编译且可直接交由 NVIDIA Nsight Compute（<code>ncu</code>）剖析的对照基准代码（<code>.cu</code>），使开发者能够通过真实的硬件性能计数器直观观测“优化前 / 优化后”的行为差异。</p>
+<p>全讲涵盖的 6 大 CUDA 性能优化支柱依次为：</p>
+<ol>
+<li><strong>全局内存合并访问（Memory Coalescing）</strong>——<code>coalesce.cu</code></li>
+<li><strong>共享内存分块（Shared Memory Tiling）</strong>——<code>tiling.cu</code></li>
+<li><strong>线程粗化（Thread Coarsening）</strong>——<code>coarsening.cu</code></li>
+<li><strong>SM 占用率与启动配置（Occupancy）</strong>——<code>occupancy.cu</code></li>
+<li><strong>控制流分歧与 Warp 分裂（Control / Warp Divergence）</strong>——<code>divergence.cu</code></li>
+<li><strong>私有化（Privatization）</strong>——<code>privatization.cu</code>、<code>privatization2.cu</code> 与 <code>privatization</code>（直方图原子归约）</li>
+</ol>
+<hr>
+<h2 id="1-实验工作流与-ncu-性能剖析命令readmemd">1. 实验工作流与 <code>ncu</code> 性能剖析命令（<code>README.md</code>）</h2>
+<p>上游目录 <code>lecture_008/README.md</code> 给出了本讲所有微基准（microbenchmarks）的统一编译与 Nsight Compute 性能采集流程：</p>
+<pre><code class="hljs language-markdown"><span class="hljs-section"># CUDA Performance Gotchas</span>
+
+<span class="hljs-code">```
+nvcc -o benchmark file.cu
+ncu benchmark
+```</span>
+</code></pre>
+<p>在实际终端复现时，推荐遵循以下标准剖析命令（均基于 <code>nvcc</code> 与 <code>ncu</code>）：</p>
+<pre><code class="hljs language-bash"><span class="hljs-comment"># 1. 编译单个基准文件（可显式指定目标计算能力，如 H100 为 sm_90，A100 为 sm_80）</span>
+nvcc -O3 -<span class="hljs-built_in">arch</span>=sm_80 -o benchmark coalesce.cu
+
+<span class="hljs-comment"># 2. 使用 Nsight Compute 运行基础速度表（Speed of Light, SOL）与内存/计算指标采集</span>
+ncu ./benchmark
+
+<span class="hljs-comment"># 3. 采集完整指标集并保存为 .ncu-rep 报告文件，供 Nsight Compute GUI 深入查看</span>
+ncu --<span class="hljs-built_in">set</span> full -o profile_coalesce ./benchmark
+
+<span class="hljs-comment"># 4. 针对特定内核按名称过滤剖析</span>
+ncu --kernel-name regex:<span class="hljs-string">&quot;copyData.*&quot;</span> ./benchmark
+</code></pre>
+<blockquote>
+<p><strong>剖析实践说明</strong>：</p>
+<ul>
+<li><code>coalesce.cu</code> 与 <code>occupancy.cu</code> 使用了 <code>cudaMallocManaged</code>（统一内存 Unified Memory）。在首次执行内核时，如果数据仍驻留在主机内存（Host DRAM），GPU 端会触发按需页迁移（Page Fault / HtoD Migration），从而显著干扰单次运行的内存吞吐测算。工程测量中建议通过 <code>cudaMemPrefetchAsync</code> 预取到设备端，或在剖析前执行一次预热（Warmup）内核（如 <code>coarsening.cu</code> 第 56–61 行所示）。</li>
+<li>运行 <code>ncu</code> 时若遇到权限报错 <code>ERR_NVGPUCTRPERM</code>，需在具备 <code>CAP_SYS_ADMIN</code> 权限的环境中运行，或按 NVIDIA 文档开启非特权 GPU 性能计数器访问。</li>
+</ul>
+</blockquote>
+<hr>
+<h2 id="2-清单项-1全局内存合并访问memory-coalescing">2. 清单项 1：全局内存合并访问（Memory Coalescing）</h2>
+<h3 id="21-核心原理">2.1 核心原理</h3>
+<p>在 NVIDIA GPU 上，线程以 32 个线程为一组的 <strong>Warp（线程束）</strong> 作为最小调度与访存发射单元。当一个 Warp 内的 32 个线程同时执行一条全局内存加载指令（如 <code>LDG.E</code> 加载 <code>float</code>）时，LSU（Load/Store Unit）硬件会将这 32 个线程发出的内存地址合并（Coalesce）为尽可能少的 32 字节内存扇区（Sector）事务（对应 128 字节缓存行中的 4 个 32B Sector）：</p>
+<ul>
+<li><strong>合并访问（Coalesced）</strong>：线程 <code>threadIdx.x</code> 访问连续地址 <code>in[index]</code>。32 个 <code>float</code>（共 $32 \times 4 = 128\text{ B}$）若首地址对齐到 128B（或 32B），仅需触发 <strong>4 个 32B Sector 事务</strong>，有效带宽利用率可达 100%。</li>
+<li><strong>非合并访问（Non-Coalesced）</strong>：在 <code>copyDataNonCoalesced</code> 中，线程访问步长为 2 的地址 <code>in[(index * 2) % n]</code>。32 个线程跨度达到 $64 \times 4 = 256\text{ B}$，至少需要触发 <strong>8 个 32B Sector 事务</strong>；由于每个 32B 扇区中仅有一半（4 个 <code>float</code>）被该 Warp 实际使用，另一半字节白白占用 HBM/L2 带宽，导致全局加载吞吐效率直接减半。</li>
+</ul>
+<h3 id="22-完整官方源码coalescecu">2.2 完整官方源码：<code>coalesce.cu</code></h3>
+<p>以下是 <code>upstream/lecture_008/coalesce.cu</code> 的完整源码（共 51 行），构造了 $N = 2^{24}$（16,777,216 个 <code>float</code>，约 64 MiB）的数据拷贝基准，直接对比步长为 2 的非合并读取与连续合并读取：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;iostream&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;cuda_runtime.h&gt;</span></span>
+
+<span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">copyDataNonCoalesced</span><span class="hljs-params">(<span class="hljs-type">float</span> *in, <span class="hljs-type">float</span> *out, <span class="hljs-type">int</span> n)</span> </span>{
+    <span class="hljs-type">int</span> index = blockIdx.x * blockDim.x + threadIdx.x;
+    <span class="hljs-keyword">if</span> (index &lt; n) {
+        out[index] = in[(index * <span class="hljs-number">2</span>) % n];
+    }
+}
+
+<span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">copyDataCoalesced</span><span class="hljs-params">(<span class="hljs-type">float</span> *in, <span class="hljs-type">float</span> *out, <span class="hljs-type">int</span> n)</span> </span>{
+    <span class="hljs-type">int</span> index = blockIdx.x * blockDim.x + threadIdx.x;
+    <span class="hljs-keyword">if</span> (index &lt; n) {
+        out[index] = in[index];
+    }
+}
+
+<span class="hljs-function"><span class="hljs-type">void</span> <span class="hljs-title">initializeArray</span><span class="hljs-params">(<span class="hljs-type">float</span> *arr, <span class="hljs-type">int</span> n)</span> </span>{
+    <span class="hljs-keyword">for</span>(<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; n; ++i) {
+        arr[i] = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-type">float</span>&gt;(i);
+    }
+}
+
+<span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">main</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-type">const</span> <span class="hljs-type">int</span> n = <span class="hljs-number">1</span> &lt;&lt; <span class="hljs-number">24</span>; <span class="hljs-comment">// Increase n to have a larger workload</span>
+    <span class="hljs-type">float</span> *in, *out;
+
+    <span class="hljs-built_in">cudaMallocManaged</span>(&amp;in, n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>));
+    <span class="hljs-built_in">cudaMallocManaged</span>(&amp;out, n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>));
+
+    <span class="hljs-built_in">initializeArray</span>(in, n);
+
+    <span class="hljs-type">int</span> blockSize = <span class="hljs-number">128</span>; <span class="hljs-comment">// Define block size</span>
+    <span class="hljs-comment">// int blockSize = 1024; // change this when talking about occupancy</span>
+    <span class="hljs-type">int</span> numBlocks = (n + blockSize - <span class="hljs-number">1</span>) / blockSize; <span class="hljs-comment">// Ensure there are enough blocks to cover all elements</span>
+
+    <span class="hljs-comment">// Launch non-coalesced kernel</span>
+    copyDataNonCoalesced&lt;&lt;&lt;numBlocks, blockSize&gt;&gt;&gt;(in, out, n);
+    <span class="hljs-built_in">cudaDeviceSynchronize</span>();
+
+    <span class="hljs-built_in">initializeArray</span>(out, n); <span class="hljs-comment">// Reset output array</span>
+
+    <span class="hljs-comment">// Launch coalesced kernel</span>
+    copyDataCoalesced&lt;&lt;&lt;numBlocks, blockSize&gt;&gt;&gt;(in, out, n);
+    <span class="hljs-built_in">cudaDeviceSynchronize</span>();
+
+    <span class="hljs-built_in">cudaFree</span>(in);
+    <span class="hljs-built_in">cudaFree</span>(out);
+
+    <span class="hljs-keyword">return</span> <span class="hljs-number">0</span>;
+}
+</code></pre>
+<h3 id="23-代码要点解析">2.3 代码要点解析</h3>
+<ol>
+<li><strong>写入合并 vs 读取非合并</strong>：在 <code>copyDataNonCoalesced</code> 中，写入 <code>out[index]</code> 保持合并，而读取 <code>in[(index * 2) % n]</code> 存在步长为 2 的间隔（并且在 $index \ge n/2$ 时发生回绕），因此在 <code>ncu</code> 报告的 <strong>Memory Workload Analysis</strong> 面板中，会看到全局加载的每请求平均扇区数（Sectors per Request）从 <code>4</code> 翻倍至 <code>8</code>（L1/TEX 全局加载有效字节利用率降至 50%）。</li>
+<li><strong>第 34 行注释的衔接作用</strong>：源码中特意保留了 <code>// int blockSize = 1024; // change this when talking about occupancy</code>，这是 Mark 在课堂上现场修改 <code>blockSize</code>、演示 <strong>Memory Coalescing</strong> 与 <strong>Occupancy</strong> 联动时的演示切入点。</li>
+</ol>
+<hr>
+<h2 id="3-清单项-2共享内存分块shared-memory-tiling">3. 清单项 2：共享内存分块（Shared Memory Tiling）</h2>
+<h3 id="31-核心原理">3.1 核心原理</h3>
+<p>对于矩阵乘法 $C = A \times B$（维度均为 $\text{width} \times \text{width}$）：</p>
+<ul>
+<li>在朴素实现 <code>matrixMulSimple</code> 中，每个线程负责计算输出矩阵中的一个元素 $C[\text{row}, \text{col}]$，需要沿 $k \in [0, \text{width})$ 循环读取 <code>A</code> 的一整行和 <code>B</code> 的一整列。整个矩阵乘法总共需要执行 $2 \cdot \text{width}^3$ 次全局内存读取，数据在片上毫无复用，算术强度（Arithmetic Intensity）被锁死在 $0.25\text{ FLOP/Byte}$（FP32），完全受限于 HBM 带宽。</li>
+<li>在分块实现 <code>matrixMulTiled</code> 中，每个线程块（尺寸 <code>TILE_WIDTH × TILE_WIDTH = 16 × 16</code>）协作将当前迭代步所需的 $A$ 子块和 $B$ 子块从全局内存加载到片上 <strong>Shared Memory（<code>As</code>、<code>Bs</code>）</strong> 中。随后块内所有线程从低延迟、高带宽的共享内存中反复读取这些元素，完成局部乘积累加。</li>
+<li>每个加载进共享内存的元素被块内 <code>TILE_WIDTH</code> 个线程共同复用，从而将全局内存访问总量精确降低为原来的 $\frac{1}{\text{TILE\_WIDTH}}$（本例中减少 <strong>16 倍</strong>）。</li>
+</ul>
+<h3 id="32-完整官方源码tilingcu">3.2 完整官方源码：<code>tiling.cu</code></h3>
+<p>以下是 <code>upstream/lecture_008/tiling.cu</code> 的完整源码（共 39 行），包含朴素矩阵乘与共享内存分块矩阵乘两个设备内核：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">matrixMulSimple</span><span class="hljs-params">(<span class="hljs-type">float</span>* A, <span class="hljs-type">float</span>* B, <span class="hljs-type">float</span>* C, <span class="hljs-type">int</span> width)</span> </span>{
+    <span class="hljs-type">int</span> col = blockIdx.x * blockDim.x + threadIdx.x;
+    <span class="hljs-type">int</span> row = blockIdx.y * blockDim.y + threadIdx.y;
+    <span class="hljs-keyword">if</span>(col &lt; width &amp;&amp; row &lt; width) {
+        <span class="hljs-type">float</span> value = <span class="hljs-number">0</span>;
+        <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> k = <span class="hljs-number">0</span>; k &lt; width; ++k) {
+            value += A[row * width + k] * B[k * width + col];
+        }
+        C[row * width + col] = value;
+    }
+}
+
+<span class="hljs-meta">#<span class="hljs-keyword">define</span> TILE_WIDTH 16</span>
+
+<span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">matrixMulTiled</span><span class="hljs-params">(<span class="hljs-type">float</span>* A, <span class="hljs-type">float</span>* B, <span class="hljs-type">float</span>* C, <span class="hljs-type">int</span> width)</span> </span>{
+    __shared__ <span class="hljs-type">float</span> As[TILE_WIDTH][TILE_WIDTH];
+    __shared__ <span class="hljs-type">float</span> Bs[TILE_WIDTH][TILE_WIDTH];
+
+    <span class="hljs-type">int</span> bx = blockIdx.x, by = blockIdx.y;
+    <span class="hljs-type">int</span> tx = threadIdx.x, ty = threadIdx.y;
+    <span class="hljs-type">int</span> Row = by * blockDim.y + ty;
+    <span class="hljs-type">int</span> Col = bx * blockDim.x + tx;
+
+    <span class="hljs-type">float</span> value = <span class="hljs-number">0</span>;
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> m = <span class="hljs-number">0</span>; m &lt; width/TILE_WIDTH; ++m) {
+        As[ty][tx] = A[Row*width + (m*TILE_WIDTH + tx)];
+        Bs[ty][tx] = B[(m*TILE_WIDTH + ty)*width + Col];
+        __syncthreads();
+
+        <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> k = <span class="hljs-number">0</span>; k &lt; TILE_WIDTH; ++k) {
+            value += As[ty][k] * Bs[k][tx];
+        }
+        __syncthreads();
+    }
+
+    <span class="hljs-keyword">if</span>(Row &lt; width &amp;&amp; Col &lt; width) {
+        C[Row*width + Col] = value;
+    }
+}
+</code></pre>
+<h3 id="33-代码要点解析">3.3 代码要点解析</h3>
+<ol>
+<li><strong>两次 <code>__syncthreads()</code> 的必要性</strong>：
+<ul>
+<li>第 28 行的第一次屏障（Read-After-Write 同步）：保证块内所有线程都将本轮分块的数据写入 <code>As</code> 和 <code>Bs</code> 后，才进入内层 <code>for (int k = 0; k &lt; TILE_WIDTH; ++k)</code> 计算循环，防止读取到未初始化的共享内存。</li>
+<li>第 33 行的第二次屏障（Write-After-Read 同步）：保证块内所有线程都已完成本轮共享内存数据的消费，防止跑得快的 Warp 提前进入下一轮 <code>m+1</code> 并覆写 <code>As</code>/<code>Bs</code>。</li>
+</ul>
+</li>
+<li><strong>加载时的合并性</strong>：<code>As[ty][tx] = A[Row*width + (m*TILE_WIDTH + tx)]</code> 与 <code>Bs[ty][tx] = B[(m*TILE_WIDTH + ty)*width + Col]</code> 中，随 <code>tx</code> 变化的最内层步长均为 1，确保加载两个子块时全局内存访问完全合并。</li>
+<li><strong>教学简化的边界条件</strong>：该片段假设 <code>width</code> 为 <code>TILE_WIDTH</code> 的整数倍（未向上取整 <code>(width + TILE_WIDTH - 1) / TILE_WIDTH</code>，也未在加载 <code>As</code>/<code>Bs</code> 时做越界补零判断）；在生产级 GEMM 中需要添加越界置 <code>0.0f</code> 的保护逻辑。</li>
+</ol>
+<hr>
+<h2 id="4-清单项-3线程粗化thread-coarsening">4. 清单项 3：线程粗化（Thread Coarsening）</h2>
+<h3 id="41-核心原理">4.1 核心原理</h3>
+<p><strong>线程粗化（Thread Coarsening）</strong> 指的是减少启动的线程（或线程块）总数，让<strong>每个线程承担多个输出元素的计算工作</strong>（粗化因子 Coarsening Factor $c \ge 2$）。</p>
+<p>为什么减少并行线程数反而可能提升性能？核心原因在于并行化本身带有固定开销：</p>
+<ul>
+<li>线程块调度、索引计算（Prologue）与同步屏障（<code>__syncthreads()</code>）的固定开销；</li>
+<li>在分块矩阵乘、卷积、直方图等算子中，不同线程块之间存在重复加载的 Halo 区域或共享输入 Tile；通过粗化让单个线程/线程块沿一个维度连续处理多个输出，可以将同一份已加载到 Shared Memory 或寄存器中的数据复用 $c$ 次，显著降低冗余访存与同步频率。</li>
+</ul>
+<p>当然，线程粗化也伴随显著权衡：如果粗化过度，会导致活跃线程块数量不足以填满 GPU 上的所有 SM（硬件资源闲置），或者单线程寄存器占用激增进而拉低 Occupancy 甚至触发寄存器溢出（Register Spilling）。</p>
+<h3 id="42-完整官方源码coarseningcu">4.2 完整官方源码：<code>coarsening.cu</code></h3>
+<p>以下是 <code>upstream/lecture_008/coarsening.cu</code> 的完整源码（共 100 行），以向量加法（粗化因子为 2）演示了单线程处理单元素与单线程处理双元素的启动配置、预热与 <code>cudaEvent_t</code> 精确计时框架：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;stdio.h&gt;</span></span>
+
+<span class="hljs-meta">#<span class="hljs-keyword">define</span> N 1024</span>
+<span class="hljs-meta">#<span class="hljs-keyword">define</span> THREADS_PER_BLOCK 256 <span class="hljs-comment">// This is just an example block size</span></span>
+
+<span class="hljs-comment">// Original vector addition kernel without coarsening</span>
+<span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">VecAdd</span><span class="hljs-params">(<span class="hljs-type">float</span>* A, <span class="hljs-type">float</span>* B, <span class="hljs-type">float</span>* C)</span>
+</span>{
+    <span class="hljs-type">int</span> i = blockIdx.x * blockDim.x + threadIdx.x;
+    <span class="hljs-keyword">if</span> (i &lt; N)
+        C[i] = A[i] + B[i];
+}
+
+<span class="hljs-comment">// Vector addition kernel with thread coarsening</span>
+<span class="hljs-comment">// Assuming a coarsening factor of 2</span>
+<span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">VecAddCoarsened</span><span class="hljs-params">(<span class="hljs-type">float</span>* A, <span class="hljs-type">float</span>* B, <span class="hljs-type">float</span>* C)</span>
+</span>{
+    <span class="hljs-type">int</span> i = (blockIdx.x * blockDim.x + threadIdx.x) * <span class="hljs-number">2</span>; <span class="hljs-comment">// Coarsening factor applied here</span>
+    <span class="hljs-keyword">if</span> (i &lt; N)
+        C[i] = A[i] + B[i];
+    <span class="hljs-keyword">if</span> (i + <span class="hljs-number">1</span> &lt; N) <span class="hljs-comment">// Handle the additional element due to coarsening</span>
+        C[i + <span class="hljs-number">1</span>] = A[i + <span class="hljs-number">1</span>] + B[i + <span class="hljs-number">1</span>];
+}
+
+<span class="hljs-function"><span class="hljs-type">void</span> <span class="hljs-title">random_init</span><span class="hljs-params">(<span class="hljs-type">float</span>* data, <span class="hljs-type">int</span> size)</span> </span>{
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; size; ++i)
+        data[i] = <span class="hljs-built_in">rand</span>() / (<span class="hljs-type">float</span>)RAND_MAX;
+}
+
+<span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">main</span><span class="hljs-params">()</span>
+</span>{
+    <span class="hljs-type">float</span> *a, *b, *c;
+    <span class="hljs-type">float</span> *d_a, *d_b, *d_c; <span class="hljs-comment">// device copies of a, b, c</span>
+    <span class="hljs-type">int</span> size = N * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>);
+
+    <span class="hljs-comment">// Allocate space for device copies of a, b, c</span>
+    <span class="hljs-built_in">cudaMalloc</span>((<span class="hljs-type">void</span> **)&amp;d_a, size);
+    <span class="hljs-built_in">cudaMalloc</span>((<span class="hljs-type">void</span> **)&amp;d_b, size);
+    <span class="hljs-built_in">cudaMalloc</span>((<span class="hljs-type">void</span> **)&amp;d_c, size);
+
+    <span class="hljs-comment">// Allocate space for host copies of a, b, c and setup input values</span>
+    a = (<span class="hljs-type">float</span> *)<span class="hljs-built_in">malloc</span>(size); <span class="hljs-built_in">random_init</span>(a, N);
+    b = (<span class="hljs-type">float</span> *)<span class="hljs-built_in">malloc</span>(size); <span class="hljs-built_in">random_init</span>(b, N);
+    c = (<span class="hljs-type">float</span> *)<span class="hljs-built_in">malloc</span>(size);
+
+    cudaEvent_t start, stop, startCoarsened, stopCoarsened;
+    <span class="hljs-built_in">cudaEventCreate</span>(&amp;start);
+    <span class="hljs-built_in">cudaEventCreate</span>(&amp;stop);
+    <span class="hljs-built_in">cudaEventCreate</span>(&amp;startCoarsened);
+    <span class="hljs-built_in">cudaEventCreate</span>(&amp;stopCoarsened);
+
+    <span class="hljs-comment">// Copy inputs to device</span>
+    <span class="hljs-built_in">cudaMemcpy</span>(d_a, a, size, cudaMemcpyHostToDevice);
+    <span class="hljs-built_in">cudaMemcpy</span>(d_b, b, size, cudaMemcpyHostToDevice);
+
+    <span class="hljs-comment">// warmup</span>
+    VecAdd&lt;&lt;&lt;(N + THREADS_PER_BLOCK - <span class="hljs-number">1</span>) / THREADS_PER_BLOCK, THREADS_PER_BLOCK&gt;&gt;&gt;(d_a, d_b, d_c);
+    <span class="hljs-built_in">cudaDeviceSynchronize</span>();
+
+    VecAddCoarsened&lt;&lt;&lt;(N + <span class="hljs-number">2</span>*THREADS_PER_BLOCK - <span class="hljs-number">1</span>) / (<span class="hljs-number">2</span>*THREADS_PER_BLOCK), THREADS_PER_BLOCK&gt;&gt;&gt;(d_a, d_b, d_c);
+    <span class="hljs-built_in">cudaDeviceSynchronize</span>();
+
+    <span class="hljs-comment">// Start timer for VecAdd kernel</span>
+    <span class="hljs-built_in">cudaEventRecord</span>(start);
+    VecAdd&lt;&lt;&lt;(N + THREADS_PER_BLOCK - <span class="hljs-number">1</span>) / THREADS_PER_BLOCK, THREADS_PER_BLOCK&gt;&gt;&gt;(d_a, d_b, d_c);
+    <span class="hljs-built_in">cudaEventRecord</span>(stop);
+
+    <span class="hljs-comment">// Wait for VecAdd kernel to finish</span>
+    <span class="hljs-built_in">cudaEventSynchronize</span>(stop);
+
+    <span class="hljs-type">float</span> milliseconds = <span class="hljs-number">0</span>;
+    <span class="hljs-built_in">cudaEventElapsedTime</span>(&amp;milliseconds, start, stop);
+    <span class="hljs-built_in">printf</span>(<span class="hljs-string">&quot;VecAdd execution time: %f ms\n&quot;</span>, milliseconds);
+
+    <span class="hljs-comment">// Start timer for VecAddCoarsened kernel</span>
+    <span class="hljs-built_in">cudaEventRecord</span>(startCoarsened);
+    VecAddCoarsened&lt;&lt;&lt;(N + <span class="hljs-number">2</span>*THREADS_PER_BLOCK - <span class="hljs-number">1</span>) / (<span class="hljs-number">2</span>*THREADS_PER_BLOCK), THREADS_PER_BLOCK&gt;&gt;&gt;(d_a, d_b, d_c);
+    <span class="hljs-built_in">cudaEventRecord</span>(stopCoarsened);
+
+    <span class="hljs-comment">// Wait for VecAddCoarsened kernel to finish</span>
+    <span class="hljs-built_in">cudaEventSynchronize</span>(stopCoarsened);
+
+    <span class="hljs-type">float</span> millisecondsCoarsened = <span class="hljs-number">0</span>;
+    <span class="hljs-built_in">cudaEventElapsedTime</span>(&amp;millisecondsCoarsened, startCoarsened, stopCoarsened);
+    <span class="hljs-built_in">printf</span>(<span class="hljs-string">&quot;VecAddCoarsened execution time: %f ms\n&quot;</span>, millisecondsCoarsened);
+
+    <span class="hljs-comment">// Copy result back to host</span>
+    <span class="hljs-built_in">cudaMemcpy</span>(c, d_c, size, cudaMemcpyDeviceToHost);
+
+    <span class="hljs-comment">// Clean up</span>
+    <span class="hljs-built_in">cudaFree</span>(d_a); <span class="hljs-built_in">cudaFree</span>(d_b); <span class="hljs-built_in">cudaFree</span>(d_c);
+    <span class="hljs-built_in">free</span>(a); <span class="hljs-built_in">free</span>(b); <span class="hljs-built_in">free</span>(c);
+
+    <span class="hljs-built_in">cudaEventDestroy</span>(start);
+    <span class="hljs-built_in">cudaEventDestroy</span>(stop);
+    <span class="hljs-built_in">cudaEventDestroy</span>(startCoarsened);
+    <span class="hljs-built_in">cudaEventDestroy</span>(stopCoarsened);
+
+    <span class="hljs-keyword">return</span> <span class="hljs-number">0</span>;
+}
+</code></pre>
+<h3 id="43-代码要点解析与工程细节提醒">4.3 代码要点解析与工程细节提醒</h3>
+<ol>
+<li><strong>网格尺寸减半</strong>：未粗化版本启动 $\lceil N / 256 \rceil = 4$ 个 Block；粗化因子为 2 后，每个 Block 处理 $2 \times 256 = 512$ 个元素，仅启动 $\lceil N / 512 \rceil = 2$ 个 Block。</li>
+<li><strong>规范的 GPU 计时模板</strong>：本文件展示了标准的 <code>cudaEvent_t</code> 计时规范——先执行 Warmup 并 <code>cudaDeviceSynchronize()</code>，再用 <code>cudaEventRecord(start)</code> / <code>cudaEventRecord(stop)</code> / <code>cudaEventSynchronize(stop)</code> / <code>cudaEventElapsedTime()</code> 测算纯 GPU 端执行时间。</li>
+<li><strong>实战中的两个重要陷阱</strong>：
+<ul>
+<li>在 <code>VecAddCoarsened</code> 中，<code>i = tid * 2</code> 使同一条加载指令 <code>A[i]</code> 在 Warp 内产生步长为 2 的访存（破坏合并性），除非编译器自动向量化为 <code>LDG.E.64</code>（<code>float2</code>），否则实测应改用 <strong>Warp-Strided / Grid-Strided 粗化</strong>（如先处理 <code>tid</code>，再处理 <code>tid + blockDim.x</code> 或 <code>tid + gridDim.x * blockDim.x</code>），或显式使用 <code>float2</code>/<code>float4</code> 向量化访存。</li>
+<li>本示例 <code>#define N 1024</code> 规模很小（仅 4 KiB），主要用于演示语法；实际做性能对比时应将 <code>N</code> 放大至 $2^{24}$ 以上，并在存在跨元素数据复用（如 Tiled GEMM、1D Stencil、Histogram）的内核上才能观察到线程粗化的真实收益。</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h2 id="5-清单项-4sm-占用率与启动配置occupancy">5. 清单项 4：SM 占用率与启动配置（Occupancy）</h2>
+<h3 id="51-核心原理">5.1 核心原理</h3>
+<p><strong>占用率（Occupancy）</strong> 定义为单个 SM 上当前驻留的<strong>活跃 Warp 数量</strong>与该 SM 硬件支持的<strong>最大 Warp 数量</strong>之比：</p>
+<p>\[\text{Occupancy} = \frac{\text{Active Warps per SM}}{\text{Max Warps per SM}}\]</p>
+<p>GPU 通过在多个活跃 Warp 之间执行零开销硬件上下文切换来隐藏内存访问延迟（HBM 访问延迟约数百时钟周期）和指令流水线延迟。决定每个 SM 能够同时驻留多少个线程块（进而决定活跃 Warp 数）的硬件约束共有 4 项：</p>
+<ol>
+<li><strong>单 SM 最大线程数 / Warp 数上限</strong>（如 A100/H100 为 2048 线程 = 64 Warps）；</li>
+<li><strong>单 SM 最大常驻 Block 数上限</strong>（如 A100 为 32 Blocks，H100 为 32 Blocks，Turing 为 16 Blocks）；</li>
+<li><strong>单 SM 寄存器文件总量</strong>（65,536 个 32 位寄存器）；</li>
+<li><strong>单 SM 共享内存容量</strong>（按架构从 48 KiB 到 228 KiB 不等）。</li>
+</ol>
+<p>CUDA Runtime 提供了 <strong><code>cudaOccupancyMaxPotentialBlockSize</code></strong> API，能够在运行时根据目标内核编译后的寄存器需求、静态/动态共享内存大小和当前设备属性，自动反推出能够最大化理论占用率的推荐 <code>blockSize</code> 与 <code>minGridSize</code>。</p>
+<h3 id="52-完整官方源码occupancycu">5.2 完整官方源码：<code>occupancy.cu</code></h3>
+<p>以下是 <code>upstream/lecture_008/occupancy.cu</code> 的完整源码（共 47 行），演示了调整 <code>blockSize = 1024</code> 以及调用 CUDA 占用率启发式 API <code>cudaOccupancyMaxPotentialBlockSize</code> 的方式：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;iostream&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;cuda_runtime.h&gt;</span></span>
+
+<span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">copyDataCoalesced</span><span class="hljs-params">(<span class="hljs-type">float</span> *in, <span class="hljs-type">float</span> *out, <span class="hljs-type">int</span> n)</span> </span>{
+    <span class="hljs-type">int</span> index = blockIdx.x * blockDim.x + threadIdx.x;
+    <span class="hljs-keyword">if</span> (index &lt; n) {
+        out[index] = in[index];
+    }
+}
+
+<span class="hljs-function"><span class="hljs-type">void</span> <span class="hljs-title">initializeArray</span><span class="hljs-params">(<span class="hljs-type">float</span> *arr, <span class="hljs-type">int</span> n)</span> </span>{
+    <span class="hljs-keyword">for</span>(<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; n; ++i) {
+        arr[i] = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-type">float</span>&gt;(i);
+    }
+}
+
+<span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">main</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-type">const</span> <span class="hljs-type">int</span> n = <span class="hljs-number">1</span> &lt;&lt; <span class="hljs-number">24</span>; <span class="hljs-comment">// Adjust the data size for workload</span>
+    <span class="hljs-type">float</span> *in, *out;
+
+    <span class="hljs-built_in">cudaMallocManaged</span>(&amp;in, n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>));
+    <span class="hljs-built_in">cudaMallocManaged</span>(&amp;out, n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>));
+
+    <span class="hljs-built_in">initializeArray</span>(in, n);
+
+    <span class="hljs-type">int</span> blockSize = <span class="hljs-number">1024</span>; <span class="hljs-comment">// Optimal block size for many devices</span>
+    <span class="hljs-type">int</span> numBlocks = (n + blockSize - <span class="hljs-number">1</span>) / blockSize; <span class="hljs-comment">// Calculate the number of blocks</span>
+
+    <span class="hljs-comment">// Optimize grid dimensions based on device properties</span>
+    <span class="hljs-type">int</span> minGridSize = <span class="hljs-number">40</span>;
+    <span class="hljs-comment">// cudaOccupancyMaxPotentialBlockSize(&amp;minGridSize, &amp;blockSize, copyDataCoalesced, 0, 0);</span>
+
+    <span class="hljs-comment">// Print suggested block size and minimum grid size</span>
+    std::cout &lt;&lt; <span class="hljs-string">&quot;Recommended block size: &quot;</span> &lt;&lt; blockSize
+              &lt;&lt; <span class="hljs-string">&quot;, Minimum grid size: &quot;</span> &lt;&lt; minGridSize &lt;&lt; std::endl;
+
+    numBlocks = (n + blockSize - <span class="hljs-number">1</span>) / blockSize;
+
+    <span class="hljs-comment">// Launch coalesced kernel</span>
+    copyDataCoalesced&lt;&lt;&lt;numBlocks, blockSize&gt;&gt;&gt;(in, out, n);
+    <span class="hljs-built_in">cudaDeviceSynchronize</span>();
+
+    <span class="hljs-built_in">cudaFree</span>(in);
+    <span class="hljs-built_in">cudaFree</span>(out);
+
+    <span class="hljs-keyword">return</span> <span class="hljs-number">0</span>;
+}
+</code></pre>
+<h3 id="53-代码要点解析">5.3 代码要点解析</h3>
+<ol>
+<li><strong>取消注释第 31 行即可启用自动推算</strong>：<code>cudaOccupancyMaxPotentialBlockSize(&amp;minGridSize, &amp;blockSize, copyDataCoalesced, 0, 0)</code> 的后两个参数分别为每 Block 动态共享内存字节数（<code>dynamicSMemSize</code>）和可选的块大小上限（<code>blockSizeLimit</code>，传 <code>0</code> 表示不限制）。</li>
+<li><strong><code>blockSize = 1024</code> 并非放之四海而皆准</strong>：虽然对 <code>copyDataCoalesced</code> 这样寄存器极少（&lt; 16 寄存器/线程）、无共享内存的访存密集型内核而言，1024 线程/Block 可以让 2 个 Block 填满 2048 线程/SM；但若内核每线程消耗 64 个寄存器，1024 线程就需要 $1024 \times 64 = 65{,}536$ 寄存器（刚好占满整个 SM），此时每 SM 只能驻留 1 个 Block（占用率降至 50%），若再多 1 个寄存器甚至会直接启动失败或被迫触发寄存器溢出。因此实际调优往往优先考察 <code>128</code>、<code>256</code>、<code>512</code> 等颗粒度更细的 Block 尺寸。</li>
+</ol>
+<hr>
+<h2 id="6-清单项-5控制流分歧与-warp-分裂control-warp-divergence">6. 清单项 5：控制流分歧与 Warp 分裂（Control / Warp Divergence）</h2>
+<h3 id="61-核心原理">6.1 核心原理</h3>
+<p>GPU 采用 <strong>SIMT（Single Instruction, Multiple Threads）</strong> 执行模型：同一个 Warp 内的 32 个线程在同一个时钟周期共享指令发射与译码前端。当 Warp 内部不同线程在条件分支（<code>if / else</code>）上走向不同路径时，就会发生 <strong>Warp Divergence（控制流分歧）</strong>：</p>
+<ul>
+<li>硬件必须通过 <strong>Active Mask（活动掩码）</strong> 将分歧的两条路径<strong>串行执行</strong>：首先仅激活满足 <code>if</code> 条件的线程执行 <code>then</code> 分支（其余线程被掩码屏蔽、处于空转状态），随后翻转掩码激活满足 <code>else</code> 条件的线程执行 <code>else</code> 分支，最终在汇聚点重新合并执行。</li>
+<li>极端情况下（例如每个 Warp 内既有偶数索引又有奇数索引），分支体内的吞吐效率可能下降高达 50%（多分支 <code>switch</code> 甚至更低）。</li>
+</ul>
+<p>消除分歧的常见手段包括：</p>
+<ol>
+<li><strong>将分支重组到 Warp 边界之上</strong>（让同一个 Warp 内的 32 个线程走向同一路径）；</li>
+<li><strong>无分支算术化 / 谓词化（Branchless Arithmetic / Predication）</strong>：用位运算、布尔乘加（<code>cond * valA + (!cond) * valB</code>）或三元选择替代分支跳转。</li>
+</ol>
+<h3 id="62-完整官方源码divergencecu">6.2 完整官方源码：<code>divergence.cu</code></h3>
+<p>以下是 <code>upstream/lecture_008/divergence.cu</code> 的完整源码（共 66 行），通过 <code>data[i] = i</code> 构造相邻线程奇偶交替的输入数组，对比显式 <code>if/else</code> 分支版本与无分支算术版本：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;stdio.h&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;cuda_runtime.h&gt;</span></span>
+
+<span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">processArrayWithDivergence</span><span class="hljs-params">(<span class="hljs-type">int</span> *data, <span class="hljs-type">int</span> N)</span> </span>{
+    <span class="hljs-type">int</span> idx = blockIdx.x * blockDim.x + threadIdx.x;
+    <span class="hljs-keyword">if</span> (idx &lt; N) {
+        <span class="hljs-keyword">if</span> (data[idx] % <span class="hljs-number">2</span> == <span class="hljs-number">0</span>) {
+            data[idx] = data[idx] * <span class="hljs-number">2</span>;
+        } <span class="hljs-keyword">else</span> {
+            data[idx] = data[idx] + <span class="hljs-number">1</span>;
+        }
+    }
+}
+
+<span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">processArrayWithoutDivergence</span><span class="hljs-params">(<span class="hljs-type">int</span> *data, <span class="hljs-type">int</span> N)</span> </span>{
+    <span class="hljs-type">int</span> idx = blockIdx.x * blockDim.x + threadIdx.x;
+    <span class="hljs-keyword">if</span> (idx &lt; N) {
+        <span class="hljs-type">int</span> isEven = !(data[idx] % <span class="hljs-number">2</span>);
+        data[idx] = isEven * (data[idx] * <span class="hljs-number">2</span>) + (!isEven) * (data[idx] + <span class="hljs-number">1</span>);
+    }
+}
+
+<span class="hljs-function"><span class="hljs-type">void</span> <span class="hljs-title">benchmarkKernel</span><span class="hljs-params">(<span class="hljs-type">void</span> (*kernel)(<span class="hljs-type">int</span> *, <span class="hljs-type">int</span>), <span class="hljs-type">int</span> *data, <span class="hljs-type">int</span> N, <span class="hljs-type">const</span> <span class="hljs-type">char</span> *kernelName)</span> </span>{
+    <span class="hljs-type">int</span> *devData;
+    <span class="hljs-built_in">cudaMalloc</span>(&amp;devData, N * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">int</span>));
+    <span class="hljs-built_in">cudaMemcpy</span>(devData, data, N * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">int</span>), cudaMemcpyHostToDevice);
+
+    cudaEvent_t start, stop;
+    <span class="hljs-built_in">cudaEventCreate</span>(&amp;start);
+    <span class="hljs-built_in">cudaEventCreate</span>(&amp;stop);
+
+    <span class="hljs-type">int</span> threadsPerBlock = <span class="hljs-number">256</span>;
+    <span class="hljs-type">int</span> blocksPerGrid = (N + threadsPerBlock - <span class="hljs-number">1</span>) / threadsPerBlock;
+
+    <span class="hljs-built_in">cudaEventRecord</span>(start);
+    kernel&lt;&lt;&lt;blocksPerGrid, threadsPerBlock&gt;&gt;&gt;(devData, N);
+    <span class="hljs-built_in">cudaEventRecord</span>(stop);
+
+    <span class="hljs-built_in">cudaEventSynchronize</span>(stop);
+
+    <span class="hljs-type">float</span> milliseconds = <span class="hljs-number">0</span>;
+    <span class="hljs-built_in">cudaEventElapsedTime</span>(&amp;milliseconds, start, stop);
+
+    <span class="hljs-built_in">printf</span>(<span class="hljs-string">&quot;%s took %f milliseconds\n&quot;</span>, kernelName, milliseconds);
+
+    <span class="hljs-built_in">cudaMemcpy</span>(data, devData, N * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">int</span>), cudaMemcpyDeviceToHost);
+    <span class="hljs-built_in">cudaFree</span>(devData);
+    <span class="hljs-built_in">cudaEventDestroy</span>(start);
+    <span class="hljs-built_in">cudaEventDestroy</span>(stop);
+}
+
+<span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">main</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-type">const</span> <span class="hljs-type">int</span> N = <span class="hljs-number">1</span> &lt;&lt; <span class="hljs-number">20</span>; <span class="hljs-comment">// Example size</span>
+    <span class="hljs-type">int</span> *data = (<span class="hljs-type">int</span> *)<span class="hljs-built_in">malloc</span>(N * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">int</span>));
+
+    <span class="hljs-comment">// Initialize data</span>
+    <span class="hljs-keyword">for</span>(<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; N; i++) {
+        data[i] = i;
+    }
+
+    <span class="hljs-built_in">benchmarkKernel</span>(processArrayWithDivergence, data, N, <span class="hljs-string">&quot;processArrayWithDivergence&quot;</span>);
+    <span class="hljs-built_in">benchmarkKernel</span>(processArrayWithoutDivergence, data, N, <span class="hljs-string">&quot;processArrayWithoutDivergence&quot;</span>);
+
+    <span class="hljs-built_in">free</span>(data);
+    <span class="hljs-keyword">return</span> <span class="hljs-number">0</span>;
+}
+</code></pre>
+<h3 id="63-代码要点解析">6.3 代码要点解析</h3>
+<ol>
+<li><strong>函数指针驱动的基准测试封装</strong>：<code>benchmarkKernel</code> 接收内核函数指针 <code>void (*kernel)(int *, int)</code>，分别对两个版本分配显存、计时并拷贝回结果。需注意在 <code>main()</code> 中，第一次调用 <code>benchmarkKernel</code> 会把修改后的 <code>data</code> 拷回主机数组，因此第二次内核实际处理的是第一次修改后的数据（不影响奇偶性/内存大小，但严格基准对比中建议每次重置输入数组并在首次调用前增加 Warmup，避免首次 CUDA 上下文初始化耗时计入第一个内核）。</li>
+<li><strong>编译器自动谓词化（Predication）现象</strong>：在 <code>-O3</code> 编译下，由于 <code>if/else</code> 体内只有 1 条极短的算术指令，现代 <code>ptxas</code> 往往会自动将其编译为谓词指令（<code>@P0</code> / <code>SEL</code>）而不生成真实跳转指令 <code>BRA</code>。只有在分支体内包含较长指令序列、循环或访存操作时，才会发生显著的 SIMT 控制流串行化惩罚。</li>
+</ol>
+<hr>
+<h2 id="7-清单项-6私有化privatization">7. 清单项 6：私有化（Privatization）</h2>
+<p>上游目录 <code>lecture_008</code> 为 <strong>私有化（Privatization）</strong> 提供了 3 个循序渐进的源码文件：</p>
+<ol>
+<li><code>privatization.cu</code>：线程私有寄存器变量（概念演示）；</li>
+<li><code>privatization2.cu</code>：将一维滑动窗口数据私有化/暂存至片上共享内存（空间局部性复用）；</li>
+<li><code>privatization</code>（无扩展名 CUDA 源码文件）：<strong>经典并行直方图私有化（Histogram Privatization）</strong>——将高竞争的全局内存 <code>atomicAdd</code> 收敛至各 Block 独立的 Shared Memory 私有直方图副本，最后做一次块级汇总提交，这是 PMPP 第 9 章最核心的私有化实战范式。</li>
+</ol>
+<h3 id="71-寄存器私有化概念演示privatizationcu">7.1 寄存器私有化概念演示：<code>privatization.cu</code></h3>
+<p>以下是 <code>upstream/lecture_008/privatization.cu</code> 的完整源码（共 76 行）：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;stdio.h&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;cuda_runtime.h&gt;</span></span>
+
+<span class="hljs-comment">// CUDA kernel for vector addition without privatization</span>
+<span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">vectorAdd</span><span class="hljs-params">(<span class="hljs-type">const</span> <span class="hljs-type">float</span> *a, <span class="hljs-type">const</span> <span class="hljs-type">float</span> *b, <span class="hljs-type">float</span> *result, <span class="hljs-type">int</span> n)</span> </span>{
+    <span class="hljs-type">int</span> index = threadIdx.x + blockIdx.x * blockDim.x;
+    <span class="hljs-keyword">if</span> (index &lt; n) {
+        result[index] = a[index] + b[index];
+    }
+}
+
+<span class="hljs-comment">// CUDA kernel for vector addition with privatization</span>
+<span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">vectorAddPrivatized</span><span class="hljs-params">(<span class="hljs-type">const</span> <span class="hljs-type">float</span> *a, <span class="hljs-type">const</span> <span class="hljs-type">float</span> *b, <span class="hljs-type">float</span> *result, <span class="hljs-type">int</span> n)</span> </span>{
+    <span class="hljs-type">int</span> index = threadIdx.x + blockIdx.x * blockDim.x;
+    <span class="hljs-keyword">if</span> (index &lt; n) {
+        <span class="hljs-type">float</span> a_private = a[index]; <span class="hljs-comment">// Load into private memory</span>
+        <span class="hljs-type">float</span> b_private = b[index]; <span class="hljs-comment">// Load into private memory</span>
+        result[index] = a_private + b_private;
+    }
+}
+
+<span class="hljs-comment">// Function to initialize the vectors with dummy data</span>
+<span class="hljs-function"><span class="hljs-type">void</span> <span class="hljs-title">initData</span><span class="hljs-params">(<span class="hljs-type">float</span> *data, <span class="hljs-type">int</span> size)</span> </span>{
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; size; ++i) {
+        data[i] = i;
+    }
+}
+
+<span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">main</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-type">int</span> n = <span class="hljs-number">1</span>&lt;&lt;<span class="hljs-number">20</span>; <span class="hljs-comment">// Size of the vectors</span>
+    <span class="hljs-type">float</span> *a, *b, *result, *d_a, *d_b, *d_result;
+
+    <span class="hljs-comment">// Allocate memory on the host</span>
+    a = (<span class="hljs-type">float</span>*)<span class="hljs-built_in">malloc</span>(n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>));
+    b = (<span class="hljs-type">float</span>*)<span class="hljs-built_in">malloc</span>(n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>));
+    result = (<span class="hljs-type">float</span>*)<span class="hljs-built_in">malloc</span>(n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>));
+
+    <span class="hljs-comment">// Initialize vectors</span>
+    <span class="hljs-built_in">initData</span>(a, n);
+    <span class="hljs-built_in">initData</span>(b, n);
+
+    <span class="hljs-comment">// Allocate memory on the device</span>
+    <span class="hljs-built_in">cudaMalloc</span>(&amp;d_a, n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>));
+    <span class="hljs-built_in">cudaMalloc</span>(&amp;d_b, n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>));
+    <span class="hljs-built_in">cudaMalloc</span>(&amp;d_result, n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>));
+
+    <span class="hljs-comment">// Copy vectors from host to device</span>
+    <span class="hljs-built_in">cudaMemcpy</span>(d_a, a, n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>), cudaMemcpyHostToDevice);
+    <span class="hljs-built_in">cudaMemcpy</span>(d_b, b, n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>), cudaMemcpyHostToDevice);
+
+    <span class="hljs-comment">// Define number of blocks and threads</span>
+    <span class="hljs-type">int</span> threadsPerBlock = <span class="hljs-number">256</span>;
+    <span class="hljs-type">int</span> blocksPerGrid = (n + threadsPerBlock - <span class="hljs-number">1</span>) / threadsPerBlock;
+
+    <span class="hljs-comment">// Launch the vector addition kernel without privatization</span>
+    vectorAdd&lt;&lt;&lt;blocksPerGrid, threadsPerBlock&gt;&gt;&gt;(d_a, d_b, d_result, n);
+
+    <span class="hljs-comment">// Copy result back to host</span>
+    <span class="hljs-built_in">cudaMemcpy</span>(result, d_result, n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>), cudaMemcpyDeviceToHost);
+
+    <span class="hljs-comment">// Launch the vector addition kernel with privatization</span>
+    vectorAddPrivatized&lt;&lt;&lt;blocksPerGrid, threadsPerBlock&gt;&gt;&gt;(d_a, d_b, d_result, n);
+
+    <span class="hljs-comment">// Copy result back to host</span>
+    <span class="hljs-built_in">cudaMemcpy</span>(result, d_result, n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>), cudaMemcpyDeviceToHost);
+
+    <span class="hljs-comment">// Cleanup</span>
+    <span class="hljs-built_in">cudaFree</span>(d_a);
+    <span class="hljs-built_in">cudaFree</span>(d_b);
+    <span class="hljs-built_in">cudaFree</span>(d_result);
+    <span class="hljs-built_in">free</span>(a);
+    <span class="hljs-built_in">free</span>(b);
+    <span class="hljs-built_in">free</span>(result);
+
+    <span class="hljs-keyword">return</span> <span class="hljs-number">0</span>;
+}
+</code></pre>
+<blockquote>
+<p><strong>说明</strong>：在 <code>vectorAddPrivatized</code> 中，<code>a_private</code> 与 <code>b_private</code> 仅各被使用一次，编译器对 <code>vectorAdd</code> 本身就会生成完全等价的 <code>LDG -&gt; FADD -&gt; STG</code> 寄存器加载指令。只有当同一个全局/共享内存元素在循环中被反复读写（如累加器 <code>sum</code> 保存在寄存器中，循环结束后再写回全局内存）时，寄存器私有化才会产生实质性的访存削减效果。</p>
+</blockquote>
+<h3 id="72-共享内存窗口缓存演示privatization2cu">7.2 共享内存窗口缓存演示：<code>privatization2.cu</code></h3>
+<p>以下是 <code>upstream/lecture_008/privatization2.cu</code> 的完整源码（共 86 行），对比直接从全局内存读取 1D 滑动窗口（<code>windowSize = 5</code>）与先协作加载到 <code>__shared__ float sharedData[1024]</code> 后再求和的实现：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;stdio.h&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;cuda_runtime.h&gt;</span></span>
+
+<span class="hljs-comment">// Kernel without privatization: Direct global memory access</span>
+<span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">windowSumDirect</span><span class="hljs-params">(<span class="hljs-type">const</span> <span class="hljs-type">float</span> *input, <span class="hljs-type">float</span> *output, <span class="hljs-type">int</span> n, <span class="hljs-type">int</span> windowSize)</span> </span>{
+    <span class="hljs-type">int</span> idx = blockIdx.x * blockDim.x + threadIdx.x;
+    <span class="hljs-type">int</span> halfWindow = windowSize / <span class="hljs-number">2</span>;
+    <span class="hljs-keyword">if</span> (idx &lt; n) {
+        <span class="hljs-type">float</span> sum = <span class="hljs-number">0.0f</span>;
+        <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = -halfWindow; i &lt;= halfWindow; ++i) {
+            <span class="hljs-type">int</span> accessIdx = idx + i;
+            <span class="hljs-keyword">if</span> (accessIdx &gt;= <span class="hljs-number">0</span> &amp;&amp; accessIdx &lt; n) {
+                sum += input[accessIdx];
+            }
+        }
+        output[idx] = sum;
+    }
+}
+
+<span class="hljs-comment">// Kernel with privatization: Preload window elements into registers</span>
+<span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">windowSumPrivatized</span><span class="hljs-params">(<span class="hljs-type">const</span> <span class="hljs-type">float</span> *input, <span class="hljs-type">float</span> *output, <span class="hljs-type">int</span> n, <span class="hljs-type">int</span> windowSize)</span> </span>{
+    <span class="hljs-type">int</span> idx = blockIdx.x * blockDim.x + threadIdx.x;
+    <span class="hljs-type">int</span> halfWindow = windowSize / <span class="hljs-number">2</span>;
+    __shared__ <span class="hljs-type">float</span> sharedData[<span class="hljs-number">1024</span>]; <span class="hljs-comment">// Assuming blockDim.x &lt;= 1024</span>
+
+    <span class="hljs-comment">// Load input into shared memory (for demonstration, assuming window fits into shared memory)</span>
+    <span class="hljs-keyword">if</span> (idx &lt; n) {
+        sharedData[threadIdx.x] = input[idx];
+        __syncthreads(); <span class="hljs-comment">// Ensure all loads are complete</span>
+
+        <span class="hljs-type">float</span> sum = <span class="hljs-number">0.0f</span>;
+        <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = -halfWindow; i &lt;= halfWindow; ++i) {
+            <span class="hljs-type">int</span> accessIdx = threadIdx.x + i;
+            <span class="hljs-comment">// Check bounds within shared memory</span>
+            <span class="hljs-keyword">if</span> (accessIdx &gt;= <span class="hljs-number">0</span> &amp;&amp; accessIdx &lt; blockDim.x &amp;&amp; (idx + i) &lt; n &amp;&amp; (idx + i) &gt;= <span class="hljs-number">0</span>) {
+                sum += sharedData[accessIdx];
+            }
+        }
+        output[idx] = sum;
+    }
+}
+
+<span class="hljs-function"><span class="hljs-type">void</span> <span class="hljs-title">initializeArray</span><span class="hljs-params">(<span class="hljs-type">float</span> *arr, <span class="hljs-type">int</span> n)</span> </span>{
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; n; i++) {
+        arr[i] = <span class="hljs-number">1.0f</span>; <span class="hljs-comment">// Simple initialization for demonstration</span>
+    }
+}
+
+<span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">main</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-type">int</span> n = <span class="hljs-number">1</span>&lt;&lt;<span class="hljs-number">20</span>; <span class="hljs-comment">// Example array size</span>
+    <span class="hljs-type">int</span> windowSize = <span class="hljs-number">5</span>; <span class="hljs-comment">// Example window size</span>
+    <span class="hljs-type">float</span> *input, *output;
+    <span class="hljs-type">float</span> *d_input, *d_output;
+
+    input = (<span class="hljs-type">float</span>*)<span class="hljs-built_in">malloc</span>(n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>));
+    output = (<span class="hljs-type">float</span>*)<span class="hljs-built_in">malloc</span>(n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>));
+
+    <span class="hljs-comment">// Initialize input array</span>
+    <span class="hljs-built_in">initializeArray</span>(input, n);
+
+    <span class="hljs-comment">// Allocate device memory</span>
+    <span class="hljs-built_in">cudaMalloc</span>(&amp;d_input, n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>));
+    <span class="hljs-built_in">cudaMalloc</span>(&amp;d_output, n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>));
+
+    <span class="hljs-comment">// Copy data to device</span>
+    <span class="hljs-built_in">cudaMemcpy</span>(d_input, input, n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>), cudaMemcpyHostToDevice);
+
+    <span class="hljs-comment">// Setup execution parameters</span>
+    <span class="hljs-type">int</span> threadsPerBlock = <span class="hljs-number">256</span>;
+    <span class="hljs-type">int</span> blocksPerGrid = (n + threadsPerBlock - <span class="hljs-number">1</span>) / threadsPerBlock;
+
+    <span class="hljs-comment">// Execute kernels</span>
+    windowSumDirect&lt;&lt;&lt;blocksPerGrid, threadsPerBlock&gt;&gt;&gt;(d_input, d_output, n, windowSize);
+    <span class="hljs-built_in">cudaMemcpy</span>(output, d_output, n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>), cudaMemcpyDeviceToHost); <span class="hljs-comment">// Copy result back for verification</span>
+
+    windowSumPrivatized&lt;&lt;&lt;blocksPerGrid, threadsPerBlock&gt;&gt;&gt;(d_input, d_output, n, windowSize);
+    <span class="hljs-built_in">cudaMemcpy</span>(output, d_output, n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>), cudaMemcpyDeviceToHost); <span class="hljs-comment">// Copy result back for verification</span>
+
+    <span class="hljs-comment">// Cleanup</span>
+    <span class="hljs-built_in">cudaFree</span>(d_input);
+    <span class="hljs-built_in">cudaFree</span>(d_output);
+    <span class="hljs-built_in">free</span>(input);
+    <span class="hljs-built_in">free</span>(output);
+
+    <span class="hljs-keyword">return</span> <span class="hljs-number">0</span>;
+}
+</code></pre>
+<blockquote>
+<p><strong>代码工程审校提示</strong>：</p>
+<ol>
+<li><strong>Halo（光环边界）缺失</strong>：在 <code>windowSumPrivatized</code> 中，<code>sharedData</code> 仅加载了当前 Block 自身的 <code>blockDim.x</code> 个元素，第 35 行的边界判断 <code>accessIdx &gt;= 0 &amp;&amp; accessIdx &lt; blockDim.x</code> 截断了块边界处（<code>threadIdx.x &lt; halfWindow</code> 或 <code>threadIdx.x &gt;= blockDim.x - halfWindow</code>）原本应跨块读取的邻近元素，导致块边界结果与 <code>windowSumDirect</code> 不一致。生产级 1D Stencil 需为 <code>sharedData</code> 额外分配 <code>2 * halfWindow</code> 个 Halo 槽位并加载两侧边界元素。</li>
+<li><strong><code>__syncthreads()</code> 不应置于条件分支 <code>if (idx &lt; n)</code> 内部</strong>：若 <code>n</code> 不是 <code>blockDim.x</code> 的整数倍，最后一个 Block 中越界线程会跳过第 29 行的 <code>__syncthreads()</code>，导致未越界线程永久死锁（Deadlock）。正确写法是将 <code>__syncthreads()</code> 移至 <code>if (idx &lt; n)</code> 之外。</li>
+</ol>
+</blockquote>
+<h3 id="73-经典直方图原子归约私有化privatization">7.3 经典直方图原子归约私有化：<code>privatization</code></h3>
+<p>以下是 <code>upstream/lecture_008/privatization</code>（无扩展名文件，共 37 行）的完整源码，它展示了并行计算中最经典的 <strong>Privatization（输出副本私有化）</strong> 模式：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">histogram_update_naive</span><span class="hljs-params">(<span class="hljs-type">int</span> *data, <span class="hljs-type">int</span> *hist, <span class="hljs-type">int</span> data_size, <span class="hljs-type">int</span> hist_size)</span> </span>{
+    <span class="hljs-type">int</span> idx = blockIdx.x * blockDim.x + threadIdx.x;
+    <span class="hljs-keyword">if</span> (idx &lt; data_size) {
+        <span class="hljs-type">int</span> data_value = data[idx];
+        <span class="hljs-keyword">if</span> (data_value &lt; hist_size) {
+            <span class="hljs-built_in">atomicAdd</span>(&amp;hist[data_value], <span class="hljs-number">1</span>); <span class="hljs-comment">// Potential contention point</span>
+        }
+    }
+}
+
+
+<span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">histogram_update_privatized</span><span class="hljs-params">(<span class="hljs-type">int</span> *data, <span class="hljs-type">int</span> *hist, <span class="hljs-type">int</span> data_size, <span class="hljs-type">int</span> hist_size)</span> </span>{
+    <span class="hljs-keyword">extern</span> __shared__ <span class="hljs-type">int</span> private_hist[];
+
+    <span class="hljs-type">int</span> idx = blockIdx.x * blockDim.x + threadIdx.x;
+    <span class="hljs-type">int</span> thread_id = threadIdx.x;
+
+    <span class="hljs-comment">// Initialize private histogram in shared memory</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = thread_id; i &lt; hist_size; i += blockDim.x) {
+        private_hist[i] = <span class="hljs-number">0</span>;
+    }
+    __syncthreads(); <span class="hljs-comment">// Ensure all threads have initialized their private histograms</span>
+
+    <span class="hljs-comment">// Update private histogram</span>
+    <span class="hljs-keyword">if</span> (idx &lt; data_size) {
+        <span class="hljs-type">int</span> data_value = data[idx];
+        <span class="hljs-keyword">if</span> (data_value &lt; hist_size) {
+            <span class="hljs-built_in">atomicAdd</span>(&amp;private_hist[data_value], <span class="hljs-number">1</span>);
+        }
+    }
+    __syncthreads(); <span class="hljs-comment">// Ensure all threads have finished updating the private histogram</span>
+
+    <span class="hljs-comment">// Reduce private histograms into global histogram</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = thread_id; i &lt; hist_size; i += blockDim.x) {
+        <span class="hljs-built_in">atomicAdd</span>(&amp;hist[i], private_hist[i]);
+    }
+}
+</code></pre>
+<h3 id="74-直方图私有化三阶段执行流解析">7.4 直方图私有化三阶段执行流解析</h3>
+<ol>
+<li><strong>动态共享内存声明</strong>：第 13 行使用 <code>extern __shared__ int private_hist[];</code>，因此调用该内核时必须在执行配置的第 3 个参数显式传入共享内存字节数：<code>histogram_update_privatized&lt;&lt;&lt;blocks, threads, hist_size * sizeof(int)&gt;&gt;&gt;(...)</code>。</li>
+<li><strong>阶段一（块内清零与同步）</strong>：通过块内跨步循环 <code>for (int i = thread_id; i &lt; hist_size; i += blockDim.x)</code> 将每个 Block 专属的 <code>private_hist</code> 全部置零，再执行 <code>__syncthreads()</code> 确保初始化完成。即使 <code>hist_size &gt; blockDim.x</code> 也能正确覆盖所有桶（Bin）。</li>
+<li><strong>阶段二（片上局部原子累加）</strong>：所有线程对自己负责的数据执行 <code>atomicAdd(&amp;private_hist[data_value], 1)</code>。此时原子操作发生在 SM 内部的 Shared Memory 上，吞吐高、延迟低，且不同 SM 上的线程块完全互不干扰。</li>
+<li><strong>阶段三（块级合并提交至全局直方图）</strong>：在第二次 <code>__syncthreads()</code> 之后，每个 Block 仅需向全局显存中的 <code>hist[]</code> 提交 <code>hist_size</code> 次 <code>atomicAdd</code>（生产实践中可再加一层 <code>if (private_hist[i] &gt; 0)</code> 过滤零值桶），将全局原子竞争从 $O(\text{data\_size})$ 急剧坍缩为 $O(\text{numBlocks} \times \text{hist\_size})$。</li>
+</ol>
+<hr>
+<h2 id="8-全讲文件索引与优化清单总览">8. 全讲文件索引与优化清单总览</h2>
+<p>下表汇总了 <code>upstream/lecture_008/</code> 中的全部 9 个文件及其对应的优化主题、核函数对与排查重点：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>源码文件</th>
+<th>优化清单项</th>
+<th>对照核函数（优化前 vs 优化后）</th>
+<th>核心硬件优化目标</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>README.md</code></td>
+<td>编译与剖析入口</td>
+<td><code>nvcc -o benchmark file.cu</code> / <code>ncu benchmark</code></td>
+<td>建立基于硬件计数器的量化调优闭环</td>
+</tr>
+<tr>
+<td><code>coalesce.cu</code></td>
+<td>1. 内存合并访问</td>
+<td><code>copyDataNonCoalesced</code> vs <code>copyDataCoalesced</code></td>
+<td>消除跨步访存导致的 32B Sector 带宽浪费</td>
+</tr>
+<tr>
+<td><code>tiling.cu</code></td>
+<td>2. 共享内存分块</td>
+<td><code>matrixMulSimple</code> vs <code>matrixMulTiled</code></td>
+<td>提升数据片上复用率，将 GEMM 全局流量缩减 <code>TILE_WIDTH</code> 倍</td>
+</tr>
+<tr>
+<td><code>coarsening.cu</code></td>
+<td>3. 线程粗化</td>
+<td><code>VecAdd</code> vs <code>VecAddCoarsened</code></td>
+<td>单线程处理多元素，分摊块调度、同步与冗余加载开销</td>
+</tr>
+<tr>
+<td><code>occupancy.cu</code></td>
+<td>4. SM 占用率</td>
+<td>手动 <code>blockSize</code> vs <code>cudaOccupancyMaxPotentialBlockSize</code></td>
+<td>平衡 Block 尺寸与 SM 资源上限以隐藏访存/指令延迟</td>
+</tr>
+<tr>
+<td><code>divergence.cu</code></td>
+<td>5. 控制流分歧</td>
+<td><code>processArrayWithDivergence</code> vs <code>processArrayWithoutDivergence</code></td>
+<td>避免 SIMT Warp 内分支串行化，保持 32 通道并行活跃</td>
+</tr>
+<tr>
+<td><code>privatization.cu</code></td>
+<td>6a. 寄存器私有化</td>
+<td><code>vectorAdd</code> vs <code>vectorAddPrivatized</code></td>
+<td>演示将数据显式加载至线程私有寄存器进行复用</td>
+</tr>
+<tr>
+<td><code>privatization2.cu</code></td>
+<td>6b. SMEM 窗口缓存</td>
+<td><code>windowSumDirect</code> vs <code>windowSumPrivatized</code></td>
+<td>将滑动窗口输入暂存至共享内存以减少全局重复读取</td>
+</tr>
+<tr>
+<td><code>privatization</code></td>
+<td>6c. 直方图私有化</td>
+<td><code>histogram_update_naive</code> vs <code>histogram_update_privatized</code></td>
+<td>用每块独立的 SMEM 直方图副本消除全局 L2 原子竞争</td>
+</tr>
+</tbody>
+</table></div>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-005/"><span class="pager-dir">← 上一讲 (L05)</span><span class="pager-title">L05 CUDA Matmul 进阶</span></a>
+        <a class="pager-card next" href="../lecture-009/"><span class="pager-dir">下一讲 (L09) →</span><span class="pager-title">L09 Reductions 归约算子</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-实验工作流与-ncu-性能剖析命令readmemd">1. 实验工作流与 ncu 性能剖析命令（README.md）</a></li><li class="toc-h2"><a href="#2-清单项-1全局内存合并访问memory-coalescing">2. 清单项 1：全局内存合并访问（Memory Coalescing）</a></li><li class="toc-h3"><a href="#21-核心原理">2.1 核心原理</a></li><li class="toc-h3"><a href="#22-完整官方源码coalescecu">2.2 完整官方源码：coalesce.cu</a></li><li class="toc-h3"><a href="#23-代码要点解析">2.3 代码要点解析</a></li><li class="toc-h2"><a href="#3-清单项-2共享内存分块shared-memory-tiling">3. 清单项 2：共享内存分块（Shared Memory Tiling）</a></li><li class="toc-h3"><a href="#31-核心原理">3.1 核心原理</a></li><li class="toc-h3"><a href="#32-完整官方源码tilingcu">3.2 完整官方源码：tiling.cu</a></li><li class="toc-h3"><a href="#33-代码要点解析">3.3 代码要点解析</a></li><li class="toc-h2"><a href="#4-清单项-3线程粗化thread-coarsening">4. 清单项 3：线程粗化（Thread Coarsening）</a></li><li class="toc-h3"><a href="#41-核心原理">4.1 核心原理</a></li><li class="toc-h3"><a href="#42-完整官方源码coarseningcu">4.2 完整官方源码：coarsening.cu</a></li><li class="toc-h3"><a href="#43-代码要点解析与工程细节提醒">4.3 代码要点解析与工程细节提醒</a></li><li class="toc-h2"><a href="#5-清单项-4sm-占用率与启动配置occupancy">5. 清单项 4：SM 占用率与启动配置（Occupancy）</a></li><li class="toc-h3"><a href="#51-核心原理">5.1 核心原理</a></li><li class="toc-h3"><a href="#52-完整官方源码occupancycu">5.2 完整官方源码：occupancy.cu</a></li><li class="toc-h3"><a href="#53-代码要点解析">5.3 代码要点解析</a></li><li class="toc-h2"><a href="#6-清单项-5控制流分歧与-warp-分裂control-warp-divergence">6. 清单项 5：控制流分歧与 Warp 分裂（Control / Warp Divergence）</a></li><li class="toc-h3"><a href="#61-核心原理">6.1 核心原理</a></li><li class="toc-h3"><a href="#62-完整官方源码divergencecu">6.2 完整官方源码：divergence.cu</a></li><li class="toc-h3"><a href="#63-代码要点解析">6.3 代码要点解析</a></li><li class="toc-h2"><a href="#7-清单项-6私有化privatization">7. 清单项 6：私有化（Privatization）</a></li><li class="toc-h3"><a href="#71-寄存器私有化概念演示privatizationcu">7.1 寄存器私有化概念演示：privatization.cu</a></li><li class="toc-h3"><a href="#72-共享内存窗口缓存演示privatization2cu">7.2 共享内存窗口缓存演示：privatization2.cu</a></li><li class="toc-h3"><a href="#73-经典直方图原子归约私有化privatization">7.3 经典直方图原子归约私有化：privatization</a></li><li class="toc-h3"><a href="#74-直方图私有化三阶段执行流解析">7.4 直方图私有化三阶段执行流解析</a></li><li class="toc-h2"><a href="#8-全讲文件索引与优化清单总览">8. 全讲文件索引与优化清单总览</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/widgets.js"></script>
+</body>
+</html>

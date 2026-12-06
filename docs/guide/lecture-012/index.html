@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 12: FlashAttention 原理与手写 CUDA 实现 · 交互精学版 · GPU MODE</title>
+  <meta name="description" content="Thomas Viehmann · Online Softmax 分块推导、完整 CUDA 源码与寄存器溢出（Spilling）诊断" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../lecture-012/" class="">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_012" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link active" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L12 · 交互精学版</div>
+        <h1 class="chapter-title">Lecture 12: FlashAttention 原理与手写 CUDA 实现</h1>
+        <p class="chapter-subtitle">Thomas Viehmann · Online Softmax 分块推导、完整 CUDA 源码与寄存器溢出（Spilling）诊断</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_012" target="_blank" rel="noopener">gpu-mode/lectures/lecture_012 ↗</a></span>
+          <span>·</span>
+          <a href="../../lecture-012/">切换至完整讲义版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>在 Transformer 推理与训练栈中，标准缩放点积注意力（Scaled Dot-Product Attention）是最典型的<strong>显存带宽受限（Memory-Bound）</strong>算子：尽管矩阵乘法 $\mathbf{Q}\mathbf{K}^T$ 和 $\mathbf{P}\mathbf{V}$ 的计算量随序列长度 $N$ 呈 $O(N^2 d)$ 增长，但传统分步实现必须将 $N \times N$ 的中间矩阵 $\mathbf{S}$ 与 $\mathbf{P}$ 反复物化（materialize）到片外 HBM，造成 $\Theta(N^2)$ 级别的 HBM 访存流量与显存峰值占用。本精学指南从 <strong>Safe Online Softmax 严格归纳推导</strong>、<strong>HBM I/O 复杂度定理与量化核算</strong>、<strong><code>flash_attention.cu</code> 与寄存器溢出版本的逐行硬件尸检</strong>，以及 <strong>FlashAttention-1 与 FlashAttention-2 循环序及 Warp 分工演进</strong>四个维度，彻底打通手写 FlashAttention 核函数的底层系统逻辑。</p>
+<hr>
+<h2 id="1-系统定位与瓶颈诊断标准注意力的-roofline-陷阱">1. 系统定位与瓶颈诊断：标准注意力的 Roofline 陷阱</h2>
+<p>标准单头注意力执行三步操作：</p>
+<p>\[\mathbf{S} = \frac{\mathbf{Q}\mathbf{K}^T}{\sqrt{d}} \in \mathbb{R}^{N \times N}, \qquad \mathbf{P} = \operatorname{softmax}_{\text{row}}(\mathbf{S}) \in \mathbb{R}^{N \times N}, \qquad \mathbf{O} = \mathbf{P}\mathbf{V} \in \mathbb{R}^{N \times d}\]</p>
+<p>在未融合（unfused）的算子链中，每一步都在片外 HBM 与片上 SM 之间产生完整往返：</p>
+<ol>
+<li>GEMM 核函数从 HBM 读取 $\mathbf{Q}, \mathbf{K}$，计算 $\mathbf{S}$ 并<strong>写回 HBM</strong>（$N^2$ 元素）；</li>
+<li>Softmax 核函数从 HBM <strong>读取 $\mathbf{S}$</strong>（计算行最大值、指数与行和，若未融合甚至需 2～3 遍读写），将 $\mathbf{P}$ <strong>写回 HBM</strong>（$N^2$ 元素）；</li>
+<li>第二次 GEMM 核函数从 HBM <strong>读取 $\mathbf{P}$ 与 $\mathbf{V}$</strong>，计算 $\mathbf{O}$ 并写回 HBM。</li>
+</ol>
+<p>从硬件 Roofline 视角看，现代 GPU（如 NVIDIA A100 / H100）的片上 SRAM（Shared Memory / L1）带宽高达 <strong>19～33 TB/s</strong>，而片外 HBM 带宽仅为 <strong>0.6～3.35 TB/s</strong>（相差 $10\times$～$30\times$）；同时 FP16/BF16 Tensor Core 的计算吞吐高达 <strong>312～989 TFLOP/s</strong>，要求算子具备 $>150\text{--}300\text{ FLOPs/Byte}$ 的算术强度（Arithmetic Intensity）才能进入 Compute-Bound 区域。标准 Softmax 阶段的算术强度不足 $1\text{ FLOP/Byte}$，导致 SM 计算单元绝大部分周期都在等待 HBM 数据返回。</p>
+<p>FlashAttention 的核心突破在于<strong>IO-Aware Tiling（访存感知分块）+ 算子融合（Kernel Fusion）</strong>：将 $\mathbf{Q}, \mathbf{K}, \mathbf{V}$ 切分为适合片上 SRAM 的小块，在<strong>单次核函数发射</strong>中于片上完成 $\mathbf{Q}_i\mathbf{K}_j^T \to \text{Online Softmax} \to \tilde{\mathbf{P}}_i\mathbf{V}_j$ 流水线，彻底消灭 $\mathbf{S}, \mathbf{P} \in \mathbb{R}^{N \times N}$ 向 HBM 的物化读写。</p>
+<figure class="book-figure"><img src="../../assets/images/l012_flash_attention_fwd.png" alt="FlashAttention-2 前向算法（Algorithm 1）：外层循环遍历 Query 块、内层循环流式加载 KV 块的片上融合计算" loading="lazy" /><figcaption>FlashAttention-2 前向算法（Algorithm 1）：外层循环遍历 Query 块、内层循环流式加载 KV 块的片上融合计算</figcaption></figure>
+<div class="callout"><p><strong>论文图示勘误提示（Algorithm 1 第 10 行）</strong></p>
+<p>仔细查看上图 <code>flash_attention_fwd.png</code>（截取自 FlashAttention-2 论文原稿）第 10 行，其印刷体写作 $\mathbf{O}_i^{(j)} = \operatorname{diag}(e^{m_i^{(j-1)} - m_i^{(j)}})^{-1}\mathbf{O}_i^{(j-1)} + \tilde{\mathbf{P}}_i^{(j)}\mathbf{V}_j$。此处的上标 <code>^{-1}</code> 是原论文 LaTeX 的经典笔误：因为单调不减性保证了 $m_i^{(j)} \ge m_i^{(j-1)}$，旧累积量必须乘以衰减因子 $e^{m_i^{(j-1)} - m_i^{(j)}} \le 1$（等价于 $\operatorname{diag}(e^{m_i^{(j)} - m_i^{(j-1)}})^{-1}$），而非其倒数！在本讲所有的 PyTorch、Numba 与 CUDA 代码中（如 <code>O_i[ii][dd] *= expf(last_m - m)</code>），均实现了数学上正确的衰减乘法。</p>
+</div>
+<hr>
+<h2 id="2-严密数学推导safe-online-softmax-与-hbm-io-复杂度证明">2. 严密数学推导：Safe Online Softmax 与 HBM I/O 复杂度证明</h2>
+<h3 id="21-safe-online-softmax-的三元组递推推导">2.1 Safe Online Softmax 的三元组递推推导</h3>
+<p>Softmax 的分母 $\sum_{k=1}^N e^{s_k}$ 存在跨全序列 $N$ 的全局归约依赖，似乎阻碍了按列块 $j = 1, \dots, T_c$ 的分块计算。<strong>Safe Online Softmax</strong> 通过维护一个三元组状态 $(m_i^{(j)}, \ell_i^{(j)}, \tilde{\mathbf{O}}_i^{(j)})$，在单遍流式扫描 $K_j, V_j$ 时动态修正先前的缩放基准。</p>
+<p>考察 Query 块 $\mathbf{Q}_i$ 中的任意一行得分向量，将其沿 Key 维度按块划分为 $\mathbf{s} = [\mathbf{s}^{(1)}, \mathbf{s}^{(2)}, \dots, \mathbf{s}^{(T_c)}]$，其中每块 $\mathbf{s}^{(j)} \in \mathbb{R}^{1 \times B_c}$，对应的 Value 块为 $\mathbf{V}_j \in \mathbb{R}^{B_c \times d}$。</p>
+<p><strong>归纳定义</strong>：在处理完前 $j$ 个 KV 块（即拼接前缀 $\mathbf{s}^{(1:j)} = [\mathbf{s}^{(1)}, \dots, \mathbf{s}^{(j)}]$）后，我们希望片上寄存器精确保存以下三个量：</p>
+<ol>
+<li><strong>前缀最大值</strong>：$m^{(j)} = \max\big(\mathbf{s}^{(1:j)}\big)$；</li>
+<li><strong>以 $m^{(j)}$ 为基准的归一化分母</strong>：$\ell^{(j)} = \sum_{r=1}^{j} \sum_{t=1}^{B_c} \exp\!\big(s^{(r)}_t - m^{(j)}\big)$；</li>
+<li><strong>以 $m^{(j)}$ 为基准的未归一化输出分子</strong>：$\tilde{\mathbf{o}}^{(j)} = \sum_{r=1}^{j} \exp\!\big(\mathbf{s}^{(r)} - m^{(j)}\big)\,\mathbf{V}_r \in \mathbb{R}^{1 \times d}$。</li>
+</ol>
+<p><strong>初始条件（$j = 0$）</strong>：$m^{(0)} = -\infty$，$\ell^{(0)} = 0$，$\tilde{\mathbf{o}}^{(0)} = \mathbf{0}_{1 \times d}$。</p>
+<p><strong>归纳递推（从 $j-1$ 到 $j$）</strong>：当新块 $\mathbf{s}^{(j)} = \mathbf{q}_i \mathbf{K}_j^T / \sqrt{d}$ 计算完成后：</p>
+<ol>
+<li>更新行最大值：
+\[m^{(j)} = \max\!\big(m^{(j-1)},\; \max_{1 \le t \le B_c} s^{(j)}_t\big)\]</li>
+<li>计算当前块的局部未归一化概率：
+\[\tilde{\mathbf{p}}^{(j)} = \exp\!\big(\mathbf{s}^{(j)} - m^{(j)}\big) \in \mathbb{R}^{1 \times B_c}\]</li>
+<li>利用指数律 $\exp(s - m^{(j)}) = \exp(m^{(j-1)} - m^{(j)}) \cdot \exp(s - m^{(j-1)})$，将前 $j-1$ 块的旧分母重缩放至新基准 $m^{(j)}$ 并加上当前块贡献：
+\[\begin{aligned}
+   \ell^{(j)} &= \sum_{r=1}^{j-1} \sum_{t=1}^{B_c} \exp\!\big(s^{(r)}_t - m^{(j)}\big) + \sum_{t=1}^{B_c} \exp\!\big(s^{(j)}_t - m^{(j)}\big) \\
+   &= e^{m^{(j-1)} - m^{(j)}} \underbrace{\sum_{r=1}^{j-1} \sum_{t=1}^{B_c} \exp\!\big(s^{(r)}_t - m^{(j-1)}\big)}_{\ell^{(j-1)}} + \operatorname{rowsum}\!\big(\tilde{\mathbf{p}}^{(j)}\big) \\
+   &= e^{m^{(j-1)} - m^{(j)}} \ell^{(j-1)} + \operatorname{rowsum}\!\big(\tilde{\mathbf{p}}^{(j)}\big)
+   \end{aligned}\]</li>
+<li>对未归一化输出分子 $\tilde{\mathbf{o}}^{(j)}$ 应用完全相同的重缩放因子：
+\[\begin{aligned}
+   \tilde{\mathbf{o}}^{(j)} &= \sum_{r=1}^{j-1} \exp\!\big(\mathbf{s}^{(r)} - m^{(j)}\big)\mathbf{V}_r + \tilde{\mathbf{p}}^{(j)}\mathbf{V}_j \\
+   &= e^{m^{(j-1)} - m^{(j)}} \tilde{\mathbf{o}}^{(j-1)} + \tilde{\mathbf{p}}^{(j)}\mathbf{V}_j
+   \end{aligned}\]</li>
+<li><strong>尾声归一化（$j = T_c$ 结束时）</strong>：由于所有前缀都已统一至全局最大值 $m^{(T_c)} = \max(\mathbf{s})$，只需执行<strong>一次</strong>标量除法即可还原精确注意力输出，并同步计算反向传播重计算所需的 $O(N)$ 标量统计量 $L_i$：
+\[\mathbf{o}_i = \frac{\tilde{\mathbf{o}}^{(T_c)}}{\ell^{(T_c)}} = \frac{\sum_{r=1}^{T_c} \exp(\mathbf{s}^{(r)} - m^{(T_c)})\mathbf{V}_r}{\sum_{r=1}^{T_c} \sum_t \exp(s^{(r)}_t - m^{(T_c)})} = \operatorname{softmax}(\mathbf{s})\,\mathbf{V}\]
+\[L_i = m^{(T_c)} + \log\!\big(\ell^{(T_c)}\big) = m^{(T_c)} + \log\!\left(\sum_{k=1}^{N} e^{s_k - m^{(T_c)}}\right) = \log\!\sum_{k=1}^{N} e^{s_k}\]</li>
+</ol>
+<p>因为 $m^{(j-1)} - m^{(j)} \le 0$，缩放因子 $e^{m^{(j-1)} - m^{(j)}} \in (0, 1]$ 绝对不会发生浮点上溢（Overflow），同时 $\mathbf{s}^{(j)} - m^{(j)} \le 0$ 保证了 $\exp(\cdot) \in (0, 1]$ 的数值稳定性。前向仅需将大小为 $N$ 的向量 $L$ 写入 HBM，反向传播时只需利用 $L_i$ 与重算的 $\mathbf{S}_i^{(j)}$ 即可按 $\mathbf{P}_i^{(j)} = \exp(\mathbf{S}_i^{(j)} - L_i)$ 精确重建注意力权重，从而将训练激活显存从 $O(N^2)$ 压缩至 $O(N)$。</p>
+<h3 id="22-hbm-io-复杂度定理与具体数值核算">2.2 HBM I/O 复杂度定理与具体数值核算</h3>
+<p><strong>定理（FlashAttention HBM I/O 复杂度）</strong>：设 GPU 片上 SRAM 容量为 $M$ 字节，元素字节宽度为 $b$（FP16 为 $2\text{ B}$，FP32 为 $4\text{ B}$）。标准注意力需要 $\Theta(Nd + N^2)$ 次 HBM 访问，而 FlashAttention 仅需 $\Theta\!\left(\frac{N^2 d^2}{M}\right)$ 次 HBM 访问。</p>
+<p><strong>严格推导</strong>：</p>
+<ol>
+<li><strong>片上分块约束</strong>：片上 SRAM 需要同时容纳常数 $c$ 个特征块（FlashAttention-1 将 $\mathbf{Q}_i, \mathbf{K}_j, \mathbf{V}_j, \mathbf{O}_i$ 均置于 SRAM，$c=4$；FlashAttention-2 将 $\mathbf{O}_i$ 保留在寄存器中，SRAM 仅存放 $\mathbf{Q}_i, \mathbf{K}_j, \mathbf{V}_j$，甚至流水线复用使 $c \approx 2\text{--}3$），每个块占 $B \cdot d \cdot b$ 字节。取 $B_r = B_c = \Theta\!\left(\frac{M}{c \cdot d \cdot b}\right)$，保证总片上空间 $\le M$。</li>
+<li><strong>精确 HBM 流量统计（FlashAttention-2 外层 $Q$ / 内层 $KV$ 序）</strong>：
+<ul>
+<li>外层循环共 $T_r = \lceil N / B_r \rceil$ 个 $\mathbf{Q}_i$ 块：$\mathbf{Q}$ 整体只从 HBM 读取 <strong>1 次</strong>（$N d b$ 字节），$\mathbf{O}$ 只写回 HBM <strong>1 次</strong>（$N d b$ 字节），$L$ 写回 <strong>1 次</strong>（$N b$ 字节）；</li>
+<li>每个 $\mathbf{Q}_i$ 块的内层循环流式读取全部 $\mathbf{K}, \mathbf{V}$（各 $N d b$ 字节），共执行 $T_r$ 遍，故 KV 总读取流量为：
+\[\text{HBM}_{\text{KV}} = T_r \cdot 2 N d b = \left\lceil \frac{N}{B_r} \right\rceil \cdot 2 N d b = \Theta\!\left(\frac{N}{M / (d b)} \cdot N d b\right) = \Theta\!\left(\frac{N^2 d^2 b^2}{M}\right)\]</li>
+<li>总 HBM 访存字节数：
+\[\text{HBM}_{\text{Flash}} = 2 N d b + N b + 2 T_r N d b = \Theta\!\left(\frac{N^2 d^2}{M}\right)\]</li>
+</ul>
+</li>
+<li><strong>带入真实参数量化对比（$N = 4096,\; d = 128,\; M = 100\text{ KiB} = 102{,}400\text{ B}$）</strong>：</li>
+</ol>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>指标（单头，$N=4096, d=128$）</th>
+<th>标准注意力（FP16 最优融合 Softmax）</th>
+<th>标准注意力（FP32 Softmax / 常见未融合）</th>
+<th>FlashAttention-1 估算（$c=4, B_r=100$）</th>
+<th>FlashAttention-2 估算（$O_i$ 驻留寄存器，$B_r=128$）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>单个 $Q/K/V/O$ 矩阵体积（FP16）</td>
+<td>$1.0\text{ MiB}$</td>
+<td>$1.0\text{ MiB}$（$S,P$ 为 FP32 各 $64\text{ MiB}$）</td>
+<td>$1.0\text{ MiB}$</td>
+<td>$1.0\text{ MiB}$</td>
+</tr>
+<tr>
+<td>中间矩阵 $S, P$ 体积</td>
+<td>各 $32.0\text{ MiB}$</td>
+<td>各 $64.0\text{ MiB}$</td>
+<td><strong>$0\text{ B}$（不落 HBM）</strong></td>
+<td><strong>$0\text{ B}$（不落 HBM）</strong></td>
+</tr>
+<tr>
+<td>外层分块数 $T_r = \lceil N / B_r \rceil$</td>
+<td>—</td>
+<td>—</td>
+<td>$41$</td>
+<td>$32$</td>
+</tr>
+<tr>
+<td><strong>总 HBM 读写流量</strong></td>
+<td>$4 \times 32 + 4 = \mathbf{132\text{ MiB}}$</td>
+<td>$\ge 4 \times 64 + 4 = \mathbf{260\text{ MiB}}$</td>
+<td>$2 + 41 \times 2 \approx \mathbf{84\text{ MiB}}$</td>
+<td>$2 + 32 \times 2 = \mathbf{66\text{ MiB}}$</td>
+</tr>
+<tr>
+<td><strong>相对标准注意力流量缩减</strong></td>
+<td>$1.0\times$ 基准</td>
+<td>$2.0\times$ 更差</td>
+<td><strong>$1.6\times$～$3.1\times$ 减少</strong></td>
+<td><strong>$2.0\times$～$4.0\times$ 减少</strong></td>
+</tr>
+<tr>
+<td><strong>反向所需激活显存占用</strong></td>
+<td>$32\text{ MiB}$（保存 $P$）</td>
+<td>$64\text{ MiB}$（保存 FP32 $P$）</td>
+<td><strong>$16\text{ KiB}$（仅保存 FP32 $L$）</strong></td>
+<td><strong>$16\text{ KiB}$（减少 $2048\times$）</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>更进一步，观察系数 $\frac{d^2}{M}$ 的缩放效应：当头维度减半至 $d = 64$（保持 $M = 100\text{ KiB}$）时，$B_r$ 翻倍至 $256$，$T_r = 16$，FlashAttention-2 的 HBM 流量骤降至 $1 + 16 \times 1 = \mathbf{17\text{ MiB}}$（相比标准注意力的 $130\text{ MiB}$ 减少 <strong>$7.6\times$</strong>）；而在 H100（每 SM 共享内存 $M = 228\text{ KiB}$）上，即使 $d = 128$ 也能将 $B_r$ 扩大并使流量相比标准注意力再降 <strong>$3.6\times$～$7\times$</strong>。</p>
+<hr>
+<h2 id="3-硬件尸检flashattentioncu-vs-寄存器溢出版本逐行剖析">3. 硬件尸检：<code>flash_attention.cu</code> vs 寄存器溢出版本逐行剖析</h2>
+<p>本讲最具工程价值的部分，是通过对比 <code>flash_attention.cu</code> 与 <code>flash_attention_spilling_from_registers.cu</code>，完整揭示 GPU 编译器（<code>nvcc</code>/<code>ptxas</code>）如何决定一个线程局部数组究竟是驻留在零延迟的<strong>硬件寄存器文件（Register File）</strong>，还是被降级溢出到<strong>片外局部内存（<code>.local</code> Memory）</strong>。</p>
+<h3 id="31-sram-tiling-与-local-寄存器溢出陷阱架构图">3.1 SRAM Tiling 与 <code>.local</code> 寄存器溢出陷阱架构图</h3>
+<pre><code class="hljs language-text">====================================================================================
+                    GPU 存储层级数据流：正常寄存器分块 vs .local 溢出陷阱
+====================================================================================
+
+  [ 片外 HBM (Global / Local Memory) : ~0.6 - 3.35 TB/s, 延迟 ~300-600 cycles ]
+       │                                                       ▲
+       │ 1. 流式加载 Q_i, K_j, V_j                             │ 灾难：L2 未命中时
+       ▼                                                       │       直达 HBM！
+  [ L2 Cache : 所有 SM 共享, ~几 TB/s, 延迟 ~150-200 cycles ] ◄─┤
+       │                                                       │
+       ▼                                                       │
+  ┌────────────────────────── 单个 SM 片上资源 ─────────────────┴──────────────────┐
+  │                                                                               │
+  │  [ Shared Memory (SRAM) : ~19-33 TB/s, ~25-30 cycles ]                        │
+  │    ├── Q_i[B_r][d]    (flash_attention.cu:  8 x 128 x 4B =  4 KiB)            │
+  │    ├── K_j[B_c][d]    (flash_attention.cu: 32 x 128 x 4B = 16 KiB)            │
+  │    ├── V_j[B_c][d]    (flash_attention.cu: 32 x 128 x 4B = 16 KiB)            │
+  │    └── S[B_r][B_c]    (flash_attention.cu:  8 x  32 x 4B =  1 KiB)            │
+  │        合计 SMEM = 37 KiB / Block                                             │
+  │           │                                                                   │
+  │           ▼  (快速路径：flash_attention.cu)                                   │
+  │  [ Register File (RF) : 256 KiB / SM, 255 regs/thread 硬上限, 1 cycle ]       │
+  │    ├── float l_i[1];      (constexpr 边界 + 静态展开 -&gt; 标量寄存器 %f)        │
+  │    ├── float m_i[1];      (constexpr 边界 + 静态展开 -&gt; 标量寄存器 %f)        │
+  │    └── float O_i[1][1];   (共 12 B/thread, 0 bytes spill stores/loads!)       │
+  │                                                                               │
+  │           ✖  (溢出路径：flash_attention_spilling_from_registers.cu)           │
+  │  [ Thread-Local 数组声明：l_i[16], m_i[16], O_i[16][128] = 8,320 B/thread ]   │
+  │    ├── 原因 A：8,320 B = 2,080 floats &gt;&gt; 255 regs/thread 硬上限 (&gt;8x 超标)    │
+  │    └── 原因 B：动态下标 ii=tid_y; dd=tid_x (NVIDIA SASS 无间接寄存器寻址!)    │
+  │           │                                                                   │
+  │           ▼  ptxas 强制生成 .local .align 16 .b8 __local_depot0[8320]         │
+  │  [ 每次读写 O_i[ii][dd] 编译为 STL / LDL 指令 ] ──► L1 Cache ──► L2 ──► HBM!  │
+  └───────────────────────────────────────────────────────────────────────────────┘
+</code></pre>
+<h3 id="32-为什么线程私有数组会触发-local-溢出两大底层硬件铁律">3.2 为什么线程私有数组会触发 <code>.local</code> 溢出？两大底层硬件铁律</h3>
+<p>对照 <code>flash_attention_spilling_from_registers.cu</code>（第 32–34 行及 41–95 行）与 <code>flash_attention.cu</code>（第 1–7 行、35–37 行及 77–102 行），可以清晰看到导致溢出的<strong>双重独立诱因</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>对比维度</th>
+<th><code>flash_attention_spilling_from_registers.cu</code></th>
+<th><code>flash_attention.cu</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>线程块与分块配置</td>
+<td><code>B_r=16, B_c=16, d=128</code>, <code>tpb=(16,16)</code>（256 线程）</td>
+<td><code>B_r=8, B_c=32, d=128</code>, <code>tpb=(128,8)</code>（1024 线程）</td>
+</tr>
+<tr>
+<td>局部数组声明</td>
+<td><code>float l_i[16]; m_i[16]; O_i[16][128];</code></td>
+<td><code>float l_i[1]; m_i[1]; O_i[1][1];</code></td>
+</tr>
+<tr>
+<td>单线程局部数组字节数</td>
+<td><strong>$8{,}320\text{ B}$（2,080 个 FP32）</strong></td>
+<td><strong>$12\text{ B}$（3 个 FP32）</strong>（若 <code>tpb=(32,16)</code> 则为 $24\text{ B}$）</td>
+</tr>
+<tr>
+<td>循环索引方式</td>
+<td><code>for (int ii = tid_y; ii &lt; B_r; ii += blockDim.y)</code>（<strong>运行期动态下标</strong>）</td>
+<td><code>for (int ii = 0; ii &lt; B_r_over_bdy; ii++)</code>（<strong>编译期常量下标</strong>）</td>
+</tr>
+<tr>
+<td>网格并行度</td>
+<td><code>if (bix == 0)</code> 仅 1 个 Block 串行扫全图</td>
+<td><code>for (int i = bix; i &lt; bix + 1; i++)</code> 跨 <code>T_r</code> 个 Block 并行</td>
+</tr>
+<tr>
+<td>数学函数精度</td>
+<td><code>exp()</code> / <code>log()</code>（触发 <strong>FP64 双精度</strong>转换与计算！）</td>
+<td><code>expf()</code> / <code>logf()</code>（原生 <strong>FP32 单精度</strong> SFU 指令）</td>
+</tr>
+<tr>
+<td>PTX <code>.local</code> 分配</td>
+<td><code>.local .align 16 .b8 __local_depot0[8320];</code></td>
+<td><strong>无 <code>.local</code> 分配（0 字节溢出）</strong></td>
+</tr>
+<tr>
+<td><code>ncu</code> 耗时 / L2 吞吐</td>
+<td><strong>13.02 ms</strong> / <strong>1.71%</strong>（SM 吞吐仅 0.26%）</td>
+<td><strong>2.10 ms</strong> / <strong>0.56%</strong>（SM 吞吐 1.20%，快 $6.2\times$）</td>
+</tr>
+<tr>
+<td>A10G 实测（<code>512×1024</code>）</td>
+<td><strong>141 ms</strong>（单 SM 串行 + 溢出 + FP64 叠加）</td>
+<td><strong>432 μs</strong>（快 <strong>$326.4\times$</strong>）</td>
+</tr>
+</tbody>
+</table></div>
+<p>深入剖析触发 <code>.local</code> 内存的两条不可违背的 GPU 微架构铁律：</p>
+<ol>
+<li><strong>铁律一：硬件寄存器容量物理硬上限</strong>
+<ul>
+<li>单个 CUDA 线程的硬件寄存器上限固定为 <strong>255 个 32-bit 寄存器</strong>（即 $255 \times 4 = 1{,}020\text{ B}$）；</li>
+<li>单个 SM 的 Register File 总容量固定为 <strong>65,536 个 32-bit 寄存器</strong>（即 $256\text{ KiB}$）。</li>
+<li><code>flash_attention_spilling_from_registers.cu</code> 为每个线程声明了 $2{,}080$ 个 <code>float</code>（$8{,}320\text{ B}$），单线程即超出硬件上限 $8\times$ 以上；整个 256 线程块合计需求 $256 \times 8{,}320\text{ B} \approx 2.13\text{ MiB}$（在 <code>32×16=512</code> 线程下高达 $4.26\text{ MiB}$），远超 SM 仅有的 $256\text{ KiB}$ 寄存器池。</li>
+</ul>
+</li>
+<li><strong>铁律二：NVIDIA SASS 指令集不支持寄存器间接寻址（Dynamic Indexing）</strong>
+<ul>
+<li>在 CPU 或内存空间中，可以通过基址寄存器加偏移量访问 <code>arr[i]</code>；但 GPU 的寄存器编号是<strong>硬编码在指令操作码位域中的立即数</strong>（例如 <code>FFMA R4, R2, R3, R4</code>），硬件上<strong>不存在 <code>R[R0]</code> 这样的动态寄存器索引电路</strong>。</li>
+<li>因此，<strong>即便你把数组缩小到仅 8 个 <code>float</code>（完全装得进 255 个寄存器）</strong>，只要循环下标依赖运行期变量（如 <code>tid_x</code>、<code>tid_y</code>、<code>blockDim.x</code> 或未完全展开的循环计数器），<code>ptxas</code> 就无法在编译期确定每次访问对应哪个物理寄存器 <code>R_k</code>，只能被迫将该数组放入 <code>.local</code> 局部内存并生成 <code>STL</code>（Store Local）与 <code>LDL</code>（Load Local）指令！</li>
+<li><strong>根治方法</strong>：将每线程分块大小定义为 <code>constexpr</code> 编译期常量（如 <code>constexpr int d_over_bdx = d / block_dim_x;</code>），使循环上下界均为编译期常量，并配合 <code>#pragma unroll</code> 显式完全展开循环（例如 <code>dd = 0, 1, 2, 3</code> 展开为 <code>O_i[0][0], O_i[0][1], O_i[0][2], O_i[0][3]</code> 四个静态寄存器访问）。</li>
+</ul>
+</li>
+</ol>
+<h3 id="33-交互式-sm-占用率occupancy与寄存器溢出悬崖实验">3.3 交互式 SM 占用率（Occupancy）与寄存器溢出悬崖实验</h3>
+<p>使用下方的 H100 SM 占用率交互计算器，亲手验证寄存器数量与共享内存如何共同决定 SM 活跃 Block 数与寄存器悬崖：</p>
+<div data-widget="gm-occupancy"></div>
+<p><strong>推荐动手实验路径</strong>：</p>
+<ol>
+<li><strong>模拟 <code>flash_attention.cu</code> 配置</strong>：将「每 Block 线程数」拉至 <code>1024</code>、「每 Block 共享内存」调至 <code>40 KiB</code>（对应 <code>flash_attention.cu</code> 实际占用的 $37\text{ KiB}$）：
+<ul>
+<li>当「每线程寄存器数」$\le 32$ 时，SM 可同时驻留 <strong>2 个 Block</strong>（<code>64/64 Warps</code>，<strong>100% 占用率</strong>）；</li>
+<li>一旦寄存器从 <code>32</code> 跨过阈值升至 <code>40</code>～<code>64</code>，SM 可驻留 Block 数立刻腰斩至 <strong>1 个 Block</strong>（占用率跌至 <strong>50%</strong>，限制因素变为寄存器文件）；</li>
+<li>如果寄存器需求突破 <code>64</code>（因为 $65536 / 1024 = 64$），单个 1024 线程块在硬件上甚至<strong>无法以无溢出方式启动</strong>——<code>ptxas</code> 必须强行将超过 64 个寄存器的变量溢出至 <code>.local</code> 内存（或触发 <code>cudaErrorLaunchOutOfResources</code>）！</li>
+</ul>
+</li>
+<li><strong>对比 <code>256</code> 线程/Block 的弹性空间</strong>：将「每 Block 线程数」调至 <code>256</code>、共享内存 <code>48 KiB</code>，观察寄存器数从 <code>32</code> $\to$ <code>64</code> $\to$ <code>128</code> $\to$ <code>255</code> 时活跃 Block 从 <code>4</code>（受 SMEM 限制）$\to$ <code>4</code> $\to$ <code>2</code> $\to$ <code>1</code> 的阶梯式跌落曲线。</li>
+</ol>
+<div class="callout"><p><strong>工程实战诊断清单与本讲源码中的 4 个隐藏陷阱</strong></p>
+<p>在编写自定义 CUDA 核函数时，务必用 <code>nvcc -O3 -Xptxas -v -arch=sm_86 flash_attention.cu</code> 检查编译日志中的 <code>Used X registers, Y bytes lmem, Z bytes spill stores, W bytes spill loads</code>——任何非零的 <code>spill stores/loads</code> 都是性能红灯。</p>
+<p>此外，对本讲上游教学源码进行工业级代码审计时，可发现 4 处值得生产化改造的细节：</p>
+<ol>
+<li><strong>行最大值初始值符号笔误</strong>：<code>flash_attention.cu</code> 第 53 行写作 <code>m_i[ii] = 1e-30f;</code>（正数 $10^{-30}$），而 <code>spilling</code> 版与 PyTorch 版为 <code>-1e30f</code> / <code>-INFINITY</code>。若某行所有得分均为负值，正初始值会导致 $m_i$ 卡在 $10^{-30}$ 并引入误差；</li>
+<li><strong>内层 <code>j</code> 循环末尾缺少 <code>__syncthreads()</code></strong>：<code>flash_attention.cu</code> 第 103 行结束一轮 <code>j</code> 后直接进入下一轮第 60–61 行覆写共享内存 <code>K_j, V_j</code>。若部分 Warp 已进入 <code>j+1</code> 覆写 <code>V_j</code>，而慢速 Warp 仍在第 98 行读取第 <code>j</code> 轮的 <code>V_j</code>，会产生 <strong>WAR（写后读）数据竞争</strong>；</li>
+<li><strong>$QK^T$ 阶段的严重线程闲置</strong>：<code>flash_attention.cu</code> 启动 <code>128 × 8 = 1024</code> 线程，但在第 66 行计算 <code>S = Q_i @ K_j.T</code> 时令 <code>ii = tid_x; ii &lt; B_r</code>（<code>B_r = 8</code>），导致 <code>tid_x &gt;= 8</code> 的 <strong>93.75% 线程（960 / 1024）完全空转</strong>；</li>
+<li><strong>隐式 FP64 双精度降速</strong>：<code>flash_attention_spilling_from_registers.cu</code> 第 81、84、88、102 行误用了 C 标准库双精度函数 <code>exp()</code> 与 <code>log()</code> 而非单精度 <code>expf()</code> / <code>logf()</code>，在 A10G（FP64 吞吐仅为 FP32 的 1/64）上进一步放大了计算瓶颈。</li>
+</ol>
+</div>
+<hr>
+<h2 id="4-架构演进对比flashattention-1-vs-flashattention-2-与性能差距溯源">4. 架构演进对比：FlashAttention-1 vs FlashAttention-2 与性能差距溯源</h2>
+<h3 id="41-外层-kv-内层-qfa-1vs-外层-q-内层-kvfa-2">4.1 外层 KV / 内层 Q（FA-1）vs 外层 Q / 内层 KV（FA-2）</h3>
+<p>本讲实现的 Algorithm 1 源自 <strong>FlashAttention-2</strong>（外层遍历 $Q_i$、内层遍历 $K_j, V_j$）。将其与最初的 <strong>FlashAttention-1</strong>（外层遍历 $K_j, V_j$、内层遍历 $Q_i$）对比，可以彻底理解为什么循环顺序的翻转带来了高达 $2\times$ 的实测加速：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>架构设计维度</th>
+<th>FlashAttention-1（外层 $K_j, V_j$ / 内层 $Q_i$）</th>
+<th>FlashAttention-2（外层 $Q_i$ / 内层 $K_j, V_j$）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>外层与内层循环</strong></td>
+<td>外层 $1 \le j \le T_c$（加载 $K_j, V_j$），内层 $1 \le i \le T_r$（流式读写 $Q_i, O_i$）</td>
+<td>外层 $1 \le i \le T_r$（驻留 $Q_i, O_i$），内层 $1 \le j \le T_c$（只读流式加载 $K_j, V_j$）</td>
+</tr>
+<tr>
+<td><strong>$\mathbf{O}_i$ 的 HBM 写回次数</strong></td>
+<td>每个 KV 块都要从 HBM 读出再写回 $\mathbf{O}_i, m_i, \ell_i$（累计写 $T_c$ 遍，额外产生大量 HBM 写流量）</td>
+<td><strong>全过程驻留寄存器</strong>，仅在所有 $T_c$ 个 KV 块结束后<strong>写回 HBM 1 次</strong></td>
+</tr>
+<tr>
+<td><strong>序列长度维度并行化</strong></td>
+<td>难以跨 $j$ 并行（不同 KV 块竞争更新同一 $\mathbf{O}_i$，需原子操作或规约）</td>
+<td><strong>天然跨 $T_r$ 个 Query 块无锁并行</strong>（<code>grid = (T_r, H, B)</code>），长序列小 Batch 也能打满全卡 SM</td>
+</tr>
+<tr>
+<td><strong>非矩阵乘（Non-Matmul）FLOPs</strong></td>
+<td>每轮内循环均对 $\mathbf{O}_i$ 乘除 $\ell_i^{(j-1)} / \ell_i^{(j)}$，标量除法与重缩放开销高</td>
+<td><strong>延迟归一化（Delayed Rescaling）</strong>：内循环只乘 $e^{m_{\text{old}} - m_{\text{new}}}$，尾声仅除一次 $\ell_i^{(T_c)}$</td>
+</tr>
+<tr>
+<td><strong>块内 Warp 分工策略</strong></td>
+<td><strong>Split-K</strong>：4 个 Warp 切分 $K_j, V_j$ 列，各自算出部分 $\mathbf{O}_i$ 后必须经由 <strong>Shared Memory 同步归约</strong></td>
+<td><strong>Split-Q</strong>：4 个 Warp 切分 $Q_i$ 的不同行，各自共享只读 $K_j, V_j$，<strong>零 Warp 间通信</strong>直接累加私有 $\mathbf{O}_i$</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="42-实测曲线解读为何小矩阵快于-sdpa大矩阵落后于-sdpa">4.2 实测曲线解读：为何小矩阵快于 SDPA、大矩阵落后于 SDPA？</h3>
+<p>回顾第 6 节在 NVIDIA A10G 上的实测数据（$d = 128$）：</p>
+<ul>
+<li>在 <strong><code>(32, 32)</code></strong> 极小矩阵下：PyTorch SDPA 耗时 <code>110 μs</code>，手写 <code>flash_attention.cu</code>（PyTorch 扩展）仅 <code>40.1 μs</code>，而 <strong><code>cuda-python</code> 直接发射仅 <code>28.3 μs</code></strong>（比 SDPA 快近 <strong>$3.9\times$</strong>）。这是因为在计算量极小（仅 $32 \times 32 \times 128 \times 4 \approx 5.2 \times 10^5$ FLOPs，A10G 理论算力不到 $0.02\text{ }\mu\text{s}$）时，总耗时几乎 <strong>100% 由 CPU 侧框架调度、ATen Dispatcher 分发与输出张量分配开销主导</strong>。<code>cuda-python</code> 预先打包好参数指针 <code>args.data_ptr()</code> 并直接调用驱动 API <code>cuLaunchKernel</code>，把 Host Launch Overhead 压缩到了极限。</li>
+<li>在 <strong><code>(512, 1024)</code></strong> 中大矩阵下：PyTorch SDPA 几乎保持恒定在 <strong><code>115 μs</code></strong>，而手写 <code>flash_attention.cu</code> 攀升至 <strong><code>432 μs</code></strong>（慢 $3.75\times$）。原因有三：
+<ol>
+<li><strong>未启用 Tensor Core</strong>：教学核函数用标量 FP32 <code>FMA</code> 逐元素计算矩阵乘（A10G FP32 CUDA Core 峰值约 31.2 TFLOP/s，而 FP16/TF32 Tensor Core 高达 62.5～125 TFLOP/s）；</li>
+<li><strong>SM 线程利用率与访存模式受限</strong>：前述 <code>S = Q_i @ K_j.T</code> 阶段 93.75% 线程空转，且缺乏共享内存 Swizzling（消除 Bank Conflict）与 <code>cp.async</code> 异步双缓冲流水线；</li>
+<li><strong>Tile 尺寸偏小</strong>：<code>B_r = 8, B_c = 32</code> 导致 $T_r = 64$ 遍重复读取 $K, V$，算术强度远低于生产级 FlashAttention-2 的 $B_r = 128, B_c = 64\text{--}128$。</li>
+</ol>
+</li>
+</ul>
+<hr>
+<h2 id="5-编译器集成剖析cuda-python-与-thunder-的职责边界">5. 编译器集成剖析：<code>cuda-python</code> 与 <code>Thunder</code> 的职责边界</h2>
+<p>在课程最后两节中，Thomas Viehmann 展示了将底层手写核函数推向生产框架的两块拼图：</p>
+<ol>
+<li><strong><code>cuda-python</code>（NVRTC + Driver API）</strong>：
+<ul>
+<li>传统 PyTorch C++ Extension（<code>load_inline</code>）需要调用宿主机 <code>g++</code>/<code>nvcc</code> 构建共享库，编译耗时长且每次调用经过 pybind11 与 ATen 胶水层；</li>
+<li><code>nvrtcCreateProgram</code> + <code>nvrtcCompileProgram</code> 在内存进程内直接把 CUDA C++ 字符串编译成 PTX，再通过 <code>cuModuleLoadData</code> 加载至 GPU，最后利用 <code>cuLaunchKernel</code> 按原始指针数组发射，将小矩阵端到端延迟从 <code>40.1 μs</code> 降至 <code>28.3 μs</code>。</li>
+</ul>
+</li>
+<li><strong><code>Thunder</code> 自定义 <code>OperatorExecutor</code> 机制</strong>：
+<ul>
+<li>将一个算子拆解为四个正交接口：<code>meta</code>（推导输出 <code>TensorProxy</code> 形状与设备，供符号追踪阶段使用）、<code>fn</code>（真正执行的核函数封装）、<code>checker</code>（模式匹配守卫条件）与 <code>execution_transform</code>（将标准 <code>thunder.torch.scaled_dot_product_attention</code> 改写为自定义算子调用）。</li>
+<li><strong>代码审计小插曲</strong>：留意原笔记本 <code>my_attn_checker</code> 中的两处条件判断——<code>if attn_mask is not None or dropout_p == 0.0 or is_causal: return False</code>（本意应为 <code>dropout_p != 0.0</code>）以及 <code>if len(query.shape) &gt; 2:</code>（而测试张量 <code>Q</code> 为 2D 形状 <code>[32, 128]</code>）。正是这两处守卫条件返回了 <code>False</code>，使得最后打印出的 <code>thunder.last_traces(jfn)[-1]</code> 自动优雅地回退到了 PyTorch 原生 <code>scaled_dot_product_attention</code> 分解图——这也恰好直观演示了编译器中 <code>checker</code> 的安全回退保障机制。</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h2 id="6-深度推导与工程自测思考题">6. 深度推导与工程自测思考题</h2>
+<details class="problem-details"><summary>思考题 1：请严格证明 FlashAttention-2 延迟归一化（Delayed Rescaling）的正确性，并说明为何算法 1 第 10 行原论文伪代码中的指数逆符号会导致错误</summary><div class="details-body"><p><strong>解析与证明</strong>：</p>
+<p>设在第 $j-1$ 步结束后，已维护好前缀最大值 $m^{(j-1)} = \max(\mathbf{s}^{(1:j-1)})$、分母 $\ell^{(j-1)} = \sum_{r=1}^{j-1} \operatorname{rowsum}(\exp(\mathbf{s}^{(r)} - m^{(j-1)}))$ 以及未归一化分子：</p>
+<p>\[\tilde{\mathbf{o}}^{(j-1)} = \sum_{r=1}^{j-1} \exp\!\big(\mathbf{s}^{(r)} - m^{(j-1)}\big)\mathbf{V}_r\]</p>
+<p>当第 $j$ 块 $\mathbf{s}^{(j)}$ 到达后，令 $m^{(j)} = \max(m^{(j-1)}, \max(\mathbf{s}^{(j)}))$，则必有 $\Delta m = m^{(j-1)} - m^{(j)} \le 0$，于是缩放系数 $\alpha = e^{\Delta m} = e^{m^{(j-1)} - m^{(j)}} \in (0, 1]$。</p>
+<p>将 $\tilde{\mathbf{o}}^{(j-1)}$ 乘以 $\alpha$：</p>
+<p>\[\alpha \tilde{\mathbf{o}}^{(j-1)} = e^{m^{(j-1)} - m^{(j)}} \sum_{r=1}^{j-1} e^{\mathbf{s}^{(r)} - m^{(j-1)}} \mathbf{V}_r = \sum_{r=1}^{j-1} e^{\mathbf{s}^{(r)} - m^{(j)}} \mathbf{V}_r\]</p>
+<p>加上新块贡献 $\tilde{\mathbf{p}}^{(j)}\mathbf{V}_j = e^{\mathbf{s}^{(j)} - m^{(j)}}\mathbf{V}_j$，即得：</p>
+<p>\[\tilde{\mathbf{o}}^{(j)} = \alpha \tilde{\mathbf{o}}^{(j-1)} + \tilde{\mathbf{p}}^{(j)}\mathbf{V}_j = \sum_{r=1}^{j} e^{\mathbf{s}^{(r)} - m^{(j)}} \mathbf{V}_r\]</p>
+<p>同理，$\ell^{(j)} = \alpha \ell^{(j-1)} + \operatorname{rowsum}(\tilde{\mathbf{p}}^{(j)}) = \sum_{r=1}^{j} \operatorname{rowsum}(e^{\mathbf{s}^{(r)} - m^{(j)}})$。</p>
+<p><strong>为何原论文伪代码第 10 行的 $\operatorname{diag}(e^{m_i^{(j-1)} - m_i^{(j)}})^{-1}$ 是错误笔误？</strong>
+若取逆，则缩放系数变为 $\big(e^{m_i^{(j-1)} - m_i^{(j)}}\big)^{-1} = e^{m_i^{(j)} - m_i^{(j-1)}} \ge 1$，这会使旧分子的指数变成 $s^{(r)} + m^{(j)} - 2 m^{(j-1)}$，不仅与分母基准 $m^{(j)}$ 完全错位，而且当新块出现极大值时还会发生指数爆炸（Overflow）。正确写法应为 $\operatorname{diag}(e^{m_i^{(j-1)} - m_i^{(j)}})$ 或 $\operatorname{diag}(e^{m_i^{(j)} - m_i^{(j-1)}})^{-1}$。</p>
+</div></details>
+<details class="problem-details"><summary>思考题 2：如果把线程私有数组缩小到仅 16 个 float（64 B，远小于 255 寄存器上限），但仍用运行期变量 <code>tid_x</code> 索引 <code>arr[tid_x % 16]</code>，它会被放进寄存器还是 <code>.local</code> 内存？如何验证与修复？</summary><div class="details-body"><p><strong>解析</strong>：</p>
+<p><strong>它依然会被编译器强制放入 <code>.local</code> 内存！</strong></p>
+<ol>
+<li><strong>微架构根因</strong>：NVIDIA GPU 的寄存器文件（Register File）不支持运行期间接寻址。在底层 SASS 指令编码中，源操作数和目的操作数的寄存器编号（<code>R0</code>～<code>R254</code>）是编译期写死在指令二进制位中的静态字段。当数组下标 <code>tid_x % 16</code> 直到运行期才知道取值时，<code>ptxas</code> 无法发射一条固定的 <code>MOV Rd, Rk</code> 指令，只能将其分配在线程私有的局部内存段（<code>.local .align 4 .b8 __local_depot0[64]</code>），通过 <code>STL</code>/<code>LDL</code> 指令经由 L1/L2/HBM 访问。</li>
+<li><strong>验证方法</strong>：
+<ul>
+<li>使用 <code>nvcc -O3 -Xptxas -v</code> 编译，观察输出中是否出现非零 <code>lmem</code> 与 <code>spill stores / spill loads</code>；</li>
+<li>或使用 <code>nvcc -ptx</code> 查看是否生成了 <code>.local</code> 声明及 <code>ld.local.f32</code> / <code>st.local.f32</code> 指令。</li>
+</ul>
+</li>
+<li><strong>修复方案</strong>：
+<ul>
+<li>将每个线程实际负责的切片重新组织为<strong>编译期常量长度的小数组</strong>，并确保所有访问循环的边界均为 <code>constexpr</code> 常量，且在循环前加上 <code>#pragma unroll</code>；</li>
+<li>若确实需要在 32 个线程之间动态交换索引位置，应使用 Warp Shuffle 指令（<code>__shfl_sync</code>）直接在寄存器之间跨域传输，或改用 Shared Memory 并配合 Bank Conflict Padding，绝不使用动态下标访问线程局部数组。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>思考题 3：核算 <code>flash_attention.cu</code> 的共享内存占用与在 H100/A10G 上的理论最高 SM 占用率，并指出将其改造为高吞吐生产核函数的三大核心改动</summary><div class="details-body"><p><strong>解析</strong>：</p>
+<p><strong>1. 共享内存占用核算（<code>flash_attention.cu</code> 中 <code>d=128, B_r=8, B_c=32</code>，FP32 = 4 B）</strong>：</p>
+<ul>
+<li><code>Q_i[8][128]</code>：$8 \times 128 \times 4 = 4{,}096\text{ B} = 4\text{ KiB}$；</li>
+<li><code>K_j[32][128]</code>：$32 \times 128 \times 4 = 16{,}384\text{ B} = 16\text{ KiB}$；</li>
+<li><code>V_j[32][128]</code>：$32 \times 128 \times 4 = 16{,}384\text{ B} = 16\text{ KiB}$；</li>
+<li><code>S[8][32]</code>：$8 \times 32 \times 4 = 1{,}024\text{ B} = 1\text{ KiB}$；</li>
+<li><strong>单 Block 共享内存合计</strong>：$4 + 16 + 16 + 1 = \mathbf{37\text{ KiB}}$。</li>
+</ul>
+<p><strong>2. 理论 SM 占用率分析（<code>block_dim_x = 128, block_dim_y = 8</code>，即 1,024 线程/Block = 32 Warps/Block）</strong>：</p>
+<ul>
+<li><strong>在 NVIDIA A10G（Ampere GA102，每 SM 上限 48 Warps = 1,536 线程、100 KiB SMEM、65,536 寄存器）上</strong>：
+由于单 Block 需要 1,024 线程，而 $1536 / 1024 = 1.5$ 向下取整仅能容纳 <strong>1 个 Block / SM</strong>！因此理论最高占用率被线程块尺寸直接锁死在 $32 / 48 = \mathbf{66.7\%}$（即使寄存器与 SMEM 绰绰有余）。</li>
+<li><strong>在 NVIDIA H100（Hopper GH100，每 SM 上限 64 Warps = 2,048 线程、228 KiB SMEM、65,536 寄存器）上</strong>：
+线程数与 SMEM 允许 2 个 Block（$2 \times 37 = 74\text{ KiB} \le 228\text{ KiB}$），但每个线程最多只能使用 $65536 / 2048 = \mathbf{32}$ 个寄存器才能达到 2 Blocks（100% 占用率）；一旦单线程寄存器超过 32 个，活跃 Block 立刻降至 1 个（占用率跌至 <strong>50%</strong>）。</li>
+</ul>
+<p><strong>3. 迈向生产级高吞吐核函数的三大核心改动</strong>：</p>
+<ol>
+<li><strong>消除同步竞争与线程闲置</strong>：在内层 <code>j</code> 循环末尾补齐 <code>__syncthreads()</code> 防止 <code>V_j</code> 被下一轮覆盖；重写 <code>Q_i @ K_j.T</code> 线程映射并改用 <strong>Split-Q Warp Tiling</strong>（例如 4～8 个 Warp，每 Warp 负责 $Q_i$ 的连续若干行），消除 93.75% 线程空转；</li>
+<li><strong>接入 Tensor Core（WMMA / <code>mma.sync</code> / Hopper WGMMA）与增大 Tile 尺寸</strong>：将 <code>Q_i K_j^T</code> 与 <code>P_i V_j</code> 转为 FP16/BF16 Tensor Core 矩阵指令，同时将分块扩大至 $B_r = 64\text{--}128, B_c = 64\text{--}128$，大幅降低外层重复读取 $K, V$ 的次数 $T_r$；</li>
+<li><strong>异步搬运与双缓冲流水线（<code>cp.async</code> / TMA）</strong>：利用异步全局内存拷贝将第 $j+1$ 块的 $K_{j+1}, V_{j+1}$ 加载与第 $j$ 块的 Tensor Core 计算及 Softmax 重叠，隐藏片外 HBM 延迟，并对共享内存施加 Swizzle 排布消除 Bank Conflict。</li>
+</ol>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-009/"><span class="pager-dir">← 上一讲 (L09)</span><span class="pager-title">L09 Reductions 归约算子</span></a>
+        <a class="pager-card next" href="../lecture-013/"><span class="pager-dir">下一讲 (L13) →</span><span class="pager-title">L13 Ring Attention</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-系统定位与瓶颈诊断标准注意力的-roofline-陷阱">1. 系统定位与瓶颈诊断：标准注意力的 Roofline 陷阱</a></li><li class="toc-h2"><a href="#2-严密数学推导safe-online-softmax-与-hbm-io-复杂度证明">2. 严密数学推导：Safe Online Softmax 与 HBM I/O 复杂度证明</a></li><li class="toc-h3"><a href="#21-safe-online-softmax-的三元组递推推导">2.1 Safe Online Softmax 的三元组递推推导</a></li><li class="toc-h3"><a href="#22-hbm-io-复杂度定理与具体数值核算">2.2 HBM I/O 复杂度定理与具体数值核算</a></li><li class="toc-h2"><a href="#3-硬件尸检flashattentioncu-vs-寄存器溢出版本逐行剖析">3. 硬件尸检：flash_attention.cu vs 寄存器溢出版本逐行剖析</a></li><li class="toc-h3"><a href="#31-sram-tiling-与-local-寄存器溢出陷阱架构图">3.1 SRAM Tiling 与 .local 寄存器溢出陷阱架构图</a></li><li class="toc-h3"><a href="#32-为什么线程私有数组会触发-local-溢出两大底层硬件铁律">3.2 为什么线程私有数组会触发 .local 溢出？两大底层硬件铁律</a></li><li class="toc-h3"><a href="#33-交互式-sm-占用率occupancy与寄存器溢出悬崖实验">3.3 交互式 SM 占用率（Occupancy）与寄存器溢出悬崖实验</a></li><li class="toc-h2"><a href="#4-架构演进对比flashattention-1-vs-flashattention-2-与性能差距溯源">4. 架构演进对比：FlashAttention-1 vs FlashAttention-2 与性能差距溯源</a></li><li class="toc-h3"><a href="#41-外层-kv-内层-qfa-1vs-外层-q-内层-kvfa-2">4.1 外层 KV / 内层 Q（FA-1）vs 外层 Q / 内层 KV（FA-2）</a></li><li class="toc-h3"><a href="#42-实测曲线解读为何小矩阵快于-sdpa大矩阵落后于-sdpa">4.2 实测曲线解读：为何小矩阵快于 SDPA、大矩阵落后于 SDPA？</a></li><li class="toc-h2"><a href="#5-编译器集成剖析cuda-python-与-thunder-的职责边界">5. 编译器集成剖析：cuda-python 与 Thunder 的职责边界</a></li><li class="toc-h2"><a href="#6-深度推导与工程自测思考题">6. 深度推导与工程自测思考题</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

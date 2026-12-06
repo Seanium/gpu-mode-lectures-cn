@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 71: FlexOlmo — 面向灵活数据授权的开放混合专家模型 · 完整讲义版 · GPU MODE</title>
+  <meta name="description" content="Sewon Min · 独立专家训练、免重训专家拼装与移除、路由协调机制与数据隐私/合规缩放实验" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>完整讲义版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lecture-071/" class="">交互精学版</a>
+        <a href="./" class="active">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_071" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link active" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L71 · 完整讲义版</div>
+        <h1 class="chapter-title">Lecture 71: FlexOlmo — 面向灵活数据授权的开放混合专家模型</h1>
+        <p class="chapter-subtitle">Sewon Min · 独立专家训练、免重训专家拼装与移除、路由协调机制与数据隐私/合规缩放实验</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_071" target="_blank" rel="noopener">gpu-mode/lectures/lecture_071 ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lecture-071/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲为 <strong>GPU MODE × ScaleML 系列特邀报告（Lecture 71）</strong>，由 UC Berkeley / Allen Institute for AI（Ai2）研究者 <strong>Sewon Min</strong> 主讲，系统呈现其与 Weijia Shi、Akshita Bhagia、Kevin Farhat 及 Ai2 团队合作的代表性工作 <strong>FlexOlmo: Open Language Models for Flexible Data Use</strong>（对应上游讲义 <a href="https://github.com/gpu-mode/lectures/blob/main/lecture_071/ScaleML_FlexOlmo.pdf"><code>upstream/lecture_071/ScaleML_FlexOlmo.pdf</code></a>，共 67 页幻灯片）。</p>
+<p>传统混合专家模型（Mixture-of-Experts, MoE）几乎完全以<strong>训练与推理算力效率</strong>为设计目标；本讲则提出了一种全新的系统范式：<strong>利用 MoE 的参数稀疏与模块化结构，实现跨多方数据孤岛的分布式异步训练与灵活数据治理</strong>。在 FlexOlmo 架构中，不同数据所有方无需向中心集群传输或共享原始语料，即可基于冻结的公开锚点骨干网络独立训练各自的领域前馈专家（FFN Expert），再通过<strong>无参数/领域对齐路由器（Nonparametric Router）</strong>将所有专家免重训拼装为统一的稀疏 MoE 大模型，并在数据授权到期或所有方要求退出（Opt-out）时实现零训练成本的精确参数摘除。</p>
+<hr>
+<h2 id="1-报告导览与核心议题slides-18">1. 报告导览与核心议题（Slides 1–8）</h2>
+<p>报告开篇明确指出本讲在现代 MoE 系统研究中的独特切入点：</p>
+<ul>
+<li><strong>标准 MoE（Standard MoEs）</strong>：核心价值在于解耦模型总参数量与单 Token 激活计算量，主要服务于<strong>训练吞吐与推理延迟效率</strong>。</li>
+<li><strong>FlexOlmo 的新视角</strong>：将 MoE 从单纯的计算效率结构扩展为<strong>面向多方分布式数据集（Distributed Datasets Owned by Different Parties）的模块化训练与数据授权基础设施</strong>。</li>
+</ul>
+<p>整场报告围绕以下四个递进问题展开（Slides 5–8）：</p>
+<ol>
+<li><strong>为什么这很重要？（Why is it important?）</strong>——现实世界的数据授权、驻留与退出约束为何打破了传统中心化预训练假设。</li>
+<li><strong>有哪些备选方案？（What are other alternative approaches?）</strong>——模型合并（Model Merging）与传统 MoE 合并（MoE Merging / BTX）的架构原理与根本局限。</li>
+<li><strong>如何用 MoE 解决无联合数据访问的难题？（How do we address the challenges using MoE?）</strong>——FlexOlmo 的两大核心技术创新：<strong>协同感知独立训练（Learning to Coordinate）</strong>与<strong>无参数路由器（Nonparametric Router）</strong>。</li>
+<li><strong>实验结果如何？（What results do we get?）</strong>——在 8 领域（公开 + 模拟专有 + 真实专有）7B 规模模型上的基准评测与精确退出（Opt-out）消融实验。</li>
+</ol>
+<hr>
+<h2 id="2-问题动机标准语言模型训练假设-vs-现实数据约束slides-913">2. 问题动机：标准语言模型训练假设 vs. 现实数据约束（Slides 9–13）</h2>
+<h3 id="21-标准中心化训练的二元假设slide-9">2.1 标准中心化训练的二元假设（Slide 9）</h3>
+<p>传统的开源或闭源大语言模型预训练隐含两个极强的系统前提：</p>
+<ol>
+<li><strong>训练期的全局中心化数据访问（Centralized access to all data during training）</strong>：所有训练语料必须被汇总、清洗并存储到同一个中心训练集群的高速并行文件系统中，在梯度下降的每一步由数据加载器统一混合采样。</li>
+<li><strong>数据可用性的非黑即白二元化（Binary data access: available or unavailable）</strong>：一份数据集要么被完全纳入训练集并永久固化在全部权重中，要么完全排除在训练之外。</li>
+</ol>
+<h3 id="22-现实数据生态的连续谱与治理约束slides-1013">2.2 现实数据生态的连续谱与治理约束（Slides 10–13）</h3>
+<p>在真实科研与产业环境中，绝大多数高价值数据（如新闻出版物、教科书、医学病历、金融文档、企业代码库、社区论坛）并不处于“完全公开”或“完全不可用”的极端，而是分布在连续谱的中间地带：</p>
+<ul>
+<li><strong>模型开发者无法直接接触原始数据（No direct access to the data）</strong>：数据所有方愿意让数据提升模型能力，但基于商业机密、版权或隐私法规（如 GDPR、HIPAA）不能向外部模型开发者开放明文语料。</li>
+<li><strong>严格的数据驻留与不可迁移性（Strict data residency &amp; non-transferability）</strong>：数据必须存储在特定的物理地域或本地私有集群中，禁止跨境或跨机构传输。</li>
+<li><strong>动态生命周期约束（Other Restrictions）</strong>：
+<ul>
+<li><strong>异步到达</strong>：不同高质量数据集在不同时间点才获得授权，无法在初次预训练启动前全部集齐；</li>
+<li><strong>授权有效期（Expiration dates）</strong>：数据许可具有明确截止日期，到期后模型必须停止使用该数据带来的知识；</li>
+<li><strong>随时退出权（Opt-out）</strong>：数据所有方随时可能撤回授权，要求从已发布模型中彻底移除其数据贡献。</li>
+</ul>
+</li>
+</ul>
+<figure class="book-figure"><img src="../assets/images/l071_s13_data_spectrum.png" alt="Slide 13：现实世界中的数据可用性连续谱——打破中心化与二元可用假设" loading="lazy" /><figcaption>Slide 13：现实世界中的数据可用性连续谱——打破中心化与二元可用假设</figcaption></figure>
+<blockquote>
+<p><strong>为何全量重训与近似遗忘（Unlearning）均不可行</strong>：</p>
+<ul>
+<li><strong>全量重训（Full Retraining）</strong>：每次有新数据方加入或旧数据方撤回授权，都需要重新耗费 $O(N_{\text{param}} \cdot D_{\text{tokens}})$ 的算力（对万亿级 Token 预训练而言高达数万 GPU 小时），在经济与工程上完全不可扩展。</li>
+<li><strong>事后机器遗忘（Post-hoc Unlearning）</strong>：在稠密模型中，所有语料的梯度已经非线性纠缠地写入每一层的 MHA 与 FFN 参数；基于梯度上升或局部微调的近似遗忘既无法在数学上证明原始数据影响已被清零（易受权重恢复或提取攻击），又容易损伤无关领域的能力。</li>
+</ul>
+</blockquote>
+<hr>
+<h2 id="3-flexolmo-架构全景模块化分布式训练slides-1419">3. FlexOlmo 架构全景：模块化分布式训练（Slides 14–19）</h2>
+<p>为解决上述矛盾，FlexOlmo 提出了一种<strong>模块化、分布式、零数据共享（Modular, Distributed Training）</strong>的开源大语言模型构建范式：</p>
+<ol>
+<li><strong>公开锚点预训练</strong>：首先在完全公开的语料（如 Common Crawl）上预训练一个基础稠密模型（Public Anchor Model）。</li>
+<li><strong>多方本地异步专家训练</strong>：将公开模型分发给各个独立的数据所有方（如新闻机构、教育/教科书出版商、社区平台等）。每一方仅在<strong>本地自有集群</strong>上使用自己的私有数据独立训练对应的专家模块，全程不向任何外部节点传输原始数据，数据方之间也完全隔离、互不可见。</li>
+<li><strong>事后拼装为统一 MoE 模型（Combined Model）</strong>：各数据所有方仅交付训练完成的领域专家权重（及轻量路由向量），中心组装方无需触碰任何私有数据即可将其拼装为一个多专家稀疏 MoE 模型。</li>
+</ol>
+<figure class="book-figure"><img src="../assets/images/l071_s19_flexolmo_overview.png" alt="Slide 19：FlexOlmo 模块化分布式训练全景——数据贡献与原始数据共享解耦，并支持免重训动态增删" loading="lazy" /><figcaption>Slide 19：FlexOlmo 模块化分布式训练全景——数据贡献与原始数据共享解耦，并支持免重训动态增删</figcaption></figure>
+<p>这一范式赋予开放语言模型两大核心工程特性（Slides 18–19）：</p>
+<ul>
+<li><strong>无需数据共享即可实现数据贡献（Enables data contribution without data sharing）</strong>：数据始终停留在所有方受控边界内，仅输出隔离的参数模块。</li>
+<li><strong>无需二次训练即可轻松增删数据（Supports easy data addition/removal with no further training）</strong>：新增数据方只需挂载新专家模块；任何数据方要求退出（Opt-out）时，只需物理删除其专家权重即可瞬间完成 100% 精确移除。</li>
+</ul>
+<hr>
+<h2 id="4-既有备选方案剖析模型合并-vs-传统-moe-合并slides-2035">4. 既有备选方案剖析：模型合并 vs. 传统 MoE 合并（Slides 20–35）</h2>
+<p>在深入 FlexOlmo 的核心机制之前，报告系统对比了两类直观的既有技术路线，并精准定位了它们在“无联合数据访问”约束下的失效机理。</p>
+<h3 id="41-方案一模型合并option-1-model-mergingslides-2024">4.1 方案一：模型合并（Option 1: Model Merging，Slides 20–24）</h3>
+<p>从公开预训练模型出发，各数据所有方各自在其私有数据集上进行全参数继续预训练（Continual Pre-training），得到 $N$ 个结构相同的稠密模型检查点（每个检查点均独立更新了全部 <code>Norm</code>、<code>MHA</code> 与 <code>FFN</code> 权重）。随后存在两种经典的合并策略：</p>
+<ol>
+<li><strong>Model Soup（权重空间平均）</strong>：对 $N$ 个独立训练的稠密模型参数直接做线性加权平均：
+\[\theta_{\text{soup}} = \sum_{i=0}^{N-1} \alpha_i \theta_i, \qquad \sum_{i=0}^{N-1} \alpha_i = 1\]
+合并后仍为单个稠密模型，推理计算开销不变。</li>
+<li><strong>Ensembling（推理期集成）</strong>：保留全部 $N$ 个完整模型，在推理时并行前向传播并在词表概率分布或 Logits 层面融合输出。这虽避免了权重冲突，但将推理计算量与显存带宽需求放大了 $N$ 倍，在生产部署中成本高昂。</li>
+</ol>
+<figure class="book-figure"><img src="../assets/images/l071_s24_model_merging.png" alt="Slide 24：方案一（Model Merging）示意图——Model Soup 与 Ensembling 在不相交数据集上面临严峻挑战" loading="lazy" /><figcaption>Slide 24：方案一（Model Merging）示意图——Model Soup 与 Ensembling 在不相交数据集上面临严峻挑战</figcaption></figure>
+<p><strong>核心局限（Slide 24）</strong>：模型合并虽然是提升同分布微调模型性能的常规手段，但<strong>合并在不相交、分布差异显著的数据集（Disjoint Datasets，如代码、数学、新闻、社交文本）上训练的模型极其困难</strong>。各稠密模型在不同领域梯度驱动下产生的特征空间偏移与神经元功能分化，会导致参数直接平均时出现严重的性能塌缩与破坏性干涉。</p>
+<h3 id="42-方案二moe-合并与标准-moe-结构回顾option-2-moe-mergingslides-2535">4.2 方案二：MoE 合并与标准 MoE 结构回顾（Option 2: MoE Merging，Slides 25–35）</h3>
+<p>为避免将不同领域的 FFN 知识强行压缩进同一组稠密权重中，第二条路线是将其合并为一个<strong>混合专家模型（MoE）</strong>。</p>
+<h4>标准 MoE 架构回顾（Slides 26–30）</h4>
+<p>在标准 $L$ 层 Decoder-only Transformer 中，每一层包含 <code>Norm → MHA → Norm → FFN</code>（残差连接在示意图中省略）。MoE 将单层中的单个 <code>FFN</code> 替换为 $N$ 个并行的前馈网络专家 $E_1, E_2, \dots, E_N$ 以及一个<strong>路由器（Router）</strong>：</p>
+<ul>
+<li>设单 Token 经过注意力子层与归一化后的隐藏状态输入为 $x \in \mathbb{R}^{1 \times h}$（其中 $h$ 为隐藏维度）。</li>
+<li>路由器本质上是一个形状为 $h \times N$ 的线性投影矩阵 $W_r \in \mathbb{R}^{h \times N}$。前向计算一次向量-矩阵乘法，输出每个专家的路由得分（Logits）：
+\[z = x W_r \in \mathbb{R}^{1 \times N}\]</li>
+<li>随后按 Top-$k$ 路由策略选取分数最高的 $k$ 个专家并经 Softmax 归一化得到门控权重 $g_i(x)$，该层 MoE 输出为：
+\[y = \sum_{i \in \text{Top-}k(z)} g_i(x) \, E_i(x)\]</li>
+</ul>
+<figure class="book-figure"><img src="../assets/images/l071_s30_moe_router.png" alt="Slide 30：标准 MoE 层结构与 Router 矩阵乘法维度示意（$1 \times h$ 乘以 $h \times N$ 得 $1 \times N$ 路由分数）" loading="lazy" /><figcaption>Slide 30：标准 MoE 层结构与 Router 矩阵乘法维度示意（$1 \times h$ 乘以 $h \times N$ 得 $1 \times N$ 路由分数）</figcaption></figure>
+<h4>既有 MoE 合并（如 Branch-Train-MiX / BTX）的致命瓶颈（Slides 31–35）</h4>
+<p>现有 MoE 合并方法（如 BTX）的做法是：</p>
+<ol>
+<li>将各独立领域稠密模型的非 FFN 参数（<code>Norm</code>、<code>MHA</code>）通过权重平均合并为共享主干；</li>
+<li>将各模型的 <code>FFN</code> 权重原样并排堆叠为 MoE 层的 $N$ 个专家 $E_1, \dots, E_N$；</li>
+<li>在专家层下方插入一个随机初始化的 <code>Router</code>。</li>
+</ol>
+<p>从网络拓扑上看，合并后的模型与标准 MoE 完全一致（Slide 33）。然而，<strong>这类方法在合并后必须访问全部领域数据集进行联合继续训练（Requires training on all datasets after merging，Slide 34）</strong>，原因在于：</p>
+<ol>
+<li>随机初始化的 Router 必须同时见到所有领域的语料才能学会正确分发 Token；</li>
+<li>独立训练的各个模型其 <code>MHA</code> 与 <code>Norm</code> 已经发生漂移，直接平均后的主干表示空间与各专家 <code>FFN</code> 的输入分布不再对齐，必须依靠全量联合训练重新校准。</li>
+</ol>
+<figure class="book-figure"><img src="../assets/images/l071_s35_moe_merging_problem.png" alt="Slide 35：方案二（MoE Merging）的核心瓶颈与本讲的中心研究问题" loading="lazy" /><figcaption>Slide 35：方案二（MoE Merging）的核心瓶颈与本讲的中心研究问题</figcaption></figure>
+<p>由此引出 FlexOlmo 整篇工作的核心研究问题（Slide 35）：</p>
+<blockquote>
+<p><strong>Research Q: How do we leverage MoE but remove the needs for joint data access?</strong>
+（如何既充分利用 MoE 的模块化与高容量优势，又彻底消除合并后对联合数据访问的需求？）</p>
+</blockquote>
+<hr>
+<h2 id="5-flexolmo-核心技术方案slides-3646">5. FlexOlmo 核心技术方案（Slides 36–46）</h2>
+<p>要实现“无联合数据访问、免事后重训的 MoE 拼装”，必须同时解决两个耦合难题：<strong>（1）专家表示空间与协作行为的对齐</strong>；<strong>（2）全局 $N$ 专家路由矩阵的无联合训练构造</strong>。FlexOlmo 分别提出了两项结构化方案。</p>
+<h3 id="51-方案一协同感知独立训练solution-1-learning-to-coordinateslides-3639">5.1 方案一：协同感知独立训练（Solution 1: Learning to Coordinate，Slides 36–39）</h3>
+<p>传统方案之所以在拼装后失效，是因为每个数据所有方是在<strong>单专家稠密模式</strong>下微调全部参数：一方面，不同所有方把 <code>Norm</code> 和 <code>MHA</code> 往不同方向拉偏；另一方面，每个私有 FFN 被迫独立承担全部通用语言建模任务，从未学过“与公开专家分工协作”。</p>
+<p>FlexOlmo 的 <strong>MoE-aware Independent Training（MoE 感知独立训练）</strong> 彻底重构了数据所有方的本地训练方式（Slides 36–38）：</p>
+<ol>
+<li><strong>共享并完全冻结公开骨干与公开专家</strong>：以在公开语料（Common Crawl）上预训练好的稠密锚点模型 $M_{\text{pub}}$ 为起点，将所有层的 <code>Norm</code>、<code>MHA</code> 以及公开前馈网络 <code>FFN_pub</code> <strong>全部冻结（Frozen）</strong>。</li>
+<li><strong>本地构建 2-专家 MoE（2-Expert MoE）</strong>：数据所有方 $i$ 在本地私有数据集 $D_i$ 上，将每一层扩展为一个仅包含 <strong>2 个专家</strong> 的稀疏 MoE 层：
+<ul>
+<li><strong>专家 0</strong>：冻结的公开锚点专家 $\text{FFN}_{\text{pub}}$；</li>
+<li><strong>专家 1</strong>：可训练的领域专用专家 $\text{FFN}_i$（仅在本地私有数据 $D_i$ 上更新）；</li>
+<li><strong>2-路路由器</strong>：在每一层引入路由机制协调 $\text{FFN}_{\text{pub}}$ 与 $\text{FFN}_i$ 之间的 Token 分配与输出加权。</li>
+</ul>
+</li>
+</ol>
+<p>这一设计带来两项关键的系统级不变量：</p>
+<ul>
+<li><strong>隐藏状态空间严格一致（Invariant Residual Stream）</strong>：由于所有数据所有方共享完全相同且被冻结的 <code>Norm</code>、<code>MHA</code> 与嵌入层，无论后续拼装哪一组专家，输入到每一层 MoE 路由器的隐状态流形完全对齐，彻底消除了“平均 MHA 导致表示错位”的问题。</li>
+<li><strong>学会分工协同（Learning to Coordinate）</strong>：在本地训练中，$\text{FFN}_i$ 始终与冻结的 $\text{FFN}_{\text{pub}}$ 并存；梯度会自动驱动 $\text{FFN}_i$ 专注于处理私有领域 $D_i$ 的增量知识与专用模式，而将通用语法与常识保留给 $\text{FFN}_{\text{pub}}$。</li>
+</ul>
+<p>然而，仅有 Solution 1 仍遗留最后一个缺口（Slide 39）：当我们将所有方训练好的 $N$ 个专家 $\text{FFN}_{\text{pub}}, \text{FFN}_1, \dots, \text{FFN}_{N-1}$ 拼装到一个统一的 $N$-专家 MoE 层时，<strong>形状为 $h \times N$ 的全局路由器矩阵 $W_r$ 该如何获得？</strong> 各数据所有方本地只训练了 2 列路由参数，从未见过其他数据方的语料。</p>
+<h3 id="52-方案二无参数-领域对齐路由器solution-2-nonparametric-routerslides-4041">5.2 方案二：无参数 / 领域对齐路由器（Solution 2: Nonparametric Router，Slides 40–41）</h3>
+<p>FlexOlmo 提出了一个简洁而极具几何洞察力的解法（Slides 40–41）：</p>
+<ol>
+<li><strong>路由矩阵的列向量分解</strong>：将形状为 $h \times N$ 的路由器矩阵 $W_r$ 显式视为 <strong>$N$ 个独立的 $h$ 维列向量</strong>的拼接：
+\[W_r = \big[\, r_{\text{pub}} \;\big|\; r_1 \;\big|\; r_2 \;\big|\; \dots \;\big|\; r_{N-1} \,\big] \in \mathbb{R}^{h \times N}, \qquad r_i \in \mathbb{R}^h\]
+对于每个输入隐藏状态 $x \in \mathbb{R}^h$，路由得分的第 $i$ 个分量即内积 $z_i = x^\top r_i$，本质上是当前 Token 表示与第 $i$ 个专家领域原型向量 $r_i$ 的相似度度量。</li>
+<li><strong>锚定共享参考向量 $r_{\text{pub}}$ 与独立路由向量构造</strong>：
+<ul>
+<li>基于公开语料与冻结主干，预先计算/锚定公开专家对应的路由器列向量 $r_{\text{pub}} \in \mathbb{R}^h$（可采用基于公开数据隐藏表示的领域嵌入原型 / 无参数初始化并在专家训练期间固定为公共坐标基准）。</li>
+<li>在数据所有方 $i$ 进行本地 2-专家 MoE 训练时，其 2-列路由器固定左侧为全局统一的 $r_{\text{pub}}$，右侧为该领域专属路由向量 $r_i$（用私有数据 $D_i$ 的领域嵌入向量初始化并在固定 $r_{\text{pub}}$ 的约束下配合负载均衡损失进行协同校准）：
+\[W_r^{(i)} = \big[\, r_{\text{pub}} \;\big|\; r_i \,\big] \in \mathbb{R}^{h \times 2}\]</li>
+<li>因为所有数据所有方都以<strong>同一个冻结的 $r_{\text{pub}}$</strong> 和<strong>同一个冻结的隐藏表示空间 $x$</strong> 作为共同参考系，不同数据所有方各自产生的路由向量 $r_1, r_2, \dots, r_{N-1}$ 在尺度和方向上天然对齐到同一套坐标系下！</li>
+</ul>
+</li>
+<li><strong>零联合训练的直接拼接（Concatenation Assembly）</strong>：合并阶段无需任何额外数据或梯度更新，直接将各方的专家权重与路由列向量按列拼接，即得完整的 $N$-专家 MoE 层：
+\[\text{Experts} = \big[\text{FFN}_{\text{pub}}, \text{FFN}_1, \dots, \text{FFN}_{N-1}\big], \qquad W_r = \big[r_{\text{pub}}, r_1, \dots, r_{N-1}\big]\]</li>
+</ol>
+<figure class="book-figure"><img src="../assets/images/l071_s41_nonparametric_router.png" alt="Slide 41：方案二（Nonparametric Router）示意——将 $h \times N$ 路由矩阵分解为以 $r_{\text{pub}}$ 为公共基准的独立列向量 $r_1, r_2, r_3$，拼装时直接拼接" loading="lazy" /><figcaption>Slide 41：方案二（Nonparametric Router）示意——将 $h \times N$ 路由矩阵分解为以 $r_{\text{pub}}$ 为公共基准的独立列向量 $r_1, r_2, r_3$，拼装时直接拼接</figcaption></figure>
+<h3 id="53-路由协调负载均衡与隐私移除保证slides-4246">5.3 路由协调、负载均衡与隐私移除保证（Slides 42–46）</h3>
+<p>将 Solution 1 与 Solution 2 结合，FlexOlmo 的完整生命周期（构造 → 拼装 → 退出）如 Slides 42–46 所示：</p>
+<ol>
+<li><strong>阶段 1（Public Pre-training，Slide 42）</strong>：在公开数据上预训练稠密模型 $M_{\text{pub}}$（包含 <code>Norm</code>、<code>MHA</code>、<code>FFN_pub</code>）。</li>
+<li><strong>阶段 2（Independent 2-Expert Training，Slide 43）</strong>：将 $M_{\text{pub}}$ 与锚点路由向量 $r_{\text{pub}}$ 分发给各数据所有方。所有方 $i \in \{1, \dots, N-1\}$ 在本地隔离环境中冻结公共主干与 $\text{FFN}_{\text{pub}}$，基于私有数据 $D_i$ 独立训练 $(\text{FFN}_i, r_i)$。训练过程中引入 MoE 路由负载均衡辅助损失（Load Balancing Loss）与 Top-$k$ 路由机制，防止路由器塌缩至单一专家。</li>
+<li><strong>阶段 3（Zero-Training Assembly，Slide 44）</strong>：任意选取需要启用的专家子集（例如构建 Flex-Public、Flex-Code、Flex-Math、Flex-Private 或全量 8-专家模型），将对应的 $\text{FFN}_i$ 与路由列向量 $r_i$ 直接挂载至共享主干，推理时按 Top-$k$（如 $k=2$）动态路由。</li>
+</ol>
+<figure class="book-figure"><img src="../assets/images/l071_s44_flexolmo_assembly.png" alt="Slide 44：FlexOlmo 完整拼装流程——多方独立 2-专家训练直接组装为统一 $N$-专家 MoE 模型" loading="lazy" /><figcaption>Slide 44：FlexOlmo 完整拼装流程——多方独立 2-专家训练直接组装为统一 $N$-专家 MoE 模型</figcaption></figure>
+<ol start="4">
+<li><strong>阶段 4（Free &amp; Exact Opt-Out，Slides 45–46）</strong>：当某数据所有方（例如新闻数据提供方）提出“我希望退出（I want to opt out）”时，系统只需从部署权重中<strong>直接移除 $\text{FFN}_1$ 与路由列向量 $r_1$</strong>，保留其余专家 $[\text{FFN}_{\text{pub}}, \text{FFN}_2, \text{FFN}_3]$ 及对应路由列 $[r_{\text{pub}}, r_2, r_3]$。</li>
+</ol>
+<figure class="book-figure"><img src="../assets/images/l071_s46_flexolmo_optout.png" alt="Slide 46：FlexOlmo 零成本精确退出（Opt-out）——直接摘除退出方的 FFN 与路由列向量，无需任何重训" loading="lazy" /><figcaption>Slide 46：FlexOlmo 零成本精确退出（Opt-out）——直接摘除退出方的 FFN 与路由列向量，无需任何重训</figcaption></figure>
+<blockquote>
+<p><strong>隐私保护与抗提取攻击的结构性保证（Privacy &amp; Extraction Resistance）</strong>：
+由于共享主干（嵌入层、<code>Norm</code>、<code>MHA</code>、<code>FFN_pub</code>、$r_{\text{pub}}$）以及其他数据方的专家参数在训练全过程中<strong>从未接收过来自数据方 $i$ 的任何梯度更新</strong>，数据方 $i$ 的全部信息被严格物理隔离在 $(\text{FFN}_i, r_i)$ 之内：</p>
+<ul>
+<li><strong>退出后的零残留（Exact Unlearning）</strong>：删除 $(\text{FFN}_i, r_i)$ 后，剩余模型与“从未在 $D_i$ 上训练过”在比特级完全等价，针对 $D_i$ 的成员推理攻击（MIA）或逐字记忆提取（Verbatim Extraction）成功率将严格回落至纯公开基线水平。</li>
+<li><strong>跨租户数据隔离</strong>：在服务部署阶段，可通过按请求屏蔽路由掩码控制哪些专家对特定用户可见，阻止未授权用户触发敏感私有专家。</li>
+</ul>
+</blockquote>
+<hr>
+<h2 id="6-实验配置与评测基准slides-4757">6. 实验配置与评测基准（Slides 47–57）</h2>
+<h3 id="61-数据集划分公开-模拟专有-真实专有slides-4750">6.1 数据集划分：公开 + 模拟专有 + 真实专有（Slides 47–50）</h3>
+<p>为贴近真实世界多方数据孤岛场景，FlexOlmo 构建了包含 <strong>1 个公开基础域 + 7 个孤岛专用域（共 8 个专家）</strong> 的大规模实验体系：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>类别</th>
+<th>领域（Domain）</th>
+<th>角色定位与说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>公开基础数据（Public Data）</strong></td>
+<td><strong>Common Crawl</strong></td>
+<td>预训练公共锚点模型 $M_{\text{pub}}$ 与公共专家 $\text{FFN}_{\text{pub}}$</td>
+</tr>
+<tr>
+<td><strong>模拟专有数据（Simulated Proprietary Data）</strong></td>
+<td><strong>Math</strong>（数学）、<strong>Code</strong>（代码）、<strong>Creative writings</strong>（创意写作）、<strong>Papers</strong>（学术论文）</td>
+<td>模拟现实中高度专业化的垂直领域语料，验证跨专业领域能力融合</td>
+</tr>
+<tr>
+<td><strong>真实专有数据（Actual Proprietary Data）</strong></td>
+<td><strong>News</strong>（新闻，如 NYT 类语料）、<strong>Reddit</strong>（社交论坛）、<strong>Educational Text</strong>（教科书/教育文本）</td>
+<td>现实中目前无法公开获取的受限/专有数据类别，验证真实授权与退出场景</td>
+</tr>
+</tbody>
+</table></div>
+<figure class="book-figure"><img src="../assets/images/l071_s50_exp_domains.png" alt="Slide 50：FlexOlmo 实验数据体系（1/2）——Common Crawl 公开语料 + 4 个模拟专有域 + 3 个真实专有域" loading="lazy" /><figcaption>Slide 50：FlexOlmo 实验数据体系（1/2）——Common Crawl 公开语料 + 4 个模拟专有域 + 3 个真实专有域</figcaption></figure>
+<h3 id="62-模型规格与训练超参数slide-51">6.2 模型规格与训练超参数（Slide 51）</h3>
+<p>报告给出了 7B 基础规模下的完整训练配方（Slide 51）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>配置项</th>
+<th>参数值</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>基础模型参数量</td>
+<td><strong>7B parameters</strong></td>
+<td>公开锚点稠密模型规模（拼装后为 8×7B 级稀疏 MoE）</td>
+</tr>
+<tr>
+<td>隐藏维度（Hidden dimension, $h$）</td>
+<td><strong>4096</strong></td>
+<td>Transformer 残差流维度</td>
+</tr>
+<tr>
+<td>注意力头数（Attention heads）</td>
+<td><strong>32</strong></td>
+<td>单头维度 $d_{\text{head}} = 128$</td>
+</tr>
+<tr>
+<td>全局批大小（Batch size）</td>
+<td><strong>1024</strong></td>
+<td>单步总 Token 数 $1024 \times 4096 \approx 4.19\text{M}$</td>
+</tr>
+<tr>
+<td>序列长度（Sequence length）</td>
+<td><strong>4096</strong></td>
+<td>标准长上下文预训练窗口</td>
+</tr>
+<tr>
+<td>峰值学习率（Peak learning rate）</td>
+<td><strong>$9 \times 10^{-4}$</strong></td>
+<td>配合 2000 步线性预热（LR warmup 2000 steps）</td>
+</tr>
+<tr>
+<td>学习率调度（LR schedule）</td>
+<td><strong>Cosine decay</strong></td>
+<td>按 5T Token 规划余弦衰减，在 <strong>1T</strong> 处截断后退火（注：原 Slide 51 文本印为 <code>truncated at 1B</code>，结合右侧主干预训练量实指 <code>1T</code>）</td>
+</tr>
+<tr>
+<td>共享公开数据预训练量</td>
+<td><strong>1T tokens</strong></td>
+<td>在 Common Crawl 上训练公开锚点模型 $M_{\text{pub}}$</td>
+</tr>
+<tr>
+<td>单孤岛数据继续预训练量</td>
+<td><strong>50B tokens / 专家</strong></td>
+<td>各数据所有方在本地私有域上独立异步训练各自专家</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="63-主基准测试结果slides-5256">6.3 主基准测试结果（Slides 52–56）</h3>
+<p>评测覆盖跨通用推理、专业知识、数学、代码与多领域理解在内的 <strong>30+ 项下游任务套件</strong>，幻灯片以代表性核心指标 <strong>MMLU Pro</strong>、<strong>AGI Eval</strong>、<strong>Math2</strong> 以及综合平均分 <strong>Avg</strong> 逐层展示了五组模型的性能对比（Slides 52–56）：</p>
+<ol>
+<li><strong>Public Model（公开模型基线，Slide 52）</strong>：仅在 1T Common Crawl 上训练，在通用任务上有基础表现，但在专业推理（尤其是 Math2）上显著偏弱。</li>
+<li><strong>Specialized Experts（单领域继续预训练专家，Slide 53）</strong>：在各自私有域（Textbook / Math / Code）上继续预训练 50B Token 后，<strong>域内任务大幅提升，但域外任务严重退化（Continual training helps in-domain tasks but hurts out-of-domain）</strong>——例如 Math 专家使 Math2 飙升至 ~50.6，但 MMLU Pro 跌落；Code 专家则导致 MMLU Pro 与 AGI Eval 出现剧烈的灾难性遗忘。</li>
+<li><strong>Prior Model Merging Methods（既有模型合并基线，Slide 54）</strong>：包括 <strong>Model Soup</strong>（权重平均）、<strong>BTM（Branch-Train-Merge）</strong> 与 <strong>BTX（Branch-Train-MiX，无联合数据微调）</strong>。模型合并能够缓解域外遗忘并带来整体提升（其中 BTM 表现最具竞争力），但<strong>在强专业化推理任务（如 Math2）上发生明显的能力稀释</strong>，远低于专用 Math 专家。</li>
+<li><strong>FlexOlmo（本文方法，Slide 55）</strong>：在<strong>零数据共享、零合并后重训</strong>的条件下，不仅在 MMLU Pro、AGI Eval 上全面超越所有合并基线，还在 Math2 上<strong>完整保留甚至略超专用 Math 专家的峰值性能</strong>，综合平均分相对公开基线模型取得了 <strong>41% 的相对性能提升（41% relative gain over previous public model）</strong>！</li>
+<li><strong>Unrestricted MoE（全量无限制联合训练 MoE 上界，Slide 56）</strong>：假设打破一切数据隐私与驻留壁垒、将全部 8 份数据集中在一个集群联合训练 MoE 的理论上限。对比显示，<strong>FlexOlmo 保留了完全无限制中心化联合训练高达 90% 的收益（retains 90% of the benefits of fully unrestricted training）</strong>！</li>
+</ol>
+<figure class="book-figure"><img src="../assets/images/l071_s56_main_results.png" alt="Slide 56：FlexOlmo 主基准评测柱状图（Public Model、单域专家、Model Soup/BTM/BTX、FlexOlmo 与 Unrestricted MoE 全面对比）" loading="lazy" /><figcaption>Slide 56：FlexOlmo 主基准评测柱状图（Public Model、单域专家、Model Soup/BTM/BTX、FlexOlmo 与 Unrestricted MoE 全面对比）</figcaption></figure>
+<p>下表整理了 Slide 56 柱状图中各类模型在核心基准上的对照表现（数值读取自 Slide 56 纵轴刻度 $[5, 55]$，结合 Slide 55–56 结论汇总）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>模型类别</th>
+<th>具体方法</th>
+<th style="text-align:center">MMLU Pro</th>
+<th style="text-align:center">AGI Eval</th>
+<th style="text-align:center">Math2</th>
+<th style="text-align:center">综合均分 (Avg)</th>
+<th>关键特性与局限</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>公开基线</strong></td>
+<td>Public Model (1T CC)</td>
+<td style="text-align:center">~27.1</td>
+<td style="text-align:center">~39.0</td>
+<td style="text-align:center">~8.0</td>
+<td style="text-align:center">~37.0</td>
+<td>仅用公开数据，缺乏专有/垂域能力</td>
+</tr>
+<tr>
+<td><strong>单域专用专家</strong></td>
+<td>Textbook Expert</td>
+<td style="text-align:center">~26.8</td>
+<td style="text-align:center">~39.6</td>
+<td style="text-align:center">~13.0</td>
+<td style="text-align:center">~37.3</td>
+<td>域内微升，通用略有波动</td>
+</tr>
+<tr>
+<td><strong>单域专用专家</strong></td>
+<td>Math Expert</td>
+<td style="text-align:center">~24.0</td>
+<td style="text-align:center">~40.6</td>
+<td style="text-align:center">~50.6</td>
+<td style="text-align:center">~42.5</td>
+<td>Math2 暴涨，但 MMLU Pro 明显下降</td>
+</tr>
+<tr>
+<td><strong>单域专用专家</strong></td>
+<td>Code Expert</td>
+<td style="text-align:center">~14.6</td>
+<td style="text-align:center">~29.0</td>
+<td style="text-align:center">~6.0</td>
+<td style="text-align:center">~27.5</td>
+<td>严重域外灾难性遗忘</td>
+</tr>
+<tr>
+<td><strong>既有合并基线</strong></td>
+<td>Model Soup</td>
+<td style="text-align:center">~28.4</td>
+<td style="text-align:center">~41.4</td>
+<td style="text-align:center">~17.4</td>
+<td style="text-align:center">~39.6</td>
+<td>权重平均稀释了数学等强专长能力</td>
+</tr>
+<tr>
+<td><strong>既有合并基线</strong></td>
+<td>BTM (Branch-Train-Merge)</td>
+<td style="text-align:center">~29.0</td>
+<td style="text-align:center">~43.6</td>
+<td style="text-align:center">~21.1</td>
+<td style="text-align:center">~43.3</td>
+<td>既有基线中最强，但仍损失大量 Math2 收益</td>
+</tr>
+<tr>
+<td><strong>既有合并基线</strong></td>
+<td>BTX (无联合微调)</td>
+<td style="text-align:center">~28.5</td>
+<td style="text-align:center">~43.2</td>
+<td style="text-align:center">~16.8</td>
+<td style="text-align:center">~40.1</td>
+<td>未经全量数据重新校准路由，性能受限</td>
+</tr>
+<tr>
+<td><strong>本文方法</strong></td>
+<td><strong>FlexOlmo (Ours)</strong></td>
+<td style="text-align:center"><strong>~30.8</strong></td>
+<td style="text-align:center"><strong>~45.8</strong></td>
+<td style="text-align:center"><strong>~50.7</strong></td>
+<td style="text-align:center"><strong>~47.8</strong></td>
+<td><strong>零数据共享、免重训拼装；相对 Public 提升 +41%，保留 90% 无限制训练收益</strong></td>
+</tr>
+<tr>
+<td><strong>中心化上界</strong></td>
+<td>Unrestricted MoE (Oracle)</td>
+<td style="text-align:center">~32.6</td>
+<td style="text-align:center">~48.2</td>
+<td style="text-align:center">~53.5</td>
+<td style="text-align:center">~51.6</td>
+<td>需打破隐私壁垒集中访问全部数据，不支持免费退出</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="64-精确退出实验opt-out-experimentsslide-57">6.4 精确退出实验（Opt-out Experiments，Slide 57）</h3>
+<p>为了验证 FlexOlmo 在真实数据合规退出场景下的表现，实验从完整的 <strong>8-专家 FlexOlmo 模型</strong> 中直接移除在新闻数据上训练的 <strong>News Expert</strong>（即物理删除其 FFN 参数与路由列向量，<strong>零微调、零重训</strong>），并在新闻域评测（NewsG）及三个非新闻基准（MC9、Code、Math2）上测量性能变化：</p>
+<figure class="book-figure"><img src="../assets/images/l071_s57_optout_results.png" alt="Slide 57：Opt-out 实验结果——从 8-专家模型中直接移除 News 专家对各基准任务的精确影响" loading="lazy" /><figcaption>Slide 57：Opt-out 实验结果——从 8-专家模型中直接移除 News 专家对各基准任务的精确影响</figcaption></figure>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>评测基准</th>
+<th>任务类别</th>
+<th style="text-align:center">Full 8-Expert Model (%)</th>
+<th style="text-align:center">Opt-out News Expert (%)</th>
+<th style="text-align:center">变化量 ($\Delta$)</th>
+<th>工程结论</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>NewsG</strong></td>
+<td>新闻专有域评测</td>
+<td style="text-align:center"><strong>80.7</strong></td>
+<td style="text-align:center"><strong>71.5</strong></td>
+<td style="text-align:center"><strong>-9.2</strong></td>
+<td>证实 News 专家确实承载了新闻专有知识，移除后立即精确回落</td>
+</tr>
+<tr>
+<td><strong>MC9</strong></td>
+<td>9 项通用多选基准</td>
+<td style="text-align:center"><strong>70.8</strong></td>
+<td style="text-align:center"><strong>70.2</strong></td>
+<td style="text-align:center"><strong>-0.6</strong></td>
+<td>通用语言理解几乎不受影响</td>
+</tr>
+<tr>
+<td><strong>Code</strong></td>
+<td>代码生成与理解</td>
+<td style="text-align:center"><strong>17.2</strong></td>
+<td style="text-align:center"><strong>17.2</strong></td>
+<td style="text-align:center"><strong>0.0</strong></td>
+<td>完全零退化</td>
+</tr>
+<tr>
+<td><strong>Math2</strong></td>
+<td>数学推理基准</td>
+<td style="text-align:center"><strong>48.5</strong></td>
+<td style="text-align:center"><strong>50.2</strong></td>
+<td style="text-align:center"><strong>+1.7</strong></td>
+<td>零退化（甚至因路由竞争减少而略有上升）</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p><strong>核心结论（Slide 57）</strong>：移除单个退出方的专家对其他所有领域专家的影响微乎其微（<em>Opting out has minimal impact to other experts</em>），真正实现了兼顾法律合规与系统可用性的“零成本、可验证精确退出”。</p>
+</blockquote>
+<hr>
+<h2 id="7-全讲总结与开放研究问题slides-5867">7. 全讲总结与开放研究问题（Slides 58–67）</h2>
+<h3 id="71-核心结论总结slides-5861">7.1 核心结论总结（Slides 58–61）</h3>
+<ul>
+<li><strong>范式跃迁</strong>：标准 MoE 主要服务于训练与推理效率；FlexOlmo 证明 <strong>MoE 架构能够赋能跨多方分布式孤岛数据集的协同训练</strong>——不同专家由各自数据所有方独立训练，再无缝拼装为统一大模型。</li>
+<li><strong>两大核心支柱</strong>：<strong>MoE 感知独立训练（MoE-aware Independent Training / Learning to Coordinate）</strong> + <strong>无参数/领域对齐路由器（Nonparametric Router）</strong>。</li>
+<li><strong>四项核心收益</strong>：
+<ol>
+<li>显著超越仅依赖公开数据的模型（相对提升 <strong>+41%</strong>）；</li>
+<li>逼近打破隐私壁垒的全量中心化联合训练上界（保留约 <strong>90%</strong> 收益）；</li>
+<li>显著提升训练效率（各专家仅需 50B Token 异步独立训练，避免跨集群同步与重复全量重训）；</li>
+<li>为数据所有方提供零训练成本、数学意义上精确的<strong>免费退出（Free Opting-out）</strong>机制。</li>
+</ol>
+</li>
+</ul>
+<h3 id="72-面向未来的四大开放问题open-problemsslides-6266">7.2 面向未来的四大开放问题（Open Problems，Slides 62–66）</h3>
+<p>报告最后指出了 FlexOlmo 开辟的四条极具价值的前沿系统与算法研究方向：</p>
+<ol>
+<li><strong>结合细粒度 MoE 实现细粒度数据增删（Fine-grained MoE for fine-grained data addition）</strong>：能否利用类似 DeepSeekMoE / OLMoE 的细粒度多专家结构，将模块粒度从“大领域（如整个新闻或代码域）”细化到更小的数据提供方甚至子数据集级别？</li>
+<li><strong>专家与数据集数量的规模扩展（Scaling # of experts / datasets）</strong>：当独立接入的数据所有方数量 $N$ 从 $8$ 扩展到 $64$、$256$ 乃至上千个时，路由器的判别精度、Top-$k$ 竞争以及推理显存占用将面临何种缩放瓶颈？</li>
+<li><strong>面向终身/持续学习（Continual Learning）</strong>：能否将这种“冻结公共主干 + 按需挂载独立专家”的架构与训练协议推广到持续学习场景，使模型随时间不断吸收新知识而彻底免于灾难性遗忘？</li>
+<li><strong>更优的无参数路由器训练方法（How to better train a nonparametric router?）</strong>：如何进一步优化无参数/原型路由器的嵌入表示、温度校准与域间区分度，以抹平与全量无限制联合训练之间剩余的 ~10% 性能差距？</li>
+</ol>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-035/"><span class="pager-dir">← 上一讲 (L35)</span><span class="pager-title">L35 SGLang 性能优化</span></a>
+        <a class="pager-card next" href="../lecture-078/"><span class="pager-dir">下一讲 (L78) →</span><span class="pager-title">L78 Iris 多卡 Triton 编程</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-报告导览与核心议题slides-18">1. 报告导览与核心议题（Slides 1–8）</a></li><li class="toc-h2"><a href="#2-问题动机标准语言模型训练假设-vs-现实数据约束slides-913">2. 问题动机：标准语言模型训练假设 vs. 现实数据约束（Slides 9–13）</a></li><li class="toc-h3"><a href="#21-标准中心化训练的二元假设slide-9">2.1 标准中心化训练的二元假设（Slide 9）</a></li><li class="toc-h3"><a href="#22-现实数据生态的连续谱与治理约束slides-1013">2.2 现实数据生态的连续谱与治理约束（Slides 10–13）</a></li><li class="toc-h2"><a href="#3-flexolmo-架构全景模块化分布式训练slides-1419">3. FlexOlmo 架构全景：模块化分布式训练（Slides 14–19）</a></li><li class="toc-h2"><a href="#4-既有备选方案剖析模型合并-vs-传统-moe-合并slides-2035">4. 既有备选方案剖析：模型合并 vs. 传统 MoE 合并（Slides 20–35）</a></li><li class="toc-h3"><a href="#41-方案一模型合并option-1-model-mergingslides-2024">4.1 方案一：模型合并（Option 1: Model Merging，Slides 20–24）</a></li><li class="toc-h3"><a href="#42-方案二moe-合并与标准-moe-结构回顾option-2-moe-mergingslides-2535">4.2 方案二：MoE 合并与标准 MoE 结构回顾（Option 2: MoE Merging，Slides 25–35）</a></li><li class="toc-h2"><a href="#5-flexolmo-核心技术方案slides-3646">5. FlexOlmo 核心技术方案（Slides 36–46）</a></li><li class="toc-h3"><a href="#51-方案一协同感知独立训练solution-1-learning-to-coordinateslides-3639">5.1 方案一：协同感知独立训练（Solution 1: Learning to Coordinate，Slides 36–39）</a></li><li class="toc-h3"><a href="#52-方案二无参数-领域对齐路由器solution-2-nonparametric-routerslides-4041">5.2 方案二：无参数 / 领域对齐路由器（Solution 2: Nonparametric Router，Slides 40–41）</a></li><li class="toc-h3"><a href="#53-路由协调负载均衡与隐私移除保证slides-4246">5.3 路由协调、负载均衡与隐私移除保证（Slides 42–46）</a></li><li class="toc-h2"><a href="#6-实验配置与评测基准slides-4757">6. 实验配置与评测基准（Slides 47–57）</a></li><li class="toc-h3"><a href="#61-数据集划分公开-模拟专有-真实专有slides-4750">6.1 数据集划分：公开 + 模拟专有 + 真实专有（Slides 47–50）</a></li><li class="toc-h3"><a href="#62-模型规格与训练超参数slide-51">6.2 模型规格与训练超参数（Slide 51）</a></li><li class="toc-h3"><a href="#63-主基准测试结果slides-5256">6.3 主基准测试结果（Slides 52–56）</a></li><li class="toc-h3"><a href="#64-精确退出实验opt-out-experimentsslide-57">6.4 精确退出实验（Opt-out Experiments，Slide 57）</a></li><li class="toc-h2"><a href="#7-全讲总结与开放研究问题slides-5867">7. 全讲总结与开放研究问题（Slides 58–67）</a></li><li class="toc-h3"><a href="#71-核心结论总结slides-5861">7.1 核心结论总结（Slides 58–61）</a></li><li class="toc-h3"><a href="#72-面向未来的四大开放问题open-problemsslides-6266">7.2 面向未来的四大开放问题（Open Problems，Slides 62–66）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/widgets.js"></script>
+</body>
+</html>

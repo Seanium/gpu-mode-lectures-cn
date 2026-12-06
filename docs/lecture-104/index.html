@@ -1,0 +1,728 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 104: Gluon — 具备底层硬件控制力的 Tile GPU 编程 · 完整讲义版 · GPU MODE</title>
+  <meta name="description" content="Peter Bell, Mario Lezcano &amp; Keren Zhou · 显式布局、TMA、WGMMA/tcgen05、TMEM 与 Warp Specialization" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>完整讲义版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lecture-104/" class="">交互精学版</a>
+        <a href="./" class="active">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_104" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link active" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L104 · 完整讲义版</div>
+        <h1 class="chapter-title">Lecture 104: Gluon — 具备底层硬件控制力的 Tile GPU 编程</h1>
+        <p class="chapter-subtitle">Peter Bell, Mario Lezcano &amp; Keren Zhou · 显式布局、TMA、WGMMA/tcgen05、TMEM 与 Warp Specialization</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_104" target="_blank" rel="noopener">gpu-mode/lectures/lecture_104 ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lecture-104/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲是 GPU MODE 课程的第 104 讲，由 OpenAI 的 <strong>Peter Bell、Mario Lezcano 与 Keren Zhou</strong> 共同主讲，主题为 <strong>Gluon：具备底层硬件控制力的分块（Tile-Based）GPU 编程语言</strong>。作为直接构建在 Triton 编译器栈内部（TTGIR 层级）的显式底层方言，Gluon 旨在解决 Hopper 与 Blackwell 等新一代 GPU 架构上高阶块级抽象难以触及硬件理论极限（Speed-of-Light, SOL）的工程痛点。</p>
+<p>本讲系统性地展开四个核心模块：</p>
+<ol>
+<li><strong>Gluon 语言引言</strong>：从 Ampere 到 Blackwell 的架构演进动机、与 Triton 及 CuTe DSL 的定位对比，以及显式布局、Warp 特化、静态共享内存、硬件异步原语与编译自动化边界；</li>
+<li><strong>线性布局（Linear Layouts）深度解析</strong>：基于二元有限域 $\mathbb{F}_2$ 的统一布局代数，覆盖寄存器、共享内存与张量内存（TMEM），并自动化推导最优 Swizzle、向量化与 Warp Shuffle 序列；</li>
+<li><strong>实战案例：Blackwell SOL 级矩阵乘法</strong>：串联 <code>tcgen05.mma</code>、TMEM、2-CTA 协同计算、TMA Multicast、Cluster Launch Control（CLC）动态调度与多分区 Warp 特化流水线；</li>
+<li><strong>开发者工具链</strong>：Proton 细粒度性能剖析与 B200 实测（持平并局部超越 cuBLAS）、四大编译插桩检测器（<code>consan</code> / <code>iisan</code> / <code>fpsan</code> / <code>gsan</code>）以及交互式 Linear Layout Visualizer。</li>
+</ol>
+<hr>
+<h2 id="1-gluon-引言动机定位与语言设计">1. Gluon 引言：动机、定位与语言设计</h2>
+<h3 id="11-回顾-triton高抽象层级的分块编程模型">1.1 回顾 Triton：高抽象层级的分块编程模型</h3>
+<p>在标准 Triton 中，开发者以<strong>线程块（Block / CTA）</strong>为粒度编写分块矩阵乘法（GEMM），所有数据布局、共享内存分配、软件流水线调度与 Warp 级同步均由编译器隐式自动完成：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul_kernel</span>(<span class="hljs-params">A, B, C</span>):
+    <span class="hljs-comment"># Compute C = A @ B</span>
+    m, n = compute_idxs(A, B, C)
+    acc = tl.zeros(C.block_shape, dtype=tl.float32)
+    <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> tl.<span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, A.shape[<span class="hljs-number">1</span>], A.block_shape[<span class="hljs-number">1</span>],
+                      num_stages=<span class="hljs-number">4</span>, warp_specialize=<span class="hljs-literal">True</span>):
+        a = A.load([m, k])      <span class="hljs-comment"># [BLOCK_M, BLOCK_K]</span>
+        b = B.load([n, k]).T    <span class="hljs-comment"># [BLOCK_K, BLOCK_N]</span>
+        acc += tl.dot(a, b)     <span class="hljs-comment"># [BLOCK_M, BLOCK_N]</span>
+    C.store([m, n], acc)
+</code></pre>
+<p>Triton 的核心优势非常明确：</p>
+<ul>
+<li><strong>高层、面向 Tile 的 GPU 编程范式</strong>：开发者只需表达数学上的分块加载、矩阵乘与写回；</li>
+<li><strong>优秀的投入产出比（Effort/Reward Ratio）与良好的基准性能</strong>：通常能快速达到 ~80% SOL 或更高的硬件吞吐；</li>
+<li><strong>编译器接管了大量底层复杂性</strong>：包括寄存器映射、共享内存 Swizzle、异步拷贝流水线以及部分自动 Warp 特化。</li>
+</ul>
+<h3 id="12-为什么需要一门新语言从-ampere-到-blackwell-的调度范式裂变">1.2 为什么需要一门新语言：从 Ampere 到 Blackwell 的调度范式裂变</h3>
+<p>当硬件从 Ampere 演进至 Hopper 与 Blackwell 时，硬件执行模型与标准 Triton 的「统一块级（Block-Level）编程模型」之间出现了根本性的结构错配。</p>
+<h4>Ampere 架构：对称执行与块级抽象高度契合</h4>
+<p>在 Ampere（SM80）上，最优 GEMM 内核通常<strong>不需要 Warp 特化（Warp Specialization）</strong>。CTA 内的所有 Warp（例如 <code>warp 0</code> 到 <code>warp 3</code>）执行完全对称的指令流，仅在共享内存数据就绪处通过 <code>sync</code> 同步，随后共同执行 <code>mma</code>、推进主循环并完成 <code>epilogue</code>：</p>
+<pre><code class="hljs language-text">Ampere（对称块级执行模型，无 Warp 特化）：
+warp 0:  [load a] -&gt; [load b] -&gt; [sync] -&gt; [mma] -&gt; [loop] -&gt; [epilogue]
+warp 1:  [load a] -&gt; [load b] -&gt; [sync] -&gt; [mma] -&gt; [loop] -&gt; [epilogue]
+warp 2:  [load a] -&gt; [load b] -&gt; [sync] -&gt; [mma] -&gt; [loop] -&gt; [epilogue]
+warp 3:  [load a] -&gt; [load b] -&gt; [sync] -&gt; [mma] -&gt; [loop] -&gt; [epilogue]
+</code></pre>
+<p>这种对称结构与 Triton 的「单块程序视角（SPMD over Tiles）」天然吻合，编译器只需按统一模式展开流水线即可接近硬件上限。</p>
+<h4>Blackwell 架构：必须引入非对称 Warp 特化</h4>
+<p>在 Blackwell（SM100）上，TMA 异步张量引擎、<code>tcgen05</code> 单线程发射异步矩阵核心与独立张量内存（TMEM）彻底改变了最优执行形态：<strong>必须采用 Warp 特化（Warp-Specialization）</strong>，将不同职责拆分到异构的 Warp 分区中并发推进：</p>
+<pre><code class="hljs language-text">Blackwell（非对称 Warp 特化执行模型）：
+warp 0:  [wait mma] -&gt; [epilogue] -&gt; [loop]
+warp 1:  [wait mma] -&gt; [epilogue] -&gt; [loop]
+warp 2:  [wait mma] -&gt; [epilogue] -&gt; [loop]
+warp 3:  [wait mma] -&gt; [epilogue] -&gt; [loop]
+warp 4:  [wait mma] -&gt; [load a]   -&gt; [load b] -&gt; [loop]
+warp 5:  [wait load]-&gt; [mma]      -&gt; [loop]
+</code></pre>
+<p>由此暴露出纯块级高阶抽象的表达力瓶颈：</p>
+<ul>
+<li><strong>与块级编程模型失配</strong>：在统一循环体中很难精确表达跨分区异步生产者/消费者拓扑、定制化 <code>mbarrier</code> 阶段翻转策略以及精细的寄存器/TMEM 预算切分；</li>
+<li><strong>编译器启发式可能错失最优调度（Best Schedule）</strong>：在面向前沿 GEMM、FlashAttention 或低比特（如 FP4/MXFP4）内核时，自动布局推导与自动流水线 Pass 往往无法稳定命中硬件最优解。</li>
+</ul>
+<h3 id="13-引入-gluon目标与工程权衡">1.3 引入 Gluon：目标与工程权衡</h3>
+<p>针对上述矛盾，OpenAI 在 Triton 编译器基础设施之上设计了 <strong>Gluon</strong>（直接面向 Triton 编译器内部 TTGIR 语义层的显式前端方言）。</p>
+<p><strong>核心目标（Goals）</strong>：</p>
+<ul>
+<li><strong>更低层级，但仍保持高生产力</strong>：避免回退到纯手写 PTX/CUDA 线程级样板代码；</li>
+<li><strong>高度熟悉的 Triton 风格 API</strong>：延续 <code>@gluon.jit</code>、<code>gl.arange</code>、<code>gl.load</code>、<code>gl.store</code> 等心智模型；</li>
+<li><strong>赋能内核专家（Empower kernel experts）</strong>：将布局、显式内存空间、异步原语与 Warp 分区控制权交还给开发者；</li>
+<li><strong>交付硬件理论极限性能（SOL Performance）</strong>：与手工极致调优的 cuBLAS/CUTLASS 内核正面竞争。</li>
+</ul>
+<p><strong>明确权衡（Trade-offs）</strong>：</p>
+<ul>
+<li><strong>不可跨代/跨平台自动移植（Not portable）</strong>：内核直接绑定特定架构原语与硬件布局；</li>
+<li><strong>编写门槛更高（Harder to write）</strong>：开发者必须准确理解目标 GPU 的微架构、内存空间与异步同步协议。</li>
+</ul>
+<h3 id="14-核心语言抽象">1.4 核心语言抽象</h3>
+<h4>1. 显式张量布局（Tensor Layouts）</h4>
+<p>在 Gluon 中，每个寄存器张量都携带显式布局类型，精确刻画逻辑张量元素如何分布到硬件线程（寄存器、Lane、Warp、CTA）上：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">inplace_abs</span>(<span class="hljs-params">x_ptr, BLOCK: gl.constexpr, layout: gl.constexpr</span>):
+    idxs = gl.arange(<span class="hljs-number">0</span>, BLOCK, layout=layout)
+    x = gl.load(x_ptr + idxs)
+    gl.store(x_ptr + idxs, gl.<span class="hljs-built_in">abs</span>(x))
+</code></pre>
+<p>布局体系的关键特性包括：</p>
+<ul>
+<li><strong>常见布局类型</strong>：<code>BlockedLayout</code>、<code>SliceLayout</code>、<code>NVMMADistributedLayout</code>、<code>DotOperandLayout</code>、<code>NVMMASharedLayout</code>、<code>SwizzledSharedLayout</code>、<code>TensorMemoryLayout</code> 等；</li>
+<li><strong>延迟决策机制</strong>：提供 <code>AutoLayout</code> 与 <code>CoalescedLayout</code>，允许在非关键路径上将布局选择权交回给编译器；</li>
+<li><strong>统一数学底座</strong>：全部泛化为统一的<strong>线性布局（Linear Layout）</strong>。</li>
+</ul>
+<p>显式布局为专家提供的<strong>额外控制力（Extra control）</strong>：</p>
+<ul>
+<li><strong>间接控制张量算子的底层 Lowering 路径</strong>：改变输入/输出布局即可决定底层选用向量化访存、Shuffle 还是矩阵搬运指令；</li>
+<li><strong>精确掌控布局转换与重算时机</strong>：显式决定何时调用 <code>gl.convert_layout</code> 付出转换代价，或通过重算（Recompute）规避共享内存往返；</li>
+<li><strong>探索非常规布局</strong>：自由实验针对特定算子或新型数据格式（如 FP4 打包）的非标准数据排布。</li>
+</ul>
+<h4>2. 显式 Warp 特化（Warp Specialization）</h4>
+<p>Gluon 通过 <code>gl.warp_specialize</code> 原语提供结构化的 <strong>Fork-Join 模型</strong>：</p>
+<ul>
+<li>包含一个<strong>默认分区（Default partition）</strong>与若干<strong>工作分区（Worker partitions）</strong>；</li>
+<li>每个分区独立运行各自的子内核逻辑（拥有专属的 Warp 数量与寄存器配额），并在汇合点进入 <strong>Continuation</strong> 继续执行。</li>
+</ul>
+<pre><code class="hljs language-text">                  ┌──&gt; Default Worker ──┐
+Default ──&gt; gl.warp_specialize ─┼──&gt; Worker 1 ────────┼──&gt; Continuation
+                  └──&gt; Worker 2 ────────┘
+</code></pre>
+<h4>3. 显式共享内存与张量内存空间（Shared Memory / TMEM）</h4>
+<p>Gluon 将片上内存显式暴露为带布局与多级缓冲维度的内存句柄（如 <code>gl.allocate_shared_memory</code>、Blackwell 下的张量内存分配 <code>allocate_tensor_memory</code>）：</p>
+<pre><code class="hljs language-python">smem = gl.allocate_shared_memory(
+    [<span class="hljs-number">3</span>, BLOCK], layout=SwizzledSharedLayout(...)
+)
+smem.index(<span class="hljs-number">0</span>).store(x)
+y = smem.index(<span class="hljs-number">0</span>).load(layout)
+</code></pre>
+<p>其设计要点包括：</p>
+<ul>
+<li><strong>编译期静态分配器（Compile-time static allocator）</strong>：所有片上缓冲区在编译期完成偏移布局规划；</li>
+<li><strong>支撑 Warp 特化分区间通信</strong>：不同 Warp 分区通过共享内存与 TMEM 句柄安全传递数据；</li>
+<li><strong>支持动态索引（Dynamic indexing）</strong>：配合多阶段缓冲（如 <code>[3, BLOCK]</code>）自然构建任意深度的环形软件流水线（Software Pipelining）。</li>
+</ul>
+<h4>4. 显式异步硬件原语（Hardware Intrinsics）</h4>
+<p>Gluon 直接按硬件平台命名空间暴露底层异步指令（如 TMA、<code>mbarrier</code>、Hopper <code>warpgroup_mma</code> 与 Blackwell <code>tcgen05_mma</code> / <code>tcgen05_mma_scaled</code>）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">from</span> […].nvidia.blackwell <span class="hljs-keyword">import</span> mbarrier, tma
+
+<span class="hljs-meta">@gluon.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">load_with_tma</span>(<span class="hljs-params">desc, coord, layout</span>):
+    bar = mbarrier.allocate_mbarrier()
+    smem = gl.allocate_shared_memory(...)
+    mbarrier.init(count=<span class="hljs-number">1</span>)
+    mbarrier.expect(bar, desc.nbytes_per_cta)
+    tma.async_load(desc, coords, bar, smem)
+    mbarrier.wait(bar, phase=<span class="hljs-number">0</span>)
+    <span class="hljs-keyword">return</span> smem.load(layout)
+</code></pre>
+<p>关键特征：</p>
+<ul>
+<li><strong>直接暴露 Tensor Core、TMA、mbarrier 等硬件原语</strong>；</li>
+<li><strong>要求开发者理解底层硬件语义</strong>（例如事务字节数期望 <code>expect</code> 与相位翻转 <code>phase</code>）；</li>
+<li><strong>原生支撑显式异步编程</strong>，消除编译器盲猜流水线阶段带来的性能不确定性。</li>
+</ul>
+<h4>5. 构建可复用抽象（Building Abstractions：<code>@gluon.aggregate</code>）</h4>
+<p>为了防止显式管理大量环形缓冲索引和 <code>mbarrier</code> 相位导致代码臃肿出错，Gluon 引入了不可变聚合体机制 <code>@gluon.aggregate</code> 与返回值使用强制检查 <code>@gluon.must_use_result</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.aggregate</span>
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">BarrierCounter</span>:
+    index: gl.tensor
+    phase: gl.tensor
+    num_barriers: gl.constexpr
+
+<span class="hljs-meta">    @gluon.must_use_result</span>
+<span class="hljs-meta">    @gluon.jit</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">increment</span>(<span class="hljs-params">self</span>):
+        next_index = <span class="hljs-variable language_">self</span>.index + <span class="hljs-number">1</span>
+        rollover = next_index == <span class="hljs-variable language_">self</span>.num_barriers
+        index = gl.where(rollover, <span class="hljs-number">0</span>, next_index)
+        phase = gl.where(rollover, <span class="hljs-variable language_">self</span>.phase ^ <span class="hljs-number">1</span>, <span class="hljs-variable language_">self</span>.phase)
+        <span class="hljs-keyword">return</span> BarrierCounter(index, phase, <span class="hljs-variable language_">self</span>.num_barriers)
+</code></pre>
+<ul>
+<li><strong>数据与方法封装一体</strong>：将状态字段与 <code>@gluon.jit</code> 设备端方法绑定；</li>
+<li><strong>严格的不可变语义（Immutable）</strong>：与 SSA 编译表示无缝对接，每次 <code>increment()</code> 返回新实例；<code>@gluon.must_use_result</code> 防止开发者遗漏接收更新后的相位/索引而引发死锁。</li>
+</ul>
+<h3 id="15-gluon-编译器依然替你完成了什么">1.5 Gluon 编译器依然替你完成了什么？</h3>
+<p>尽管 Gluon 给予开发者底层控制权，它并未退化为裸汇编——编译器依然承担了四大类高价值、易出错的底层自动化工作：</p>
+<ol>
+<li><strong>高级 Lowering（Advanced lowerings）</strong>：
+复杂带掩码访存、通用布局转换与跨线程归约仍由编译器自动生成最优指令序列：<pre><code class="hljs language-python">x = gl.load(ptrs, mask=mask, other=other)
+y = gl.convert_layout(x, layout)
+z = gl.<span class="hljs-built_in">sum</span>(y, axis=-<span class="hljs-number">1</span>)
+</code></pre>
+</li>
+<li><strong>提升抽象层级（Raising abstraction level）</strong>：
+单个高层硬件原语调用可根据张量分块大小自动展开为多条底层硬件指令：<pre><code class="hljs language-python"><span class="hljs-comment"># May expand to many TMA instructions</span>
+a = tma.async_load(desc, [m, k], mbar, smem)
+<span class="hljs-comment"># May expand to many MMA instructions</span>
+tcgen05_mma(a, b, acc)
+</code></pre>
+</li>
+<li><strong>静态内存活跃区间复用分配（Static memory allocation）</strong>：
+对于互斥分支中分配的共享内存，编译器基于活跃性分析自动复用地址空间：<pre><code class="hljs language-python"><span class="hljs-comment"># memory usage = max(smem1.nbytes, smem2.nbytes)</span>
+<span class="hljs-keyword">if</span> cond:
+    smem1 = gl.allocate_shared_memory(...)
+<span class="hljs-keyword">else</span>:
+    smem2 = gl.allocate_shared_memory(...)
+</code></pre>
+</li>
+<li><strong>自动屏障与异步代理栅栏插入（Barrier &amp; Async-proxy fence insertion）</strong>：
+编译器自动维护常规访存与异步硬件引擎（Async Proxy）之间的内存可见性，极大降低隐蔽的数据竞争风险：<pre><code class="hljs language-python"><span class="hljs-comment"># 1. 自动插入 bar.sync</span>
+smem.store(x)
+<span class="hljs-comment"># Implicit bar.sync inserted</span>
+y = smem.load(y_layout)
+
+<span class="hljs-comment"># 2. 自动插入 async proxy fence（fence.proxy.async.shared::cta）</span>
+smem.store(result)
+<span class="hljs-comment"># Implicit async proxy fence inserted</span>
+tma.async_store(desc, coords, mbar, smem)
+</code></pre>
+</li>
+</ol>
+<h3 id="16-triton-vs-gluon-vs-cute-dsl-全维度对比">1.6 Triton vs Gluon vs CuTe DSL 全维度对比</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">维度</th>
+<th style="text-align:left">Triton</th>
+<th style="text-align:left">Gluon</th>
+<th style="text-align:left">CuTe DSL</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>核心抽象（Abstraction）</strong></td>
+<td style="text-align:left">抽象分块（Abstract Tiles）</td>
+<td style="text-align:left">带显式布局的分块（Tiles w/ Layouts）</td>
+<td style="text-align:left">PTX + 布局工具库（PTX + Layout Utils）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>编程粒度（Level）</strong></td>
+<td style="text-align:left">线程块级（Block）</td>
+<td style="text-align:left">Warp 分区级（Warp Partitions）</td>
+<td style="text-align:left">单线程级（Thread）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>性能表现（Performance）</strong></td>
+<td style="text-align:left">~80% SOL 或更高</td>
+<td style="text-align:left">SOL（理论极限）</td>
+<td style="text-align:left">SOL（理论极限）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>多硬件厂商支持（Multi-Vendor）</strong></td>
+<td style="text-align:left">支持（✅）</td>
+<td style="text-align:left">支持（✅）</td>
+<td style="text-align:left">不支持（❌）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>跨架构可移植性（Portable）</strong></td>
+<td style="text-align:left">支持（✅）</td>
+<td style="text-align:left">不支持（❌）</td>
+<td style="text-align:left">不支持（❌）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>布局体系（Layouts）</strong></td>
+<td style="text-align:left">隐藏（Hidden）</td>
+<td style="text-align:left">线性布局（Linear Layouts）</td>
+<td style="text-align:left">CuTe 布局（CuTe Layouts）</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="2-线性布局深度解析linear-layouts-deep-dive">2. 线性布局深度解析（Linear Layouts Deep-Dive）</h2>
+<h3 id="21-传统布局体系的碎片化困境">2.1 传统布局体系的碎片化困境</h3>
+<p>在引入 Linear Layouts 之前，Triton 编译器内部为不同存储层级与硬件指令维护了大量彼此割裂的专用布局类（每类都需要手工编写两两转换与推导规则）：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Register Layouts（寄存器布局）</span>
+BlockedLayout([<span class="hljs-number">2</span>, <span class="hljs-number">2</span>], [<span class="hljs-number">4</span>, <span class="hljs-number">8</span>], [<span class="hljs-number">2</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">0</span>])
+SliceLayout(dim=<span class="hljs-number">1</span>, layout)
+<span class="hljs-comment"># mma.sync register layouts (for A, B, and C, for each dtype)</span>
+<span class="hljs-comment"># amd WMMA layouts</span>
+
+<span class="hljs-comment"># Shared memory layouts（共享内存布局）</span>
+NVMMASharedLayout(
+    swizzle_byte_width=<span class="hljs-number">32</span>, element_bitwidth=<span class="hljs-number">16</span>,
+    rank=<span class="hljs-number">2</span>, transposed=<span class="hljs-literal">False</span>, fp4_padded=<span class="hljs-literal">False</span>
+)
+SwizzledSharedLayout(vec=<span class="hljs-number">1</span>, per_phase=<span class="hljs-number">1</span>, max_phase=<span class="hljs-number">1</span>, order=[<span class="hljs-number">0</span>])
+
+<span class="hljs-comment"># Tensor memory Layouts（Blackwell 张量内存布局）</span>
+TensorMemoryLayout(block=tmem_shape, col_stride=<span class="hljs-number">1</span>, two_ctas=two_ctas)
+TensorMemoryScalesLayout()
+</code></pre>
+<p>例如常见的分块布局：</p>
+<pre><code class="hljs language-python">ttgl.BlockedLayout(
+    size_per_thread=[<span class="hljs-number">2</span>, <span class="hljs-number">2</span>],
+    threads_per_warp=[<span class="hljs-number">4</span>, <span class="hljs-number">8</span>],
+    warps_per_cta=[<span class="hljs-number">2</span>, <span class="hljs-number">1</span>],
+    order=[<span class="hljs-number">1</span>, <span class="hljs-number">0</span>]
+)
+</code></pre>
+<h3 id="22-布局的数学本质从硬件坐标到张量坐标的函数">2.2 布局的数学本质：从硬件坐标到张量坐标的函数</h3>
+<p>布局（Layout）描述的是<strong>数据在物理硬件资源中的排布关系</strong>。最直接、严谨的建模方式，是将其定义为一个<strong>从硬件坐标空间映射到逻辑矩阵/张量坐标空间的函数</strong>：</p>
+<p>\[L: (\text{register}, \text{lane}, \text{warp}, \text{cta}) \longrightarrow (\text{dim}_0, \text{dim}_1, \dots)\]</p>
+<p>以前述 $16 \times 16$ 矩阵上的 <code>BlockedLayout(size_per_thread=[2, 2], threads_per_warp=[4, 8], warps_per_cta=[2, 1], order=[1, 0])</code> 为例，在 Gluon 中它可以无损表示为如下的 <code>DistributedLinearLayout</code>：</p>
+<pre><code class="hljs language-python">ttgl.DistributedLinearLayout(
+    reg_bases  = [[<span class="hljs-number">0</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">0</span>]],
+    lane_bases = [[<span class="hljs-number">0</span>, <span class="hljs-number">2</span>], [<span class="hljs-number">0</span>, <span class="hljs-number">4</span>], [<span class="hljs-number">0</span>, <span class="hljs-number">8</span>], [<span class="hljs-number">2</span>, <span class="hljs-number">0</span>], [<span class="hljs-number">4</span>, <span class="hljs-number">0</span>]],
+    warp_bases = [[<span class="hljs-number">8</span>, <span class="hljs-number">0</span>]],
+    shape      = [<span class="hljs-number">16</span>, <span class="hljs-number">16</span>]
+)
+</code></pre>
+<ul>
+<li>每个线程持有 4 个元素（$2^2$），由寄存器位基向量 <code>[0, 1]</code>（列步长 1）和 <code>[1, 0]</code>（行步长 1）张成 $2 \times 2$ 子块；</li>
+<li>Warp 内 32 个线程（$2^5$）的前 3 个比特沿列方向步进 <code>2, 4, 8</code>（覆盖 $8 \times 2 = 16$ 列），后 2 个比特沿行方向步进 <code>2, 4</code>（覆盖 $4 \times 2 = 8$ 行）；</li>
+<li>2 个 Warp（$2^1$）通过 <code>warp_bases=[[8, 0]]</code> 沿行方向拼接成完整的 $16 \times 16$ 矩阵。</li>
+</ul>
+<h3 id="23-典型硬件与算子的线性布局实例">2.3 典型硬件与算子的线性布局实例</h3>
+<h4>实例 1：NVIDIA <code>mma.sync</code> 矩阵指令布局</h4>
+<p>对于 Ampere <code>mma.sync</code>（<code>version=[2, 0]</code>，<code>warps_per_cta=[4, 1]</code>，<code>instr_shape=[16, 8]</code>），其传统描述符与等价的 <code>DistributedLinearLayout</code> 如下：</p>
+<pre><code class="hljs language-python">ttgl.NVMMADistributedLayout(
+    version=[<span class="hljs-number">2</span>, <span class="hljs-number">0</span>],
+    warps_per_cta=[<span class="hljs-number">4</span>, <span class="hljs-number">1</span>],
+    instr_shape=[<span class="hljs-number">16</span>, <span class="hljs-number">8</span>]
+)
+
+<span class="hljs-comment"># 等价的线性布局表示（64x16 Tile）</span>
+ttgl.DistributedLinearLayout(
+    reg_bases  = [[<span class="hljs-number">0</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">8</span>, <span class="hljs-number">0</span>], [<span class="hljs-number">0</span>, <span class="hljs-number">8</span>]],
+    lane_bases = [[<span class="hljs-number">0</span>, <span class="hljs-number">2</span>], [<span class="hljs-number">0</span>, <span class="hljs-number">4</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">0</span>], [<span class="hljs-number">2</span>, <span class="hljs-number">0</span>], [<span class="hljs-number">4</span>, <span class="hljs-number">0</span>]],
+    warp_bases = [[<span class="hljs-number">16</span>, <span class="hljs-number">0</span>], [<span class="hljs-number">32</span>, <span class="hljs-number">0</span>]],
+    shape      = [<span class="hljs-number">64</span>, <span class="hljs-number">16</span>]
+)
+</code></pre>
+<p>原本复杂的硬件寄存器交错排布（每个线程持有相距 8 行的两个 $1 \times 2$ 片段，再在列方向重复 <code>0, 8</code>），在基向量表示下一目了然。</p>
+<h4>实例 2：归约（Reduction）与广播（Broadcasting）</h4>
+<p>在线性布局框架下，沿某维度归约（或反向广播）无需特殊处理，只需丢弃被归约维度的坐标分量，对应的硬件基向量自动坍缩为零向量 <code>[0]</code>（表示这些硬件维度持有相同的广播副本）：</p>
+<pre><code class="hljs language-python">linear = ttgl.DistributedLinearLayout(
+    reg_bases  = [[<span class="hljs-number">0</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">0</span>]],
+    lane_bases = [[<span class="hljs-number">0</span>, <span class="hljs-number">2</span>], [<span class="hljs-number">0</span>, <span class="hljs-number">4</span>], [<span class="hljs-number">0</span>, <span class="hljs-number">8</span>], [<span class="hljs-number">2</span>, <span class="hljs-number">0</span>], [<span class="hljs-number">4</span>, <span class="hljs-number">0</span>]],
+    warp_bases = [[<span class="hljs-number">8</span>, <span class="hljs-number">0</span>]],
+    shape      = [<span class="hljs-number">16</span>, <span class="hljs-number">16</span>]
+)
+
+gl.static_assert(x.layout == linear)
+y = gl.<span class="hljs-built_in">sum</span>(x, dim=<span class="hljs-number">1</span>)
+gl.static_assert(y.layout == SliceLayout(dim=<span class="hljs-number">1</span>, linear))
+
+<span class="hljs-comment"># SliceLayout(dim=1, linear) 的等价线性布局：</span>
+<span class="hljs-built_in">slice</span> = ttgl.DistributedLinearLayout(
+    reg_bases  = [[<span class="hljs-number">1</span>]],
+    lane_bases = [[<span class="hljs-number">0</span>], [<span class="hljs-number">0</span>], [<span class="hljs-number">0</span>], [<span class="hljs-number">2</span>], [<span class="hljs-number">4</span>]],
+    warp_bases = [[<span class="hljs-number">8</span>]],
+    shape      = [<span class="hljs-number">16</span>]
+)
+</code></pre>
+<p>观察 <code>lane_bases=[[0], [0], [0], [2], [4]]</code>：原本映射到列维度的 3 个 Lane 比特（<code>[0,2], [0,4], [0,8]</code>）在沿 <code>dim=1</code> 求和后全部变为 <code>[0]</code>，精准表达了同一行内 8 个 Lane 持有完全相同的归约结果（广播状态）。</p>
+<h3 id="24-严格定义与-swizzling-的统一建模">2.4 严格定义与 Swizzling 的统一建模</h3>
+<blockquote>
+<p><strong>定义（Linear Layout）</strong>：一个线性布局本质上是<strong>二元有限域 $\mathbb{F}_2$ 上的线性映射</strong>。</p>
+</blockquote>
+<ul>
+<li>回顾有限域 $\mathbb{F}_2 = \{0, 1\}$：以按位异或（<strong>XOR</strong>, $\oplus$）作为加法运算，以按位与（<strong>AND</strong>, $\land$）作为乘法运算；</li>
+<li>通俗而言，线性布局就是一个<strong>二值矩阵（Binary Matrix）</strong>，将硬件索引的二进制比特向量与该矩阵做「AND + XOR」矩阵向量乘法，即可得到逻辑张量坐标的二进制比特向量。</li>
+</ul>
+<p><strong>为何选择 $\mathbb{F}_2$ 而非普通整数域 $\mathbb{Z}$？</strong>
+核心原因在于 GPU 共享内存广泛采用的 <strong>XOR Swizzling</strong>（用于消除 32-Bank 冲突）在整数域中是非线性的，但在 $\mathbb{F}_2$ 上却是纯粹的线性变换！将列地址与行地址的高位做异或，在 $\mathbb{F}_2$ 矩阵中仅仅表现为在对应的非对角位置填入 <code>1</code>。因此，寄存器分块、MMA 片段排布、共享内存 Bank Swizzling、归约广播以及多 CTA 分割全都被统一进了同一套线性代数体系中。</p>
+<h3 id="25-linear-layouts-为编译器与-gluon-带来的核心红利">2.5 Linear Layouts 为编译器与 Gluon 带来的核心红利</h3>
+<ol>
+<li><strong>良定义（Well-defined）</strong>：提供了坚实的统一数学框架来构建 Gluon；从根源上消除了旧版 Triton 编译器中绝大多数因碎片化布局特判引发的历史 Bug；</li>
+<li><strong>简洁性（Simplicity）</strong>：所有推理归结为经典线性代数运算（矩阵乘法、求逆、核空间与秩分析）；</li>
+<li><strong>完备性（Completeness）</strong>：将复杂的硬件访存与转换问题直接翻译为线性代数方程——例如，当数据以布局 $A$ 存于寄存器而目标共享内存布局为 $B$ 时，直接通过映射复合求出每个 <code>(register, lane, warp)</code> 对应的精确共享内存索引；</li>
+<li><strong>通用 Lowering（Generic lowerings）</strong>：由于编译器掌握输入/输出布局的完整代数结构，所有优化都可以以通用算法编写：
+<ul>
+<li>无论具体寄存器布局和共享内存布局为何，编译器都能自动判断能否使用 <code>stmatrix</code>、<code>stmatrix.trans</code> 还是 <code>st.shared</code>，并自动推导出最大合法向量化宽度；</li>
+</ul>
+</li>
+<li><strong>最优布局转换（Optimal layout conversions）</strong>：
+<ul>
+<li><strong>自动推导最优 Swizzling</strong>：针对任意一对线性布局与任意访存指令（<code>ld.shared</code>、<code>ldmatrix</code> 等），自动计算使向量化最大化且 Bank Conflict 最小化的共享内存 Swizzle 方案——即使是矩阵转置或非常规花式访存模式也能自动最优生成；</li>
+<li><strong>自动生成最优 Warp Shuffle 序列</strong>：若两个寄存器布局可在片内通过寄存器洗牌直接转换，编译器自动推导出指令数最少的 Shuffle 序列——<strong>能够自动生成与 FlashAttention-3（FA3）手工调优版本等价的 Shuffle 序列</strong>！</li>
+</ul>
+</li>
+</ol>
+<blockquote>
+<p><strong>延伸阅读论文</strong>：<em>Linear Layouts: Robust Code Generation of Efficient Tensor Computation Using $\mathbb{F}_2$</em>（<a href="https://arxiv.org/pdf/2505.23819">arXiv:2505.23819</a>）。</p>
+</blockquote>
+<hr>
+<h2 id="3-实战案例blackwell-sol-级矩阵乘法优化">3. 实战案例：Blackwell SOL 级矩阵乘法优化</h2>
+<h3 id="31-gpu-矩阵乘法基础与-blackwell-tcgen05-数据通路">3.1 GPU 矩阵乘法基础与 Blackwell <code>tcgen05</code> 数据通路</h3>
+<p>在经典 GPU 矩阵乘法 $C = A \times B$ 中，每个 CTA 负责计算输出矩阵 $C$ 的一个二维分块，沿 $K$ 维度迭代读取 $A$ Tile 与 $B$ Tile，数据沿着 <code>Global Memory -&gt; Shared Memory -&gt; Registers</code> 的层级管道流向各 Warp（Warp 0..3）。</p>
+<p>到了 NVIDIA Blackwell 架构，第五代 Tensor Core 引入了 <strong><code>tcgen05.mma</code></strong> 指令与全新的片上专用存储——<strong>张量内存（Tensor Memory, TMEM）</strong>，用于暂存 <code>tcgen05.mma</code> 的操作数与高精度累加器 $C$ Tile，彻底重构了数据通路：</p>
+<pre><code class="hljs language-text">Global Memory (A, B)
+   │  (cp.async / TMA)
+   ▼
+Shared Memory ← st.shared / cp.async
+   │
+   ▼
+tcgen05.mma
+   │
+   ▼
+Tensor Memory (TMEM) ──► C tile (累加器常驻 TMEM，不占用通用寄存器文件)
+   │  (tcgen05.ld)
+   ▼
+Registers
+   │  (st.shared)
+   ▼
+Shared Memory
+   │  (cp.async / TMA store)
+   ▼
+Global Memory (C)
+</code></pre>
+<h4>在 Gluon 中驱动 <code>tcgen05</code> 的四步标准流程</h4>
+<ol>
+<li>使用匹配的布局与 Tile 尺寸分配张量内存（<code>TensorMemoryLayout</code>）；</li>
+<li>将 $A$、$B$ 分块从全局内存异步拷贝至共享内存；</li>
+<li>调用 <code>tcgen05_mma</code> 将矩阵乘累加直接写入 TMEM；</li>
+<li>Epilogue 写回全局内存：依次完成 <code>tmem -&gt; reg</code>（<code>tcgen05.ld</code>）→ <code>reg -&gt; smem</code> → <code>smem -&gt; gmem</code>（TMA Store）。</li>
+</ol>
+<h3 id="32-核心优化一2-cta-协同计算模式2-cta-mode">3.2 核心优化一：2-CTA 协同计算模式（2-CTA Mode）</h3>
+<p>Blackwell <code>tcgen05.mma</code> 支持跨集群内两个相邻 CTA（CTA0 与 CTA1）协同执行一条更大尺寸的硬件 MMA 指令：</p>
+<ul>
+<li><strong>原理</strong>：CTA0 仅加载并存放 $A_0$ 与半块 $B_0$，CTA1 仅加载并存放 $A_1$ 与半块 $B_1$；执行 2-CTA <code>tcgen05.mma</code> 时，硬件跨分布式共享内存（DSMEM）让 CTA0 与 CTA1 <strong>共享彼此的 $B$ Tile</strong>，共同算出各自的完整输出分块 <code>C Tile (CTA0)</code> 与 <code>C Tile (CTA1)</code>；</li>
+<li><strong>收益</strong>：在启用更大 MMA 形状提升算术强度的同时，<strong>无需在两个 CTA 中重复拷贝同一份完整的 $B$ Tile</strong>，显著降低单 CTA 的共享内存占用与全局访存带宽消耗。</li>
+</ul>
+<p><strong>在 Gluon 中启用 2-CTA</strong>：</p>
+<ul>
+<li>在相关原语中开启 <code>two_ctas=True</code> 标志：
+<ul>
+<li><code>mbarrier.allocate_mbarrier(..., two_ctas=True)</code></li>
+<li><code>TensorMemoryLayout(..., two_ctas=True)</code></li>
+</ul>
+</li>
+<li>为加载的操作数分块指定正确的 <code>cga_layout</code>（CTA Group / Cluster 布局）；</li>
+<li><code>tcgen05_mma</code> 会<strong>依据操作数与累加器布局自动识别 2-CTA 模式</strong>；</li>
+<li><strong>编译期强校验</strong>：如果上述布局或标志配置不一致，程序将直接在编译期报错，杜绝静默硬件未定义行为。</li>
+</ul>
+<h3 id="33-核心优化二tma-多播tma-multicast">3.3 核心优化二：TMA 多播（TMA Multicast）</h3>
+<ul>
+<li><strong>Ampere 架构的带宽浪费</strong>：相邻的 CTA0 与 CTA1 若需要同一块 $B$ Tile，各自必须独立向全局内存/L2 发起加载请求；</li>
+<li><strong>Hopper / Blackwell 的 TMA Multicast</strong>：由 Cluster 内的单个发起者（例如 CTA0）发出一条带多播掩码的 TMA 异步加载指令，硬件自动将同一份数据<strong>一次读取并多播复制</strong>到 Cluster 内多个 CTA（如 CTA0 与 CTA1/CTA2/CTA3）的共享内存中，大幅降低 L2 缓存流量压力。</li>
+</ul>
+<p><strong>在 Gluon 中结合 2-CTA 与 TMA Multicast（以 4-CTA Cluster 为例）</strong>：
+通过指定 <strong>CGA Layout</strong>（即在线性布局中刻画 Cluster 内各 CTA 比特如何划分 $M / N$ 维度）精确表达切分与多播语义：</p>
+<ul>
+<li><strong><code>lhs</code>（矩阵 $A$）</strong>：<code>cga_layout = [(1, 0), (2, 0)]</code> —— 4 个 CTA 沿 $M$ 维度均匀切分（CTA 0, 1, 2, 3 各取 1/4 行）；</li>
+<li><strong><code>rhs</code>（矩阵 $B$）</strong>：<code>cga_layout = [(0, 1), (0, 0)]</code> ——
+<ul>
+<li>第 0 个 CTA 比特映射为 <code>(0, 1)</code>：CTA0 与 CTA1 沿 $N$ 维度均匀切分（对应 <strong>2-CTA 模式</strong>）；</li>
+<li>第 1 个 CTA 比特映射为 <code>(0, 0)</code>：在 CTA2 与 CTA3 上重复相同数据（对应 <strong>TMA Multicast 多播</strong>）！</li>
+</ul>
+</li>
+<li><strong><code>res</code>（输出矩阵 $C$）</strong>：<code>cga_layout = [(1, 0), (2, 0)]</code> —— 4 个 CTA 沿 $M$ 维度各自输出对应的分块。</li>
+</ul>
+<p>随后在对应硬件原语中开启 <code>multicast=True</code> 标志即可：</p>
+<ul>
+<li><code>tcgen05_mma_barrier_count(..., multicast=True)</code></li>
+<li><code>tma.async_load(..., multicast=True)</code></li>
+<li><code>tcgen05_mma(..., multicast=True)</code></li>
+</ul>
+<h3 id="34-核心优化三cluster-launch-controlclc动态持久化调度">3.4 核心优化三：Cluster Launch Control（CLC）动态持久化调度</h3>
+<ul>
+<li><strong>静态持久化内核（Static Persistent Kernels）的瓶颈</strong>：传统持久化 GEMM 启动固定数量（<code>#CTAs = #SMs</code>）的线程块，并通过静态步长循环领取任务块。然而实际执行中，由于内存延迟抖动、L2 命中差异或尾部波次（Tail Effect）不均衡，部分 SM 先完成分配的工作块后只能空闲等待，无法协助其他仍在繁忙计算的 SM（例如 SM0 已经空转，而 SM1 仍在执行 CTA9、SM2 仍在执行 CTA10）；</li>
+<li><strong>Blackwell CLC 动态调度</strong>：允许已经驻留在 SM 上且处于活跃状态的 CTA 向硬件调度器发起取消请求（Cancel），<strong>直接抢占/接管启动网格中尚未被发射的新工作块（Work Tile）</strong>，实现低开销的硬件级动态负载均衡。</li>
+</ul>
+<p><strong>在 Gluon 中使用 CLC 的四步协同协议</strong>：</p>
+<ol>
+<li>专门初始化一个 <strong>CLC Warp Group</strong> 负责工作块动态调度；</li>
+<li>等待其他工作分区（TMA Load / MMA / Epilogue）到达同步屏障，确认当前环形调度槽位空闲；</li>
+<li>发起 CLC 取消请求以获取下一个待计算的工作块坐标（Tile ID）；</li>
+<li>通过 <code>mbarrier</code> 通知其他 Warp Group 新的 Tile ID 已就绪，支持提前预取下一批工作块（<code>prefetch next worktiles</code>）。</li>
+</ol>
+<h3 id="35-sol-级-blackwell-matmul-全景流水线架构">3.5 SOL 级 Blackwell Matmul 全景流水线架构</h3>
+<p>将上述所有技术汇入 <code>gl.warp_specialize</code>，即可构建出四分区异步流水线化的 Blackwell SOL 矩阵乘法架构（对应 Slide 42 架构图）：</p>
+<pre><code class="hljs language-text">                      gl.warp_specialize (4 Warp Partitions)
+ ┌──────────────────┬──────────────────┬──────────────────────┬────────────────────┐
+ │  Partition 1:    │  Partition 2:    │  Partition 3:        │  Partition 4:      │
+ │  CLC Scheduler   │  TMA Load        │  tcgen05 MMA         │  Epilogue          │
+ ├──────────────────┼──────────────────┼──────────────────────┼────────────────────┤
+ │ 预取下一工作块    │ 等待 CLC TileID   │ 等待 TMA SMEM 就绪    │ 等待 MMA TMEM 就绪  │
+ │ I0, I1, I2, I3   │ ──mbarrier──►    │ ──mbarrier──►        │ ──mbarrier──►      │
+ │ (动态取消/拉取)   │ 异步加载 A/B Tile │ 发射 tcgen05.mma     │ tcgen05.ld (TMEM   │
+ │                  │ 至多级 SMEM 缓冲  │ 写入 ACC_STAGES      │ -&gt; Reg -&gt; SMEM -&gt;  │
+ │                  │ ◄──mbarrier──    │ 多级 TMEM 累加器缓冲  │ TMA Store -&gt; GMEM) │
+ │                  │  (MMA 释放 SMEM) │ ◄──mbarrier──        │ 通知 TMEM 槽位释放  │
+ └──────────────────┴──────────────────┴──────────────────────┴────────────────────┘
+</code></pre>
+<ul>
+<li><strong>CLC 分区</strong>通过 <code>mbarrier</code> 向 TMA Load、MMA、Epilogue 分区持续预取并提供工作块 <code>I0, I1, I2, I3</code>；</li>
+<li><strong>TMA Load 分区</strong>与 <strong>tcgen05 MMA 分区</strong>之间通过共享内存多级缓冲与双向 <code>mbarrier</code> 形成全速异步生产-消费环；</li>
+<li><strong>tcgen05 MMA 分区</strong>与 <strong>Epilogue 分区</strong>之间通过多阶段 TMEM 累加器缓冲（<code>ACC_STAGES</code>）与双向 <code>mbarrier</code> 解耦，使得上一个 Output Tile 的 Epilogue 写回与下一个 Output Tile 的 Tensor Core 计算完全重叠（Zero Bubble）！</li>
+</ul>
+<blockquote>
+<p><strong>官方学习资源</strong>：</p>
+<ul>
+<li>Gluon 官方教程：<a href="https://triton-lang.org/main/getting-started/tutorials/gluon/index.html">https://triton-lang.org/main/getting-started/tutorials/gluon/index.html</a></li>
+<li>Gluon 官方完整示例（含 Blackwell Matmul）：<a href="https://triton-lang.org/main/getting-started/examples/gluon/index.html">https://triton-lang.org/main/getting-started/examples/gluon/index.html</a></li>
+</ul>
+</blockquote>
+<hr>
+<h2 id="4-开发者工具链protonsanitizers-与-layout-visualizer">4. 开发者工具链：Proton、Sanitizers 与 Layout Visualizer</h2>
+<p>编写接近硬件物理极限的底层异步内核，离不开高精度的性能剖析工具、自动化正确性检测器与布局可视化工具。</p>
+<h3 id="41-proton-性能剖析器与-b200-实测性能">4.1 Proton 性能剖析器与 B200 实测性能</h3>
+<p><strong>Proton</strong> 是专为 GPU 内核（特别是 Triton 与 Gluon 内核）设计的灵活、低开销、支持快速迭代调优的性能剖析框架。每次调用 <code>proton.start</code> 会返回一个唯一的 <code>session_id</code>，提供三类核心接口：</p>
+<ol>
+<li><strong>Proton Profiler API</strong>：<code>proton.start</code> / <code>proton.finalize</code>，支持在运行时选择采集的数据指标、通过 <code>activate</code> / <code>deactivate</code> 精确圈定待剖析内核区间（自动排除缓存清空等辅助内核），并将剖析文件落盘；</li>
+<li><strong>Proton Instrumentation API</strong>：<code>proton.start(backend=&quot;instrumentation&quot;)</code>，支持内核内部的<strong>细粒度（Fine-grained）区域插桩</strong>——主机端通过 <code>mode</code> 参数配置剖析选项并在每次内核运行后 <code>finalize</code>，设备端使用 API 或上下文管理器标注关键代码段（例如分别记录 CLC、TMA Load、MMA、Epilogue 各 Warp 分区的周期级时间线）；</li>
+<li><strong>Proton PC Sampling API</strong>：<code>proton.start(backend=&quot;cupti&quot;, mode=&quot;pcsampling&quot;)</code>，借助硬件 PC 采样定位指令级停顿热点。</li>
+</ol>
+<p>由于 Gluon 编译器仅做最小化的代码变换，其细粒度设备端插桩时间线与真实硬件执行高度一致，剖析保真度极高。</p>
+<h4>粗粒度性能基准测试（NVIDIA B200，开启 2-CTA 模式）</h4>
+<p>在不进行穷举式自动调优（without exhaustive autotuning）的前提下，Gluon 编写的 Blackwell Matmul 内核性能已经与 NVIDIA 官方极致调优的 cuBLAS 内核（<code>nvjet_sm100_hsh_128x256_64x6_*_2cta</code>）<strong>全面持平并在多个形状上实现反超</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">矩阵规模 <code>[M, N, K]</code></th>
+<th style="text-align:left">实现方案</th>
+<th style="text-align:center">实测算力（TFLOPS）</th>
+<th style="text-align:center">耗时（ms）</th>
+<th style="text-align:left">底层调用核函数名</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>[4096, 8192, 4096]</code></td>
+<td style="text-align:left"><strong>Gluon</strong></td>
+<td style="text-align:center"><strong>1643.246</strong></td>
+<td style="text-align:center"><strong>16.728</strong></td>
+<td style="text-align:left"><code>_matmul_kernel</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>[4096, 8192, 4096]</code></td>
+<td style="text-align:left">PyTorch / cuBLAS</td>
+<td style="text-align:center">1627.883</td>
+<td style="text-align:center">16.886</td>
+<td style="text-align:left"><code>nvjet_sm100_hsh_128x256_64x6_2x1_2cta_v_bz_NNT</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>[4096, 4096, 4096]</code></td>
+<td style="text-align:left"><strong>Gluon</strong></td>
+<td style="text-align:center"><strong>1548.387</strong></td>
+<td style="text-align:center"><strong>8.876</strong></td>
+<td style="text-align:left"><code>_matmul_kernel</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>[4096, 4096, 4096]</code></td>
+<td style="text-align:left">PyTorch / cuBLAS</td>
+<td style="text-align:center">1540.391</td>
+<td style="text-align:center">8.922</td>
+<td style="text-align:left"><code>nvjet_sm100_hsh_128x256_64x6_2x2f_2cta_h_bz_NNT</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>[4096, 8192, 2048]</code></td>
+<td style="text-align:left">Gluon</td>
+<td style="text-align:center">1655.533</td>
+<td style="text-align:center">8.302</td>
+<td style="text-align:left"><code>_matmul_kernel</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>[4096, 8192, 2048]</code></td>
+<td style="text-align:left"><strong>PyTorch / cuBLAS</strong></td>
+<td style="text-align:center"><strong>1665.878</strong></td>
+<td style="text-align:center"><strong>8.250</strong></td>
+<td style="text-align:left"><code>nvjet_sm100_hsh_128x256_64x6_2x1_2cta_v_bz_NNT</code></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="42-四大编译插桩检测器sanitizers">4.2 四大编译插桩检测器（Sanitizers）</h3>
+<p>显式异步原语、多级共享内存环形缓冲与跨 CTA 通信大幅增加了数据竞争与非法指令风险。Triton/Gluon 通过编译开关 <code>triton.knobs.compilation.instrumentation_mode</code> 内置了四款强力检测器：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># 启用并发检测器与非法指令检测器</span>
+triton.knobs.compilation.instrumentation_mode = <span class="hljs-string">&quot;consan,iisan&quot;</span>
+
+<span class="hljs-comment"># 启用浮点等价性检测器与全局内存跨 CTA 竞争检测器</span>
+triton.knobs.compilation.instrumentation_mode = <span class="hljs-string">&quot;fpsan,gsan&quot;</span>
+</code></pre>
+<ol>
+<li><strong>并发检测器（Concurrency Sanitizer, <code>consan</code>）</strong>：
+<ul>
+<li>自动检测单个 Gluon 程序内部的异步数据竞争，例如：
+<ul>
+<li>在等待 <code>mbarrier</code> 完成之前就读取 TMA 异步加载的数据；</li>
+<li>在 Tensor Core MMA 尚未消费完毕时就覆写其共享内存输入缓冲。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>非法指令检测器（Invalid Instruction Sanitizer, <code>iisan</code>）</strong>：
+<ul>
+<li>自动在 TMA <code>load</code> / <code>store</code> 操作前插入硬件地址与步长对齐检查，提前捕获难以排查的非法地址/未对齐故障。</li>
+</ul>
+</li>
+<li><strong>浮点数值检测器（Floating Point Sanitizer, <code>fpsan</code>）</strong>：
+<ul>
+<li>将核函数中的所有浮点算术指令替换为特殊的<strong>整数代数替代运算</strong>，使其严格满足结合律等数学恒等式：
+\[(a + b) + c == a + (b + c) \quad [\text{under fpsan}]\]</li>
+<li>工程价值极高：当优化手段（如 Split-K、Warp 特化、循环重排）改变了浮点累加顺序时，开发者无需依赖宽松的误差阈值（如 <code>assert_close</code>）去碰运气，而能通过<strong>逐比特精确相等</strong>验证变换的算法正确性！</li>
+</ul>
+</li>
+<li><strong>全局内存竞争检测器（Global Memory Sanitizer, <code>gsan</code>）</strong>：
+<ul>
+<li>在运行时检测跨 CTA / 跨 Gluon 程序之间的全局内存数据竞争；</li>
+<li>支持 NVLink 多卡通信与跨 Kernel 同步检查；</li>
+<li><strong>使用前提</strong>：待检测张量必须通过 <code>gsan.create_mem_pool()</code> 分配。</li>
+</ul>
+</li>
+</ol>
+<h3 id="43-交互式线性布局可视化工具linear-layout-visualizer">4.3 交互式线性布局可视化工具（Linear Layout Visualizer）</h3>
+<p>由 Thaihoa Nguyen（<code>@sardine</code>）开发的开源交互式工具，专门用于直观理解和调试 $\mathbb{F}_2$ 线性布局：</p>
+<ul>
+<li><strong>核心用途</strong>：
+<ul>
+<li>学习现有复杂硬件布局（如各代 MMA 指令片段排布）；</li>
+<li>调试自定义线性布局与面向新硬件架构的布局原型；</li>
+<li>检查 Triton 的 <code>reshape</code> / <code>split</code> / <code>join</code> 算子对底层布局的影响；</li>
+<li>调试线性布局代数运算（如 <code>compose</code> 复合与 <code>invert</code> 求逆）。</li>
+</ul>
+</li>
+<li><strong>主要功能</strong>：
+<ul>
+<li><strong>Selection</strong>：一键加载预置的标准硬件布局；</li>
+<li><strong>Tabs</strong>：在多个布局视图之间快速切换对比；</li>
+<li><strong>Operators</strong>：交互式施加线性布局代数算子并即时查看映射结果；</li>
+<li><strong>Slicing</strong>：逐项高亮检查每个特定寄存器、线程（Lane）或 Warp 所持有的精确矩阵元素位置。</li>
+</ul>
+</li>
+<li><strong>访问入口</strong>：
+<ul>
+<li>在线体验：<a href="https://deep-learning-profiling-tools.github.io/linear-layout-viz/">https://deep-learning-profiling-tools.github.io/linear-layout-viz/</a></li>
+<li>源码仓库：<a href="https://github.com/Deep-Learning-Profiling-Tools/linear-layout-viz">https://github.com/Deep-Learning-Profiling-Tools/linear-layout-viz</a></li>
+<li>使用手册：<a href="https://github.com/Deep-Learning-Profiling-Tools/linear-layout-viz/blob/main/MANUAL.md">https://github.com/Deep-Learning-Profiling-Tools/linear-layout-viz/blob/main/MANUAL.md</a></li>
+</ul>
+</li>
+</ul>
+<hr>
+<h2 id="5-全讲总结与-proton-常见排错backup-slide">5. 全讲总结与 Proton 常见排错（Backup Slide）</h2>
+<h3 id="51-核心要点总结takeaway">5.1 核心要点总结（Takeaway）</h3>
+<ul>
+<li><strong>Gluon 完整释放底层硬件能力</strong>：提供面向特定硬件特性的第一公民原语（TMA、mbarrier、<code>tcgen05</code>、TMEM、2-CTA、CLC），并通过显式布局控制赋能细粒度极致优化；</li>
+<li><strong>Gluon 兼顾生产力与安全性</strong>：延续 Triton 风格的分块抽象与不可变聚合体，继续由编译器自动承担静态共享内存复用分配、同步屏障与异步代理栅栏插入；</li>
+<li><strong>高保真细粒度剖析</strong>：由于 Gluon 代码到机器码之间的编译器变换极少，结合 Proton 设备端插桩可以获得极其精准的真实硬件执行画像。</li>
+</ul>
+<h3 id="52-备用页proton-常见报错与排查方案">5.2 备用页：Proton 常见报错与排查方案</h3>
+<p>在使用 Proton 设备端插桩剖析高共享内存占用的 SOL 内核时，常见两类典型问题：</p>
+<ol>
+<li><strong>意外偏高的剖析开销（Unexpected high overhead）</strong>；</li>
+<li><strong>共享内存超限报错（High shared memory usage）</strong>：<pre><code class="hljs language-text">triton.runtime.errors.OutOfResources: out of resource: shared memory,
+Required: 295144, Hardware limit: 232448
+</code></pre>
+（以 Blackwell/Hopper 单 SM 227 KB = 232,448 字节可用共享内存上限为例，Proton 默认在片上分配的采样记录缓冲区叠加 SOL 内核本身接近满载的 SMEM 缓冲区后直接触发溢出。）</li>
+</ol>
+<p><strong>解决方案</strong>：在 <code>mode.Default</code> 中针对性调整 <code>buffer_type</code>（例如切换至全局内存缓冲而非共享内存缓冲）、减小 <code>buffer_size</code>，并合理配置 <code>sampling_strategy</code>（如仅对特定代表性 CTA/Warp 采样）即可在保留准确性的同时消除资源溢出与高开销。</p>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-079/"><span class="pager-dir">← 上一讲 (L79)</span><span class="pager-title">L79 Mirage (MPK) 超大核</span></a>
+        <a class="pager-card next" href="../lecture-011/"><span class="pager-dir">下一讲 (L11) →</span><span class="pager-title">L11 Sparsity 2:4 稀疏加速</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-gluon-引言动机定位与语言设计">1. Gluon 引言：动机、定位与语言设计</a></li><li class="toc-h3"><a href="#11-回顾-triton高抽象层级的分块编程模型">1.1 回顾 Triton：高抽象层级的分块编程模型</a></li><li class="toc-h3"><a href="#12-为什么需要一门新语言从-ampere-到-blackwell-的调度范式裂变">1.2 为什么需要一门新语言：从 Ampere 到 Blackwell 的调度范式裂变</a></li><li class="toc-h3"><a href="#13-引入-gluon目标与工程权衡">1.3 引入 Gluon：目标与工程权衡</a></li><li class="toc-h3"><a href="#14-核心语言抽象">1.4 核心语言抽象</a></li><li class="toc-h3"><a href="#15-gluon-编译器依然替你完成了什么">1.5 Gluon 编译器依然替你完成了什么？</a></li><li class="toc-h3"><a href="#16-triton-vs-gluon-vs-cute-dsl-全维度对比">1.6 Triton vs Gluon vs CuTe DSL 全维度对比</a></li><li class="toc-h2"><a href="#2-线性布局深度解析linear-layouts-deep-dive">2. 线性布局深度解析（Linear Layouts Deep-Dive）</a></li><li class="toc-h3"><a href="#21-传统布局体系的碎片化困境">2.1 传统布局体系的碎片化困境</a></li><li class="toc-h3"><a href="#22-布局的数学本质从硬件坐标到张量坐标的函数">2.2 布局的数学本质：从硬件坐标到张量坐标的函数</a></li><li class="toc-h3"><a href="#23-典型硬件与算子的线性布局实例">2.3 典型硬件与算子的线性布局实例</a></li><li class="toc-h3"><a href="#24-严格定义与-swizzling-的统一建模">2.4 严格定义与 Swizzling 的统一建模</a></li><li class="toc-h3"><a href="#25-linear-layouts-为编译器与-gluon-带来的核心红利">2.5 Linear Layouts 为编译器与 Gluon 带来的核心红利</a></li><li class="toc-h2"><a href="#3-实战案例blackwell-sol-级矩阵乘法优化">3. 实战案例：Blackwell SOL 级矩阵乘法优化</a></li><li class="toc-h3"><a href="#31-gpu-矩阵乘法基础与-blackwell-tcgen05-数据通路">3.1 GPU 矩阵乘法基础与 Blackwell tcgen05 数据通路</a></li><li class="toc-h3"><a href="#32-核心优化一2-cta-协同计算模式2-cta-mode">3.2 核心优化一：2-CTA 协同计算模式（2-CTA Mode）</a></li><li class="toc-h3"><a href="#33-核心优化二tma-多播tma-multicast">3.3 核心优化二：TMA 多播（TMA Multicast）</a></li><li class="toc-h3"><a href="#34-核心优化三cluster-launch-controlclc动态持久化调度">3.4 核心优化三：Cluster Launch Control（CLC）动态持久化调度</a></li><li class="toc-h3"><a href="#35-sol-级-blackwell-matmul-全景流水线架构">3.5 SOL 级 Blackwell Matmul 全景流水线架构</a></li><li class="toc-h2"><a href="#4-开发者工具链protonsanitizers-与-layout-visualizer">4. 开发者工具链：Proton、Sanitizers 与 Layout Visualizer</a></li><li class="toc-h3"><a href="#41-proton-性能剖析器与-b200-实测性能">4.1 Proton 性能剖析器与 B200 实测性能</a></li><li class="toc-h3"><a href="#42-四大编译插桩检测器sanitizers">4.2 四大编译插桩检测器（Sanitizers）</a></li><li class="toc-h3"><a href="#43-交互式线性布局可视化工具linear-layout-visualizer">4.3 交互式线性布局可视化工具（Linear Layout Visualizer）</a></li><li class="toc-h2"><a href="#5-全讲总结与-proton-常见排错backup-slide">5. 全讲总结与 Proton 常见排错（Backup Slide）</a></li><li class="toc-h3"><a href="#51-核心要点总结takeaway">5.1 核心要点总结（Takeaway）</a></li><li class="toc-h3"><a href="#52-备用页proton-常见报错与排查方案">5.2 备用页：Proton 常见报错与排查方案</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/widgets.js"></script>
+</body>
+</html>

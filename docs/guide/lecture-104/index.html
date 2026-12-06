@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 104: Gluon — 具备底层硬件控制力的 Tile GPU 编程 · 交互精学版 · GPU MODE</title>
+  <meta name="description" content="Peter Bell, Mario Lezcano &amp; Keren Zhou · 显式布局、TMA、WGMMA/tcgen05、TMEM 与 Warp Specialization" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../lecture-104/" class="">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_104" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link active" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L104 · 交互精学版</div>
+        <h1 class="chapter-title">Lecture 104: Gluon — 具备底层硬件控制力的 Tile GPU 编程</h1>
+        <p class="chapter-subtitle">Peter Bell, Mario Lezcano &amp; Keren Zhou · 显式布局、TMA、WGMMA/tcgen05、TMEM 与 Warp Specialization</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_104" target="_blank" rel="noopener">gpu-mode/lectures/lecture_104 ↗</a></span>
+          <span>·</span>
+          <a href="../../lecture-104/">切换至完整讲义版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本精学指南从<strong>编译器红外线（MLIR / TTGIR）架构、二元有限域 $\mathbb{F}_2$ 线性代数、以及 Hopper/Blackwell 微架构执行模型</strong>三个硬核视角，深度拆解 GPU MODE Lecture 104（OpenAI <strong>Gluon</strong>）。阅读完本页后，你将不仅看懂 Gluon 语法，更能掌握为什么标准 Triton 在 Blackwell 上会触及表达力天花板、如何徒手推演任意 $\mathbb{F}_2$ 线性布局与 Swizzle 矩阵、以及如何零死锁地编排基于 <code>tcgen05</code> + TMEM + <code>mbarrier</code> + 2-CTA + TMA Multicast + CLC 的 SOL（Speed-of-Light）矩阵乘法流水线。</p>
+<hr>
+<h2 id="1-系统全局视角gluon-在-triton-编译器栈中的精确坐标">1. 系统全局视角：Gluon 在 Triton 编译器栈中的精确坐标</h2>
+<p>理解 Gluon 的第一原则是：<strong>Gluon 不是另起炉灶的新编译器，而是直接寄生在 Triton 编译器 <code>TTGIR</code>（TritonGPU IR）层级之上的显式前端方言</strong>。</p>
+<p>在标准 Triton 中，开发者在 <code>TTIR</code> 层级编写与硬件布局无关的抽象分块计算，编译器必须通过一系列复杂的启发式优化 Pass（自动布局推导、自动软件流水线重写、自动 Warp 特化变换）将其降低到带有显式硬件布局的 <code>TTGIR</code>。在 Ampere（SM80）的对称块级执行模型下，这些启发式足以逼近性能上限；但在 Hopper（SM90）与 Blackwell（SM100）上，最优核函数（GEMM、FlashAttention-3/4、MXFP4 量化矩阵乘）要求精确到单个 Warp 分区、单条 <code>mbarrier</code> 相位翻转、TMEM 多级累加器切分与 2-CTA TMA 多播的协同调度——任何一个启发式决策失误（例如多插入一次非预期的 <code>convert_layout</code> 共享内存往返，或将 <code>ACC_STAGES</code> 错配导致 TMEM/SMEM 溢出）都会直接损失 15%–40% 的吞吐。</p>
+<pre><code class="hljs language-text">═══════════════════════════════════════════════════════════════════════════════
+       标准 Triton 编译管线                    vs           Gluon 编译管线
+═══════════════════════════════════════════════════════════════════════════════
+
+   Python (@triton.jit)                             Python (@gluon.jit)
+   [抽象 Tile，无布局、无显式 mbarrier]              [显式 LinearLayout / SMEM / TMEM /
+            │                                        mbarrier / TMA / tcgen05 / WS]
+            ▼                                                    │
+         TTIR                                                    │  (直接生成，完全绕过
+   (硬件无关的张量 IR)                                            │   TTIR 启发式黑盒!)
+            │                                                    │
+            ▼                                                    │
+   ┌─────────────────────────────────┐                           │
+   │  黑盒启发式 Pass（瓶颈根源）：    │                           │
+   │  • Coalesce / RemoveLayoutConv  │                           │
+   │  • Automatic Software Pipeliner │                           │
+   │  • Heuristic Warp Specialization│                           │
+   └─────────────────────────────────┘                           │
+            │                                                    ▼
+            └──────────────────────────► TTGIR ◄─────────────────┘
+                                   (TritonGPU Dialect:
+                                    显式编码 LinearLayout 与异步硬件原语)
+                                         │
+            ┌────────────────────────────┴────────────────────────────┐
+            ▼                                                         ▼
+   100% 复用的确定性编译器基础设施（Gluon 的高生产力护城河）：
+   • LinearLayout 代数引擎：自动合成最优 Swizzle、stmatrix/ldmatrix、FA3 级 Warp Shuffle
+   • 静态片上内存活跃区间分析器：互斥分支 SMEM/TMEM 空间自动复用 (max 而非 sum)
+   • 自动同步与代理栅栏插入：隐式 bar.sync 与 fence.proxy.async.shared::cta
+   • 指令展开（Raising Abstraction）：单条 tma.async_load / tcgen05_mma 自动拆分为多指令
+   • 工业级 LLVM IR -&gt; NVPTX / AMDGPU 后端降低与寄存器级指令选择
+            │
+            ▼
+       LLVM IR ──► PTX / SASS (CUBIN) / HSACO
+</code></pre>
+<div class="callout"><p><strong>核心工程洞察：为什么 Gluon 比 CuTe DSL 更快写出 SOL 内核？</strong>
+CuTe DSL 属于 <strong>Thread 级</strong>抽象，开发者必须手工管理每个线程的寄存器片段切片、手动编写 <code>ldmatrix</code>/<code>stmatrix</code> 拷贝原语、手动管理静态共享内存结构体偏移与 <code>fence.proxy.async</code>。而 Gluon 处于 <strong>Warp Partition + Tile-with-Layout 级</strong>：你只接管编译器最容易猜错的<strong>高层调度拓扑（Warp 分区、mbarrier 环、布局选型、2-CTA/Multicast/CLC）</strong>，而将最繁琐易错的<strong>底层指令选择、Swizzle 寻址、活跃区间内存复用与 Proxy Fence 插入</strong> 100% 委托给 Triton 经过大规模生产验证的 <code>TTGIR -&gt; LLVM</code> 后端。同时，由于 <code>Gluon -&gt; TTGIR</code> 几乎没有破坏性 IR 重写，Proton 设备端插桩采集到的周期时间线与真实硬件执行高度一一对应。</p>
+</div>
+<hr>
+<h2 id="2-二元有限域-mathbbf2-上的线性布局linear-layouts完全推导">2. 二元有限域 $\mathbb{F}_2$ 上的线性布局（Linear Layouts）完全推导</h2>
+<p>Linear Layouts 是 Gluon 能够统一管理寄存器、共享内存（含 XOR Swizzle）、Blackwell TMEM 以及多 CTA 集群布局（CGA Layout）的数学灵魂。本节将课件中一笔带过的 $\mathbb{F}_2$ 映射完整展开为可手工演算的矩阵代数。</p>
+<h3 id="21-mathbbf2-矩阵表示将硬件位向量映射到张量坐标">2.1 $\mathbb{F}_2$ 矩阵表示：将硬件位向量映射到张量坐标</h3>
+<p>回顾有限域 $\mathbb{F}_2 = (\{0, 1\}, \oplus, \land)$：加法是按位异或（XOR），乘法是按位与（AND），且任意元素满足 $a \oplus a = 0$（每个元素自身就是自己的加法逆元）。</p>
+<p>对于任意 $2^{m_0} \times 2^{m_1}$ 大小的二维张量（设坐标 $(r, c)$ 用二进制位向量 $\mathbf{y} = [r_0, r_1, \dots, r_{m_0-1}, c_0, c_1, \dots, c_{m_1-1}]^T \in \mathbb{F}_2^{m_0+m_1}$ 表示），以及硬件资源索引（设寄存器号 <code>reg</code>、Warp 内线程号 <code>lane</code>、Warp 号 <code>warp</code>、Cluster 内块号 <code>cta</code> 拼接为输入比特向量 $\mathbf{x} \in \mathbb{F}_2^k$），<strong>线性布局就是一个二值矩阵 $L \in \mathbb{F}_2^{(m_0+m_1) \times k}$</strong>：</p>
+<p>\[\mathbf{y} = L \cdot \mathbf{x} \pmod 2 = \bigoplus_{j=0}^{k-1} x_j \, \mathbf{b}_j\]</p>
+<p>其中矩阵 $L$ 的第 $j$ 列 $\mathbf{b}_j$ 正是 Gluon API 中填写的基向量（<code>reg_bases</code>、<code>lane_bases</code>、<code>warp_bases</code>、<code>cta_bases</code>）的二进制展开！</p>
+<h4>实算示例：Slide 24 的 <code>DistributedLinearLayout</code></h4>
+<p>考虑 $16 \times 16$ 矩阵（$r \in [0, 15]$ 占 4 bit，$c \in [0, 15]$ 占 4 bit）：</p>
+<pre><code class="hljs language-python">ttgl.DistributedLinearLayout(
+    reg_bases  = [[<span class="hljs-number">0</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">0</span>]],                         <span class="hljs-comment"># reg bit 0 -&gt; (0,1); reg bit 1 -&gt; (1,0)</span>
+    lane_bases = [[<span class="hljs-number">0</span>, <span class="hljs-number">2</span>], [<span class="hljs-number">0</span>, <span class="hljs-number">4</span>], [<span class="hljs-number">0</span>, <span class="hljs-number">8</span>], [<span class="hljs-number">2</span>, <span class="hljs-number">0</span>], [<span class="hljs-number">4</span>, <span class="hljs-number">0</span>]], <span class="hljs-comment"># lane bit 0..4</span>
+    warp_bases = [[<span class="hljs-number">8</span>, <span class="hljs-number">0</span>]],                                 <span class="hljs-comment"># warp bit 0</span>
+    shape      = [<span class="hljs-number">16</span>, <span class="hljs-number">16</span>]
+)
+</code></pre>
+<p>将其基向量写成列向量（行序为 $[r_0, r_1, r_2, r_3, c_0, c_1, c_2, c_3]^T$，列序为 $[\text{reg}_0, \text{reg}_1, \text{lane}_0, \text{lane}_1, \text{lane}_2, \text{lane}_3, \text{lane}_4, \text{warp}_0]^T$），得到 $8 \times 8$ 二值矩阵：</p>
+<p>\[
+L = \begin{pmatrix}
+0 & 1 & 0 & 0 & 0 & 0 & 0 & 0 \\
+0 & 0 & 0 & 0 & 0 & 1 & 0 & 0 \\
+0 & 0 & 0 & 0 & 0 & 0 & 1 & 0 \\
+0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 \\
+1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\
+0 & 0 & 1 & 0 & 0 & 0 & 0 & 0 \\
+0 & 0 & 0 & 1 & 0 & 0 & 0 & 0 \\
+0 & 0 & 0 & 0 & 1 & 0 & 0 & 0
+\end{pmatrix}
+\]</p>
+<p><strong>验证具体线程定位</strong>：求 <code>warp = 1</code>（<code>0b1</code>）、<code>lane = 19</code>（<code>0b10011</code>，即 $\text{lane}_0=1, \text{lane}_1=1, \text{lane}_4=1$）、<code>reg = 3</code>（<code>0b11</code>，即 $\text{reg}_0=1, \text{reg}_1=1$）持有的张量元素坐标：</p>
+<p>\[(r, c) = \underbrace{(0, 1)}_{\text{reg}_0} \oplus \underbrace{(1, 0)}_{\text{reg}_1} \oplus \underbrace{(0, 2)}_{\text{lane}_0} \oplus \underbrace{(0, 4)}_{\text{lane}_1} \oplus \underbrace{(4, 0)}_{\text{lane}_4} \oplus \underbrace{(8, 0)}_{\text{warp}_0} = (1 \oplus 4 \oplus 8,\; 1 \oplus 2 \oplus 4) = (13, 7)\]</p>
+<p>由于各比特位互不重叠，按位异或与普通加法给出完全一致的坐标 $(13, 7)$。</p>
+<h3 id="22-为什么-xor-swizzling-在-mathbbf2-上是线性的">2.2 为什么 XOR Swizzling 在 $\mathbb{F}_2$ 上是线性的？</h3>
+<p>在共享内存中，物理地址映射到 32 个 4-Byte Bank（Bank ID 由字节偏移的 bit <code>[6:2]</code> 决定）。若直接按行主序存储 $16 \times 16$ 的 FP16 矩阵（每行 32 字节 = 8 个 Bank），则列访问（例如转置或 <code>ldmatrix</code> 按列读取）会导致多行落入相同 Bank，触发严重的 <strong>Bank Conflict</strong>。</p>
+<p>经典解法是对列块索引施加 <strong>XOR Swizzle</strong>：设某 8-Bank 对齐块的逻辑坐标为 $(r, b)$，其物理存储列块为：</p>
+<p>\[b_{\text{phys}} = b \oplus r\]</p>
+<p>在普通整数域 $\mathbb{Z}$ 上，$\oplus$ 是非线性分段函数，传统依赖 <code>(Shape, Stride)</code> 的整除/取模框架必须把 Swizzle 单独打补丁作为外挂函数处理；但在 $\mathbb{F}_2$ 上，这一变换就是一个极其简洁的可逆错切（Shear）矩阵：</p>
+<p>\[
+\begin{pmatrix} r_{\text{phys}} \\ b_{\text{phys}} \end{pmatrix}
+=
+\underbrace{\begin{pmatrix} I & 0 \\ I & I \end{pmatrix}}_{S \in \mathbb{F}_2^{2k \times 2k}}
+\begin{pmatrix} r \\ b \end{pmatrix}
+\pmod 2
+\]</p>
+<p>检验矩阵 $S$ 的代数性质：</p>
+<ol>
+<li><strong>无损可逆（双射）</strong>：$\det_{\mathbb{F}_2}(S) = 1$，且 $S^2 = \begin{pmatrix} I & 0 \\ I \oplus I & I \end{pmatrix} = I$，即 $S^{-1} = S$（自逆！读写共享内存只需同一套 XOR 门）；</li>
+<li><strong>零 Bank Conflict 判据</strong>：检查同一条共享内存访问指令中并发请求的多个 Lane（由 $\text{lane}$ 的若干比特位张成）经过 $L_{\text{smem}}^{-1} \circ L_{\text{reg}}$ 映射到物理共享内存偏移后，其对应于 Bank ID 的 5 个比特行（<code>offset[6:2]</code>）是否关于并发访问的 Lane 比特<strong>线性无关（满秩）</strong>！编译器可直接通过 $\mathbb{F}_2$ 上的高斯消元求解使 Bank 冲突最小、同时保持连续元素向量化长度最大的最优 Swizzle 矩阵 $S$！</li>
+</ol>
+<h3 id="23-glconvertlayout-的代数本质求解-ltextdst-1-circ-ltextsrc">2.3 <code>gl.convert_layout</code> 的代数本质：求解 $L_{\text{dst}}^{-1} \circ L_{\text{src}}$</h3>
+<p>当你在 Gluon 中写下 <code>y = gl.convert_layout(x, dst_layout)</code> 时，编译器要回答一个精确问题：<strong>源布局 <code>src</code> 中的 <code>(reg_s, lane_s, warp_s)</code> 所持有的元素，应该送到目标布局 <code>dst</code> 的哪个 <code>(reg_d, lane_d, warp_d)</code>？</strong></p>
+<p>在 $\mathbb{F}_2$ 线性布局下，答案就是一条矩阵乘法：</p>
+<p>\[\mathbf{x}_{\text{dst}} = \left(L_{\text{dst}}^{-1} \cdot L_{\text{src}}\right) \mathbf{x}_{\text{src}} \pmod 2\]</p>
+<p>令变换矩阵 $T = L_{\text{dst}}^{-1} L_{\text{src}}$，编译器通过观察 $T$ 的<strong>块矩阵结构</strong>即可自动化决策最优 Lowering：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">变换矩阵 $T = L_{\text{dst}}^{-1} L_{\text{src}}$ 的块结构</th>
+<th style="text-align:left">硬件通信层级</th>
+<th style="text-align:left">Gluon / Triton 编译器自动合成的指令</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">仅 <code>reg</code> 子块非单位阵（<code>lane</code>/<code>warp</code> 不变）</td>
+<td style="text-align:left">线程私有寄存器重排</td>
+<td style="text-align:left"><strong>零硬件指令</strong>（编译期静态重命名 SSA 寄存器）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>warp</code> 子块为单位阵，仅 <code>(reg, lane)</code> 耦合</td>
+<td style="text-align:left">Warp 内部跨 Lane 交换</td>
+<td style="text-align:left"><strong>自动合成最优 <code>shfl.sync.bfly</code> 序列</strong>（可自动复现 FA3 手工调优 Shuffle！）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>warp</code> 子块非单位阵（跨 Warp 数据迁移）</td>
+<td style="text-align:left">CTA 内跨 Warp 通信</td>
+<td style="text-align:left">自动分配最优 Swizzle SMEM 缓冲区 + 自动选型 <code>stmatrix</code>/<code>stmatrix.trans</code>/<code>ldmatrix</code> + 隐式 <code>bar.sync</code></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="24-广播归约与多-cta-多播的统一代数表达零基向量nullspace">2.4 广播、归约与多 CTA 多播的统一代数表达：零基向量（Nullspace）</h3>
+<p>线性布局不要求映射矩阵 $L$ 必须是满秩单射——<strong>非零核空间（Nullspace）恰好精确刻画了硬件中的「数据复制 / 广播」语义</strong>！</p>
+<ol>
+<li><strong>归约与广播（<code>SliceLayout</code>）</strong>：
+Slide 26 中对 $16 \times 16$ 张量执行 <code>y = gl.sum(x, dim=1)</code> 后，原本沿列方向步进的 3 个 Lane 基向量 <code>[0,2], [0,4], [0,8]</code> 在抹去 <code>dim=1</code> 后变为：<pre><code class="hljs language-python">lane_bases = [[<span class="hljs-number">0</span>], [<span class="hljs-number">0</span>], [<span class="hljs-number">0</span>], [<span class="hljs-number">2</span>], [<span class="hljs-number">4</span>]]
+</code></pre>
+数学含义：$\text{lane}_0, \text{lane}_1, \text{lane}_2$ 位于矩阵 $L$ 的核空间 $\ker(L)$ 中——无论这 3 个比特取 <code>000</code> 还是 <code>111</code>，映射到的行坐标完全相同，即这 8 个线程持有同一份广播后的归约结果。</li>
+<li><strong>多 CTA 分割与 TMA Multicast（<code>CGA Layout</code>）</strong>：
+回头看 Slide 39 中 4-CTA Cluster（2 个 CTA 比特：$\text{cta}_0, \text{cta}_1$）上的 Blackwell 2-CTA + Multicast GEMM：
+<ul>
+<li><strong><code>lhs</code>（$A$ 矩阵）</strong>：<code>cta_bases = [(1, 0), (2, 0)]</code> $\Rightarrow$ 4 个 CTA 沿 $M$ 维切分：
+\[\text{CTA } 0 \to M_0,\quad \text{CTA } 1 \to M_1,\quad \text{CTA } 2 \to M_2,\quad \text{CTA } 3 \to M_3\]</li>
+<li><strong><code>rhs</code>（$B$ 矩阵）</strong>：<code>cta_bases = [(0, 1), (0, 0)]</code> $\Rightarrow$
+\[\text{CTA } 0 \to N_0,\quad \text{CTA } 1 \to N_1,\quad \text{CTA } 2 \to N_0,\quad \text{CTA } 3 \to N_1\]
+看出来了吗？<strong>$\text{cta}_0$ 基向量 <code>(0, 1)</code> 表达 CTA0/CTA1 沿 $N$ 维协同切分（2-CTA 模式），而 $\text{cta}_1$ 零基向量 <code>(0, 0)</code> 直接从代数上宣告了 CTA2 与 CTA0 持有完全相同的 $B_0$、CTA3 与 CTA1 持有完全相同的 $B_1$——这正是 TMA Multicast 的精确数学定义！</strong> 因此编译器能够仅靠校验操作数的 <code>cga_layout</code> 就自动推导出 2-CTA 与 Multicast 行为，并在不匹配时于编译期直接拒绝编译。</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h2 id="3-硬件执行模型跃迁ampere-vs-hopper-wgmma-vs-blackwell-tcgen05-tmem">3. 硬件执行模型跃迁：Ampere vs Hopper WGMMA vs Blackwell <code>tcgen05</code> + TMEM</h2>
+<p>为什么 Blackwell 迫使内核工程师转向显式 Warp 特化与 Gluon？下表定量对比了三代 NVIDIA 数据中心 GPU 的矩阵计算微架构差异：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">微架构维度</th>
+<th style="text-align:left">Ampere (SM80, A100)</th>
+<th style="text-align:left">Hopper (SM90, H100)</th>
+<th style="text-align:left">Blackwell (SM100, B200)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>核心 MMA 指令</strong></td>
+<td style="text-align:left"><code>mma.sync</code>（同步）</td>
+<td style="text-align:left"><code>wgmma.mma_async</code>（异步）</td>
+<td style="text-align:left"><code>tcgen05.mma</code> / <code>tcgen05.mma.scaled</code>（异步）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>单条 MMA 发射粒度</strong></td>
+<td style="text-align:left">1 个 Warp（32 线程）协同</td>
+<td style="text-align:left">1 个 Warpgroup（4 Warps = 128 线程）协同</td>
+<td style="text-align:left"><strong>1 个单线程 / 单 Warp（UMMA Leader）发射！</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>累加器（Accumulator）位置</strong></td>
+<td style="text-align:left"><strong>通用寄存器文件（RF）</strong></td>
+<td style="text-align:left"><strong>通用寄存器文件（RF）</strong></td>
+<td style="text-align:left"><strong>专用张量内存（TMEM，每 SM 256 KB）</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>寄存器压力与资源冲突</strong></td>
+<td style="text-align:left">中等（Tile 较小）</td>
+<td style="text-align:left">极高！累加器吃掉绝大部分 RF，被迫动用 <code>setmaxnreg</code> 削减生产者寄存器</td>
+<td style="text-align:left"><strong>彻底解放！</strong> 256 KB 累加器迁出 RF，Epilogue 拥有充裕寄存器执行复杂融合算子</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>跨 CTA 协同 MMA</strong></td>
+<td style="text-align:left">无</td>
+<td style="text-align:left">无（仅支持 TMA Multicast）</td>
+<td style="text-align:left"><strong>原生 2-CTA 协同 MMA</strong>：共享 B Tile，SMEM 需求减半且 MMA 形状翻倍</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>微缩放低比特格式</strong></td>
+<td style="text-align:left">无</td>
+<td style="text-align:left">FP8 需软件级 Scaling</td>
+<td style="text-align:left">原生硬件支持 <strong>MXFP4 / MXFP8 / NVFP4</strong>（<code>tcgen05_mma_scaled</code> + <code>TensorMemoryScalesLayout</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>动态持久化调度</strong></td>
+<td style="text-align:left">软件原子计数器（L2 争用）</td>
+<td style="text-align:left">软件原子计数器 / 静态网格</td>
+<td style="text-align:left"><strong>硬件 Cluster Launch Control（CLC）</strong>：运行中 CTA 直接取消并接管待发射工作块</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="31-深入理解-tmem为什么把-256-kb-累加器搬出寄存器文件如此关键">3.1 深入理解 TMEM：为什么把 256 KB 累加器搬出寄存器文件如此关键？</h3>
+<p>在 Hopper（H100）上，一个 SM 共有 256 KB（65,536 个 32-bit 寄存器）的通用寄存器文件（Register File, RF）。以典型的 $128 \times 256$ FP32 累加器 Tile 为例：</p>
+<p>\[128 \times 256 \times 4\text{ Bytes} = 131,072\text{ Bytes} = 128\text{ KB}\]</p>
+<p>如果为了掩盖 Epilogue 延迟而做双缓冲累加器（<code>ACC_STAGES = 2</code>），单单累加器就需要 <strong>256 KB</strong>——直接耗尽整个 SM 的全部通用寄存器！在 Hopper 上你只能通过两个 Warpgroup 错峰乒乓（Ping-Pong）或牺牲 Tile 大小来勉强维持，且 Epilogue 一旦叠加 GELU / Bias / Quantization 就会瞬间触发寄存器溢出（Register Spilling）至 Local Memory。</p>
+<p>Blackwell 在每个 SM 内额外配备了 <strong>256 KB 独立寻址的片上 Tensor Memory（TMEM，组织为 128 行 $\times$ 512 列 $\times$ 32-bit）</strong>：</p>
+<ol>
+<li><code>tcgen05.mma</code> 直接从 SMEM 读取 $A, B$（或从 TMEM 读取 $A$），将 FP32 累加结果直接写回 <strong>TMEM</strong>，完全不经过通用寄存器文件；</li>
+<li>即使为累加器开辟多阶段流水线缓冲（<code>ACC_STAGES = 2</code>），依然只占用 TMEM 空间，256 KB 通用寄存器文件几乎全部留给 Epilogue Warp Group 使用；</li>
+<li>更关键的是，发射 <code>tcgen05.mma</code> 只需要 <strong>1 个单独的 Warp</strong>（甚至其中的 1 个 elected leader 线程），不再需要像 Hopper WGMMA 那样绑架整整 4 个 Warp（128 线程）——因此如 Slide 5 所示，你可以只分配 <strong>Warp 4 专职 TMA Load、Warp 5 专职 <code>tcgen05.mma</code></strong>，把其余 4 个 Warp（Warp 0..3）完全留给高算力密度的 Epilogue（<code>tcgen05.ld</code> 读出 TMEM 块 $\to$ 融合激活/缩放 $\to$ <code>st.shared</code> $\to$ TMA Store）！</li>
+</ol>
+<h3 id="32-cta-调度局部性与-l2-swizzling-tma-multicast-clc-的协同">3.2 CTA 调度局部性与 L2 Swizzling / TMA Multicast / CLC 的协同</h3>
+<p>在片外访存层面，无论在标准 Triton 还是 Blackwell Gluon 中，不同 CTA 领取输出矩阵 $C$ 分块的顺序直接决定了 L2 缓存命中率。在标准 Triton 中，这通过 <code>GROUP_SIZE_M</code> 参数执行 <strong>2D Tile Swizzling</strong> 实现；而在 Blackwell Gluon 中，这进一步演进为 <strong>CGA 集群排布（2-CTA + TMA Multicast 减少对同一块 $B$ 的重复 L2 读取）+ CLC 动态工作块预取</strong>。</p>
+<p>使用下方的交互式仿真器切换不同的 <code>GROUP_SIZE_M</code>，直观观察前 4 个并发执行的 CTA（<code>pid=0..3</code>）如何改变 $A/B$ 分块在 L2 Cache 中的复用比例：</p>
+<div data-widget="gm-triton-swizzle"></div>
+<div class="callout"><p><strong>从软件 Swizzle 到硬件 Multicast + CLC 的演进逻辑</strong>：
+当 <code>GROUP_SIZE_M = 4</code> 时，并发 CTA 呈紧致块状排布以复用 L2 中的 $A/B$ 分块；而在 Blackwell 4-CTA Cluster（<code>lhs=[(1,0),(2,0)]</code>, <code>rhs=[(0,1),(0,0)]</code>）上，TMA Multicast 更进一步——<strong>连 L2 到 SM 的片上互连流量都省掉了一半</strong>（$B$ 仅从 L2 读取一次，经由 Cluster 互连同时广播进多个 CTA 的 SMEM）。与此同时，CLC 解决了静态持久化内核在矩阵尾部波次（Tail Wave）的 SM 空闲问题，使先完工的 Cluster 能够动态接管尚未启动的 CTA 工作块。</p>
+</div>
+<hr>
+<h2 id="4-逐周期追踪mbarrier-相位翻转环形流水线与-sol-4-partition-架构">4. 逐周期追踪：<code>mbarrier</code> 相位翻转环形流水线与 SOL 4-Partition 架构</h2>
+<p>在 Gluon 中，异步生产者-消费者流水线（TMA Load $\leftrightarrow$ <code>tcgen05 MMA</code> $\leftrightarrow$ Epilogue $\leftrightarrow$ CLC）的全部同步都建立在 <strong><code>mbarrier</code> 相位翻转（Phase Parity）机制</strong>之上。这是手写异步内核最容易写出死锁（Deadlock）或静默数据竞争的环节。</p>
+<h3 id="41-深度剖析-barriercounter-与相位翻转phase-1协议">4.1 深度剖析 <code>BarrierCounter</code> 与相位翻转（<code>phase ^ 1</code>）协议</h3>
+<p>回顾 Slide 12 中 Gluon 封装的不可变 <code>BarrierCounter</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@gluon.aggregate</span>
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">BarrierCounter</span>:
+    index: gl.tensor
+    phase: gl.tensor
+    num_barriers: gl.constexpr
+
+<span class="hljs-meta">    @gluon.must_use_result</span>
+<span class="hljs-meta">    @gluon.jit</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">increment</span>(<span class="hljs-params">self</span>):
+        next_index = <span class="hljs-variable language_">self</span>.index + <span class="hljs-number">1</span>
+        rollover = next_index == <span class="hljs-variable language_">self</span>.num_barriers
+        index = gl.where(rollover, <span class="hljs-number">0</span>, next_index)
+        phase = gl.where(rollover, <span class="hljs-variable language_">self</span>.phase ^ <span class="hljs-number">1</span>, <span class="hljs-variable language_">self</span>.phase)
+        <span class="hljs-keyword">return</span> BarrierCounter(index, phase, <span class="hljs-variable language_">self</span>.num_barriers)
+</code></pre>
+<p>假设我们为共享内存 $A/B$ 缓冲分配了 <code>NUM_STAGES = 3</code> 个槽位（<code>slot = 0, 1, 2</code>），配备两组长度均为 3 的屏障数组：</p>
+<ul>
+<li><code>full_bars[0..2]</code>：通知消费者「该槽位 TMA 加载已完成，数据满，可读」；</li>
+<li><code>empty_bars[0..2]</code>：通知生产者「该槽位 MMA 已消费完毕，槽位空，可覆写」。</li>
+</ul>
+<p><strong>为什么需要相位位 <code>phase</code>（0/1 交替）且初始相位必须错开？</strong>
+硬件 <code>mbarrier</code> 内部维护一个 1-bit 当前相位（初始化为 <code>0</code>）。每当该屏障的预期到达计数（<code>arrive count</code>）和预期事务字节数（<code>tx_bytes</code>）归零时，硬件将内部相位翻转（<code>0 -&gt; 1 -&gt; 0 -&gt; ...</code>）。调用 <code>mbarrier.wait(bar, expected_phase)</code> 的语义是：<strong>一直阻塞等待，直到硬件当前相位等于 <code>expected_phase ^ 1</code>（即 <code>expected_phase</code> 这一轮已经彻底完成并翻转）</strong>！</p>
+<p>因此，对于一个深度为 3 的环形缓冲（初始全部为空）：</p>
+<ul>
+<li><strong>生产者（TMA Load）的 <code>empty_counter</code> 初始为 <code>(index=0, phase=1)</code></strong>：
+<ul>
+<li>第 1 轮填充槽位 <code>0, 1, 2</code> 时，由于硬件 <code>empty_bars[0..2]</code> 初始相位为 <code>0</code>，已经不等于 <code>1</code>（即上个虚拟轮次视为已完成），<code>mbarrier.wait(empty_bars[i], phase=1)</code> <strong>瞬间无阻塞通过</strong>！</li>
+<li>当 <code>index</code> 从 <code>2 -&gt; 0</code> 发生 <code>rollover</code> 时，<code>empty_counter.phase</code> 翻转为 <code>0</code>：第 2 轮想覆写槽位 <code>0</code> 时，必须真正阻塞等待消费者（MMA）对 <code>empty_bars[0]</code> 完成 <code>arrive</code> 使其硬件相位从 <code>0</code> 翻转为 <code>1</code>！</li>
+</ul>
+</li>
+<li><strong>消费者（<code>tcgen05 MMA</code>）的 <code>full_counter</code> 初始为 <code>(index=0, phase=0)</code></strong>：
+<ul>
+<li>第 1 轮想消费槽位 <code>0</code> 时，硬件 <code>full_bars[0]</code> 初始相位为 <code>0</code>，与 <code>expected_phase = 0</code> 相同，因此<strong>严格阻塞</strong>，直到生产者完成 <code>mbarrier.expect(full_bars[0], nbytes)</code> + <code>tma.async_load(..., full_bars[0], smem[0])</code> 将硬件相位翻转为 <code>1</code> 后才放行！</li>
+<li>第 1 轮消费完槽位 <code>0, 1, 2</code> 并发生 <code>rollover</code> 后，<code>full_counter.phase</code> 翻转为 <code>1</code>，等待下一轮 TMA 加载把硬件相位从 <code>1</code> 翻回 <code>0</code>。</li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p><strong>关键工程陷阱</strong>：如果忘记接收 <code>counter = counter.increment()</code> 的返回值，相位与索引将永远卡在原地，下一轮直接永久挂死（GPU Hang）。这正是 Gluon 引入 <code>@gluon.must_use_result</code> 在编译期强制拦截此类低级错误的原因！</p>
+</blockquote>
+<h3 id="42-blackwell-sol-矩阵乘法-4-分区完整同步拓扑">4.2 Blackwell SOL 矩阵乘法 4 分区完整同步拓扑</h3>
+<p>将上述双屏障相位协议扩展到 Slide 42 的 4 分区 SOL Blackwell Matmul，各 Warp Group 之间的所有数据流与 <code>mbarrier</code> 同步边如下：</p>
+<pre><code class="hljs language-text">                       ┌─────────────────────────────────────────────┐
+                       │   Partition 1: CLC Warp Group (1 Warp)      │
+                       │   动态取消网格待发射块，预取 I0, I1, I2, I3  │
+                       └───────┬───────────────────────────▲─────────┘
+             clc_ready_bar     │ (广播下一 Tile ID)         │ clc_consumed_bar
+       ┌───────────────────────┼───────────────┐           │ (所有分区已读取)
+       ▼                       ▼               ▼           │
+┌────────────────┐     ┌────────────────┐     ┌────────────────────┐
+│ Partition 2:   │     │ Partition 3:   │     │ Partition 4:       │
+│ TMA Load       │     │ tcgen05 MMA    │     │ Epilogue           │
+│ (1 Warp)       │     │ (1 Warp)       │     │ (4 Warps)          │
+│                │     │                │     │                    │
+│ 1. wait empty  │     │ 1. wait full   │     │ 1. wait tmem_full  │
+│ 2. expect +    │     │ 2. wait tmem_  │     │ 2. tcgen05.ld      │
+│    tma.load    │────►│    empty       │────►│    (TMEM -&gt; Reg)   │
+│    (A,B-&gt;SMEM) │full │ 3. tcgen05_mma │tmem │ 3. Reg -&gt; SMEM     │
+│                │bar  │    (2-CTA,     │full │ 4. implicit async  │
+│                │◄────│     multicast) │bar  │    proxy fence     │
+│                │empty│ 4. commit      │◄────│ 5. tma.async_store │
+│                │bar  │    empty/tmem  │tmem │    (SMEM -&gt; GMEM)  │
+│                │     │                │empty│ 6. arrive tmem_emp │
+└────────────────┘     └────────────────┘     └────────────────────┘
+     SMEM Ring Buffer            TMEM Ring Buffer (ACC_STAGES = 2)
+     (NUM_STAGES = 4..6)         256 KB/SM 独立累加器池，零 RF 抢占
+</code></pre>
+<p>对照 Slide 47 的 NVIDIA B200 实测数据，这套完全用 Python 编写的 Gluon 4-Partition 内核（开启 2-CTA 模式，且无需穷举自动调优）跑出了 <strong>1643.25 TFLOPS</strong>（<code>[4096, 8192, 4096]</code>）与 <strong>1548.39 TFLOPS</strong>（<code>[4096, 4096, 4096]</code>），正面持平甚至小幅领先 NVIDIA 官方闭源汇编级 cuBLAS 内核 <code>nvjet_sm100_hsh_128x256_64x6_*_2cta</code>（1627.88 / 1540.39 TFLOPS）。</p>
+<hr>
+<h2 id="5-生产级调试与剖析工程清单sanitizers-proton">5. 生产级调试与剖析工程清单（Sanitizers + Proton）</h2>
+<p>编写底层异步 Gluon 内核时，强烈建议按照「<strong>功能数值验证 $\to$ 并发与对齐扫描 $\to$ 细粒度周期剖析</strong>」的三步流水线推进：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">调试阶段</th>
+<th style="text-align:left">启用工具与配置</th>
+<th style="text-align:left">捕获的典型隐蔽 Bug / 性能瓶颈</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>1. 算法等价性验证</strong></td>
+<td style="text-align:left"><code>instrumentation_mode = &quot;fpsan&quot;</code></td>
+<td style="text-align:left">将浮点运算替换为满足严格结合律的整数代数模型，使 <code>(a+b)+c == a+(b+c)</code> 逐比特精确成立——彻底杜绝「实际写错了 Tile 边界或漏加了 1 个 K-slice，却被宽松的 <code>rtol=1e-2</code> 掩盖」的灾难。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>2. 单核并发与对齐检测</strong></td>
+<td style="text-align:left"><code>instrumentation_mode = &quot;consan,iisan&quot;</code></td>
+<td style="text-align:left"><code>consan</code> 实时捕获未 <code>mbarrier.wait</code> 就读取 TMA 数据、或 MMA 仍在读取 SMEM 就被下一轮 TMA 覆写的竞态；<code>iisan</code> 捕获 TMA 描述符地址/步长未满足 16-Byte 对齐的非法指令故障。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>3. 跨 CTA / 多卡竞争检测</strong></td>
+<td style="text-align:left"><code>instrumentation_mode = &quot;gsan&quot;</code>（配合 <code>gsan.create_mem_pool()</code>）</td>
+<td style="text-align:left">捕获 2-CTA/多 CTA Split-K 规约、NVLink 通信及跨 Kernel 异步屏障之间的全局内存数据竞争。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>4. 细粒度周期剖析</strong></td>
+<td style="text-align:left"><code>proton.start(backend=&quot;instrumentation&quot;)</code></td>
+<td style="text-align:left">在设备端标注 CLC / TMA / MMA / Epilogue 区间，直接生成各 Warp 分区的重叠时间线；若触发 <code>OutOfResources: shared memory (Required: 295144, Hardware limit: 232448)</code>，立即在 <code>mode.Default</code> 中调整 <code>buffer_type</code>（迁至全局内存）、减小 <code>buffer_size</code> 并配置 <code>sampling_strategy</code>。</td>
+</tr>
+</tbody>
+</table></div>
+<div class="callout"><p><strong>为什么 <code>fpsan</code> 是底层内核工程师的杀手锏？</strong>
+在 FP16/BF16/FP8 GEMM 或 FlashAttention 优化中，改变分块维度（<code>BLOCK_K</code>）、启用 Split-K 或重排累加顺序必然改变 IEEE-754 浮点舍入顺序，导致与 PyTorch 参考值之间出现 $10^{-3} \sim 10^{-2}$ 量级的正常差异。传统基于 <code>torch.allclose(atol=1e-2)</code> 的测试无法区分「正常的舍入漂移」与「偶发的 1% 元素索引偏移 Bug」。而在 <code>fpsan</code> 模式下，加法与乘法严格满足交换律和结合律，<strong>只要数学公式等价，无论怎么分块和重排，输出必须逐比特完全相等</strong>，任何索引、掩码或累加漏算错误都会瞬间现形！</p>
+</div>
+<hr>
+<h2 id="6-深度推导与工程自测题">6. 深度推导与工程自测题</h2>
+<details class="problem-details"><summary>练习 1：手工推演 Slide 25 中 Ampere <code>mma.sync</code> 线性布局的元素归属与广播切片</summary><div class="details-body"><p><strong>题目</strong>：给定 Slide 25 中 $64 \times 16$ 矩阵上的 <code>NVMMADistributedLayout(version=[2, 0], warps_per_cta=[4, 1], instr_shape=[16, 8])</code> 等价线性布局：</p>
+<pre><code class="hljs language-python">ttgl.DistributedLinearLayout(
+    reg_bases  = [[<span class="hljs-number">0</span>, <span class="hljs-number">1</span>], [<span class="hljs-number">8</span>, <span class="hljs-number">0</span>], [<span class="hljs-number">0</span>, <span class="hljs-number">8</span>]],
+    lane_bases = [[<span class="hljs-number">0</span>, <span class="hljs-number">2</span>], [<span class="hljs-number">0</span>, <span class="hljs-number">4</span>], [<span class="hljs-number">1</span>, <span class="hljs-number">0</span>], [<span class="hljs-number">2</span>, <span class="hljs-number">0</span>], [<span class="hljs-number">4</span>, <span class="hljs-number">0</span>]],
+    warp_bases = [[<span class="hljs-number">16</span>, <span class="hljs-number">0</span>], [<span class="hljs-number">32</span>, <span class="hljs-number">0</span>]],
+    shape      = [<span class="hljs-number">64</span>, <span class="hljs-number">16</span>]
+)
+</code></pre>
+<ol>
+<li>请计算每个线程总共持有多少个元素？整个 CTA（4 个 Warp）覆盖的元素总数是否正好等于 $64 \times 16$？</li>
+<li>请精确计算 <code>warp = 2</code>、<code>lane = 13</code>（二进制 <code>01101</code>）、<code>reg = 5</code>（二进制 <code>101</code>）所持有的矩阵坐标 $(r, c)$。</li>
+<li>若对该张量沿 <code>dim = 0</code>（行维度）执行 <code>gl.sum(x, dim=0)</code> 得到长度为 16 的一维张量，写出其结果的 <code>DistributedLinearLayout</code> 基向量，并说明哪些硬件维度处于广播状态（属于核空间 $\ker(L)$）。</li>
+</ol>
+<p><strong>参考解答</strong>：</p>
+<ol>
+<li><strong>元素计数与覆盖验证</strong>：
+<ul>
+<li><code>reg_bases</code> 有 3 个基向量 $\Rightarrow$ 每线程持有 $2^3 = 8$ 个寄存器元素；</li>
+<li><code>lane_bases</code> 有 5 个基向量 $\Rightarrow$ 每 Warp 有 $2^5 = 32$ 个 Lane；</li>
+<li><code>warp_bases</code> 有 2 个基向量 $\Rightarrow$ 每 CTA 有 $2^2 = 4$ 个 Warp；</li>
+<li>所有 10 个基向量在 $\mathbb{F}_2^{6+4} = \mathbb{F}_2^{10}$ 中各占一个不同的二进制位权（行位权 $1,2,4,8,16,32$，列位权 $1,2,4,8$），完全线性无关，因此是双射，覆盖总元素数 $= 8 \times 32 \times 4 = 1024 = 64 \times 16$。</li>
+</ul>
+</li>
+<li><strong>坐标推演（按位展开求 XOR）</strong>：
+<ul>
+<li><code>warp = 2</code> $= (10)_2 \Rightarrow \text{warp}_1 = 1$，贡献基向量 <code>[32, 0]</code>；</li>
+<li><code>lane = 13</code> $= (01101)_2 \Rightarrow \text{lane}_0 = 1, \text{lane}_2 = 1, \text{lane}_3 = 1$，分别对应基向量 <code>[0, 2]</code>、<code>[1, 0]</code>、<code>[2, 0]</code>；</li>
+<li><code>reg = 5</code> $= (101)_2 \Rightarrow \text{reg}_0 = 1, \text{reg}_2 = 1$，分别对应基向量 <code>[0, 1]</code>、<code>[0, 8]</code>；</li>
+<li>逐分量按位异或：
+\[r = 32 \oplus 1 \oplus 2 = 35, \qquad c = 2 \oplus 1 \oplus 8 = 11\]</li>
+<li>故该寄存器保存的是矩阵元素 $(35, 11)$。</li>
+</ul>
+</li>
+<li><strong>沿 <code>dim = 0</code> 归约后的 <code>SliceLayout(dim=0, ...)</code></strong>：
+丢弃所有基向量的第 0 维（行坐标），仅保留第 1 维（列坐标）：<pre><code class="hljs language-python">ttgl.DistributedLinearLayout(
+    reg_bases  = [[<span class="hljs-number">1</span>], [<span class="hljs-number">0</span>], [<span class="hljs-number">8</span>]],          <span class="hljs-comment"># 或等价压缩冗余 reg_1 后为 [[1], [8]]（每线程 4 个唯一值）</span>
+    lane_bases = [[<span class="hljs-number">2</span>], [<span class="hljs-number">4</span>], [<span class="hljs-number">0</span>], [<span class="hljs-number">0</span>], [<span class="hljs-number">0</span>]],
+    warp_bases = [[<span class="hljs-number">0</span>], [<span class="hljs-number">0</span>]],
+    shape      = [<span class="hljs-number">16</span>]
+)
+</code></pre>
+观察零基向量：<code>lane_2, lane_3, lane_4</code>（同一列上的 8 个 Lane 组）以及全部 4 个 Warp（<code>warp_0, warp_1</code>）均映射为 <code>[0]</code>，表明归约结果在 CTA 内的 4 个 Warp 之间以及每 4 个连续 Lane 组之间完全广播复制（处于 $\ker(L)$）。</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>练习 2：4-CTA Cluster 下的 Blackwell 2-CTA + TMA Multicast 流量与 SMEM 节省定量计算</summary><div class="details-body"><p><strong>题目</strong>：在 NVIDIA B200 上计算 FP16 GEMM（单元素 2 Bytes），采用 4-CTA Cluster（CTA 0, 1, 2, 3），沿用 Slide 39 的 CGA 布局：</p>
+<ul>
+<li><code>lhs</code>（$A$）：<code>[(1, 0), (2, 0)]</code>，整个 Cluster 在每次 K-step 上处理的 $M$ 总高度为 $512$（每个 CTA 负责 $128$ 行），$K_{\text{tile}} = 64$；</li>
+<li><code>rhs</code>（$B$）：<code>[(0, 1), (0, 0)]</code>，2-CTA 协同计算的总 $N$ 宽度为 $256$，$K_{\text{tile}} = 64$。</li>
+</ul>
+<p>请计算：</p>
+<ol>
+<li>若退回 Ampere 模式（无 2-CTA、无 TMA Multicast），4 个 CTA 在单个 K-step 内总共需要占用多少字节 SMEM（单 Stage）？从 L2 Cache 读取的总字节数是多少？</li>
+<li>启用 Blackwell <strong>2-CTA + TMA Multicast</strong> 后，单个 CTA 需为 $A$ 与 $B$ 分配多少字节 SMEM（单 Stage）？整个 4-CTA Cluster 从 L2 Cache 读取的总字节数下降了多少？</li>
+</ol>
+<p><strong>参考解答</strong>：</p>
+<ol>
+<li><strong>无 2-CTA、无 Multicast 基线</strong>：
+<ul>
+<li>每个 CTA 独立完成 $128 \times 256 \times 64$ 的子块乘加，每个 CTA 必须同时持有完整的 $A_i$（$128 \times 64 \times 2 = 16\text{ KB}$）和完整的 $B$（$64 \times 256 \times 2 = 32\text{ KB}$），单 CTA 单 Stage 占用 $16 + 32 = 48\text{ KB}$；</li>
+<li>4 个 CTA 合计 SMEM 占用 $= 4 \times 48 = 192\text{ KB}$；</li>
+<li>L2 Cache 总读取流量 $= 4 \times 16\text{ KB}(A) + 4 \times 32\text{ KB}(B) = 64 + 128 = 192\text{ KB}$（同一份 $B$ 被重复读了 4 次）。</li>
+</ul>
+</li>
+<li><strong>启用 Blackwell 2-CTA + TMA Multicast</strong>：
+<ul>
+<li><strong>SMEM 占用（2-CTA 收益）</strong>：CTA0 仅存 $A_0$（$16\text{ KB}$）和半块 $B_0$（$64 \times 128 \times 2 = 16\text{ KB}$）；CTA1 存 $A_1$（$16\text{ KB}$）和另半块 $B_1$（$16\text{ KB}$）。单 CTA 单 Stage 占用降至 $16 + 16 = \mathbf{32\text{ KB}}$（比 48 KB 减少 <strong>33.3%</strong>，允许在 227 KB 硬件 SMEM 上限内开启更多软件流水线 Stage，例如从 4 Stage 提升至 6 Stage！）。</li>
+<li><strong>L2 Cache 流量（TMA Multicast 收益）</strong>：
+<ul>
+<li>$A$ 矩阵：4 个 CTA 沿 $M$ 维切分，共从 L2 读取 $4 \times 16 = 64\text{ KB}$；</li>
+<li>$B$ 矩阵：CTA0 发起 Multicast 将 $B_0$（$16\text{ KB}$）同时写入 CTA0 与 CTA2 的 SMEM；CTA1 发起 Multicast 将 $B_1$（$16\text{ KB}$）同时写入 CTA1 与 CTA3 的 SMEM。整个 Cluster 仅从 L2 读取 $16 + 16 = \mathbf{32\text{ KB}}$（相比基线的 128 KB，<strong>$B$ 矩阵 L2 流量直降 75%，总 L2 流量从 192 KB 降至 96 KB，减半</strong>！）。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>练习 3：诊断 Gluon 环形 <code>mbarrier</code> 流水线死锁与 Proton SMEM 溢出故障</summary><div class="details-body"><p><strong>题目</strong>：某工程师在 B200 上编写了一个 <code>NUM_STAGES = 6</code> 的 Gluon 2-CTA GEMM 内核，遇到了两个典型故障：</p>
+<ul>
+<li><strong>故障 A</strong>：运行内循环第 1 次迭代时 GPU 永久挂起（Hang）。检查发现他在 TMA Load 生产者中把 <code>empty_counter</code> 初始化为 <code>BarrierCounter(index=0, phase=0, num_barriers=6)</code>，且循环体顶部立刻执行了 <code>mbarrier.wait(empty_bars[empty_counter.index], empty_counter.phase)</code>。</li>
+<li><strong>故障 B</strong>：修复死锁后内核达到 1600+ TFLOPS，但接入 <code>proton.start(backend=&quot;instrumentation&quot;)</code> 后立即报错：
+<code>OutOfResources: out of resource: shared memory, Required: 295144, Hardware limit: 232448</code>。</li>
+</ul>
+<p>请分别给出根因分析与精确修复方案。</p>
+<p><strong>参考解答</strong>：</p>
+<ul>
+<li><strong>故障 A 根因与修复</strong>：
+<ul>
+<li><strong>根因</strong>：硬件 <code>mbarrier</code> 初始化后的内部当前相位为 <code>0</code>。在 K-loop 第 0 次迭代时，6 个 SMEM 槽位初始本来就是空的，不需要等待 MMA 消费者释放；然而生产者把 <code>empty_counter.phase</code> 设为 <code>0</code>，导致 <code>mbarrier.wait(empty_bars[0], phase=0)</code> 阻塞等待 MMA 去翻转 <code>empty_bars[0]</code>；与此同时，MMA 消费者也在等待生产者填充 <code>full_bars[0]</code>，双方互等形成<strong>经典循环死锁</strong>！</li>
+<li><strong>修复</strong>：将生产者的 <code>empty_counter</code> 初始相位设为 <strong><code>phase = 1</code></strong>（而消费者 <code>full_counter</code> 初始相位保持 <code>phase = 0</code>）。这样前 6 次迭代（首次填满环形缓冲）<code>empty_bars[0..5]</code> 的等待立即放行，直到第 6 次（<code>rollover</code> 后）<code>empty_counter.phase</code> 经 <code>phase ^ 1</code> 翻转为 <code>0</code> 才真正等待第 0 槽位被 MMA 消费完毕；同时务必确保接收 <code>empty_counter = empty_counter.increment()</code> 的返回值（由 <code>@gluon.must_use_result</code> 保护）。</li>
+</ul>
+</li>
+<li><strong>故障 B 根因与修复</strong>：
+<ul>
+<li><strong>根因</strong>：SOL 级 6-Stage GEMM 内核自身已经吃掉了绝大部分单 SM 可用共享内存（例如 6 Stages $\times$ 32 KB + Epilogue SMEM 缓冲 $\approx$ 216 KB，逼近 232,448 Bytes = 227 KB 硬件上限）。Proton 设备端插桩默认在共享内存中开辟环形记录缓冲以换取低延迟记录，叠加后总需求膨胀至 295,144 Bytes，触发资源超限。</li>
+<li><strong>修复</strong>：按 Slide 60 方案，在 Proton <code>mode.Default</code> 配置中：
+<ol>
+<li>修改 <code>buffer_type</code>（改为基于全局内存的缓冲区，将插桩数据移出 SMEM）；</li>
+<li>适当缩减 <code>buffer_size</code>；</li>
+<li>调整 <code>sampling_strategy</code>（例如仅采样前若干个典型 CTA 或按间隔采样），即可在不改动 SOL 内核 Stage 数的前提下顺利获取高保真细粒度时间线。</li>
+</ol>
+</li>
+</ul>
+</li>
+</ul>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-079/"><span class="pager-dir">← 上一讲 (L79)</span><span class="pager-title">L79 Mirage (MPK) 超大核</span></a>
+        <a class="pager-card next" href="../lecture-011/"><span class="pager-dir">下一讲 (L11) →</span><span class="pager-title">L11 Sparsity 2:4 稀疏加速</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-系统全局视角gluon-在-triton-编译器栈中的精确坐标">1. 系统全局视角：Gluon 在 Triton 编译器栈中的精确坐标</a></li><li class="toc-h2"><a href="#2-二元有限域-mathbbf2-上的线性布局linear-layouts完全推导">2. 二元有限域 $\mathbb{F}_2$ 上的线性布局（Linear Layouts）完全推导</a></li><li class="toc-h3"><a href="#21-mathbbf2-矩阵表示将硬件位向量映射到张量坐标">2.1 $\mathbb{F}_2$ 矩阵表示：将硬件位向量映射到张量坐标</a></li><li class="toc-h3"><a href="#22-为什么-xor-swizzling-在-mathbbf2-上是线性的">2.2 为什么 XOR Swizzling 在 $\mathbb{F}_2$ 上是线性的？</a></li><li class="toc-h3"><a href="#23-glconvertlayout-的代数本质求解-ltextdst-1-circ-ltextsrc">2.3 gl.convert_layout 的代数本质：求解 $L_{\text{dst}}^{-1} \circ L_{\text{src}}$</a></li><li class="toc-h3"><a href="#24-广播归约与多-cta-多播的统一代数表达零基向量nullspace">2.4 广播、归约与多 CTA 多播的统一代数表达：零基向量（Nullspace）</a></li><li class="toc-h2"><a href="#3-硬件执行模型跃迁ampere-vs-hopper-wgmma-vs-blackwell-tcgen05-tmem">3. 硬件执行模型跃迁：Ampere vs Hopper WGMMA vs Blackwell tcgen05 + TMEM</a></li><li class="toc-h3"><a href="#31-深入理解-tmem为什么把-256-kb-累加器搬出寄存器文件如此关键">3.1 深入理解 TMEM：为什么把 256 KB 累加器搬出寄存器文件如此关键？</a></li><li class="toc-h3"><a href="#32-cta-调度局部性与-l2-swizzling-tma-multicast-clc-的协同">3.2 CTA 调度局部性与 L2 Swizzling / TMA Multicast / CLC 的协同</a></li><li class="toc-h2"><a href="#4-逐周期追踪mbarrier-相位翻转环形流水线与-sol-4-partition-架构">4. 逐周期追踪：mbarrier 相位翻转环形流水线与 SOL 4-Partition 架构</a></li><li class="toc-h3"><a href="#41-深度剖析-barriercounter-与相位翻转phase-1协议">4.1 深度剖析 BarrierCounter 与相位翻转（phase ^ 1）协议</a></li><li class="toc-h3"><a href="#42-blackwell-sol-矩阵乘法-4-分区完整同步拓扑">4.2 Blackwell SOL 矩阵乘法 4 分区完整同步拓扑</a></li><li class="toc-h2"><a href="#5-生产级调试与剖析工程清单sanitizers-proton">5. 生产级调试与剖析工程清单（Sanitizers + Proton）</a></li><li class="toc-h2"><a href="#6-深度推导与工程自测题">6. 深度推导与工程自测题</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

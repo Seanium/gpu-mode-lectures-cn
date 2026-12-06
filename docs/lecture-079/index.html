@@ -1,0 +1,691 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 79: Mirage (MPK) — 将整张 LLM 编译为 Mega Kernel · 完整讲义版 · GPU MODE</title>
+  <meta name="description" content="Mengdi Wu &amp; Xinhao Cheng · 持久化单核执行图、消除核间启动/访存屏障与多级张量代数超优化" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>完整讲义版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lecture-079/" class="">交互精学版</a>
+        <a href="./" class="active">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_079" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link active" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L79 · 完整讲义版</div>
+        <h1 class="chapter-title">Lecture 79: Mirage (MPK) — 将整张 LLM 编译为 Mega Kernel</h1>
+        <p class="chapter-subtitle">Mengdi Wu &amp; Xinhao Cheng · 持久化单核执行图、消除核间启动/访存屏障与多级张量代数超优化</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_079" target="_blank" rel="noopener">gpu-mode/lectures/lecture_079 ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lecture-079/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲由卡内基梅隆大学（CMU）Catalyst 研究组的 <strong>Mengdi Wu</strong> 与 <strong>Xinhao Cheng</strong> 主讲（2025 年 9 月 13 日 GPU MODE Lecture 79），系统呈现了 Mirage 团队从<strong>算子级多级张量超优化器（Mirage，OSDI 2025）</strong>到<strong>整模型持久化超大核编译器（Mirage Persistent Kernel，简称 MPK）</strong>的完整技术演进路线。第一部分完整还原并精译上游讲义 <code>Mirage-2025-09-13.pdf</code>（全部 21 页幻灯片），涵盖 GPU 分层存储抽象、$\mu\text{Graph}$ 三级图表示、抽象表达式一阶逻辑剪枝、有限域概率等价验证及 A100/H100 实测；第二部分系统呈现本讲关于 <strong>MPK 持久化超大核</strong> 的核心架构，剖析如何突破 CUDA Graphs 仍无法消除的核间 HBM 往返与全局网格屏障，通过片上 Task Graph + Event Graph 分布式运行时与核内 NVSHMEM 通信，将整张多 GPU LLM 前向图编译为单一常驻 GPU 的 Mega Kernel。</p>
+<blockquote>
+<p><strong>作者与上游信息</strong>：Mirage 论文（OSDI 2025）作者为 Mengdi Wu、Xinhao Cheng、Shengyu Liu、Chunan Shi、Jianan Ji、Man Kit Ao、Praveen Velliengiri、Xupeng Miao、Oded Padon 与 Zhihao Jia，合作机构包括 Carnegie Mellon University、Catalyst、北京大学（Peking University）、Penn State、Purdue University 与 Weizmann Institute of Science。开源仓库：<a href="https://github.com/mirage-project/mirage"><code>github.com/mirage-project/mirage</code></a>；OSDI 2025 论文页：<a href="https://www.usenix.org/conference/osdi25/presentation/wu-mengdi"><code>usenix.org/conference/osdi25/presentation/wu-mengdi</code></a>（获 USENIX Artifact Available / Functional / Reproduced 全部三项认证）。</p>
+</blockquote>
+<hr>
+<h2 id="第一部分mirage-多级张量程序超优化器slides-121">第一部分：Mirage 多级张量程序超优化器（Slides 1–21）</h2>
+<h3 id="1-gpu-复杂计算与存储层级及现有系统的性能困境slides-14">1. GPU 复杂计算与存储层级及现有系统的性能困境（Slides 1–4）</h3>
+<p>现代 GPU 的计算单元与片上/片外存储呈现高度分层的非对称特征（Slide 2）。跨层级的带宽相差两个数量级，而容量则反向相差三个数量级，这使得手工设计同时兼顾数据复用与计算吞吐的高性能内核极其困难：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">硬件层级</th>
+<th style="text-align:left">存储介质</th>
+<th style="text-align:left">典型带宽量级</th>
+<th style="text-align:left">典型容量量级</th>
+<th style="text-align:left">对应计算资源</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>GPU 全局层</strong></td>
+<td style="text-align:left">Device Memory（HBM）</td>
+<td style="text-align:left">$\sim 1\text{ TB/s}$</td>
+<td style="text-align:left">$\sim 10\text{ GB}$</td>
+<td style="text-align:left">约 $\sim 100$ 个流多处理器（SM）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>SM 流多处理器层</strong></td>
+<td style="text-align:left">Shared Memory（SRAM）</td>
+<td style="text-align:left">$\sim 10\text{ TB/s}$</td>
+<td style="text-align:left">$\sim 10\text{ MB}$（全卡聚合）</td>
+<td style="text-align:left">Tensor Cores + CUDA Cores</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>线程执行层</strong></td>
+<td style="text-align:left">Register File（寄存器堆）</td>
+<td style="text-align:left">$\sim 100\text{ TB/s}$</td>
+<td style="text-align:left">$\sim 10\text{ MB}$（全卡聚合）</td>
+<td style="text-align:left">大量并发 SIMD/SIMT 线程通道</td>
+</tr>
+</tbody>
+</table></div>
+<pre><code class="hljs language-text">  ~1 TB/s       ~10 GB           ~10 TB/s      ~10 MB           ~100 TB/s     ~10 MB
++-----------------------+      +-----------------------+      +-----------------------+
+|     Device Memory     |      |     Shared Memory     |      |     Register File     |
+| +----+       +----+   |      | +--------+ +--------+ |      |   |  |  |  | ... |  | |
+| | SM |  ...  | SM |   | ---&gt; | | Tensor | |  CUDA  | | ---&gt; |   v  v  v  v     v  v |
+| | .. | ~100  | .. |   |      | | Cores  | | Cores  | |      |    SIMD / SIMT Lanes  |
+| | SM |  ...  | SM |   |      | +--------+ +--------+ |      +-----------------------+
+| +----+       +----+   |      +-----------------------+
++-----------------------+
+        GPU 全局                      单个 SM 展开                     线程寄存器展开
+</code></pre>
+<p>在现有深度学习框架（如 PyTorch）中，系统默认采用<strong>逐算子启动独立内核（Kernel-per-Operator）</strong>的执行模式（Slide 3）。以一段常见的带归一化注意力子图 <code>Q → RMSNorm → Matmul(K) → Softmax → Matmul(V) → O</code> 为例，PyTorch 会依次发射独立的 <code>RMSNorm Kernel</code>、<code>Matmul Kernel</code>、<code>Softmax Kernel</code> 与 <code>Matmul Kernel</code>。这种模式因缺失以下三类关键优化而显著次优：</p>
+<ol>
+<li><strong>内核融合（Kernel Fusion）</strong>：相邻算子的中间张量必须落盘至低带宽 HBM 再重新读入；</li>
+<li><strong>代数变换（Algebraic Transformations）</strong>：无法跨算子利用结合律、分配律等数学等价性重构计算流；</li>
+<li><strong>局部存储复用（Local Memory Reuse）</strong>：无法将中间结果保留在 SM 共享内存（Shared Memory）或寄存器堆（Register File）中跨算子传递。</li>
+</ol>
+<p>为缓解这一问题，业界普遍针对特定高频计算模式<strong>手工编写高度优化的定制内核</strong>（Slide 4）。例如，工程师将 <code>Matmul + Softmax + Matmul</code> 组合手工实现为 Optimized Attention Kernels（如 FlashAttention），但前置的 <code>RMSNorm</code> 往往仍回退到 PyTorch 独立核函数，且人工开发与维护成本极高：</p>
+<ul>
+<li>使用 <strong>CUDA C++</strong> 实现高性能注意力内核需要约 <strong>~7,000 行代码</strong>；</li>
+<li>使用 <strong>Triton Python</strong> 实现同类内核仍需约 <strong>~700 行代码</strong>。</li>
+</ul>
+<p>当模型架构演进（例如引入 QKNorm、GQA、LoRA 旁路或新型归一化层）或硬件代际更迭（如 Ampere 到 Hopper）时，手工内核难以迅速覆盖所有算子组合。</p>
+<hr>
+<h3 id="2-mirage-核心定位与-mutextgraph-多级图表示slides-58">2. Mirage 核心定位与 $\mu\text{Graph}$ 多级图表示（Slides 5–8）</h3>
+<p><strong>Mirage</strong> 提出了一种统一的多级张量程序超优化器（Slide 5），将以往割裂的三类优化范式整合进单一搜索与综合框架：</p>
+<ol>
+<li><strong>代数变换（Algebraic Transformation）</strong>：如 TASO [SOSP'19]、PET [OSDI'21]，在算子图层利用代数恒等式重写计算（如 <code>matmul(matmul(A, B), C)</code> 与 <code>matmul(A, matmul(B, C))</code> 的结合律变换）；</li>
+<li><strong>调度变换（Schedule Transformation）</strong>：如 TVM [OSDI'18]、Ansor [OSDI'20]，对单个算子进行多级循环分块（Loop Tiling）与访存重排（例如外层 <code>yo</code>/<code>xo</code> 网格分块、中层 <code>ko</code> 归约步进、内层 <code>yi</code>/<code>xi</code>/<code>ki</code> 微块计算）；</li>
+<li><strong>定制内核生成（Custom Kernel Generation）</strong>：自动将多个算子（<code>Op1 → Op2 → Op3</code>）融合并综合为全新结构的定制 GPU 内核。</li>
+</ol>
+<p>Mirage 带来的三大核心工程收益（Slide 5）：</p>
+<ul>
+<li><strong>极低工程开销</strong>：将 <strong>7,000 行 CUDA 代码 / 700 行 Triton 代码</strong> 缩减为 <strong>数行 Mirage Python 代码</strong>；</li>
+<li><strong>更高执行性能</strong>：在多类关键算子组合上最高超越现有最优系统达 <strong>3.3×</strong>；</li>
+<li><strong>强泛化与易适配性</strong>：无需依赖人工针对特定计算模式或特定 GPU 型号编写手工内核。</li>
+</ul>
+<h4>$\mu\text{Graph}$：对齐 GPU 三层硬件架构的多级图表示（Slide 6）</h4>
+<p>Mirage 的核心中间表示为 <strong>$\mu\text{Graph}$（Multi-Level Graph Representation）</strong>，严格按 GPU 的三层硬件层次嵌套建模计算与数据流：</p>
+<pre><code class="hljs language-text">[1. GPU Architecture: Device Memory + All SMs]
+  Kernel Graph:
+    Q ────────────────────────┐
+    K ──&gt; AllReduce ──────────┼──&gt; [ GraphDef Op 1 ]  (自定义核函数节点)
+    V ──&gt; Matmul ─────────────┘          │
+                                         │  展开为 SM 级计算图
+                                         v
+[2. Streaming Multiprocessors: Shared Memory + Tensor/CUDA Cores]
+  Thread Block Graph (定义 GraphDef Op 1):
+    Input Iterator ──&gt; Reshape ──────────┐
+    Input Iterator ──&gt; Matmul ───────────┼──&gt; [ GraphDef Op 1 (Thread-level) ]
+    Input Iterator ──────────────────────┘          │
+                                                    │  展开为线程级计算图
+                                                    v
+[3. CUDA Cores / Tensor Cores: Register File]
+  Thread Graph:
+    Input Iterator ──&gt; Exp ──&gt; Sum ──&gt; Output Accum
+                        │
+                        └────────────&gt; Output Accum
+</code></pre>
+<p>每一层图的语义定义如下：</p>
+<ul>
+<li><strong>Kernel Graph（内核图，对应 GPU 全局与 Device Memory）</strong>：每个节点代表一次 GPU 内核执行（既可以是预定义核函数如 <code>AllReduce</code>、<code>Matmul</code>，也可以是由下层图定义的自定义核函数 <code>GraphDef Op</code>），每条边代表驻留于 <strong>Device Memory（HBM）</strong> 中的张量。</li>
+<li><strong>Thread Block Graph（线程块图，对应单个 SM 与 Shared Memory）</strong>：定义一个自定义内核内部的 SM 级计算流程。输入张量通过 <strong><code>Input Iterator</code></strong> 指定网格/循环维度的分块映射，将片外切片加载至 <strong>Shared Memory</strong>；中间节点在 SM 上执行 <code>Reshape</code>、<code>Matmul</code> 等块级算子或调用下层 <code>GraphDef Op</code>；输出通过 <strong><code>Output Accum</code></strong> 写回或累加至全局张量。</li>
+<li><strong>Thread Graph（线程图，对应 CUDA/Tensor Cores 与 Register File）</strong>：定义一个线程块级自定义算子内部的寄存器级微计算流，所有中间张量均驻留于 <strong>Register File</strong>（如 <code>Input Iterator → Exp → Sum → Output Accum</code> 与旁路 <code>Exp → Output Accum</code>），完全消除共享内存与全局内存中间落盘。</li>
+</ul>
+<h4>搜索空间探索的核心挑战（Slides 7–8）</h4>
+<p>传统编译器普遍采用<strong>基于变换规则的方法（Transformation-based Approach）</strong>，即预定义一组重写规则 $\mathcal{T}: G_{\text{pattern}} \mapsto G_{\text{opt}}$。</p>
+<ul>
+<li><strong>单层级内优化相对容易（Slide 7）</strong>：在同一抽象层级内部，合法优化通常可以归纳为有限条规则。例如：
+<ul>
+<li><em>Kernel 层代数规则</em>：<code>Div → Matmul</code> 可重写为 <code>Matmul → Div</code>（当除数与归约维度正交时将除法后置）；</li>
+<li><em>Thread Block 层分块归约规则</em>：将输入迭代器的映射关系从 <code>fmap: {i ↔ ∅}</code> 修改为 <code>fmap: {i ↔ k}</code>，并在 <code>Matmul</code> 输出后插入 <code>Accum</code> 节点，即可沿 $K$ 维切分循环并做片上累加。</li>
+</ul>
+</li>
+<li><strong>跨多层级联合优化极难（Slide 8）</strong>：当试图将任意一段算子链 <code>Operator 1 → Operator 2 → ... → Operator n</code> 跨层级映射为一个包含复杂块级/线程级拓扑（<code>Operator x</code>、<code>Operator y</code>、<code>Operator z</code>）的 <code>Optimized Kernel</code> 时：
+<ul>
+<li>输入计算模式存在<strong>无穷多种可能组合（Infinitely many possible patterns）</strong>；</li>
+<li>跨层级优化后的内核内部结构<strong>不存在通用的有限重写规则（No common rules for optimized kernels）</strong>；</li>
+<li>从输入图到最优多级 $\mu\text{Graph}$ 的映射是<strong>稠密且高度不规则的函数（dense and irregular functions）</strong>。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="3-mirage-系统流水线生成剪枝验证与优化slides-917">3. Mirage 系统流水线：生成、剪枝、验证与优化（Slides 9–17）</h3>
+<p>针对基于规则的变换无法覆盖跨层级联合优化的痛点，Mirage 采用<strong>“有界穷举搜索 + 抽象表达式定理剪枝 + 有限域概率等价验证 + 后端底层优化”</strong>的三阶段架构（Slide 9）：</p>
+<pre><code class="hljs language-text">Tensor Program
+      │
+      v
++----------------------+    (1) 在有界图规模内，基于可用算子集穷举构造候选 μGraph
+|  μGraph Generator    |        结合抽象表达式与自动定理证明器实时剪枝无效分支
++----------------------+
+      │  μGraph Candidates
+      v
++----------------------+    (2) 在有限域上使用随机输入进行概率等价性检验
+| Equivalence Verifier |        具备严格的数学完备性与错误概率上界保证
++----------------------+
+      │  Verified μGraphs
+      v
++----------------------+    (3) 执行不影响正确性的底层硬件优化：
+|  μGraph Optimizer    |        Tensor Layouts / Memory Planning / Operator Scheduling
++----------------------+
+      │
+      v
+Fast GPU Kernels
+</code></pre>
+<h4>$\mu\text{Graph}$ 生成器与组合爆炸（Slide 10）</h4>
+<p>给定输入张量程序（例如输入为 $A, B, C$ 的 <code>RMSNorm(A, B) → MatMul(·, C) → Z</code>）以及三层可用原语集合：</p>
+<ul>
+<li><strong>GPU-level 原语</strong>：<code>Matmul</code>、<code>Norm</code>、<code>Exp</code>、……</li>
+<li><strong>SM-level 原语</strong>：<code>Matmul</code>、<code>Mul</code>、<code>Sum</code>、……</li>
+<li><strong>Thread-level 原语</strong>：<code>Add</code>、<code>Mul</code>、<code>Div</code>、……</li>
+</ul>
+<p><code>μGraph Generator</code> 从初始输入张量集合 $\{A, B, C\}$ 出发，通过逐步向 Kernel Graph 添加新算子或构造自定义 <code>GraphDef Op</code>（并在下层同步展开分块张量 $\bar{A}, \bar{B}$ 乃至线程级张量 $\bar{\bar{A}}$），在限定的算子数量上限内<strong>穷举所有可能的 $\mu\text{Graph}$ 结构</strong>。然而，跨三层嵌套搜索的组合分支因子极大，直接穷举会迅速遭遇严重的组合爆炸。</p>
+<h4>表达式引导剪枝（Expression-Guided Pruning，Slide 11）</h4>
+<p>为解决搜索空间爆炸，Mirage 引入一条简洁而强有力的剪枝前提：</p>
+<blockquote>
+<p><strong>核心假设</strong>：最优 $\mu\text{Graph}$ 中<strong>不存在冗余计算</strong>（No redundant computation in the optimal $\mu\text{Graph}$）。</p>
+</blockquote>
+<p>以输入程序 <code>RMSNorm(X, G) → MatMul(·, W) → Z</code> 为例，其目标输出元素 $z_k$ 的完整数学表达式为：</p>
+<p>\[z_k = \sum_i w_{ki} \frac{x_i g_i}{\sqrt{\sum_j x_j^2 / N}}\]</p>
+<p>在自底向上逐步构造候选 $\mu\text{Graph}$ 的过程中，如果某个搜索分支对 $X$ 施加了 <code>Exp</code> 算子得到 $y_i = e^{x_i}$，无论后续如何拼接（例如生成 $w_i e^{x_i}$、$e^{x_i}/g_j$ 或 $\sum w_{ik} e^{x_{kj}} g_i$），该中间结果在代数等价意义下都不可能成为 $z_k$ 的子表达式，因此整棵子树可被<strong>立即剪枝</strong>；反之，若当前分支执行 <code>Matmul</code> 得到 $y_k = \sum w_{ki} x_i$，其在代数分配律下对应于目标表达式的子表达式（进一步乘以 $g_i$ 并除以归一化分母即可构成 $\frac{\sum w_{ki} x_i g_i}{\sqrt{\sum x_j^2 / N}} = z_k$），因此该分支被保留并继续探索。</p>
+<p>但直接对<strong>带有完整多维张量下标的全信息表达式（Full-information expressions）</strong>进行等价与子表达式推理极其复杂，开销过高。</p>
+<h4>抽象表达式（Abstract Expression，Slide 12）</h4>
+<p>Mirage 的关键洞察在于<strong>抽象掉所有具体的张量索引细节（abstract away the index details）</strong>，仅保留算术操作类型与归约长度。例如，对于矩阵乘法 $C = A \times B$：</p>
+<p>\[c_{ij} = \sum_{k=1}^{64} a_{ik} b_{kj} \quad \Longrightarrow \quad \text{抽象表达式：} \sum_{64} ab\]</p>
+<p>基于这一定义，可以沿计算图<strong>递归地</strong>为任意 $\mu\text{Graph}$ 的每个张量节点计算出抽象表达式。以 Slide 12 给出的 <code>A → Exp → Sum(64) → Div ← Exp(A)</code> 再与 <code>B</code> 做 <code>Matmul(64) → O</code> 为例，各节点抽象表达式依次为：</p>
+<ol>
+<li>输入 $A \mapsto a$，输入 $B \mapsto b$；</li>
+<li>经 <code>Exp</code> $\mapsto e^a$；</li>
+<li>经长度 64 的 <code>Sum</code> $\mapsto \sum_{64} e^a$；</li>
+<li>经 <code>Div</code>（分子为旁路 $e^a$，分母为 $\sum_{64} e^a$）$\mapsto \frac{e^a}{\sum_{64} e^a}$；</li>
+<li>与 $B$ 经长度 64 的 <code>Matmul</code> 输出 $O \mapsto \sum_{64} b \frac{e^a}{\sum_{64} e^a}$。</li>
+</ol>
+<p>抽象表达式既保留了绝大多数算子语义与代数结构，又极易于形式化自动推理。</p>
+<h4>抽象表达式的一阶逻辑公理系统（Slide 13）</h4>
+<p>Mirage 使用<strong>一阶逻辑（First-Order Logic）</strong>刻画抽象表达式之间的代数等价关系与子表达式关系，完整公理集（Slide 13）如下：</p>
+<p><strong>等价公理（Equivalence Axioms）</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">编号</th>
+<th style="text-align:left">一阶逻辑公理</th>
+<th style="text-align:left">代数性质标注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">E1</td>
+<td style="text-align:left">$\forall x, y.\ \operatorname{add}(x, y) = \operatorname{add}(y, x)$</td>
+<td style="text-align:left">commutativity（加法交换律）</td>
+</tr>
+<tr>
+<td style="text-align:left">E2</td>
+<td style="text-align:left">$\forall x, y.\ \operatorname{mul}(x, y) = \operatorname{mul}(y, x)$</td>
+<td style="text-align:left">commutativity（乘法交换律）</td>
+</tr>
+<tr>
+<td style="text-align:left">E3</td>
+<td style="text-align:left">$\forall x, y, z.\ \operatorname{add}(x, \operatorname{add}(y, z)) = \operatorname{add}(\operatorname{add}(x, y), z)$</td>
+<td style="text-align:left">associativity（加法结合律）</td>
+</tr>
+<tr>
+<td style="text-align:left">E4</td>
+<td style="text-align:left">$\forall x, y, z.\ \operatorname{mul}(x, \operatorname{mul}(y, z)) = \operatorname{mul}(\operatorname{mul}(x, y), z)$</td>
+<td style="text-align:left">associativity（乘法结合律）</td>
+</tr>
+<tr>
+<td style="text-align:left">E5</td>
+<td style="text-align:left">$\forall x, y, z.\ \operatorname{add}(\operatorname{mul}(x, z), \operatorname{mul}(y, z)) = \operatorname{mul}(\operatorname{add}(x, y), z)$</td>
+<td style="text-align:left">distributivity（乘法对加法分配律）</td>
+</tr>
+<tr>
+<td style="text-align:left">E6</td>
+<td style="text-align:left">$\forall x, y, z.\ \operatorname{add}(\operatorname{div}(x, z), \operatorname{div}(y, z)) = \operatorname{div}(\operatorname{add}(x, y), z)$</td>
+<td style="text-align:left">associativity（同分母除法合并）</td>
+</tr>
+<tr>
+<td style="text-align:left">E7</td>
+<td style="text-align:left">$\forall x, y, z.\ \operatorname{mul}(x, \operatorname{div}(y, z)) = \operatorname{div}(\operatorname{mul}(x, y), z)$</td>
+<td style="text-align:left">associativity（乘除结合律）</td>
+</tr>
+<tr>
+<td style="text-align:left">E8</td>
+<td style="text-align:left">$\forall x, y, z.\ \operatorname{div}(\operatorname{div}(x, y), z) = \operatorname{div}(x, \operatorname{mul}(y, z))$</td>
+<td style="text-align:left">associativity（连除合并律）</td>
+</tr>
+<tr>
+<td style="text-align:left">E9</td>
+<td style="text-align:left">$\forall x.\ x = \operatorname{sum}(1, x)$</td>
+<td style="text-align:left">identity reduction（单位长度归约）</td>
+</tr>
+<tr>
+<td style="text-align:left">E10</td>
+<td style="text-align:left">$\forall x, i, j.\ \operatorname{sum}(i, \operatorname{sum}(j, x)) = \operatorname{sum}(i * j, x)$</td>
+<td style="text-align:left">associativity（嵌套归约合并）</td>
+</tr>
+<tr>
+<td style="text-align:left">E11</td>
+<td style="text-align:left">$\forall x, y, i.\ \operatorname{sum}(i, \operatorname{add}(x, y)) = \operatorname{add}(\operatorname{sum}(i, x), \operatorname{sum}(i, y))$</td>
+<td style="text-align:left">associativity（归约线性可加性）</td>
+</tr>
+<tr>
+<td style="text-align:left">E12</td>
+<td style="text-align:left">$\forall x, y, i.\ \operatorname{sum}(i, \operatorname{mul}(x, y)) = \operatorname{mul}(\operatorname{sum}(i, x), y)$</td>
+<td style="text-align:left">distributivity（标量/独立因子提取）</td>
+</tr>
+<tr>
+<td style="text-align:left">E13</td>
+<td style="text-align:left">$\forall x, y, i.\ \operatorname{sum}(i, \operatorname{div}(x, y)) = \operatorname{div}(\operatorname{sum}(i, x), y)$</td>
+<td style="text-align:left">distributivity（独立分母提取）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>子表达式公理（Subexpression Axioms）</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">编号</th>
+<th style="text-align:left">一阶逻辑公理</th>
+<th style="text-align:left">逻辑性质标注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">S1</td>
+<td style="text-align:left">$\forall x, y.\ \operatorname{subexpr}(x, \operatorname{add}(x, y))$</td>
+<td style="text-align:left">加法分量关系</td>
+</tr>
+<tr>
+<td style="text-align:left">S2</td>
+<td style="text-align:left">$\forall x, y.\ \operatorname{subexpr}(x, \operatorname{mul}(x, y))$</td>
+<td style="text-align:left">乘法因子关系</td>
+</tr>
+<tr>
+<td style="text-align:left">S3</td>
+<td style="text-align:left">$\forall x, y.\ \operatorname{subexpr}(x, \operatorname{div}(x, y))$</td>
+<td style="text-align:left">除法分子关系</td>
+</tr>
+<tr>
+<td style="text-align:left">S4</td>
+<td style="text-align:left">$\forall x, y.\ \operatorname{subexpr}(y, \operatorname{div}(x, y))$</td>
+<td style="text-align:left">除法分母关系</td>
+</tr>
+<tr>
+<td style="text-align:left">S5</td>
+<td style="text-align:left">$\forall x.\ \operatorname{subexpr}(x, \exp(x))$</td>
+<td style="text-align:left">指数底数关系</td>
+</tr>
+<tr>
+<td style="text-align:left">S6</td>
+<td style="text-align:left">$\forall x, i.\ \operatorname{subexpr}(x, \operatorname{sum}(i, x))$</td>
+<td style="text-align:left">归约项关系</td>
+</tr>
+<tr>
+<td style="text-align:left">S7</td>
+<td style="text-align:left">$\forall x.\ \operatorname{subexpr}(x, x)$</td>
+<td style="text-align:left">reflexivity（自反性）</td>
+</tr>
+<tr>
+<td style="text-align:left">S8</td>
+<td style="text-align:left">$\forall x, y, z.\ \operatorname{subexpr}(x, y) \land \operatorname{subexpr}(y, z) \rightarrow \operatorname{subexpr}(x, z)$</td>
+<td style="text-align:left">transitivity（传递性）</td>
+</tr>
+</tbody>
+</table></div>
+<h4>抽象表达式引导搜索与可扩展性实测（Slides 14–15）</h4>
+<p>在搜索执行过程中（Slide 14），以输入程序 <code>RMSNorm(X, S) → MatMul(·, W) → Z</code> 为例，其目标抽象表达式为：</p>
+<p>\[E_{\text{std}} = \sum \frac{xs}{\sqrt{\sum x^2}} w\]</p>
+<p>每当穷举搜索向部分候选图追加一个新算子时（例如先添加 <code>MatMul(X, W)</code> 得到 $E_1 = \sum xw$，再添加 <code>Mul(·, S)</code> 得到 $E_2 = (\sum xw)s$），Mirage 将目标 $E_{\text{std}}$ 与当前中间抽象表达式 $E_i$ 一起提交给<strong>自动定理证明器（Automated Theorem Prover）</strong>，在等价公理与子表达式公理下判定 $\operatorname{subexpr}(E_i, E_{\text{std}})$ 是否可证：</p>
+<ul>
+<li>若<strong>可证</strong>（$\checkmark$），继续向下展开该搜索分支；</li>
+<li>若<strong>不可证</strong>（$\times$），立即剪除该分支。</li>
+</ul>
+<p>Slide 15 的实测数据直观量化了抽象表达式剪枝带来的数量级可扩展性跃升（横轴为 Thread Block Graph 允许的最大算子数，纵轴为搜索耗时，单位：分钟）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">Thread Block Graph 最大算子数</th>
+<th style="text-align:center">无抽象表达式剪枝（w/o AE）</th>
+<th style="text-align:center">启用抽象表达式剪枝（w/ AE）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><strong>5</strong></td>
+<td style="text-align:center">12.8 min</td>
+<td style="text-align:center">1.0 min</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>6</strong></td>
+<td style="text-align:center">332.2 min</td>
+<td style="text-align:center">1.6 min</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>7</strong></td>
+<td style="text-align:center">超时（指数爆炸）</td>
+<td style="text-align:center">2.5 min</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>8</strong></td>
+<td style="text-align:center">超时</td>
+<td style="text-align:center">2.5 min</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>9</strong></td>
+<td style="text-align:center">超时</td>
+<td style="text-align:center">2.8 min</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>10</strong></td>
+<td style="text-align:center">超时</td>
+<td style="text-align:center">2.8 min</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>11</strong>（示例最优 $\mu\text{Graph}$ 所需规模）</td>
+<td style="text-align:center">超时</td>
+<td style="text-align:center"><strong>3.1 min</strong></td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>12</strong></td>
+<td style="text-align:center">超时</td>
+<td style="text-align:center">3.1 min</td>
+</tr>
+</tbody>
+</table></div>
+<p>可见，不启用抽象表达式剪枝时，仅从 5 个算子增加到 6 个算子，搜索耗时便从 12.8 分钟暴涨至 <strong>332.2 分钟（约 5.5 小时）</strong>，根本无法触及示例最优 $\mu\text{Graph}$ 所需的 <strong>11 个算子</strong>；而启用抽象表达式剪枝后，即便扩展至 11–12 个算子，搜索耗时也稳定收敛在 <strong>3.1 分钟</strong>以内。</p>
+<h4>概率等价验证器（Probabilistic Equivalence Verifier，Slide 16）</h4>
+<p>通过抽象表达式剪枝筛出的候选 $\mu\text{Graph}$ 仅保证忽略索引后的抽象结构相容，仍需验证<strong>精确索引映射与数值语义</strong>是否与原计算图完全等价。Mirage 提出在<strong>有限域（Finite Fields）</strong>上使用随机输入张量同时执行原图 $G_1$ 与候选图 $G_2$，比较其输出 $O_1$ 与 $O_2$：</p>
+<ul>
+<li><strong>定理 1（Theorem 1，无假阴性）</strong>：如果 $G_1$ 与 $G_2$ 语义等价，则对任意有限域随机输入必有 $O_1 = O_2$；</li>
+<li><strong>定理 2（Theorem 2，单次检测概率下界）</strong>：如果 $G_1$ 与 $G_2$ 不等价，则 $O_1 \neq O_2$ 以至少概率 $p$ 成立，其中：</li>
+</ul>
+<p>\[p \ge \frac{1}{T}\]</p>
+<p>其中 $T$ 为计算图中间张量的规模（通过采用大素数有限域并结合多轮独立随机测试，可以将不等价候选图逃过验证的假阳性概率压缩至工程上可忽略的极小值，同时彻底规避了 IEEE-754 浮点舍入误差导致的“等价图误判为不等价”的难题）。</p>
+<h4>$\mu\text{Graph}$ 优化器：关注点分离（Slide 17）</h4>
+<p>为了进一步压缩前序生成器的搜索空间并保证底层代码质量，Mirage 在生成器与优化器之间实施严格的<strong>关注点分离</strong>：</p>
+<ul>
+<li><strong>$\mu\text{Graph}$ Generator 仅负责会改变输出/计算拓扑的优化（Output-altering Optimizations）</strong>：
+<ul>
+<li>代数变换（Algebraic transformations）；</li>
+<li>内核实例化（Kernel instantiation）；</li>
+<li>计算组织（Compute organization）。</li>
+</ul>
+</li>
+<li><strong>$\mu\text{Graph}$ Optimizer 集中求解不影响语义正确性的底层硬件优化</strong>：
+<ul>
+<li>张量片上布局（Tensor layouts，如消除 Shared Memory Bank Conflict 的 Swizzle 布局）；</li>
+<li>内存规划（Memory planning，如片上 SRAM 缓冲复用与双缓冲）；</li>
+<li>算子调度（Operator scheduling，如流水线排布）。</li>
+</ul>
+</li>
+</ul>
+<p>这样既大幅缩减了生成器的搜索空间，又使后端能够在已验证正确的拓扑上独立求解最优硬件实现。</p>
+<hr>
+<h3 id="4-实验评估与自动发现的硬件定制-mutextgraphslides-1821">4. 实验评估与自动发现的硬件定制 $\mu\text{Graph}$（Slides 18–21）</h3>
+<h4>H100 综合性能基准（Slide 18）</h4>
+<p>在 NVIDIA H100 GPU 上，Mirage 与所有现有最强基线（<strong>Best existing approaches</strong>，取厂商库 <code>cuDNN</code>/<code>cuBLAS</code>、专家手写内核 <code>FlashAttention</code>/<code>PyTorch</code>/<code>TensorRT</code> 以及编译器生成 <code>Triton</code>/<code>TVM</code> 中的最优者，归一化为 <code>1.0×</code>）的相对性能对比如下（更高越好）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">基准测试算子组合</th>
+<th style="text-align:center">现有最优基线</th>
+<th style="text-align:center">Mirage 相对性能</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>GatedMLP</strong></td>
+<td style="text-align:center">1.0×</td>
+<td style="text-align:center"><strong>2.7×</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>LoRA</strong></td>
+<td style="text-align:center">1.0×</td>
+<td style="text-align:center"><strong>2.3×</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>GQA（Grouped-Query Attention）</strong></td>
+<td style="text-align:center">1.0×</td>
+<td style="text-align:center"><strong>2.2×</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>RMSNorm（融合线性层）</strong></td>
+<td style="text-align:center">1.0×</td>
+<td style="text-align:center"><strong>1.6×</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>QKNorm</strong></td>
+<td style="text-align:center">1.0×</td>
+<td style="text-align:center"><strong>1.4×</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>nTrans</strong></td>
+<td style="text-align:center">1.0×</td>
+<td style="text-align:center">0.4×</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>注：Slide 18 完整展示了 H100 上上述 6 项代表性工作负载的对比结果（包含处于持续优化中的 <code>nTrans</code> 为 <code>0.4×</code>）；结合 Slides 5 与 21 汇报的跨工作负载与跨硬件（A100/H100）综合评测，Mirage 最高可超越现有最优系统达 <strong>3.3×</strong>。</p>
+</blockquote>
+<h4>案例一：A100 上自动发现类 FlashDecoding++ 的双核 $\mu\text{Graph}$（Slide 19）</h4>
+<p>向 Mirage 输入标准注意力程序 <code>MatMul(Q, K) → Softmax → MatMul(·, V) → Z</code> 以及 A100 的三层算子库（GPU-level / SM-level / Thread-level），Mirage 自动搜索出了一个在结构上与 MLSys'24 专家论文 <strong>FlashDecoding++</strong>（<em>Faster LLM Inference with Asynchronization, Flat GEMM Optimization, and Heuristics</em>）高度一致的双核分块方案：</p>
+<pre><code class="hljs language-text">Kernel Graph (A100):
+  Q, K, V ──&gt; [ GraphDef Op 1 ] ──&gt; (A, B) ──&gt; [ GraphDef Op 2 ] ──&gt; O
+
+Thread Block Graph 1 (GraphDef Op 1，沿 KV 序列切分并行计算局部未归一化结果):
+  Q̄ (Input Iterator) ──┐
+                       ├──&gt; MatMul ──&gt; [ GraphDef Op 3 (Thread Graph) ]
+  K̄ (Input Iterator) ──┘                 │ (输出局部指数分母与局部指数矩阵)
+                                         ├──&gt; Output Accum ──&gt; Ā (局部归约分母)
+                                         └──&gt; MatMul(·, V̄) ──&gt; Output Accum ──&gt; B̄ (局部加权分子)
+  V̄ (Input Iterator) ─────────────────────────┘
+
+  其中 Thread Graph 3 (寄存器级):
+    C̿ (Input Iterator) ──&gt; Exp ──&gt; Sum ──&gt; Output Accum ──&gt; D̿
+                             │
+                             └───────────&gt; Output Accum ──&gt; E̿
+
+Thread Block Graph 2 (GraphDef Op 2，跨分块归约并延迟执行最终除法):
+  Ā&#x27; (Input Iterator) ──&gt; Sum ──┐
+                                ├──&gt; Div ──&gt; Output Accum ──&gt; Ō
+  B̄&#x27; (Input Iterator) ──&gt; Sum ──┘
+</code></pre>
+<p>关键洞见在于：Mirage 自动利用除法分配律将 <code>Softmax</code> 中的全局除法推迟到第二个核函数末尾（Thread Block Graph 2），从而避免在第一阶段反复同步归一化因子，使每个 SM 独立完成局部 <code>QK^T → Exp/Sum → PV</code> 的完全融合计算。</p>
+<h4>案例二：H100 上自动利用 GPC 级 AllReduce 的单核 $\mu\text{Graph}$（Slide 20）</h4>
+<p>当目标硬件切换为 <strong>NVIDIA H100</strong> 时，Mirage 只需在可用算子库中新增 Hopper 架构支持的 <strong>GPC-level（Thread Block Cluster 级）集合原语</strong>（<code>AllReduce</code>、<code>Broadcast</code>、<code>AllGather</code>），无需重写任何人工优化规则，便自动发现了一个<strong>完全单核（Single-Kernel）</strong>的注意力 $\mu\text{Graph}$，比最优现有内核快 <strong>2.2×</strong>：</p>
+<pre><code class="hljs language-text">Kernel Graph (H100):
+  Q, K, V ──&gt; [ GraphDef Op 1 ] ──&gt; O     (彻底消除第二个核函数与中间张量 A, B 的 HBM 落盘!)
+
+Thread Block Graph 1 (GraphDef Op 1，融合 GPC-level AllReduce):
+  Q̄ (Input Iterator) ──┐
+                       ├──&gt; MatMul ──&gt; [ GraphDef Op 2 (Thread Graph: Exp &amp; Sum) ]
+  K̄ (Input Iterator) ──┘                 │
+                                         ├──&gt; Output Accum ──&gt; [GPC AllReduce] ──┐
+                                         │                                       ├──&gt; Div ──&gt; Ō
+                                         └──&gt; MatMul(·, V̄) ──&gt; Output Accum ──&gt; [GPC AllReduce] ──┘
+  V̄ (Input Iterator) ─────────────────────────┘
+</code></pre>
+<p>通过将 H100 硬件的 Cluster 分布式共享内存（Distributed Shared Memory, DSMEM）建模为 GPC-level <code>AllReduce</code> 算子，Mirage 自动把原先 A100 上必须拆分为两个核函数、经 HBM 中转的跨分块归约，直接内联为单个核函数内部的片上跨 SM 集合归约，彻底消除了第二轮 Kernel Launch 与中间激活的 HBM 读写。</p>
+<hr>
+<h2 id="第二部分mirage-persistent-kernel-mpk-将整张-llm-编译为-mega-kernel">第二部分：Mirage Persistent Kernel (MPK) — 将整张 LLM 编译为 Mega Kernel</h2>
+<p>在 Mirage 实现单子图/多算子级别的自动超优化之后，GPU MODE Lecture 79 的核心系统演进直指 LLM 低延迟推理（特别是低 Batch Decode 阶段）的终极性能墙：<strong>即使每一个独立算子都已接近硬件极限，传统“每算子一核函数（Kernel-per-Operator）”的执行范式本身仍构成不可忽略的系统开销</strong>。为此，Mirage 团队进一步构建了 <strong>Mirage Persistent Kernel（MPK）</strong> 编译器与片上运行时，将整张多层、多 GPU 的 LLM 前向图编译为<strong>单个常驻 GPU 的持久化超大核（Persistent Mega Kernel）</strong>。</p>
+<h3 id="5-为什么传统推理引擎即便启用-cuda-graphs仍受困于核间边界">5. 为什么传统推理引擎（即便启用 CUDA Graphs）仍受困于核间边界？</h3>
+<p>以 vLLM、SGLang 等主流推理引擎为例，单层 Transformer 解码前向通常依次调度 <code>RMSNorm → QKV Projection → RoPE → Attention → O Projection → AllReduce → Residual + RMSNorm → Gate/Up MLP → SiLU·Mul → Down Projection → AllReduce</code>。即使全面启用 <strong>CUDA Graphs</strong> 消除了 Host CPU 逐算子发射 CUDA Kernel 的驱动开销，传统执行模型仍存在三大结构性瓶颈：</p>
+<ol>
+<li><strong>核间 HBM 往返流量（Inter-Kernel HBM Round-Trips）</strong>：CUDA 的核函数边界是显式的全局存储屏障，前一个算子在片上寄存器/SRAM 算出的激活张量必须写回片外 HBM，再由后一个算子重新从 HBM 加载（或依赖有限且不可控的 L2 Cache 命中）。在低 Batch 解码中，虽然激活张量体积小于权重，但密集的小算子切分（Norm、RoPE、Residual Add、SiLU 等）仍产生大量额外访存事务与延迟暴露。</li>
+<li><strong>刚性全局网格同步屏障（Rigid Global Grid Barriers）</strong>：按照 CUDA 执行语义，第 $k$ 个算子的<strong>全部</strong> Thread Blocks 必须彻底执行完毕，第 $k+1$ 个算子的第一个 Thread Block 才允许启动。这意味着即便第 $L$ 层 Attention 中某个 Head 的输出 Tile 已经算完，也无法提前喂给下游的 <code>O Projection</code>，必须等待全卡所有 SM 上的全部 Attention Block 全部收尾。</li>
+<li><strong>波次量化与长尾 SM 闲置（Wave Quantization &amp; Tail-SM Underutilization）</strong>：在低 Batch（如 $B=1\text{–}16$）解码场景下，单个算子能切分出的 Thread Block 数量往往无法整除 GPU 物理 SM 数（如 H100 的 132 个 SM）。每个核函数收尾阶段的“最后一波（Tail Wave）”仅有少量 SM 在运行，其余大量 SM 处于空转等待状态；整个 LLM 几十层数百个核函数的尾部长尾空转累加起来，会吃掉极高比例的端到端解码时间。</li>
+</ol>
+<hr>
+<h3 id="6-mpk-编译器从多层-llm-计算图到-sm-级持久化任务图">6. MPK 编译器：从多层 LLM 计算图到 SM 级持久化任务图</h3>
+<p><strong>Mirage Persistent Kernel（MPK）</strong> 将上述“逐算子发射”范式彻底重构为“<strong>单次发射、全模型常驻执行</strong>”：</p>
+<pre><code class="hljs language-text">高层 LLM 计算图（多层 Transformer，如 Llama-3 / Qwen3）:
+  [RMSNorm] -&gt; [QKV Proj] -&gt; [RoPE] -&gt; [Attention] -&gt; [O Proj] -&gt; [AllReduce] -&gt; [MLP] -&gt; ... (× L 层)
+                                           │
+                                           ▼  MPK 编译器（结合 Mirage μGraph 超优化）
+                      SM 级细粒度任务图（Task Graph） + 事件依赖图（Event Graph）
+                                           │
+                                           ▼  单次 cudaLaunchKernel 启动
+  +======================================================================================+
+  |                     Single Persistent Mega Kernel (常驻全部物理 SM)                   |
+  |  [Worker Warpgroups]  &lt;== 无锁片上任务队列 ==&gt;  [Scheduler Warps]                     |
+  |  执行细粒度计算/NVSHMEM任务                    监听跨 SM Event Counters 并动态派发     |
+  +======================================================================================+
+</code></pre>
+<p>MPK 编译流程包含三个关键层次：</p>
+<ol>
+<li><strong>整图捕获与算子分解（SM-Level Lowering）</strong>：用户以简洁的 Python 接口描述多层 LLM（包含 Paged KV Cache、GQA、RoPE、RMSNorm、SwiGLU MLP 及张量并行 AllReduce）。MPK 将每个粗粒度算子分解为面向单个 SM 的细粒度 <strong>Task（任务）</strong>——例如，将一个大矩阵乘按输出块切分为若干独立的 GEMM Tile Task，将解码 Attention 按 Head 与 KV 分区切分为若干 Attention Tile Task，将相邻的逐元素算子（如 RMSNorm + Linear 或 Residual + RMSNorm）直接利用 Mirage $\mu\text{Graph}$ 融合为单一复合 Task。</li>
+<li><strong>依赖精细化建模（Task Graph &amp; Event Graph）</strong>：MPK 不再以“整张算子”为同步边界，而是在编译器静态构造一张 <strong>Task Graph（任务图）</strong> 与一张对应的 <strong>Event Graph（事件图）</strong>：
+<ul>
+<li><strong>Task Graph</strong> 中的每个节点代表一个绑定了目标实现内核函数、输入输出张量基址及 Tile 坐标的任务描述符；</li>
+<li><strong>Event Graph</strong> 中的每个事件节点（Event）对应一个全局设备内存中的细粒度原子计数器（Event Counter），记录某组上游生产者 Task 尚需完成的触发次数（Trigger Count），以及该事件一旦就绪后应激活的下游消费者 Task 列表。</li>
+</ul>
+</li>
+<li><strong>跨算子软件流水线（Cross-Operator Software Pipelining）</strong>：由于依赖关系下沉至 Tile 级 Event，下游算子无需等待上游算子的全局 Grid Barrier。一旦第 $L$ 层 <code>QKV Proj</code> 完成某组 Head 所需的 Q/K/V 分块，对应 Event 计数器归零，空闲 SM 上的 Worker 即可立即拉取该 Head 的 <code>RoPE + Attention</code> 任务执行；同理，Attention 产出局部结果后即可与 <code>O Projection</code> 及后续层形成密集的流水线重叠，彻底消除波次量化导致的尾部长尾空洞。</li>
+</ol>
+<hr>
+<h3 id="7-片上分布式运行时workerscheduler-与跨-sm-事件机制">7. 片上分布式运行时：Worker、Scheduler 与跨 SM 事件机制</h3>
+<p>要在单次 <code>cudaLaunchKernel</code> 内高效执行整张 LLM 的数万个细粒度 Task，必须解决<strong>调度开销、全局锁争用与并发死锁</strong>三大系统难题。MPK 在 Mega Kernel 内部构建了一套纯 GPU 端运行的去中心化微运行时（Decentralized On-GPU Runtime）：</p>
+<ul>
+<li><strong>静态角色划分（Workers vs. Schedulers）</strong>：启动单一持久化核函数时，MPK 将 GPU 上的线程资源静态划分为两类常驻角色：
+<ul>
+<li><strong>Worker（工作单元，通常按 SM 映射为 Worker Warpgroups）</strong>：每个 Worker 绑定一个专属的<strong>本地无锁环形任务队列（Local Lock-Free Ring Buffer）</strong>。Worker 在一个轻量级持久化主循环中持续从本地队列弹出就绪 Task 描述符，按任务类型分派到对应的片上计算微内核（如 TMA + WGMMA GEMM、FlashDecoding Attention、Fused RMSNorm 等）执行；完成后对目标事件调用原子递增（<code>atomicAdd</code>）发信号通知依赖达成。</li>
+<li><strong>Scheduler（调度单元，由极少数专用 SM 或专用 Scheduler Warps 承担）</strong>：同样以去中心化方式分片维护各自的<strong>活跃事件队列（Active Event Queue）</strong>。Scheduler 轮询检查事件计数器是否达到预期触发阈值（使用带 <code>acquire</code> 语义的片上访存确保前驱写入对下游可见），一旦某个 Event 触发，Scheduler 立即将该 Event 解锁的下游就绪 Task 推送到对应 Worker 的无锁队列中。</li>
+</ul>
+</li>
+<li><strong>无主机干预与零发射延迟</strong>：从第 1 层 Token Embedding / RMSNorm 直到最后一层 LM Head 采样输出，全部任务派发与跨 SM 同步均在 GPU 内部以亚微秒级的设备内存原子操作完成，完全无需返回 CPU Host 端。</li>
+<li><strong>确定性前向推进（Forward Progress）</strong>：由于每个物理 SM 上常驻的 Worker 数量严格受限于硬件并发槽位上限（不会出现未调度 Block 阻塞等待已调度 Block 释放资源的情况），配合静态无环 Task Graph 拓扑与有界无锁队列，保证整个 Mega Kernel 在单次启动中无死锁、确定性推进直至整轮 Decode 完毕。</li>
+</ul>
+<hr>
+<h3 id="8-核内多-gpu-通信集成nvshmem与-qwen-llama-低延迟解码加速">8. 核内多 GPU 通信集成（NVSHMEM）与 Qwen / Llama 低延迟解码加速</h3>
+<p>在多卡张量并行（Tensor Parallelism, TP）推理场景中，传统方案（如 vLLM / SGLang + NCCL）必须在每一层的 <code>O Projection</code> 和 <code>Down Projection</code> 之后暂停计算，通过 Host 侧触发 NCCL <code>AllReduce</code> 核函数，引入跨卡同步屏障并阻断计算与通信的重叠。</p>
+<p><strong>MPK 直接将 NVSHMEM 集成进 Mega Kernel 内部</strong>：</p>
+<ul>
+<li><strong>设备端发起的对称内存通信（Device-Initiated RMA）</strong>：多张 GPU 的通信缓冲区注册在 NVSHMEM Symmetric Heap 上。MPK 将跨卡 <code>AllReduce</code> / <code>AllGather</code> 拆解为细粒度的 <strong>Communication Task</strong>，直接纳入同一张 Task Graph + Event Graph 中。</li>
+<li><strong>Tile 级计算与通信深度重叠</strong>：当 <code>O Projection</code> 或 <code>Down Projection</code> 刚刚算出输出张量的前几个分块（Tiles）时，对应 Event 立即触发 NVSHMEM 通信任务，由 Worker 通过 NVLink 直接将局部结果写入远端 GPU 的对称显存并递增远端 Event 计数器；与此同时，其他 SM 上的 Worker 仍在继续计算剩余输出分块。远端 GPU 的局部通信分块一经凑齐，下游的 <code>Residual + RMSNorm</code> 任务即可立即启动，把原本串行的“计算 → 全局同步 → NCCL AllReduce → 全局同步 → 下一层计算”彻底压缩为连续重叠的流水线。</li>
+</ul>
+<h4>低延迟解码实测表现（Qwen / Llama vs. vLLM &amp; SGLang）</h4>
+<p>在现代开源大语言模型（如 <strong>Llama-3-8B</strong>、<strong>Qwen3-8B</strong> 等系列）的单卡与多卡（如 NVIDIA H100 / B200）低延迟自回归解码（Low-Batch Decode）基准评测中：</p>
+<ul>
+<li>通过消除数百次独立核函数的全局 Grid Barrier、波次量化尾部空转、核间激活 HBM 往返以及 Host 侧 NCCL 启动开销，<strong>MPK 相比高度优化的 vLLM 与 SGLang 推理引擎取得了显著的端到端低延迟加速（典型单卡/多卡低 Batch 解码加速达 1.2×–1.7×）</strong>；</li>
+<li>在单请求（$B=1$）解码场景下，MPK 将每 Token 生成延迟一路逼近由“模型总权重体积 ÷ 硬件峰值 HBM 带宽”所决定的物理理论极限（Hardware Roofline）。</li>
+</ul>
+<hr>
+<h3 id="本讲核心脉络总结">本讲核心脉络总结</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">维度</th>
+<th style="text-align:left">Mirage（第一部分，Slides 1–21）</th>
+<th style="text-align:left">Mirage Persistent Kernel / MPK（第二部分）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>优化粒度</strong></td>
+<td style="text-align:left">算子子图 / 定制核函数级（如 GQA、GatedMLP、LoRA、QKNorm）</td>
+<td style="text-align:left">整张多层多 GPU LLM 前向计算图（单一持久化 Mega Kernel）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>核心抽象</strong></td>
+<td style="text-align:left">$\mu\text{Graph}$（Kernel / GPC / Thread Block / Thread 多级图）</td>
+<td style="text-align:left">SM 级 <strong>Task Graph</strong> + 细粒度 <strong>Event Graph</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>核心机制</strong></td>
+<td style="text-align:left">抽象表达式一阶逻辑剪枝 + 有限域概率等价验证 + 后端布局/内存优化</td>
+<td style="text-align:left">片上解耦 <strong>Worker Warpgroups + Scheduler Warps</strong> + 无锁队列 + 核内 <strong>NVSHMEM</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>解决的核心瓶颈</strong></td>
+<td style="text-align:left">手工编写 CUDA/Triton 融合算子工程量巨大、跨层级优化无法靠固定规则穷举</td>
+<td style="text-align:left">逐算子执行（含 CUDA Graphs）的核间 HBM 往返、全局 Grid Barrier 与波次量化尾延迟</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>代表收益</strong></td>
+<td style="text-align:left">H100 单算子子图最高超越最优基线 <strong>2.7×</strong>（跨平台综合最高 <strong>3.3×</strong>），H100 GPC AllReduce 单核 Attention <strong>2.2×</strong></td>
+<td style="text-align:left">Qwen / Llama 低 Batch 解码相比 vLLM / SGLang 实现 <strong>1.2×–1.7×</strong> 端到端低延迟加速，逼近 HBM 带宽屋顶线</td>
+</tr>
+</tbody>
+</table></div>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-075/"><span class="pager-dir">← 上一讲 (L75)</span><span class="pager-title">L75 GPU 基础与 ThunderKittens</span></a>
+        <a class="pager-card next" href="../lecture-104/"><span class="pager-dir">下一讲 (L104) →</span><span class="pager-title">L104 Gluon 底层方言</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#第一部分mirage-多级张量程序超优化器slides-121">第一部分：Mirage 多级张量程序超优化器（Slides 1–21）</a></li><li class="toc-h3"><a href="#1-gpu-复杂计算与存储层级及现有系统的性能困境slides-14">1. GPU 复杂计算与存储层级及现有系统的性能困境（Slides 1–4）</a></li><li class="toc-h3"><a href="#2-mirage-核心定位与-mutextgraph-多级图表示slides-58">2. Mirage 核心定位与 $\mu\text{Graph}$ 多级图表示（Slides 5–8）</a></li><li class="toc-h3"><a href="#3-mirage-系统流水线生成剪枝验证与优化slides-917">3. Mirage 系统流水线：生成、剪枝、验证与优化（Slides 9–17）</a></li><li class="toc-h3"><a href="#4-实验评估与自动发现的硬件定制-mutextgraphslides-1821">4. 实验评估与自动发现的硬件定制 $\mu\text{Graph}$（Slides 18–21）</a></li><li class="toc-h2"><a href="#第二部分mirage-persistent-kernel-mpk-将整张-llm-编译为-mega-kernel">第二部分：Mirage Persistent Kernel (MPK) — 将整张 LLM 编译为 Mega Kernel</a></li><li class="toc-h3"><a href="#5-为什么传统推理引擎即便启用-cuda-graphs仍受困于核间边界">5. 为什么传统推理引擎（即便启用 CUDA Graphs）仍受困于核间边界？</a></li><li class="toc-h3"><a href="#6-mpk-编译器从多层-llm-计算图到-sm-级持久化任务图">6. MPK 编译器：从多层 LLM 计算图到 SM 级持久化任务图</a></li><li class="toc-h3"><a href="#7-片上分布式运行时workerscheduler-与跨-sm-事件机制">7. 片上分布式运行时：Worker、Scheduler 与跨 SM 事件机制</a></li><li class="toc-h3"><a href="#8-核内多-gpu-通信集成nvshmem与-qwen-llama-低延迟解码加速">8. 核内多 GPU 通信集成（NVSHMEM）与 Qwen / Llama 低延迟解码加速</a></li><li class="toc-h3"><a href="#本讲核心脉络总结">本讲核心脉络总结</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/widgets.js"></script>
+</body>
+</html>

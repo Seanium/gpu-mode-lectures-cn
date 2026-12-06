@@ -1,0 +1,632 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 30: 低比特量化训练（Quantized Training） · 交互精学版 · GPU MODE</title>
+  <meta name="description" content="Thien Tran · INT8/FP8 前反向量化矩阵乘、动态缩放因子、梯度数值稳定性与 PyTorch 实战 Notebook" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../lecture-030/" class="">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_030" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link active" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L30 · 交互精学版</div>
+        <h1 class="chapter-title">Lecture 30: 低比特量化训练（Quantized Training）</h1>
+        <p class="chapter-subtitle">Thien Tran · INT8/FP8 前反向量化矩阵乘、动态缩放因子、梯度数值稳定性与 PyTorch 实战 Notebook</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_030" target="_blank" rel="noopener">gpu-mode/lectures/lecture_030 ↗</a></span>
+          <span>·</span>
+          <a href="../../lecture-030/">切换至完整讲义版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本精学指南从<strong>硬件微架构、矩阵数值分析与 Roofline 性能建模</strong>三个维度，深度解剖 GPU MODE Lecture 30（Thien Tran / <code>gau-nernst</code>）的核心命题：<strong>低比特量化训练（Quantized Training）</strong>。你将系统掌握为何量化训练比量化推理难一个量级、前反向 3-GEMM 的转置轴缩放失配如何破坏 Tensor Core 累加管线、FP8 E4M3/E5M2 与延迟缩放（Delayed Scaling）/ 块级缩放（DeepSeek-V3 / Jetfire）的架构取舍、随机舍入的位级无偏数学，以及真实 GPU 上端到端加速比的定量账本。</p>
+<hr>
+<h2 id="一学习地图量化训练与量化推理的本质鸿沟">一、学习地图：量化训练与量化推理的本质鸿沟</h2>
+<p>在推理（PTQ）阶段，网络仅执行单向的前向计算，权重是静态常数，激活分布可以通过校准集预先统计。而在训练阶段，计算图进入<strong>前向 $\to$ 反向 $\to$ 优化器更新 $\to$ 分布式同步</strong>的动态反馈闭环，引入了四重推理阶段不存在的系统级瓶颈：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">对比维度</th>
+<th style="text-align:left">量化推理（PTQ / Inference）</th>
+<th style="text-align:left">量化训练（Quantized Training）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>线性层 GEMM 次数与形态</strong></td>
+<td style="text-align:left">每层仅 <strong>1 次前向 GEMM</strong>（$Y = X W^T$），权重静态固定</td>
+<td style="text-align:left">每层需 <strong>3 次 GEMM</strong>（前向 $Y$、输入梯度 $dX$、权重梯度 $dW$），同一张量 $X, W, dY$ 在不同 GEMM 中扮演转置/非转置双重角色</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>数值分布动态跨度</strong></td>
+<td style="text-align:left">激活与权重分布相对平稳，可离线平滑（SmoothQuant / AWQ）</td>
+<td style="text-align:left">反向梯度 $dY$ 跨越 $10^{-10} \sim 10^{4}$ 多个数量级，且随训练步数剧烈漂移；SwiGLU 等门控非线性层易产生剧烈通道级异常值（Outliers）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>微小累加与数值停滞</strong></td>
+<td style="text-align:left">无参数更新过程</td>
+<td style="text-align:left">优化器步 $\Delta p = -\mathrm{lr} \cdot \mathrm{Optim}(\cdot)$ 比参数小 $10^3\text{–}10^5$ 倍，常规就近舍入（RNE）必然导致<strong>权重更新下溢（Underflow）</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>显存与通信主要占比</strong></td>
+<td style="text-align:left">权重与 KV Cache 占主导</td>
+<td style="text-align:left">常驻显存由 <strong>Optimizer State（如 FP32 Adam 占 8 B/param）+ Master Weights（4 B/param）</strong> 主导；分布式训练存在双向 All-Gather / Reduce-Scatter 通信</td>
+</tr>
+</tbody>
+</table></div>
+<p>理解量化训练的正确架构视角是将全栈拆分为<strong>三条正交的优化轴</strong>：</p>
+<ol>
+<li><strong>状态压缩轴（省显存、降 HBM 带宽）</strong>：低比特优化器（8-bit / 4-bit Adam）与纯 BF16 权重 + 随机舍入（省去 FP32 主权重）。</li>
+<li><strong>算力加速轴（冲 Tensor Core 峰值）</strong>：INT8 / FP8 混合精度前反向 3-GEMM（利用 Hopper/Ada/Blackwell 上 $2\times \sim 4\times$ 的 Tensor Core 峰值吞吐）。</li>
+<li><strong>数据流贯通轴（消除中间往返）</strong>：低比特激活输出直连低比特 RMSNorm / GELU / SiLU（Jetfire）与低比特集合通信（BitNet 2-bit All-Gather / 低比特 All-Reduce）。</li>
+</ol>
+<hr>
+<h2 id="二数值格式硬件解剖fp8-e4m3-vs-fp8-e5m2-vs-bf16-vs-int8">二、数值格式硬件解剖：FP8 E4M3 vs FP8 E5M2 vs BF16 vs INT8</h2>
+<p>低比特训练的第一道物理约束来自硬件数据类型的 <strong>动态范围</strong>（指数位宽）与 <strong>相对精度</strong>（尾数位宽）之间的零和博弈。请先通过下方交互式比特剖析组件对比 6 种主流 AI 浮点格式的位域布局与机器精度 $\epsilon$：</p>
+<div data-widget="gm-quant-bits"></div>
+<h3 id="21-fp8-混合格式配方为什么前向用-e4m3反向梯度用-e5m2">2.1 FP8 混合格式配方：为什么前向用 E4M3，反向梯度用 E5M2？</h3>
+<p>NVIDIA Hopper（H100）及后续架构在硬件 Tensor Core 中同时支持两种 8-bit 浮点标准（遵循 OFP8 规范）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">格式</th>
+<th style="text-align:center">位布局（S / E / M）</th>
+<th style="text-align:center">指数偏置（Bias）</th>
+<th style="text-align:center">最大正规数</th>
+<th style="text-align:center">最小正规数 / 最小次正规数</th>
+<th style="text-align:center">机器精度 $\epsilon = 2^{-M}$</th>
+<th style="text-align:left">典型训练角色</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>FP8 E4M3FN</strong></td>
+<td style="text-align:center"><code>1 / 4 / 3</code></td>
+<td style="text-align:center">$7$</td>
+<td style="text-align:center">$448$</td>
+<td style="text-align:center">$2^{-6} \approx 1.56\times 10^{-2}$ / $2^{-9} \approx 1.95\times 10^{-3}$</td>
+<td style="text-align:center">$0.125$（$12.5\%$）</td>
+<td style="text-align:left">前向激活 $X$、权重 $W$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FP8 E5M2</strong></td>
+<td style="text-align:center"><code>1 / 5 / 2</code></td>
+<td style="text-align:center">$15$</td>
+<td style="text-align:center">$57{,}344$</td>
+<td style="text-align:center">$2^{-14} \approx 6.10\times 10^{-5}$ / $2^{-16} \approx 1.53\times 10^{-5}$</td>
+<td style="text-align:center">$0.25$（$25\%$）</td>
+<td style="text-align:left">反向输出梯度 $dY$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>INT8</strong></td>
+<td style="text-align:center">补码整数</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">$127$</td>
+<td style="text-align:center">最小步长 $1$</td>
+<td style="text-align:center">均匀步长（小值相对误差极大）</td>
+<td style="text-align:left">Row/Col-wise 或 Per-Block 训练</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>BF16</strong></td>
+<td style="text-align:center"><code>1 / 8 / 7</code></td>
+<td style="text-align:center">$127$</td>
+<td style="text-align:center">$3.39\times 10^{38}$</td>
+<td style="text-align:center">$1.18\times 10^{-38}$ / $9.18\times 10^{-41}$</td>
+<td style="text-align:center">$7.81\times 10^{-3}$</td>
+<td style="text-align:left">无需缩放的稳健训练基线</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>关键硬件与数值分析</strong>：</p>
+<ol>
+<li><strong>为什么前向激活与权重首选 E4M3FN？</strong>
+<ul>
+<li>前向权重与经 LayerNorm/RMSNorm 归一化后的激活张量，其数值分布相对集中（大部分元素落在 $[-10, 10]$ 附近），动态范围需求较小，但对 <strong>量化分辨率</strong>（尾数精度）敏感。</li>
+<li>E4M3FN（<code>FN</code> 表示 Finite + No-Inf，将原本用于 $\pm\infty$ 的指数全 1 编码复用为有效数值，使最大值从 $240$ 提升至 $448$）拥有 $3$ 位尾数，相对步长是 E5M2 的一半，量化信噪比（SQNR）高出约 $6\text{ dB}$。</li>
+</ul>
+</li>
+<li><strong>为什么反向梯度 $dY$ 在标准张量级 FP8 配方中必须使用 E5M2？</strong>
+<ul>
+<li>反向传播中，随着梯度经过多层残差与注意力回传，不同层、不同 Token 位置的梯度幅值极度不均匀：少量关键 Token 梯度可达 $10^{2}\text{–}10^{4}$，而大量长尾梯度低至 $10^{-10}\text{–}10^{-6}$。</li>
+<li>若直接用 E4M3FN（无缩放有效跨越仅 $448 / 2^{-9} \approx 2.3 \times 10^5$，约 $5.3$ 个数量级）进行张量级缩放，一旦某个大梯度占满 $448$，所有小于其 $10^{-5}$ 倍的长尾梯度将直接下溢归零，引发梯度消失。</li>
+<li>E5M2 具备与 FP16 完全一致的 $5$ 位指数，单张量可无缩放覆盖 $57344 / 2^{-16} \approx 3.76 \times 10^9$（接近 $10$ 个数量级），叠加张量级缩放因子后，可稳定承载跨度高达 $10^{-10} \sim 10^{4}$ 的梯度谱！</li>
+</ul>
+</li>
+<li><strong>INT8 均匀网格 vs FP8 对数网格的异常值敏感度</strong>：
+<ul>
+<li>INT8 在 $[-127, 127]$ 上是等距均匀网格：若某行/某张量中出现一个幅度为 $100\times$ 均值的异常值（例如 LLM 中 SwiGLU 门控输出 <code>SiLU(x W_gate) * (x W_up)</code> 在双线性相乘后极易产生平方级尖峰 Outlier），缩放因子被迫放大 $100\times$，导致其余 $99\%$ 正常元素全部被压缩到 $\{-1, 0, 1\}$ 三个整数格点上，精度瞬间崩塌。</li>
+<li>因此，<strong>INT8 训练绝不能用 Tensor-wise scaling</strong>，至少必须使用 <strong>Row-wise / Column-wise</strong> 或 <strong>Per-Block</strong> 缩放；而 FP8 借助浮点对数刻度，在小数值区间自动加密格点，对异常值具有天然的相对精度保护。</li>
+</ul>
+</li>
+</ol>
+<div class="callout"><p><strong>工程铁律 1 · 格式与分布对齐原则</strong><br>
+选择低比特数据格式的核心判据是<strong>张量峰均比（Crest Factor）与动态跨度</strong>：前向 $X, W$ 重尾数精度（选 FP8 E4M3 或细粒度 INT8），反向 $dY$ 重指数跨度（张量级选 FP8 E5M2，细粒度块级可统一用 E4M3）。遇到 SwiGLU 门控层等强异常值算子时，必须配合细粒度（行级/块级）缩放或在线平滑（Smooth-SwiGLU）隔离尖峰污染。</p>
+</div>
+<hr>
+<h2 id="三反向传播-3-gemm-与缩放轴对齐硬件内循环的数学约束">三、反向传播 3-GEMM 与缩放轴对齐：硬件内循环的数学约束</h2>
+<p>理解量化训练最核心的硬件瓶颈，必须把标准线性层 $Y = X W^T$ 的前反向全部三组 GEMM 展开到 <strong>内存布局与累加归约轴</strong>（Reduction Axis）层面。</p>
+<h3 id="31-线性层三组-gemm-的矩阵形状与归约轴推导">3.1 线性层三组 GEMM 的矩阵形状与归约轴推导</h3>
+<p>设输入激活 $X \in \mathbb{R}^{M \times K}$（$M = B \cdot S$ 为总 Token 数，$K = d_{\text{in}}$），权重矩阵 $W \in \mathbb{R}^{N \times K}$（$N = d_{\text{out}}$），输出激活 $Y \in \mathbb{R}^{M \times N}$，反向传入梯度 $G_Y = \frac{\partial \mathcal{L}}{\partial Y} \in \mathbb{R}^{M \times N}$。三组矩阵乘法的形状与内维归约轴如下：</p>
+<p>\[\begin{aligned}
+\text{(1) Forward:} \quad & Y_{(M, N)} = X_{(M, K)} \cdot W^T_{(K, N)} && \text{归约维 } = K \\
+\text{(2) Backward (dX):} \quad & G_{X(M, K)} = G_{Y(M, N)} \cdot W_{(N, K)} && \text{归约维 } = N \\
+\text{(3) Backward (dW):} \quad & G_{W(N, K)} = G^T_{Y(N, M)} \cdot X_{(M, K)} && \text{归约维 } = M
+\end{aligned}\]</p>
+<h3 id="32-为什么-epilogue-缩放要求左矩阵按行右矩阵按列">3.2 为什么 Epilogue 缩放要求“左矩阵按行、右矩阵按列”？</h3>
+<p>考察任意一次矩阵乘 $C_{(P, Q)} = A_{(P, R)} \cdot B_{(R, Q)}$（其中 $R$ 为归约内维）。Tensor Core 的微架构流水线（如 Ampere <code>mma.sync</code> 或 Hopper <code>wgmma.mma_async</code>）在执行低比特矩阵乘时，要求整个内维 $R$ 的循环完全在低比特操作数上全速执行，直接累加到片上 FP32/INT32 累加寄存器中，仅在所有 $R$ 维迭代结束后的 <strong>Epilogue（尾声阶段）</strong> 做一次缩放写回。</p>
+<p>设低比特近似为 $A_{i,r} \approx s_A \cdot \hat{A}_{i,r}$、$B_{r,j} \approx s_B \cdot \hat{B}_{r,j}$：</p>
+<ul>
+<li><strong>情况 A（合法且零内循环开销）</strong>：$A$ 沿归约轴 $R$ 共享同一缩放因子（即 <strong>Row-wise scaling</strong>，$s_A \in \mathbb{R}^{P}$ 仅依赖行号 $i$），$B$ 沿归约轴 $R$ 共享同一缩放因子（即 <strong>Column-wise scaling</strong>，$s_B \in \mathbb{R}^{Q}$ 仅依赖列号 $j$）。此时缩放因子与求和变量 $r$ 无关，可直接提出求和号：
+\[C_{i,j} = \sum_{r=1}^{R} \big(s_{A,i}\hat{A}_{i,r}\big)\big(s_{B,j}\hat{B}_{r,j}\big) = \underbrace{\big(s_{A,i}\cdot s_{B,j}\big)}_{\text{Epilogue 标量外积}} \cdot \underbrace{\sum_{r=1}^{R} \hat{A}_{i,r}\hat{B}_{r,j}}_{\text{纯低比特 Tensor Core K-loop}}\]
+内循环吞吐完全维持 $100\%$ Tensor Core 峰值！</li>
+<li><strong>情况 B（非法 / 破坏内循环）</strong>：若 $A$ 按列缩放（$s_{A,r}$ 依赖归约索引 $r$）或 $B$ 按行缩放（$s_{B,r}$ 依赖归约索引 $r$），则：
+\[C_{i,j} = \sum_{r=1}^{R} s_{A,r} s_{B,r} \cdot \hat{A}_{i,r}\hat{B}_{r,j}\]
+缩放因子被锁死在求和号内部，无法留到 Epilogue 处理！若强行在硬件中执行，必须退化为每一步逐元素反量化，彻底丧失低比特 Tensor Core 优势（或改用后文所述的 Per-Block 分块周期性 FP32 提升累加）。</li>
+</ul>
+<h3 id="33-forward-backward-3-gemm-量化数据流与缩放轴冲突全景图">3.3 Forward / Backward 3-GEMM 量化数据流与缩放轴冲突全景图</h3>
+<p>下方的硬件级数据流图清晰展示了 $X, W, G_Y$ 三个核心张量在三组 GEMM 中<strong>为什么前向与反向的缩放轴必然发生正交冲突</strong>：</p>
+<pre><code class="hljs language-text">====================================================================================================
+                  LINEAR LAYER 3-GEMM QUANTIZED DATAFLOW &amp; SCALE-AXIS ALIGNMENT
+====================================================================================================
+
+[1] FORWARD:  Y(M, N)  =  X(M, K)  @  W^T(K, N)      [归约内维 = K]
+    ┌──────────────────────┐        ┌──────────────────────┐
+    │      X  (M x K)      │        │     W^T  (K x N)     │
+    │ ──&gt; 行内沿 K 归约     │   @    │  │ 列内沿 K 归约     │  ===&gt;  Epilogue: out[i,j] *= sX[i] * sW[j]
+    │ [sX: (M, 1) Rowwise] │        │  ▼ [sW: (1, N) Col]  │        (注意: W^T 按列缩放 == W 按行缩放!)
+    └──────────────────────┘        └──────────────────────┘
+              │                                │
+              │ 反向复用于 dW                   │ 反向复用于 dX (不再转置!)
+              ▼                                ▼
+
+[2] BACKWARD dX:  Gx(M, K)  =  Gy(M, N)  @  W(N, K)  [归约内维 = N]
+    ┌──────────────────────┐        ┌──────────────────────┐
+    │     Gy  (M x N)      │        │      W  (N x K)      │
+    │ ──&gt; 行内沿 N 归约     │   @    │  ✗ 前向缓存的 sW(N,1)│  ===&gt;  [轴向失配!]
+    │ [sGy: (M,1) Rowwise] │        │    落在归约轴 N 上!   │        必须沿 N 轴重新按列量化 W (得到 sW_col: 1xK)
+    └──────────────────────┘        └──────────────────────┘        或采用 Tensor-wise / Block-wise (128x128)!
+
+[3] BACKWARD dW:  Gw(N, K)  =  Gy^T(N, M)  @  X(M, K) [归约内维 = M]
+    ┌──────────────────────┐        ┌──────────────────────┐
+    │    Gy^T  (N x M)     │        │      X  (M x K)      │
+    │ ✗ dX缓存的 sGy(M,1)  │   @    │  ✗ 前向缓存的 sX(M,1)│  ===&gt;  [双向轴向失配!]
+    │   转置后落在归约轴 M! │        │    落在归约轴 M 上!   │        必须沿 M 轴分别重新量化 Gy^T 与 X (加显式转置)
+    └──────────────────────┘        └──────────────────────┘        (SwitchBack 妥协: dW 用 FP16/BF16, 仅前向与 dX 用 INT8!)
+====================================================================================================
+</code></pre>
+<p>这张图直接解释了业界三大著名架构的工程取舍：</p>
+<ul>
+<li><strong>Slide 23 的核心困境</strong>：如果权重只保存一份按行量化的 INT8 张量（INT8 weight-only），前向 $X W^T$ 完美匹配，但反向 $G_Y W$ 时它的缩放轴落在了归约维 $N$ 上，无法直接送入无内循环改动的 INT8 GEMM！</li>
+<li><strong>SwitchBack（Wortsman et al.）的务实妥协</strong>：前向 $Y = X W^T$ 与反向 $G_X = G_Y W$ 使用行/列级 INT8 GEMM，而将双向都存在转置失配且对精度更敏感的权重梯度 $G_W = G_Y^T X$ 保留在 BF16/FP16 执行（理论最高省去 $2/3$ 矩阵乘的计算成本）。</li>
+<li><strong>TorchAO <code>int8_mixed_precision.py</code> 的全动态策略</strong>：保留 FP32 主权重，在每次 GEMM 前都针对当前需要的归约轴在线转置并重新按行/按列动态量化（避免精度损失，但付出额外的量化+转置访存代价）。</li>
+</ul>
+<hr>
+<h2 id="四缩放策略全景演进delayed-vs-dynamic-rowwise-vs-blockwisedeepseek-v3-jetfire">四、缩放策略全景演进：Delayed vs Dynamic Rowwise vs Blockwise（DeepSeek-V3 / Jetfire）</h2>
+<p>为了在 <strong>数值精度</strong>（抗异常值、抗转置失配）与 <strong>硬件访存效率</strong>（最小化 HBM 扫描与转置）之间找到最优平衡点，量化训练的缩放范式经历了三代演进：</p>
+<h3 id="41-第一代张量级延迟缩放delayed-scaling-nvidia-transformerengine">4.1 第一代：张量级延迟缩放（Delayed Scaling — NVIDIA TransformerEngine）</h3>
+<p>在朴素的实时动态缩放（Just-in-Time / Current Scaling）中，量化一个 FP32/BF16 张量需要<strong>两次遍历 HBM</strong>：</p>
+<ol>
+<li>Pass 1：全局扫描整个张量计算 <code>amax = max(|T|)</code>；</li>
+<li>Pass 2：再次从 HBM 读取整个张量，执行 <code>T_fp8 = cast(T * scale)</code> 并写回 HBM。</li>
+</ol>
+<p><strong>Delayed Scaling 的硬件巧思</strong>：利用训练相邻迭代步之间激活/权重/梯度尺度变化缓慢的平滑假设，维护一个长度为 $H$（如 $H = 16 \sim 1024$）的历史窗口 <code>amax_history</code>：</p>
+<ul>
+<li><strong>第 $t$ 步的缩放因子</strong>直接由历史记录提前算好：$s_t = \frac{\mathrm{FP8\_MAX}}{\max(\mathrm{amax\_history}[t-H : t-1]) \cdot 2^{\text{margin}}}$；</li>
+<li><strong>单次 HBM 融合 Pass</strong>：在将当前张量转型为 FP8 的同一个 Kernel 中，每个线程块一边执行 <code>T_fp8 = cast(T * s_t)</code>，一边在片上寄存器中顺带归约当前步的 <code>amax_t</code> 并原子更新（<code>atomicMax</code>）到全局历史缓冲区供第 $t+1$ 步使用！</li>
+<li><strong>同时融合转置</strong>：TransformerEngine 在同一个 Kernel 里可以顺带写出一份 FP8 转置副本 <code>T_fp8_T</code>，免去后续独立转置开销。</li>
+</ul>
+<p><strong>局限</strong>：Delayed Scaling 对突发性尖峰（如 Loss Spike 或 SwiGLU 门控激活突变）反应滞后 1 步，可能导致当前步出现严重截断饱和（Clipping）；且张量级单标量缩放对大模型的通道异常值容忍度有限。</p>
+<h3 id="42-第二代实时动态按行按列缩放dynamic-rowwise-axiswise-torchao-float8linear-int8-mixed-precision">4.2 第二代：实时动态按行/按列缩放（Dynamic Rowwise / Axiswise — TorchAO Float8Linear / INT8 Mixed Precision）</h3>
+<p>以 <strong>TorchAO <code>Float8Linear</code></strong>（rowwise recipe）与本讲 Slide 22 的 <strong>Triton INT8 混合精度训练</strong> 为代表：</p>
+<ul>
+<li>放弃历史延迟估计，直接在当前步按行（每 Token 维度 $K$）或按列在线计算精确的 <code>amax</code>。</li>
+<li><strong>硬件实现优势</strong>：由于按行规约（每行 $K = 4096$ 或 $8192$ 个元素）完全可以容纳在单个 Warp 或 CTA 的 Shared Memory/寄存器中，通过 <code>torch.compile()</code> 生成的融合 Triton Kernel 可以<strong>单次 HBM 读取</strong>就地完成行内 <code>amax</code> 规约 + 缩放 + 量化写回，甚至能直接与前置的 <code>RMSNorm</code> / <code>LayerNorm</code> / <code>SwiGLU</code> 融合，彻底消灭一次 HBM 往返！</li>
+<li><strong>代价</strong>：针对 $dW = G_Y^T X$ 等需要沿非连续轴（$M$ 维）量化的情形，仍需专门的列归约与转置内核。</li>
+</ul>
+<h3 id="43-第三代细粒度块级瓦片级缩放per-block-tile-wise-scaling-jetfire-amp-deepseek-v3">4.3 第三代：细粒度块级/瓦片级缩放（Per-Block / Tile-wise Scaling — Jetfire &amp; DeepSeek-V3）</h3>
+<p>为了同时解决 <strong>异常值污染</strong>、<strong>转置轴失配</strong> 以及 <strong>FP8/INT8 长 K 维累加精度退化</strong>，2024 年底兴起的 <strong>Jetfire（INT8 $B \times B$ 分块，Slide 25）</strong> 与 <strong>DeepSeek-V3（FP8 细粒度分块）</strong> 给出了终极硬件方案：</p>
+<ul>
+<li><strong>DeepSeek-V3 FP8 配方</strong>：
+<ul>
+<li>激活张量采用 <strong>$1 \times 128$ 分组缩放（Per-Token-Group，每 128 个通道独立一个 FP32 缩放因子）</strong>；</li>
+<li>权重张量采用 <strong>$128 \times 128$ 二维块级缩放（Per-Block）</strong>。</li>
+</ul>
+</li>
+<li><strong>为什么 $128 \times 128$ 彻底终结了转置轴失配？</strong>
+<ul>
+<li>一个 $128 \times 128$ 的正方形分块，无论在 $Y = X W^T$ 还是在反向 $dX = G_Y W$ 中转置，<strong>转置后依然是同一个 $128 \times 128$ 块</strong>，每个块共享同一个标量缩放因子，无需反量化重新按另一轴量化！</li>
+</ul>
+</li>
+<li><strong>内循环微架构改造（WGMMA + CUDA Core FP32 周期提升）</strong>：
+<ul>
+<li>归约维 $K$ 被切分为步长 $K_B = 128$ 的段。在 Hopper H800/H100 上，每执行完 $N_C = 4$ 次 WGMMA（覆盖 $K_B = 128$ 的低比特累加）后，将 Tensor Core 内部低精度尾数累加器（注：Hopper FP8 WGMMA 硬件内部累加器有效尾数仅约 14 bit！）的结果立即移交至 <strong>CUDA Core FP32 寄存器</strong>，乘以当前块的缩放因子乘积 $(s_{A, \text{blk}} \cdot s_{B, \text{blk}})$ 并累加至真正的高精度 FP32 累加器中。</li>
+<li>这不仅把异常值影响严格锁死在 128 个元素内，还顺带修复了 Hopper FP8 Tensor Core 内部累加截断误差，使前向与反向竟然可以<strong>统一使用高精度 FP8 E4M3</strong> 而无需退化到 E5M2！</li>
+</ul>
+</li>
+</ul>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">缩放范式</th>
+<th style="text-align:left">缩放粒度</th>
+<th style="text-align:center">额外 HBM Pass</th>
+<th style="text-align:center">转置轴兼容性</th>
+<th style="text-align:center">异常值（SwiGLU）抗性</th>
+<th style="text-align:center">是否需改动 GEMM 内循环</th>
+<th style="text-align:left">代表框架/论文</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Delayed Tensor-wise</strong></td>
+<td style="text-align:left">整个张量 1 个标量</td>
+<td style="text-align:center">0（历史 <code>amax</code> 融合）</td>
+<td style="text-align:center">完美（标量转置不变）</td>
+<td style="text-align:center">弱（易受尖峰滞后饱和）</td>
+<td style="text-align:center">否（Epilogue 标量乘）</td>
+<td style="text-align:left">NVIDIA TransformerEngine</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Dynamic Row/Col-wise</strong></td>
+<td style="text-align:left">行 $M$ / 列 $N$ 向量</td>
+<td style="text-align:center">低（可与前置算子融合）</td>
+<td style="text-align:center">差（反向需重转置重定量化）</td>
+<td style="text-align:center">强（隔离行/列异常值）</td>
+<td style="text-align:center">否（Epilogue 向量外积）</td>
+<td style="text-align:left">TorchAO <code>Float8Linear</code> / SwitchBack / Lecture 30 INT8</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Per-Block / Tile-wise</strong></td>
+<td style="text-align:left">$1\times 128$ / $128\times 128$ / $B\times B$</td>
+<td style="text-align:center">极低（片上块归约）</td>
+<td style="text-align:center">极佳（方阵块转置不变）</td>
+<td style="text-align:center">极强（128 元素局部隔离）</td>
+<td style="text-align:center"><strong>是</strong>（每 $K_B$ 步 FP32 提升）</td>
+<td style="text-align:left">DeepSeek-V3 FP8 / Jetfire INT8</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="五随机舍入sr与低比特优化器算子融合深度解剖">五、随机舍入（SR）与低比特优化器算子融合深度解剖</h2>
+<h3 id="51-从-ieee-754-位级彻底剖析-bf16-的-2560-锁定陷阱">5.1 从 IEEE-754 位级彻底剖析 BF16 的 <code>256.0</code> 锁定陷阱</h3>
+<p>在配套 Notebook 实验 7 中，<code>x = torch.tensor(200, dtype=torch.bfloat16)</code> 连续 100 次加 <code>1</code>，理论应得 <code>300</code>，实际却永久卡死在 <code>256.0</code>。让我们从 IEEE-754 浮点二进制定义给出严格推导：</p>
+<p>BF16 具有 $1$ 位符号位、$8$ 位指数位（偏置 $127$）和 $7$ 位显式尾数位，其正规数表示为：</p>
+<p>\[v = (-1)^S \cdot 2^{E - 127} \cdot \left(1 + \sum_{k=1}^{7} b_k 2^{-k}\right)\]</p>
+<p>在当前指数阶 $2^e$（其中 $e = E - 127$）上，相邻两个可表示数的最小间隔（Unit in the Last Place, $\mathrm{ULP}$）为：</p>
+<p>\[\mathrm{ULP}(2^e) = 2^{e - 7}\]</p>
+<ul>
+<li>当 $x \in [128, 256)$ 时，$e = 7$，故 $\mathrm{ULP} = 2^{7-7} = 1$。因此 $200, 201, \dots, 255, 256$ 全都是精确可表示的 BF16 网格点。</li>
+<li>一旦 $x$ 跨入 $256 = 2^8$，$e$ 跳变至 $8$，间距骤增至 $\mathrm{ULP} = 2^{8-7} = 2$！此时区间 $[256, 260]$ 内仅存在 $256$（尾数最低位 <code>LSB = 0</code>，偶数）与 $258$（<code>LSB = 1</code>，奇数）两个点。</li>
+<li>下一步计算 $256 + 1 = 257$，它恰好位于 $256$ 与 $258$ 的正中点（距离两端均为 $0.5\text{ ULP}$）。IEEE-754 默认的 <strong>向偶数舍入（Round-to-Nearest-Even, RNE）</strong> 强制选择 <code>LSB = 0</code> 的偶数网格点——即 <strong>永远舍入回 <code>256.0</code></strong>！</li>
+</ul>
+<p>推广到任意大模型训练权重更新：设某权重 $|w| \approx 1.0$（BF16 下 $e = 0, \mathrm{ULP} = 2^{-7} \approx 7.81 \times 10^{-3}$，半步长 $0.5\text{ ULP} \approx 3.9 \times 10^{-3}$）。在 LLM 训练后期，学习率 $\mathrm{lr} \approx 10^{-5} \sim 10^{-4}$，Adam 更新步长 $|\Delta w| \approx \mathrm{lr} \approx 10^{-4} \ll 3.9 \times 10^{-3}$。若无 FP32 主权重且使用 RNE，<strong>$100\%$ 的参数更新被彻底吞噬</strong>，直接复现讲义 Slide 17 中 <code>grad_norm</code> 停滞在 $0.30$ 的灾难现象！</p>
+<h3 id="52-位级无分支-bf16-随机舍入与负数陷阱">5.2 位级无分支 BF16 随机舍入与负数陷阱</h3>
+<p>Notebook 实验 8 使用了 <code>torch.where</code> 实现 BF16 随机舍入：</p>
+<pre><code class="hljs language-python">x_i32 = x.view(torch.int32)
+x_floor = x_i32 &amp; <span class="hljs-number">0xFFFF0000</span>
+rand = torch.empty(x.shape, dtype=torch.int32).random_() &amp; <span class="hljs-number">0xFFFF</span>
+out = torch.where(rand &lt; (x_i32 &amp; <span class="hljs-number">0xFFFF</span>), x_floor + <span class="hljs-number">0x10000</span>, x_floor)
+</code></pre>
+<p>在生产级 CUDA / Triton 内核（如 Karpathy <code>llm.c</code> 的 <code>adamw.cuh</code>）中，可以将条件分支彻底消除为一条<strong>纯整数加法 + 按位与</strong>的无分支指令：</p>
+<p>\[\text{out\_i32} = \big(\text{x\_i32} + (\text{rand} \ \& \ \text{0xFFFF})\big) \ \& \ \text{0xFFFF0000}\]</p>
+<p><strong>数学等价性证明</strong>：
+设 <code>x_i32</code> 的低 16 位无符号整数为 $L = \text{x\_i32} \ \& \ \text{0xFFFF} \in [0, 2^{16}-1]$，随机数 $R \in [0, 2^{16}-1]$ 均匀分布。考虑无符号加法 $L + R$ 向第 16 位（即 <code>0x10000</code> 位，BF16 的最低有效尾数位）产生进位的条件：</p>
+<p>\[L + R \ge 2^{16} \iff R \ge 2^{16} - L\]</p>
+<p>在 $[0, 2^{16}-1]$ 中满足 $R \ge 2^{16} - L$ 的整数恰好有 $L$ 个，因此产生进位的精确概率为：</p>
+<p>\[P(\text{carry} = 1) = \frac{L}{2^{16}}\]</p>
+<p>这与原始浮点值超出截断值的小数占比 $\frac{x - x_{\text{trunc}}}{\mathrm{ULP}}$ 完全相等！不仅如此，当高 7 位尾数全部为 1（<code>0x7F</code>）且发生进位时，整数加法 <code>x_i32 + 0x10000</code> 会<strong>自动向指数位进 1 并把尾数清零</strong>，无缝完成浮点阶码跨越（例如从 $1.9999\dots$ 进位到 $2.0$）！</p>
+<blockquote>
+<p><strong>硬件工程注意（符号-幅值编码）</strong>：IEEE-754 浮点采用<strong>符号-幅值（Sign-Magnitude）</strong>而非二进制补码表示负数。对于负数 $x < 0$，<code>x_i32</code> 的高 1 位是符号位 <code>1</code>，低 31 位是绝对值 $|x|$ 的递增编码；因此 <code>x_i32 + R</code> 对负数执行的是<strong>沿远离零（Away from Zero）方向的绝对值进位</strong>——即 $|x|$ 以概率 $L/2^{16}$ 向上进位至 $|x_{\text{trunc}}| + \mathrm{ULP}$，乘上负号后等价于以概率 $L/2^{16}$ 向下舍入至 $x_{\text{trunc}} - \mathrm{ULP}$，期望依然严格满足 $\mathbb{E}[\mathrm{SR}(x)] = x$！唯一需防护的边界是 $x$ 为 <code>Inf</code> 或 <code>NaN</code> 时，低 16 位加随机数不能误改 NaN 载荷，需在极端安全内核中做 <code>isfinite</code> 掩码保护。</p>
+</blockquote>
+<h3 id="53-低比特优化器的片上算子融合带宽账本">5.3 低比特优化器的片上算子融合带宽账本</h3>
+<p>结合 Slides 8–11，分析 8B 模型执行一次 AdamW 更新步的 HBM 访存字节数（设参数为 BF16 权重 + FP32 主权重，或直接对比优化器状态部分）：</p>
+<ul>
+<li><strong>标准 FP32 AdamW（仅统计状态 $m, v$ 的读+写）</strong>：
+每参数需读 FP32 $m$ ($4\text{ B}$)、FP32 $v$ ($4\text{ B}$)，写回 FP32 $m$ ($4\text{ B}$)、FP32 $v$ ($4\text{ B}$)，合计 <strong>$16\text{ B/param}$</strong>。对 8B 模型即 $128\text{ GB}$ HBM 流量。</li>
+<li><strong>未融合的 8-bit AdamW（反面教材，在 HBM 中物化 FP32 反量化张量）</strong>：
+Kernel 1 (<code>DQ</code>): 读 8-bit $m,v$ ($2\text{ B}$) + 写 FP32 $m,v$ ($8\text{ B}$) = $10\text{ B}$；
+Kernel 2 (<code>Adam</code>): 读 FP32 $m,v$ ($8\text{ B}$) + 写 FP32 $m,v$ ($8\text{ B}$) = $16\text{ B}$；
+Kernel 3 (<code>Q</code>): 读 FP32 $m,v$ ($8\text{ B}$) + 写 8-bit $m,v$ ($2\text{ B}$) = $10\text{ B}$；
+总流量飙升至 <strong>$36\text{ B/param}$</strong>（比标准 FP32 还慢 $2.25\times$，且峰值显存丝毫未减！）。</li>
+<li><strong>片上融合 8-bit Block-wise AdamW（Block size = 256，Slide 11 正解）</strong>：
+单个 Thread Block 直接将 256 个 8-bit 状态与 1 个 FP32 block scale 读入寄存器/SRAM，反量化、更新、块内规约计算新 scale、重新量化后直接写回 8-bit 状态与新 scale。总状态 HBM 流量降至：
+\[2 \times \left(1 + \frac{4}{256}\right) \times 2 \approx \mathbf{4.06\text{ B/param}}\]
+相比 FP32 AdamW 的 $16\text{ B/param}$，<strong>同时实现近 $4\times$ 显存节省与近 $4\times$ 优化器更新带宽提速</strong>！</li>
+</ul>
+<div class="callout"><p><strong>工程铁律 2 · 算子融合决定低比特优化器的成败</strong><br>
+优化器更新是极度 <strong>Memory-bound</strong>（算术强度 $\text{AI} < 1\text{ FLOP/Byte}$）的逐元素操作。任何未将 <code>DQ → Update → Q</code> 融合在片上 SRAM/寄存器中的低比特实现，都会因为 HBM 往返流量暴增而同时输掉显存和速度；而块级量化（Block Size $256 \sim 2048$）正是打破全局同步依赖、实现单 Pass 片上融合的充要条件。</p>
+</div>
+<hr>
+<h2 id="六端到端加速比定量-roofline-账本为何-2times-峰值算力-neq-2times-训练提速">六、端到端加速比定量 Roofline 账本：为何 $2\times$ 峰值算力 $\neq 2\times$ 训练提速？</h2>
+<p>从 Slide 19 的硬件规格表可知，在 H100 SXM5 上，FP8 / INT8 Tensor Core 峰值为 <strong>$1978.9\text{ TFLOPS}$</strong>，正好是 BF16（<strong>$989.4\text{ TFLOPS}$</strong>）的 <strong>$2.0\times$</strong>，HBM3 带宽为 <strong>$3.35\text{ TB/s}$</strong>。但在真实训练中，为何小矩阵开启量化甚至比 BF16 更慢，大矩阵也通常只有 $1.3\times \sim 1.6\times$ 的线性层加速？我们建立定量时间模型逐项核算。</p>
+<h3 id="61-单个线性层前反向-3-gemm-的时间拆解">6.1 单个线性层前反向 3-GEMM 的时间拆解</h3>
+<p>考虑单次前反向线性层（形状 $M, K, N$，总浮点计算量 $3 \times 2 M N K = 6 M N K\text{ FLOPs}$）：</p>
+<ol>
+<li><strong>BF16 基线时间（假设在大矩阵下接近 Compute-bound，有效算力利用率 $\eta_{\text{bf16}} \approx 0.75$）</strong>：
+\[T_{\text{BF16}} \approx \frac{6 M N K}{\eta_{\text{bf16}} \cdot P_{\text{BF16}}}\]</li>
+<li><strong>低比特量化线性层时间（以动态量化 + 显式转置为例）</strong>：
+\[T_{\text{Quant}} = \underbrace{\frac{6 M N K}{\eta_{\text{q}} \cdot P_{\text{FP8/INT8}}}}_{T_{\text{TC-compute}}} + \underbrace{T_{\text{quant+amax}} + T_{\text{transpose}}}_{T_{\text{overhead (Memory-bound)}}} + T_{\text{launch}}\]</li>
+</ol>
+<p>精确核算非融合动态量化中 <strong>Memory-bound 开销的 HBM 读写字节数</strong>（设输入 $X, W, G_Y$ 均为 BF16，每元素 2 B；量化后为 1 B）：</p>
+<ul>
+<li><strong>前向</strong>：量化 $X_{(M,K)}$（读 2B + 写 1B = $3MK$）、量化 $W_{(N,K)}$（$3NK$）；</li>
+<li><strong>反向 $dX$</strong>：量化 $G_{Y(M,N)}$（$3MN$）、转置并按新轴量化 $W_{(N,K)}$（$3NK$）；</li>
+<li><strong>反向 $dW$</strong>：转置并量化 $G_{Y(M,N)}$（$3MN$）、转置并量化 $X_{(M,K)}$（$3MK$）。</li>
+</ul>
+<p>总额外访存字节数约为：</p>
+<p>\[B_{\text{overhead}} \approx 6(MK + NK + MN)\text{ Bytes}\]</p>
+<blockquote>
+<p>注：若未将 <code>amax</code> 与量化融合（2-pass JIT），则每个张量多读一次 2 B，总额外字节数进一步膨胀至 $10(MK + NK + MN)\text{ Bytes}$！而采用 Delayed Scaling（并融合写出转置副本）或与前置 LayerNorm/SwiGLU 融合时，可将其压缩至约 $2\text{–}3(MK + NK + MN)\text{ Bytes}$。</p>
+</blockquote>
+<h3 id="62-定量对比小矩阵-vs-大矩阵的盈亏平衡点h100-sxm5">6.2 定量对比：小矩阵 vs 大矩阵的盈亏平衡点（H100 SXM5）</h3>
+<p>取 H100 实测有效参数：BF16 有效算力 $750\text{ TFLOPS}$，FP8 有效算力 $1400\text{ TFLOPS}$（受限于指令发射/缩放/累加流水线，FP8 GEMM 自身实际约为 BF16 的 $1.85\times$），有效 HBM 带宽 $2.6\text{ TB/s}$。令 $M = N = K = D$，对比不同矩阵尺度 $D$：</p>
+<ul>
+<li>计算时间：$T_{\text{BF16}} = \frac{6 D^3}{750 \times 10^{12}}$，$T_{\text{FP8-TC}} = \frac{6 D^3}{1400 \times 10^{12}}$</li>
+<li>额外量化+转置时间（1-pass 融合动态量化）：$T_{\text{ovh}} = \frac{18 D^2}{2.6 \times 10^{12}}$</li>
+</ul>
+<p>代入具体矩阵边长 $D$ 核算：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">矩阵尺寸 $D$（$M=N=K$）</th>
+<th style="text-align:center">BF16 3-GEMM 时间</th>
+<th style="text-align:center">FP8 纯计算时间</th>
+<th style="text-align:center">动态量化+转置开销 $T_{\text{ovh}}$</th>
+<th style="text-align:center">FP8 总时间</th>
+<th style="text-align:center"><strong>线性层实际加速比</strong></th>
+<th style="text-align:left">瓶颈诊断</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><strong>$512$</strong></td>
+<td style="text-align:center">$1.07\ \mu\text{s}$*</td>
+<td style="text-align:center">$0.58\ \mu\text{s}$*</td>
+<td style="text-align:center">$1.81\ \mu\text{s}$ (+ Kernel Launch)</td>
+<td style="text-align:center">$> 2.4\ \mu\text{s}$</td>
+<td style="text-align:center"><strong>$0.45\times$（倒退！）</strong></td>
+<td style="text-align:left">严重受限于量化访存与发射开销</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>$1024$</strong></td>
+<td style="text-align:center">$8.59\ \mu\text{s}$</td>
+<td style="text-align:center">$4.60\ \mu\text{s}$</td>
+<td style="text-align:center">$7.26\ \mu\text{s}$</td>
+<td style="text-align:center">$11.86\ \mu\text{s}$</td>
+<td style="text-align:center"><strong>$0.72\times$（仍慢于 BF16！）</strong></td>
+<td style="text-align:left">$T_{\text{ovh}}$ 吞噬全部算力红利</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>$2048$</strong></td>
+<td style="text-align:center">$68.7\ \mu\text{s}$</td>
+<td style="text-align:center">$36.8\ \mu\text{s}$</td>
+<td style="text-align:center">$29.0\ \mu\text{s}$</td>
+<td style="text-align:center">$65.8\ \mu\text{s}$</td>
+<td style="text-align:center"><strong>$1.04\times$（盈亏临界）</strong></td>
+<td style="text-align:left">刚好打平，开始进入收益区</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>$4096$</strong></td>
+<td style="text-align:center">$549.8\ \mu\text{s}$</td>
+<td style="text-align:center">$294.5\ \mu\text{s}$</td>
+<td style="text-align:center">$116.1\ \mu\text{s}$</td>
+<td style="text-align:center">$410.6\ \mu\text{s}$</td>
+<td style="text-align:center"><strong>$1.34\times$</strong></td>
+<td style="text-align:left">算术强度主导，收益显著</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>$8192$</strong></td>
+<td style="text-align:center">$4398\ \mu\text{s}$</td>
+<td style="text-align:center">$2356\ \mu\text{s}$</td>
+<td style="text-align:center">$464.5\ \mu\text{s}$</td>
+<td style="text-align:center">$2821\ \mu\text{s}$</td>
+<td style="text-align:center"><strong>$1.56\times$</strong></td>
+<td style="text-align:left">逼近 FP8 硬件有效极限</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>*注：$D=512$ 时 BF16 与 FP8 自身均受限于访存和延迟，真实耗时由 HBM 与 Launch 决定，此处为 Roofline 计算下界。</p>
+</blockquote>
+<p><strong>盈亏平衡矩阵边长解析式</strong>：令 $T_{\text{FP8-TC}} + T_{\text{ovh}} < T_{\text{BF16}}$，解得：</p>
+<p>\[D > \frac{18 / \mathrm{BW}_{\text{eff}}}{6 \left(\frac{1}{P_{\text{BF16,eff}}} - \frac{1}{P_{\text{FP8,eff}}}\right)} \approx \frac{6.92 \times 10^{-12}}{6 \times (1.333 - 0.714) \times 10^{-15}} \approx \mathbf{1864}\]</p>
+<p>这就是为什么在 TorchAO <code>Float8Linear</code> 官方基准测试中，只有当模型隐藏维与 Batch Token 数足够大（如 Llama 3 8B/70B，$M, K, N \ge 4096$）时，FP8 混合精度训练才展现出清晰的吞吐优势；再叠加 Amdahl 定律——Transformer 训练中非 GEMM 算子（FlashAttention、RMSNorm、RoPE、CrossEntropy、梯度同步通信）仍占据约 $35\% \sim 45\%$ 的端到端耗时，因此 <strong>线性层 $1.4\times \sim 1.6\times$ 的提速最终转化为端到端模型 $1.2\times \sim 1.4\times$ 的真实训练吞吐增益</strong>。</p>
+<hr>
+<h2 id="七深度推导与自测思考题">七、深度推导与自测思考题</h2>
+<details class="problem-details"><summary>思考题 1：3-GEMM 转置轴与缩放融合的严格验证</summary><div class="details-body"><p><strong>题目</strong>：设线性层前向为 $Y = X W^T$，其中输入 $X \in \mathbb{R}^{4096 \times 8192}$、权重 $W \in \mathbb{R}^{8192 \times 8192}$。假设为了节省显存，我们在前向将 $X$ 按行（沿 $8192$ 维）量化为 INT8（缩放向量 $s_X \in \mathbb{R}^{4096}$），并将权重 $W$ 按行（沿 $8192$ 维）量化为 INT8（缩放向量 $s_W \in \mathbb{R}^{8192}$）。</p>
+<ol>
+<li>分别写出前向 $Y = X W^T$、反向 $G_X = G_Y W$、反向 $G_W = G_Y^T X$ 的逐元素缩放求和公式，严格判断哪些 GEMM 可以<strong>直接复用已有 INT8 张量</strong>而不修改 Tensor Core 内循环，哪些不能。</li>
+<li>若改为 DeepSeek-V3 风格的二维块级量化（$W$ 按 $128 \times 128$ 分块缩放），如何同时解决 $Y$ 与 $G_X$ 的转置轴失配？请写出其分块内循环的求和公式。</li>
+</ol>
+<hr>
+<p><strong>完整解答</strong>：</p>
+<p><strong>1. 逐项验证三组 GEMM</strong>：
+记 $X_{i,k} = s_{X,i}\hat{X}_{i,k}$，$W_{j,k} = s_{W,j}\hat{W}_{j,k}$（其中 $i \in [0, 4096)$，$j \in [0, 8192)$，$k \in [0, 8192)$）。</p>
+<ul>
+<li>
+<p><strong>前向 $Y = X W^T$</strong>：
+\[Y_{i,j} = \sum_{k=0}^{8191} X_{i,k} W_{j,k} = \sum_{k=0}^{8191} (s_{X,i}\hat{X}_{i,k})(s_{W,j}\hat{W}_{j,k}) = (s_{X,i} s_{W,j}) \sum_{k=0}^{8191} \hat{X}_{i,k} \hat{W}_{j,k}\]
+$s_{X,i}$ 与 $s_{W,j}$ 均不依赖归约索引 $k$，<strong>可直接提出求和号并在 Epilogue 中相乘，合法！</strong></p>
+</li>
+<li>
+<p><strong>反向 $G_X = G_Y W$</strong>（设 $G_Y$ 动态按行量化为 $G_{Y, i,j} = s_{G_Y, i}\hat{G}_{Y, i,j}$）：
+\[G_{X, i,k} = \sum_{j=0}^{8191} G_{Y, i,j} W_{j,k} = s_{G_Y, i} \sum_{j=0}^{8191} \mathbf{s_{W,j}} \cdot \hat{G}_{Y, i,j} \hat{W}_{j,k}\]
+权重缩放因子 $s_{W,j}$ 依赖于归约索引 $j$，<strong>无法提出求和号！</strong> 不能直接复用按行量化的 $W$，必须沿列（轴 $j$）重新量化 $W$ 得到 $s'_{W,k}$。</p>
+</li>
+<li>
+<p><strong>反向 $G_W = G_Y^T X$</strong>（设 $G_Y^T$ 动态按行量化为 $G_{Y, i,j} = s'_{G_Y, j}\hat{G}'_{Y, j,i}$）：
+\[G_{W, j,k} = \sum_{i=0}^{4095} G_{Y, i,j} X_{i,k} = s'_{G_Y, j} \sum_{i=0}^{4095} \mathbf{s_{X,i}} \cdot \hat{G}'_{Y, j,i} \hat{X}_{i,k}\]
+激活缩放因子 $s_{X,i}$ 依赖于归约索引 $i$，<strong>无法提出求和号！</strong> 必须沿 $i$ 轴对 $X$ 重新按列量化（且 $G_Y$ 也不能复用 $G_X$ 步骤里的按行量化结果，需沿 $i$ 轴重新量化 $G_Y^T$）。</p>
+</li>
+</ul>
+<p><strong>2. $128 \times 128$ 二维块级量化如何终结轴失配</strong>：
+将权重 $W$ 划分为 $64 \times 64$ 个大小为 $128 \times 128$ 的块，块 $(b_j, b_k)$ 共享标量缩放因子 $S_{W}[b_j, b_k]$，其中 $b_j = \lfloor j / 128 \rfloor, b_k = \lfloor k / 128 \rfloor$。同时将 $G_Y$ 按 $1 \times 128$ 分组量化，缩放因子为 $S_{G_Y}[i, b_j]$。</p>
+<p>在反向 $G_X = G_Y W$ 中，将归约维 $j \in [0, 8192)$ 拆为 $64$ 个长度为 $128$ 的块内循环：</p>
+<p>\[G_{X, i,k} = \sum_{b_j = 0}^{63} \Big(S_{G_Y}[i, b_j] \cdot S_{W}[b_j, b_k]\Big) \underbrace{\sum_{r=0}^{127} \hat{G}_{Y, i, 128 b_j + r} \cdot \hat{W}_{128 b_j + r, k}}_{\text{单个 128-K Tile 的低比特 Tensor Core 累加}}\]</p>
+<p>可见：在前向与反向中，<strong>同一份块级量化权重 $\hat{W}$ 与块级缩放矩阵 $S_W$ 可完全零重新量化直接复用</strong>，只需在内循环每完成 $K_B = 128$ 的 MMA Tile 后，于 CUDA Core 寄存器层将 Tile 累加值乘以标量 $S_{G_Y}[i, b_j] \cdot S_W[b_j, b_k]$ 并累加到 FP32 主累加器即可！</p>
+</div></details>
+<details class="problem-details"><summary>思考题 2：BF16 随机舍入的期望收敛速度、方差与负数位运算验证</summary><div class="details-body"><p><strong>题目</strong>：在纯 BF16 权重训练（无 FP32 主权重）中，设某权重当前值 $w_0 = 1.0$，后续每步梯度恒为 $g = 1.0$，学习率 $\eta = 10^{-4}$（不考虑动量，纯 SGD：$w_{t+1} = \mathrm{SR}_{\text{BF16}}(w_t - \eta g)$）。</p>
+<ol>
+<li>若使用常规 RNE 舍入，经过 $1000$ 步后权重是多少？</li>
+<li>若使用 BF16 随机舍入，计算第 1 步发生实际权重跳变的概率 $p$、期望需要多少步才能跳变到下一个可表示 BF16 网格点，以及 $1000$ 步后的权重期望值与标准差。</li>
+<li>验证无分支公式 <code>out = (x_i32 + (rand &amp; 0xFFFF)) &amp; 0xFFFF0000</code> 在 $x = -1.00390625$（精确等于 $-(1 + 2^{-8})$）时的二进制位变化，确认它是否依然满足 $\mathbb{E}[\mathrm{SR}(x)] = x$。</li>
+</ol>
+<hr>
+<p><strong>完整解答</strong>：</p>
+<p><strong>1. 常规 RNE 结果</strong>：
+当 $w_0 = 1.0 = 2^0$ 时，向下跨入区间 $[0.5, 1.0)$ 的指数为 $e = -1$，故向下相邻网格间距为：
+\[\mathrm{ULP}_- = 2^{-1 - 7} = 2^{-8} = 0.00390625\]
+下一个更小的 BF16 数值是 $1 - 2^{-8} = 0.99609375$，中点为 $1 - 2^{-9} \approx 0.998047$。
+单步更新后 $w_0 - \eta g = 1.0 - 0.0001 = 0.9999 > 0.998047$，远未越过中点。常规 RNE 每一步都将其舍入回 $1.0$，因此 <strong>1000 步后权重依然死锁在 <code>1.0</code></strong>！</p>
+<p><strong>2. BF16 随机舍入分析</strong>：
+在 $w_0 = 1.0$ 处，单步偏移量 $\delta = 10^{-4}$ 落在区间 $[1 - 2^{-8}, 1]$ 内，向下跳变到 $1 - 2^{-8}$ 的概率为：
+\[p = \frac{\delta}{\mathrm{ULP}_-} = \frac{10^{-4}}{2^{-8}} = 10^{-4} \times 256 = \mathbf{0.0256} \quad (2.56\%)\]</p>
+<ul>
+<li>首次发生权重跳变服从几何分布，期望步数为 $1 / p = 1 / 0.0256 \approx \mathbf{39.06}$ 步。</li>
+<li>在 $T = 1000$ 步内（由于总位移 $1000 \times 10^{-4} = 0.1$ 全部位于 $[0.5, 1.0)$ 内，每步间距恒为 $\mathrm{ULP}_- = 2^{-8}$），每步独立以概率 $p = 0.0256$ 减少 $2^{-8}$：
+<ul>
+<li>期望值：$\mathbb{E}[w_{1000}] = 1.0 - 1000 \times p \times 2^{-8} = 1.0 - 1000 \times 10^{-4} = \mathbf{0.9000}$（严格无偏！）。</li>
+<li>方差与标准差：$\mathrm{Var}(w_{1000}) = 1000 \cdot p(1-p) \cdot (2^{-8})^2 = 1000 \times 0.0256 \times 0.9744 \times 2^{-16} \approx 3.806 \times 10^{-4}$，故标准差 $\sigma \approx \mathbf{0.0195}$。</li>
+</ul>
+</li>
+</ul>
+<p><strong>3. 负数位运算验证</strong>：
+$x = -(1 + 2^{-8})$ 的 FP32 二进制编码：</p>
+<ul>
+<li>符号位 $S = 1$；指数 $E = 127 = \text{0x7F}$；尾数 $2^{-8}$ 恰好是低 16 位的最高位（第 15 位，即 <code>0x8000</code>）。</li>
+<li>完整 32 位十六进制表示：<code>x_i32 = 0xBF808000</code>（高 16 位 <code>0xBF80</code> 对应 BF16 的 <code>-1.0</code>，低 16 位 <code>0x8000</code> 对应 $0.5 \times \mathrm{ULP}$）。</li>
+<li>加上均匀分布的 16 位无符号随机整数 $R \in [0, \text{0xFFFF}]$ 并截断低 16 位：
+<ul>
+<li>当 $R \in [0, \text{0x7FFF}]$（概率 $0.5$）：无进位，高 16 位保持 <code>0xBF80</code> $\to$ BF16 值 <strong><code>-1.0</code></strong>；</li>
+<li>当 $R \in [\text{0x8000}, \text{0xFFFF}]$（概率 $0.5$）：产生进位，高 16 位变为 <code>0xBF81</code> $\to$ BF16 值 <strong><code>-(1 + 2^{-7}) = -1.0078125</code></strong>。</li>
+</ul>
+</li>
+<li>计算期望：
+\[\mathbb{E}[\mathrm{SR}(x)] = 0.5 \times (-1.0) + 0.5 \times (-1.0078125) = -1.00390625 = x\]
+严格无偏！这也印证了 IEEE-754 符号-幅值编码让同一个无分支位运算对正负数同时成立。</li>
+</ul>
+</div></details>
+<details class="problem-details"><summary>思考题 3：H100 FP8 动态量化 vs Delayed Scaling 的 Roofline 拐点计算</summary><div class="details-body"><p><strong>题目</strong>：在 H100 SXM5（有效 BF16 算力 $750\text{ TFLOPS}$，有效 FP8 算力 $1400\text{ TFLOPS}$，有效 HBM 带宽 $2.6\text{ TB/s}$）上运行方阵线性层（$M = N = K = D$）的前反向 3-GEMM。比较两种 FP8 方案：</p>
+<ul>
+<li><strong>方案 A（非融合 2-pass JIT 动态量化 + 显式转置）</strong>：额外 HBM 流量为 $10(MK + NK + MN) = 30 D^2\text{ B}$；</li>
+<li><strong>方案 B（融合 Delayed Scaling，与前置算子融合量化并顺带写出转置副本）</strong>：额外 HBM 流量压缩至 $3(MK + NK + MN) = 9 D^2\text{ B}$。</li>
+</ul>
+<p>分别计算方案 A 与方案 B 的<strong>盈亏平衡边长 $D^*$</strong>，以及在 $D = 1024$ 和 $D = 8192$ 时各自的线性层加速比。</p>
+<hr>
+<p><strong>完整解答</strong>：</p>
+<p>设前反向 3-GEMM 总计算量为 $6 D^3\text{ FLOPs}$，BF16 与 FP8 纯计算时间差（即 Tensor Core 节省出的时间预算）为：</p>
+<p>\[\Delta T_{\text{compute}} = 6 D^3 \left(\frac{1}{750 \times 10^{12}} - \frac{1}{1400 \times 10^{12}}\right) = 6 D^3 \times 6.1905 \times 10^{-16} = 3.7143 \times 10^{-15} D^3\text{ s}\]</p>
+<p><strong>1. 盈亏平衡边长 $D^*$（令 $T_{\text{ovh}} = \Delta T_{\text{compute}}$）</strong>：</p>
+<ul>
+<li><strong>方案 A</strong>：$T_{\text{ovh,A}} = \frac{30 D^2}{2.6 \times 10^{12}} = 1.1538 \times 10^{-11} D^2\text{ s}$。
+\[D_A^* = \frac{1.1538 \times 10^{-11}}{3.7143 \times 10^{-15}} \approx \mathbf{3106}\]
+也就是说，未融合的 2-pass 动态量化在矩阵小于 $3106 \times 3106$ 时<strong>必然比 BF16 更慢</strong>！</li>
+<li><strong>方案 B</strong>：$T_{\text{ovh,B}} = \frac{9 D^2}{2.6 \times 10^{12}} = 3.4615 \times 10^{-12} D^2\text{ s}$。
+\[D_B^* = \frac{3.4615 \times 10^{-12}}{3.7143 \times 10^{-15}} \approx \mathbf{932}\]
+融合优化将盈亏平衡门槛从 $3106$ 大幅压低至 $932$（矩阵计算量门槛降低 $(3106/932)^3 \approx 37\times$）！</li>
+</ul>
+<p><strong>2. 具体尺寸下的实测加速比核算</strong>：</p>
+<ul>
+<li><strong>当 $D = 1024$</strong>：
+<ul>
+<li>$T_{\text{BF16}} = 8.59\ \mu\text{s}$，$T_{\text{FP8-TC}} = 4.60\ \mu\text{s}$。</li>
+<li>方案 A：$T_{\text{ovh,A}} = 12.10\ \mu\text{s}$，总耗时 $16.70\ \mu\text{s}$，加速比 = <strong>$0.51\times$（速度腰斩！）</strong>。</li>
+<li>方案 B：$T_{\text{ovh,B}} = 3.63\ \mu\text{s}$，总耗时 $8.23\ \mu\text{s}$，加速比 = <strong>$1.04\times$（刚刚开始盈利）</strong>。</li>
+</ul>
+</li>
+<li><strong>当 $D = 8192$</strong>：
+<ul>
+<li>$T_{\text{BF16}} = 4398\ \mu\text{s}$，$T_{\text{FP8-TC}} = 2356\ \mu\text{s}$。</li>
+<li>方案 A：$T_{\text{ovh,A}} = 774\ \mu\text{s}$，总耗时 $3130\ \mu\text{s}$，加速比 = <strong>$1.41\times$</strong>。</li>
+<li>方案 B：$T_{\text{ovh,B}} = 232\ \mu\text{s}$，总耗时 $2588\ \mu\text{s}$，加速比 = <strong>$1.70\times$</strong>（已逼近有效 Tensor Core $1.87\times$ 的理论天花板）。</li>
+</ul>
+</li>
+</ul>
+<p><strong>系统级启示</strong>：在大规模量化训练工程中，<strong>写快 GEMM 只是前半场，通过融合量化/转置将额外 HBM 系数从 $30 D^2$ 压低到 $9 D^2$ 以内，才是决定真实训练加速比从 $1.3\times$ 迈向 $1.7\times$ 的后半场胜负手</strong>。</p>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-011/"><span class="pager-dir">← 上一讲 (L11)</span><span class="pager-title">L11 Sparsity 2:4 稀疏加速</span></a>
+        <a class="pager-card next" href="../lecture-033/"><span class="pager-dir">下一讲 (L33) →</span><span class="pager-title">L33 BitBLAS 混合精度计算</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一学习地图量化训练与量化推理的本质鸿沟">一、学习地图：量化训练与量化推理的本质鸿沟</a></li><li class="toc-h2"><a href="#二数值格式硬件解剖fp8-e4m3-vs-fp8-e5m2-vs-bf16-vs-int8">二、数值格式硬件解剖：FP8 E4M3 vs FP8 E5M2 vs BF16 vs INT8</a></li><li class="toc-h3"><a href="#21-fp8-混合格式配方为什么前向用-e4m3反向梯度用-e5m2">2.1 FP8 混合格式配方：为什么前向用 E4M3，反向梯度用 E5M2？</a></li><li class="toc-h2"><a href="#三反向传播-3-gemm-与缩放轴对齐硬件内循环的数学约束">三、反向传播 3-GEMM 与缩放轴对齐：硬件内循环的数学约束</a></li><li class="toc-h3"><a href="#31-线性层三组-gemm-的矩阵形状与归约轴推导">3.1 线性层三组 GEMM 的矩阵形状与归约轴推导</a></li><li class="toc-h3"><a href="#32-为什么-epilogue-缩放要求左矩阵按行右矩阵按列">3.2 为什么 Epilogue 缩放要求“左矩阵按行、右矩阵按列”？</a></li><li class="toc-h3"><a href="#33-forward-backward-3-gemm-量化数据流与缩放轴冲突全景图">3.3 Forward / Backward 3-GEMM 量化数据流与缩放轴冲突全景图</a></li><li class="toc-h2"><a href="#四缩放策略全景演进delayed-vs-dynamic-rowwise-vs-blockwisedeepseek-v3-jetfire">四、缩放策略全景演进：Delayed vs Dynamic Rowwise vs Blockwise（DeepSeek-V3 / Jetfire）</a></li><li class="toc-h3"><a href="#41-第一代张量级延迟缩放delayed-scaling-nvidia-transformerengine">4.1 第一代：张量级延迟缩放（Delayed Scaling — NVIDIA TransformerEngine）</a></li><li class="toc-h3"><a href="#42-第二代实时动态按行按列缩放dynamic-rowwise-axiswise-torchao-float8linear-int8-mixed-precision">4.2 第二代：实时动态按行/按列缩放（Dynamic Rowwise / Axiswise — TorchAO Float8Linear / INT8 Mixed Precision）</a></li><li class="toc-h3"><a href="#43-第三代细粒度块级瓦片级缩放per-block-tile-wise-scaling-jetfire-amp-deepseek-v3">4.3 第三代：细粒度块级/瓦片级缩放（Per-Block / Tile-wise Scaling — Jetfire &amp;amp; DeepSeek-V3）</a></li><li class="toc-h2"><a href="#五随机舍入sr与低比特优化器算子融合深度解剖">五、随机舍入（SR）与低比特优化器算子融合深度解剖</a></li><li class="toc-h3"><a href="#51-从-ieee-754-位级彻底剖析-bf16-的-2560-锁定陷阱">5.1 从 IEEE-754 位级彻底剖析 BF16 的 256.0 锁定陷阱</a></li><li class="toc-h3"><a href="#52-位级无分支-bf16-随机舍入与负数陷阱">5.2 位级无分支 BF16 随机舍入与负数陷阱</a></li><li class="toc-h3"><a href="#53-低比特优化器的片上算子融合带宽账本">5.3 低比特优化器的片上算子融合带宽账本</a></li><li class="toc-h2"><a href="#六端到端加速比定量-roofline-账本为何-2times-峰值算力-neq-2times-训练提速">六、端到端加速比定量 Roofline 账本：为何 $2\times$ 峰值算力 $\neq 2\times$ 训练提速？</a></li><li class="toc-h3"><a href="#61-单个线性层前反向-3-gemm-的时间拆解">6.1 单个线性层前反向 3-GEMM 的时间拆解</a></li><li class="toc-h3"><a href="#62-定量对比小矩阵-vs-大矩阵的盈亏平衡点h100-sxm5">6.2 定量对比：小矩阵 vs 大矩阵的盈亏平衡点（H100 SXM5）</a></li><li class="toc-h2"><a href="#七深度推导与自测思考题">七、深度推导与自测思考题</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

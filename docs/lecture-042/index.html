@@ -1,0 +1,643 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 42/43: Turing GPU 上的 8-Bit 整数矩阵乘法 · 完整讲义版 · GPU MODE</title>
+  <meta name="description" content="Erik Schultheis · 不写内联汇编驱动 Tensor Core（WMMA vs dp4a）、确定性测试与指令吞吐深度剖析" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>完整讲义版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lecture-042/" class="">交互精学版</a>
+        <a href="./" class="active">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_042" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link active" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L42 · 完整讲义版</div>
+        <h1 class="chapter-title">Lecture 42/43: Turing GPU 上的 8-Bit 整数矩阵乘法</h1>
+        <p class="chapter-subtitle">Erik Schultheis · 不写内联汇编驱动 Tensor Core（WMMA vs dp4a）、确定性测试与指令吞吐深度剖析</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_042" target="_blank" rel="noopener">gpu-mode/lectures/lecture_042 ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lecture-042/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲对应 GPU MODE <strong>Lecture 42/43</strong>，由芬兰阿尔托大学（Aalto University）的 <strong>Erik Schultheis</strong>（GPU MODE Discord <code>@ngc92</code>）主讲，基于讲义 <em>8-Bit Integer Matmul on Turing GPUs (Part I) — or: Using Tensorcores without Inline Assembly</em>（2025 年 2 月 8 日）。本讲以<strong>教学与系统工程剖析</strong>为核心目标，演示如何在<strong>不编写一行内联 PTX/SASS 汇编</strong>的前提下，仅使用标准 CUDA C++ 与 <code>nvcuda::wmma</code> 接口驱动 NVIDIA Turing（<code>sm_75</code>，Quadro RTX 4000 / TU104）的 Tensor Core 执行 8-bit 整数矩阵乘法（INT8 GEMM）。通过 Nsight Compute 瓶颈诊断，课程完整走过「朴素 WMMA $\to$ $B$ 矩阵转置合并访存 $\to$ $3\times 3$ 寄存器分块 $\to$ $9$-Warp 共享内存分块 $\to$ 不透明 Fragment 运行期重排（Shuffle 1）$\to$ $O(n^2)$ 离线预重排（Shuffle 2）」六步优化路径，将 $n = 15040$ 方阵乘法耗时从 <strong>1482.5 ms</strong> 压降至 <strong>178.3 ms</strong>（主核函数加速 <strong>$8.31\times$</strong>，达到约 <strong>40%</strong> Tensor Core 理论利用率），并系统梳理了编译生成代码（<code>ptxas</code> / SASS）、Epilogue 写回与 Part II 高阶优化路线。</p>
+<hr>
+<h2 id="1-前置背景为什么选择-turing-上的-int8-矩阵乘法">1. 前置背景：为什么选择 Turing 上的 INT8 矩阵乘法？</h2>
+<h3 id="11-教学目标与跨硬件意义">1.1 教学目标与跨硬件意义</h3>
+<p>本讲的核心定位是<strong>教学（Educational）</strong>。选择 8-bit 整数矩阵乘法（$A \in \mathbb{I}_8^{m \times k},\; B \in \mathbb{I}_8^{k \times n} \to C \in \mathbb{I}_{32}^{m \times n}$）作为高性能并行计算教学案例，主要基于两大系统工程优势：</p>
+<ol>
+<li>
+<p><strong>横跨各类现代硬件架构的共性挑战</strong>：</p>
+<ul>
+<li><strong>x86 AVX</strong>：缺乏直接对应 8-bit 整数乘加（FMA）的指令，需要借助多指令展开与位宽提升。</li>
+<li><strong>x86 AVX512-VNNI</strong>：提供有符号 $\times$ 无符号的点积累加指令（如 <code>VPDPBUSD</code>），专门服务于低比特深度学习推理。</li>
+<li><strong>CUDA 非 Tensor Core 路径</strong>：提供 <code>dp4a</code>（4-way 8-bit dot-product accumulate）指令，在标量/整数 ALU 流水线上单条指令完成 4 组 INT8 乘加并累加到 INT32。</li>
+<li><strong>NVIDIA Tensor Core（Turing <code>sm_75</code> 及更新架构）</strong>：原生硬件支持 INT8 输入、INT32 累加的 Warp 级矩阵乘累加（IMMA / WMMA）。</li>
+</ul>
+</li>
+<li>
+<p><strong>极佳的可测试性与严格确定性（Testability and Determinism）</strong>：</p>
+<ul>
+<li><strong>运算结果与计算顺序无关</strong>：在未发生 32-bit 整数溢出的范围内，整数加法严格满足结合律与交换律，无论分块大小、Warp 归约顺序还是指令重排如何变化，计算结果都<strong>按位完全一致</strong>。</li>
+<li><strong>无需校准浮点容差（Tolerance）</strong>：彻底省去 FP16/FP32 核函数测试中令人头疼的 <code>atol</code>/<code>rtol</code> 误差阈值设定与数值漂移排查，正确性验证退化为严格的逐元素相等比对。</li>
+</ul>
+</li>
+</ol>
+<h3 id="12-课程目标非目标与实验平台">1.2 课程目标、非目标与实验平台</h3>
+<p>本讲明确划定了优化边界，刻意控制硬件复杂度以聚焦核心原理：</p>
+<ul>
+<li><strong>核心目标（Goals）</strong>：
+<ul>
+<li>演示直接在纯 CUDA C++ 中调用 Tensor Core（<code>nvcuda::wmma</code>），不引入手写内联 PTX/SASS。</li>
+<li>针对「规整（nice）」矩阵进行优化：大尺寸方阵，且维度能被较大的 $2$ 的幂次（至少 $16$）整除（基准测试采用 $n = 15040$）。</li>
+<li>面向 <strong>Quadro RTX 4000（Turing TU104 架构，<code>sm_75</code>）</strong> 进行性能调优——该卡配备 36 个 SM、288 个 Tensor Core，INT8 理论峰值算力（Speed of Light）约为 <strong>114 TOPS</strong>。</li>
+</ul>
+</li>
+<li><strong>非目标（Non-goals）</strong>：
+<ul>
+<li>不使用 Ampere（<code>sm_80</code>）引入的异步全局到共享内存拷贝（<code>cp.async</code>）。</li>
+<li>不使用 Hopper（<code>sm_90</code>）引入的异步 Warp Group MMA（<code>wgmma</code>）与 TMA。</li>
+<li>不涉及 2:4 结构化稀疏（Sparsity）。</li>
+<li><strong>原因</strong>：Turing 的硬件特性集更精简 $\implies$ 编程模型与性能诊断的复杂度显著降低，最适合打通 Tensor Core 优化的底层心智模型。</li>
+</ul>
+</li>
+</ul>
+<blockquote>
+<p><strong>在线动手实践平台</strong>：阿尔托大学公开课 <em>Aalto 2025 Open</em>（Programming Parallel Computers）在 <code>ppc-exercises.cs.aalto.fi</code> 提供了本讲配套的在线评测习题，读者可直接提交并测试自己的 CUDA INT8 GEMM 实现。</p>
+</blockquote>
+<hr>
+<h2 id="2-如何科学测试自定义矩阵乘法核函数">2. 如何科学测试自定义矩阵乘法核函数</h2>
+<p>编写自定义 GEMM 核函数时，如何快速定位越界、步长（stride）错误或布局错乱，与性能优化同等重要。本讲从<strong>编码调试者视角</strong>与<strong>计算验证视角</strong>给出了系统方法论：</p>
+<h3 id="21-编码调试者视角coders-perspective">2.1 编码调试者视角（Coder's Perspective）</h3>
+<p>仅用「生成两个随机矩阵相乘并比对结果」是不够的——一旦出错，满屏随机误差数值几乎不提供任何定位线索。为了从测试用例中榨取最大诊断信息，应当构建分层的测试矩阵：</p>
+<ol>
+<li><strong>小尺寸矩阵（Small matrices）</strong>：例如 $16 \times 16$ 或 $32 \times 32$，便于直接打印整个输出矩阵并人工逐元素核对。</li>
+<li><strong>特殊矩阵（Special matrices）</strong>：例如<strong>大矩阵 $\times$ 单位矩阵（$A \times I = A$）</strong>，可以直接检验输出矩阵中每个元素是否被搬运到了正确的坐标位置、是否存在转置或 Tile 错位。</li>
+<li><strong>结构化矩阵（Structured matrices）</strong>：构造<strong>按分块（Tile）填充常系数的矩阵</strong>（例如每个 $16 \times 16$ 子块内赋以唯一标识常数），一旦某个 Tile 索引算错，输出误差的数值会直接暴露出「错读了哪一块」。</li>
+<li><strong>关注错误的空间模式（Pattern）</strong>：在调试并行核函数时，<strong>正确元素与错误元素在二维平面上的空间分布图案</strong>（例如仅奇数行错、仅每个 $16 \times 16$ 块的下半部分错、或每隔 $32$ 列错），往往比具体的误差数值本身更有诊断价值。</li>
+</ol>
+<h3 id="22-计算验证视角computational-perspective">2.2 计算验证视角（Computational Perspective）</h3>
+<p>当矩阵规模达到 $n = 15040$ 时，如何高效获得参考答案？</p>
+<ul>
+<li><strong>朴素参考实现过慢</strong>：用易于验证的慢速 $O(n^3)$ 算法（如 CPU 三重循环或朴素 GPU 核函数）计算参考结果，耗时比优化后的 Tensor Core GEMM 慢<strong>多个数量级</strong>。</li>
+<li><strong>Freivalds 随机检验算法（Freivalds' Algorithm）</strong>：利用线性代数恒等式
+\[C = AB \implies Cx = A(Bx)\]
+随机选取向量 $x \in \mathbb{Z}^n$，先计算 $y = Bx$，再计算 $Ay$ 与 $Cx$ 并比对二者是否相等。该验证仅需<strong>三次矩阵-向量乘法</strong>，时间复杂度从 $O(n^3)$ 降至 <strong>$O(n^2)$</strong>，即可在极高概率下捕获任意矩阵乘错误（重复 $t$ 次独立随机检验，漏检概率不超过 $2^{-t}$）。</li>
+<li><strong>与可信高性能库比对</strong>：直接调用 <strong>cuBLAS / cuBLASLt</strong> 的 INT8 GEMM（<code>cublasGemmEx</code> / <code>cublasLtMatmul</code>）作为黄金标准（Golden Reference）进行逐元素比对。</li>
+</ul>
+<hr>
+<h2 id="3-矩阵乘法的视角转换与朴素-wmma-实现">3. 矩阵乘法的视角转换与朴素 WMMA 实现</h2>
+<h3 id="31-矩阵乘法的两种经典视角与固定分块分解">3.1 矩阵乘法的两种经典视角与固定分块分解</h3>
+<p>给定输入矩阵 $A \in \mathbb{I}_8^{m \times k}$ 与 $B \in \mathbb{I}_8^{k \times n}$，计算输出矩阵 $C \in \mathbb{I}_{32}^{m \times n}$：</p>
+<ul>
+<li><strong>自底向上视角（Bottom-up）</strong>：将结果矩阵的单个元素表示为行向量与列向量的内积：
+\[c_{ij} = \sum_{l=1}^{k} a_{il} b_{lj}\]
+直接导出朴素的 $O(mnk)$ 算法（对方阵为 $O(n^3)$，单元素/单行归约复杂度为 $O(k)$ / $O(nk)$）。</li>
+<li><strong>自顶向下视角（Top-down）</strong>：将大矩阵乘法递归分解为更小的子矩阵乘加：
+\[C = \begin{pmatrix} A_{11}B_{11} + A_{12}B_{21} & A_{11}B_{12} + A_{12}B_{22} \\ A_{21}B_{11} + A_{22}B_{21} & A_{21}B_{12} + A_{22}B_{22} \end{pmatrix}\]
+更优的递归分解（如 Strassen 算法）可将渐近复杂度降至 $O(n^{\log_2 7}) \approx O(n^{2.807})$。</li>
+</ul>
+<p><strong>面向 Tensor Core 的固定尺寸分块（Fragment）视角</strong>：与其分解为固定数量的子矩阵，不如将矩阵按硬件原语尺寸切分为<strong>固定大小的瓦片（Tiles / Fragments）</strong>。此后均假设 $n, m, k \bmod 16 = 0$，令 $m' = m/16,\; n' = n/16,\; k' = k/16$，将 $A$ 划分为 $16 \times 16$ 的子块矩阵：</p>
+<p>\[A = \begin{pmatrix} A_{1:16;\; 1:16} & A_{1:16;\; 17:32} & \cdots & A_{1:16;\; k-15:k} \\ \vdots & \vdots & \ddots & \vdots \\ A_{m-15:m;\; 1:16} & A_{m-15:m;\; 17:32} & \cdots & A_{m-15:m;\; k-15:k} \end{pmatrix} =: \begin{pmatrix} A_{11} & A_{12} & \cdots & A_{1k'} \\ \vdots & \vdots & \ddots & \vdots \\ A_{m'1} & A_{m'2} & \cdots & A_{m'k'} \end{pmatrix}\]</p>
+<p>对 $B$ 与 $C$ 做同样划分后，每个 $16 \times 16$ 的输出子块 $C_{ij}$ 可以直接写为子块级内积：</p>
+<p>\[C_{ij} = \sum_{l=1}^{k'} \underbrace{A_{il} B_{lj}}_{\text{Tensor Core}}\]</p>
+<p>其中每一个 $16 \times 16 \times 16$ 的小矩阵乘累加 $A_{il} B_{lj}$ 均由硬件 <strong>Tensor Core</strong> 通过 Warp 级指令原子化完成。</p>
+<h3 id="32-从标量朴素核函数到-cuda-wmma-朴素核函数">3.2 从标量朴素核函数到 CUDA WMMA 朴素核函数</h3>
+<p>CUDA 提供了 <code>nvcuda::wmma</code> 命名空间作为 Tensor Core 的高层 C++ 接口。将其与标量朴素实现逐行对照，可以看到结构上完全一一对应——差异仅在于<strong>执行粒度从单线程（1 个输出元素）提升到整个 Warp（32 线程协作计算 $16 \times 16 = 256$ 个输出元素，即每线程持有 $256 / 32 = 8$ 个 <code>int32_t</code> 累加寄存器）</strong>：</p>
+<p><strong>标量朴素实现（每线程 1 个 <code>int32_t</code> 累加器）</strong>：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-comment">// (i, j) 遍历输出矩阵的单个元素</span>
+<span class="hljs-comment">// 每个线程维护 1 个结果累加器</span>
+<span class="hljs-keyword">using</span> <span class="hljs-type">result_t</span> = <span class="hljs-type">int32_t</span>;
+<span class="hljs-keyword">using</span> <span class="hljs-type">x_fragment_t</span> = <span class="hljs-type">int8_t</span>;
+<span class="hljs-keyword">using</span> <span class="hljs-type">y_fragment_t</span> = <span class="hljs-type">int8_t</span>;
+
+<span class="hljs-type">result_t</span> v;
+v = <span class="hljs-number">0</span>;
+<span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> l = <span class="hljs-number">0</span>; l &lt; k; l += <span class="hljs-number">1</span>) {
+    <span class="hljs-type">x_fragment_t</span> x;
+    <span class="hljs-type">y_fragment_t</span> y;
+    x = A[i * k + l];
+    y = B[j + l * n];
+    v += x * y;
+}
+C[j + i * n] = v;
+</code></pre>
+<p><strong>WMMA 朴素实现（每 Warp 1 个 $16 \times 16$ Fragment，每线程 8 个 <code>int32_t</code> 累加器）</strong>：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-comment">// (i, j) 遍历输出矩阵的 16x16 Fragment 坐标</span>
+<span class="hljs-comment">// 每个 Warp 计算 16 x 16 = 256 个结果 =&gt; 每线程 8 个累加器</span>
+<span class="hljs-keyword">using</span> <span class="hljs-type">result_t</span>     = fragment&lt;accumulator, <span class="hljs-number">16</span>, <span class="hljs-number">16</span>, <span class="hljs-number">16</span>, <span class="hljs-type">int32_t</span>&gt;;
+<span class="hljs-keyword">using</span> <span class="hljs-type">x_fragment_t</span> = fragment&lt;matrix_a,    <span class="hljs-number">16</span>, <span class="hljs-number">16</span>, <span class="hljs-number">16</span>, <span class="hljs-type">int8_t</span>, row_major&gt;;
+<span class="hljs-keyword">using</span> <span class="hljs-type">y_fragment_t</span> = fragment&lt;matrix_b,    <span class="hljs-number">16</span>, <span class="hljs-number">16</span>, <span class="hljs-number">16</span>, <span class="hljs-type">int8_t</span>, row_major&gt;;
+
+<span class="hljs-type">result_t</span> v;
+<span class="hljs-built_in">fill_fragment</span>(v, <span class="hljs-number">0</span>);
+<span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> l = <span class="hljs-number">0</span>; l &lt; k; l += <span class="hljs-number">16</span>) {
+    <span class="hljs-type">x_fragment_t</span> x;
+    <span class="hljs-type">y_fragment_t</span> y;
+    <span class="hljs-built_in">load_matrix_sync</span>(x, A + i * <span class="hljs-number">16</span> * k + l, k);
+    <span class="hljs-built_in">load_matrix_sync</span>(y, B + j * <span class="hljs-number">16</span> + l * n, n);
+    <span class="hljs-built_in">mma_sync</span>(v, x, y, v);
+}
+<span class="hljs-built_in">store_matrix_sync</span>(C + j * <span class="hljs-number">16</span> + i * n * <span class="hljs-number">16</span>, v, m, mem_col_major);
+</code></pre>
+<blockquote>
+<p><strong>代码工程注记</strong>：上述代码忠实还原自讲义 Slide 25。在调用 <code>store_matrix_sync(ptr, frag, ldm, layout)</code> 时，实际工程中若希望 <code>C</code> 与标量版本保持一致的行主序存储，应传入 <code>ldm = n</code> 且 <code>layout = mem_row_major</code>（讲义中基准为方阵 $m = n$，且测试 harness 对输出布局约定做了对应匹配）。</p>
+</blockquote>
+<h3 id="33-朴素-wmma-的实测性能与瓶颈初诊">3.3 朴素 WMMA 的实测性能与瓶颈初诊</h3>
+<p>在 Quadro RTX 4000（TU104）上以 $n = 15040$ 测试该朴素 WMMA 核函数（总运算量 $2 n^3 = 2 \times 15040^3 \approx 6.804 \times 10^{12}$ ops）：</p>
+<ul>
+<li><strong>实测耗时</strong>：<strong>1482.537 ms</strong>，折合有效吞吐约 <strong>4.59 TOPS</strong>（讲义调侃：&quot;4000 billion operations per second sounds like a lot...&quot;）。</li>
+<li><strong>理论极限（Speed of Light, SOL）</strong>：Quadro RTX 4000 的 INT8 Tensor Core 峰值为 <strong>$\approx 114\text{ TOPS}$</strong>。</li>
+<li><strong>利用率</strong>：朴素 WMMA 仅发挥了硬件理论算力的 <strong>$\approx 4\%$</strong>！</li>
+</ul>
+<p>遵循 Stephen Jones（GTC'22）强调的 CUDA 性能优化铁律——<strong>不要盲猜，直接打开 Nsight Compute 看硬件剖析数据</strong>——讲义通过 Profiler 迅速锁定了第一大杀手：<strong>Tensor Core 加载指令中的非合并全局内存访问</strong>。</p>
+<hr>
+<h2 id="4-诊断与消除非合并访存转置-b-矩阵b-to-bt">4. 诊断与消除非合并访存：转置 $B$ 矩阵（$B \to B^T$）</h2>
+<h3 id="41-为什么-rowmajor-的-b-会引发严重的-lg-throttle-停顿">4.1 为什么 <code>row_major</code> 的 <code>B</code> 会引发严重的 LG-Throttle 停顿？</h3>
+<p>在朴素 WMMA 代码中：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-keyword">using</span> <span class="hljs-type">y_fragment_t</span> = fragment&lt;matrix_b, <span class="hljs-number">16</span>, <span class="hljs-number">16</span>, <span class="hljs-number">16</span>, <span class="hljs-type">int8_t</span>, row_major&gt;;
+<span class="hljs-comment">// ...</span>
+<span class="hljs-built_in">load_matrix_sync</span>(y, B + j * <span class="hljs-number">16</span> + l * n, n);
+</code></pre>
+<ul>
+<li><code>load_matrix_sync</code> 负责从全局内存抓取一个 $16 \times 16$ 的 <code>int8_t</code> 子块，并按架构内部映射规则分发到 Warp 内 32 个线程的寄存器中。</li>
+<li>当 $B$ 为<strong>行主序（<code>row_major</code>）</strong>时，沿着内层归约维度 $k$ 加载 16 行数据，相邻两行在全局内存中的地址跨越了高达 $n = 15040$ 字节的步长（strided access）；且每行仅需读取 <strong>16 字节</strong>（16 个 <code>int8_t</code>），远小于 GPU L2 缓存的 32 字节 Sector 粒度与 L1 的 128 字节 Cache Line 粒度。</li>
+<li><strong>后果链条</strong>：
+\[\text{非合并跨步读（Uncoalesced Access）} \implies \text{全局/局部访存队列（LSU Queue）被占满} \implies \text{Warp 尝试发射新加载指令时发生 \textbf{LG-Throttle 停顿}}\]</li>
+</ul>
+<h3 id="42-用-on2-预处理转置-b-换取-colmajor-连续访存">4.2 用 $O(n^2)$ 预处理转置 $B$ 换取 <code>col_major</code> 连续访存</h3>
+<p>只需将 <code>y_fragment_t</code> 的内存布局声明为 <code>col_major</code>（即输入预先转置好的 $B^T$，使其沿 $k$ 维度内存连续）：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-comment">// (i, j) 遍历输出矩阵的 16x16 Fragment 坐标</span>
+<span class="hljs-comment">// 每个 Warp 计算 16 x 16 = 256 个结果 =&gt; 每线程 8 个累加器</span>
+<span class="hljs-keyword">using</span> <span class="hljs-type">result_t</span>     = fragment&lt;accumulator, <span class="hljs-number">16</span>, <span class="hljs-number">16</span>, <span class="hljs-number">16</span>, <span class="hljs-type">int32_t</span>&gt;;
+<span class="hljs-keyword">using</span> <span class="hljs-type">x_fragment_t</span> = fragment&lt;matrix_a,    <span class="hljs-number">16</span>, <span class="hljs-number">16</span>, <span class="hljs-number">16</span>, <span class="hljs-type">int8_t</span>, row_major&gt;;
+<span class="hljs-keyword">using</span> <span class="hljs-type">y_fragment_t</span> = fragment&lt;matrix_b,    <span class="hljs-number">16</span>, <span class="hljs-number">16</span>, <span class="hljs-number">16</span>, <span class="hljs-type">int8_t</span>, col_major&gt;;
+
+<span class="hljs-type">result_t</span> v;
+<span class="hljs-built_in">fill_fragment</span>(v, <span class="hljs-number">0</span>);
+<span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> l = <span class="hljs-number">0</span>; l &lt; k; l += <span class="hljs-number">16</span>) {
+    <span class="hljs-type">x_fragment_t</span> x;
+    <span class="hljs-type">y_fragment_t</span> y;
+    <span class="hljs-built_in">load_matrix_sync</span>(x, A + i * <span class="hljs-number">16</span> * k + l, k);
+    <span class="hljs-built_in">load_matrix_sync</span>(y, B + j * <span class="hljs-number">16</span> * k + l, k);
+    <span class="hljs-built_in">mma_sync</span>(v, x, y, v);
+}
+<span class="hljs-built_in">store_matrix_sync</span>(C + j * <span class="hljs-number">16</span> + i * n * <span class="hljs-number">16</span>, v, m, mem_col_major);
+</code></pre>
+<p>如何获取转置矩阵 $B^T$？只需在 GEMM 之前单独启动一个转置核函数。由于转置是 <strong>$O(n^2)$</strong> 操作，而矩阵乘法是 <strong>$O(n^3)$</strong> 操作，在大矩阵下预处理开销几乎可以忽略：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>阶段（$n = 15040$）</th>
+<th><code>row-major</code>（朴素）</th>
+<th><code>col-major</code>（预转置 $B^T$）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>preproc</code>（转置预处理）</td>
+<td>—</td>
+<td><strong>6.198 ms</strong></td>
+</tr>
+<tr>
+<td><code>gemm</code>（主核函数）</td>
+<td>1482.537 ms</td>
+<td><strong>922.197 ms</strong></td>
+</tr>
+<tr>
+<td>有效算力（GEMM）</td>
+<td>~4.59 TOPS</td>
+<td><strong>~7.38 TOPS（$1.61\times$ 加速）</strong></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="43-剖析器陷阱为什么-lg-throttle-停顿比例没有下降">4.3 剖析器陷阱：为什么 LG-Throttle 停顿比例没有下降？</h3>
+<p>从 Nsight Compute 的内存视图可以看到，修复访存模式后，实际从全局内存传输的数据总量大幅下降。然而查看 Warp Stall 统计时会出现一个反直觉现象：<strong>LG-Throttle 停顿指标似乎并没有改善？</strong></p>
+<p>讲义精准点破了 Nsight Compute 指标的定义陷阱：</p>
+<blockquote>
+<p><strong>Stalls are cycles spent in state per Selected cycle.</strong>
+停顿指标衡量的是「<strong>平均每发射一条指令（每个 Selected 周期）所伴随的停顿周期数</strong>」。修复非合并访存后，完成同样计算所需的访存事务与指令总数大幅减少，导致分母（Selected cycles）也同步变小；在依然严重受限于全局内存带宽（Memory-bound）的状态下，每条剩余访存指令分摊到的 LG-Throttle 相对周期数仍可能维持高位，即便绝对运行时间已经从 1482.5 ms 锐减至 922.2 ms。</p>
+</blockquote>
+<p>要真正突破内存墙，必须启用标准 CUDA 核函数优化工具箱。</p>
+<hr>
+<h2 id="5-第一步优化多级存储层级的数据复用memory-reuse">5. 第一步优化：多级存储层级的数据复用（Memory Reuse）</h2>
+<p>讲义引用了 FlashAttention（Dao et al., 2022）与 NVIDIA CUDA 编程模型中的经典存储层级金字塔，指出 GPU 内部带宽与容量存在剧烈剪刀差：</p>
+<ul>
+<li><strong>主存（CPU DRAM）</strong>：带宽最低（~12.8 GB/s），容量最大（$> 1\text{ TB}$）；</li>
+<li><strong>显存（GPU HBM / GDDR）</strong>：例如 A100 HBM 1.5 TB/s（40 GB），Quadro RTX 4000 GDDR6 416 GB/s（8 GB）；</li>
+<li><strong>片上 SRAM（Shared Memory / L1）</strong>：带宽高出约一个数量级（如 A100 19 TB/s，20 MB 总量）；</li>
+<li><strong>寄存器文件（Register File）</strong>：速度最快、延迟最低、带宽最高。</li>
+</ul>
+<p>优化的第一原则就是：<strong>从最快的存储层级（寄存器）开始复用数据，再逐级向下利用共享内存。</strong></p>
+<h3 id="51-寄存器级复用每-warp-计算-3-times-3-fragment-瓦片">5.1 寄存器级复用：每 Warp 计算 $3 \times 3$ Fragment 瓦片</h3>
+<p>与其让每个 Warp 仅计算 $1 \times 1$ 个输出 Fragment（每线程 8 个 <code>int32_t</code> 累加器），不如让每个 Warp 一次性维护 <strong>$3 \times 3 = 9$ 个输出 Fragment</strong>（对应 $48 \times 48$ 输出子块，每线程 72 个 <code>int32_t</code> 累加器）：</p>
+<ul>
+<li>在内层循环的每一步（<code>l += 16</code>）：
+<ul>
+<li>加载 3 个 $B$ Fragment 到寄存器数组 <code>y_fragments[3]</code>；</li>
+<li>依次加载 3 个 $A$ Fragment 到单个寄存器变量 <code>x</code>，每次将 <code>x</code> 与全部 3 个 <code>y_fragments[jj]</code> 执行外积乘加。</li>
+</ul>
+</li>
+<li><strong>算术密度（Arithmetic Density，定义为 MMA 次数 / 加载 Fragment 次数）</strong>：
+<ul>
+<li>朴素核函数：加载 2 个 Fragment（1 个 $A$ + 1 个 $B$）执行 1 次 <code>mma_sync</code> $\implies \text{密度} = 1/2 = 0.5$。</li>
+<li>$3 \times 3$ 寄存器分块：加载 $3 + 3 = 6$ 个 Fragment 执行 $3 \times 3 = 9$ 次 <code>mma_sync</code> $\implies \text{密度} = 9/6 = 3/2 = 1.5$。</li>
+<li><strong>效果</strong>：全局内存读取量直接降低为原来的 <strong>$1/3$</strong>！其底层思想与优化标量 GEMM 的寄存器外积分块完全一致。</li>
+</ul>
+</li>
+</ul>
+<pre><code class="hljs language-cpp"><span class="hljs-type">result_t</span> v[<span class="hljs-number">3</span>][<span class="hljs-number">3</span>];
+<span class="hljs-comment">// ... 将 v[0..2][0..2] 全部初始化为 0（fill_fragment）</span>
+<span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> l = <span class="hljs-number">0</span>; l &lt; k; l += <span class="hljs-number">16</span>) {
+    <span class="hljs-type">y_fragment_t</span> y_fragments[<span class="hljs-number">3</span>];
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> jj = <span class="hljs-number">0</span>; jj &lt; <span class="hljs-number">3</span>; ++jj)
+        <span class="hljs-built_in">load_matrix_sync</span>(y_fragments[jj], B + (j + jj) * <span class="hljs-number">16</span> * k + l, k);
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> ii = <span class="hljs-number">0</span>; ii &lt; <span class="hljs-number">3</span>; ++ii) {
+        <span class="hljs-type">x_fragment_t</span> x;
+        <span class="hljs-built_in">load_matrix_sync</span>(x, A + (i + ii) * <span class="hljs-number">16</span> * k + l, k);
+        <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> jj = <span class="hljs-number">0</span>; jj &lt; <span class="hljs-number">3</span>; ++jj) {
+            <span class="hljs-built_in">mma_sync</span>(v[jj][ii], x, y_fragments[jj], v[jj][ii]);
+        }
+    }
+}
+</code></pre>
+<p><strong>剖析器反馈与寄存器压力权衡</strong>：</p>
+<ul>
+<li>全局内存传输量骤降，LG-Throttle 停顿终于显著下降，主核函数耗时从 <strong>922.2 ms</strong> 进一步腰斩至 <strong>513.2 ms</strong>（~13.26 TOPS）。</li>
+<li><strong>代价（Drawback）</strong>：<strong>寄存器压力（Register Pressure）限制了占有率（Occupancy）</strong>。仅 <code>v[3][3]</code> 就消耗了每线程 $9 \times 8 = 72$ 个 32-bit 寄存器，加上 <code>y_fragments[3]</code>、<code>x</code> 与循环地址变量，每 SM 可驻留的活跃 Warp 数被迫降低。</li>
+<li><strong>为何依然大幅提速</strong>：虽然更低的占有率削弱了硬件通过 Warp 切换自动隐藏访存延迟的能力，但因为访存总量减少了 $3\times$，「需要隐藏的延迟本身」也大幅缩水，整体依然净赚！</li>
+<li><strong>瓶颈上限</strong>：继续扩大单 Warp 寄存器分块（如 $4 \times 4$ 需要 128 个累加寄存器）会触发严重寄存器溢出（Spilling），此时必须引入尚未启用的下一级片上存储——<strong>共享内存（<code>__shared__</code> Memory）</strong>。</li>
+</ul>
+<h3 id="52-共享内存级复用9-warp-线程块分块144-times-144-输出瓦片">5.2 共享内存级复用：9-Warp 线程块分块（$144 \times 144$ 输出瓦片）</h3>
+<p>通过 <code>__shared__</code> 内存作为软件可控的高速缓存，可以让同一个 Thread Block 内的多个 Warp <strong>跨 Warp 共享</strong>从全局内存加载的 $A$ 和 $B$ 子块。</p>
+<p>讲义为简洁起见采用对称的 <strong>$3 \times 3$ Warp 网格配置</strong>：</p>
+<ul>
+<li>每个 Thread Block 包含 <strong>$9$ 个 Warp</strong>（共 $9 \times 32 = 288$ 个线程），逻辑排列为 $3 \times 3$ 个 Warp 瓦片（坐标 <code>is, js</code> $\in \{0, 1, 2\}$）。</li>
+<li>每个 Warp 依然计算 $3 \times 3$ 个 $16 \times 16$ Fragment（$48 \times 48$ 元素），因此整个线程块负责的输出瓦片尺寸为：
+\[(3 \times 3 \times 16) \times (3 \times 3 \times 16) = 144 \times 144\text{ 个输出元素}\]</li>
+<li>沿 $k$ 维度每次推进 16 列，整个线程块只需加载 9 个 $A$ Fragment 和 9 个 $B$ Fragment 到共享内存 <code>xx[3*3][16*16]</code> 和 <code>yy[3*3][16*16]</code>，恰好<strong>每个 Warp 协作负责加载 1 个 $A$ Fragment 与 1 个 $B$ Fragment</strong>！这样每个加载的 Fragment 会被同一行/列的 3 个 Warp 共享，全局内存流量在寄存器复用基础上<strong>再降 $3\times$</strong>（累计相对朴素版本降低 $9\times$）。</li>
+</ul>
+<p><strong>使用 128-bit 向量化指令（<code>int4</code>）将数据加载到共享内存</strong>：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-comment">// prologue</span>
+<span class="hljs-type">int</span> lane_id = threadIdx.x % <span class="hljs-number">32</span>;
+<span class="hljs-type">int</span> warp_id = threadIdx.x / <span class="hljs-number">32</span>;
+__shared__ <span class="hljs-type">int8_t</span> xx[<span class="hljs-number">3</span> * <span class="hljs-number">3</span>][<span class="hljs-number">16</span> * <span class="hljs-number">16</span>];
+<span class="hljs-comment">// ... 在主循环内部</span>
+<span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> ks = <span class="hljs-number">0</span>; ks &lt; k; ks += K) {
+    __syncthreads();
+    <span class="hljs-type">const</span> <span class="hljs-type">int8_t</span> *x_ptr = A + l + (ib + warp_id) * <span class="hljs-number">16</span> * k;
+    <span class="hljs-type">int</span> s = (<span class="hljs-number">32</span> * lane_id) % <span class="hljs-number">16</span>;
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> t = (<span class="hljs-number">32</span> * lane_id) / <span class="hljs-number">16</span>; t &lt; <span class="hljs-number">16</span>; t += (<span class="hljs-number">32</span> * <span class="hljs-number">32</span>) / <span class="hljs-number">16</span>) {
+        int4 l = *<span class="hljs-keyword">reinterpret_cast</span>&lt;<span class="hljs-type">const</span> int4 *&gt;(x_ptr + t * k + s);
+        *<span class="hljs-keyword">reinterpret_cast</span>&lt;int4 *&gt;(&amp;xx[warp_id][t * <span class="hljs-number">16</span> + s]) = l;
+    }
+    <span class="hljs-comment">// ... 同理加载 yy[warp_id]</span>
+</code></pre>
+<blockquote>
+<p><strong>代码工程注记</strong>：上述代码忠实还原自 Slide 51。由于单个 <code>int4</code> 宽 <strong>16 字节</strong>，而 $16 \times 16$ 的 <code>int8_t</code> Fragment 恰好每行就是 16 字节（共 16 行 = 256 字节），实际按 16 字节步长（<code>sizeof(int4) = 16</code>）组织向量化加载时，一个 Warp 的前 16 个 lane（<code>lane_id = 0..15</code>）各发射一次 <code>LDG.128</code>（<code>int4</code>）即可一拍搬完整个 $16 \times 16$ Fragment（或者 32 个 lane 各搬运一个 8 字节 <code>int2</code>）；Slide 51 中的循环框架展示了通用的跨步分块搬运模板（当 <code>K</code> 大于 16 或元素位宽变化时同样适用）。</p>
+</blockquote>
+<p><strong>同步后从共享内存加载 Fragment 并计算</strong>（此时矩阵步长 <code>ldd</code> 变为常数 <code>16</code>）：</p>
+<pre><code class="hljs language-cpp">__syncthreads();
+<span class="hljs-type">y_fragment_t</span> y_fragments[<span class="hljs-number">3</span>];
+<span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> jj = <span class="hljs-number">0</span>; jj &lt; <span class="hljs-number">3</span>; ++jj) {
+    <span class="hljs-built_in">load_matrix_sync</span>(y_fragments[jj], &amp;yy[jj + <span class="hljs-number">3</span> * js][<span class="hljs-number">0</span>], <span class="hljs-number">16</span>);
+}
+<span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> ii = <span class="hljs-number">0</span>; ii &lt; <span class="hljs-number">3</span>; ++ii) {
+    <span class="hljs-type">x_fragment_t</span> x;
+    <span class="hljs-built_in">load_matrix_sync</span>(x, &amp;xx[ii + <span class="hljs-number">3</span> * is][<span class="hljs-number">0</span>], <span class="hljs-number">16</span>);
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> jj = <span class="hljs-number">0</span>; jj &lt; <span class="hljs-number">3</span>; ++jj) {
+        <span class="hljs-built_in">mma_sync</span>(v[jj][ii], x, y_fragments[jj], v[jj][ii]);
+    }
+}
+</code></pre>
+<h3 id="53-阶段性战果与新瓶颈浮现">5.3 阶段性战果与新瓶颈浮现</h3>
+<p>引入共享内存分块后：</p>
+<ul>
+<li>全局内存传输量再度大幅下降，LG-Throttle 停顿<strong>几乎被完全消除</strong>。</li>
+<li><strong>并发与溢出的微妙博弈（Slide 54）</strong>：为了隐藏 <code>__syncthreads()</code> 块内同步栅栏的等待停顿，需要要求每个 SM 至少驻留 <strong>2 个并发 Thread Block</strong>（例如借助 <code>__launch_bounds__</code>）。在 Turing SM 65,536 个 32-bit 寄存器的总预算下，2 个 288 线程的块共 576 线程，每线程可用寄存器上限被压缩至 $\approx 112$（按分配粒度常低至 96），从而引发了<strong>寄存器溢出（Register Spilling）</strong>到局部内存（Local Memory）。</li>
+<li>即便存在一定溢出，仅凭以上「教科书级」标准优化，主核函数已实现 <strong>$4.47\times$ 加速</strong>：</li>
+</ul>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>阶段（$n = 15040$）</th>
+<th><code>row-major</code></th>
+<th><code>col-major</code></th>
+<th><code>register reuse</code></th>
+<th><code>shared memory</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>preproc</code></td>
+<td>—</td>
+<td>6.2 ms</td>
+<td>6.3 ms</td>
+<td>6.1 ms</td>
+</tr>
+<tr>
+<td><code>gemm</code></td>
+<td>1482.5 ms</td>
+<td>922.2 ms</td>
+<td>513.2 ms</td>
+<td><strong>331.9 ms</strong></td>
+</tr>
+<tr>
+<td>GEMM 实测算力</td>
+<td>~4.59 TOPS</td>
+<td>~7.38 TOPS</td>
+<td>~13.26 TOPS</td>
+<td><strong>~20.50 TOPS</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>然而此时打开 Nsight Compute 审视新瓶颈，却得出了一个令人意外的结论（Slide 58）：<strong>「共享内存其实并没有那么快（Shared memory is not actually all that fast）！」</strong>——瓶颈已从全局内存转移到了<strong>内层循环中 <code>load_matrix_sync</code> 从共享内存读取数据的开销</strong>。</p>
+<hr>
+<h2 id="6-第二步优化数据布局与不透明-wmma-fragment-预重排">6. 第二步优化：数据布局与不透明 WMMA Fragment 预重排</h2>
+<p>这是本讲最具创造性的核心技巧：<strong>如何在不依赖内联 PTX/SASS（不使用 <code>ldmatrix</code> + <code>mma.sync</code>）的前提下，绕开 <code>wmma::load_matrix_sync</code> 在内层循环中产生的海量地址计算与数据重排（Shuffling）开销？</strong></p>
+<h3 id="61-洞察利用不透明-fragment-布局的运行期不变性">6.1 洞察：利用不透明 Fragment 布局的「运行期不变性」</h3>
+<p>在共享内存版本的内层循环中，每一次调用 <code>load_matrix_sync</code> 从共享内存读取 $16 \times 16$ 子块，编译器生成的代码都需要执行复杂的地址映射与跨通道数据洗牌，将行/列主序矩阵元素分散装入 Warp 内 32 个线程的私有寄存器中。</p>
+<p>NVIDIA 官方 CUDA 文档对此有一句著名免责声明：</p>
+<blockquote>
+<p><em>&quot;The mapping of matrix elements into fragment internal storage is unspecified and subject to change in future architectures.&quot;</em>
+（矩阵元素映射到 Fragment 内部存储的布局是未指定的，且可能在未来架构中改变。）</p>
+</blockquote>
+<p>对此，Erik Schultheis 给出了一个极其务实的系统级洞察（Slide 62）：</p>
+<blockquote>
+<p><strong>「一个完全合理的假设是：这种内部布局至少不会在同一次程序运行期间（during the runtime of the program）发生改变 :)」</strong></p>
+</blockquote>
+<p>因此，我们完全不需要知道也不需要硬编码某款 GPU 上 <code>frag.x</code> 内部究竟对应哪行哪列——只需<strong>用 <code>load_matrix_sync</code> 完成一次数据重排，随后直接按线程寄存器原始二进制布局对 Fragment 进行序列化存储与反序列化读取！</strong></p>
+<h3 id="62-直接透传不透明布局mmastoredirect-与-mmaloaddirect">6.2 直接透传不透明布局：<code>mma_store_direct</code> 与 <code>mma_load_direct</code></h3>
+<p>对于 Turing 上的 <code>fragment&lt;matrix_a/b, 16, 16, 16, int8_t, ...&gt;</code>，整个 Warp 持有一个 $16 \times 16 = 256$ 字节的矩阵子块，平均每个线程的 <code>frag.x</code> 恰好占用 $256 / 32 = 8$ 字节，即一个 <strong><code>int2</code></strong>！</p>
+<p>因此，将整个 Warp 的寄存器 Fragment 按 <code>lane_id</code> 线性写入连续的 256 字节内存区（或从中读回），只需每线程一条 64-bit 向量化指令（<code>STS.64</code> / <code>LDS.64</code> 或 <code>STG.64</code> / <code>LDG.64</code>），<strong>完全零 Bank 冲突（Shared Memory）且 100% 合并访存（Global Memory）</strong>：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-keyword">template</span> &lt;<span class="hljs-keyword">class</span> <span class="hljs-title class_">Fragment</span>&gt;
+<span class="hljs-function">__device__ <span class="hljs-type">void</span> <span class="hljs-title">mma_store_direct</span><span class="hljs-params">(<span class="hljs-type">const</span> Fragment &amp;frag, Fragment *target)</span> </span>{
+    <span class="hljs-type">int</span> lane_id = threadIdx.x % <span class="hljs-number">32</span>;
+    <span class="hljs-keyword">reinterpret_cast</span>&lt;int2 *&gt;(target)[lane_id] =
+        *<span class="hljs-keyword">reinterpret_cast</span>&lt;<span class="hljs-type">const</span> int2 *&gt;(frag.x);
+    __syncwarp();
+}
+
+<span class="hljs-keyword">template</span> &lt;<span class="hljs-keyword">class</span> <span class="hljs-title class_">Fragment</span>&gt;
+<span class="hljs-function">__device__ Fragment <span class="hljs-title">mma_load_direct</span><span class="hljs-params">(<span class="hljs-type">const</span> Fragment *source)</span> </span>{
+    <span class="hljs-type">int</span> lane_id = threadIdx.x % <span class="hljs-number">32</span>;
+    Fragment frag;
+    *<span class="hljs-keyword">reinterpret_cast</span>&lt;int2 *&gt;(frag.x) =
+        <span class="hljs-keyword">reinterpret_cast</span>&lt;<span class="hljs-type">const</span> int2 *&gt;(source)[lane_id];
+    __syncwarp();
+    <span class="hljs-keyword">return</span> frag;
+}
+</code></pre>
+<h3 id="63-shuffle-1在全局-to-共享搬运时完成洗牌内层循环直接向量化读取">6.3 Shuffle 1：在全局 $\to$ 共享搬运时完成洗牌，内层循环直接向量化读取</h3>
+<p>将洗牌步骤上移到「全局内存 $\to$ 共享内存」阶段（每个 Fragment 仅执行 1 次），而在复用率高达 $3\times$（跨 Warp）$\times 3\times$（Warp 内）的内层计算循环中彻底移除 <code>load_matrix_sync</code>，替换为 <code>mma_load_direct</code>：</p>
+<p><strong>更新后的加载阶段（Global $\to$ Register via <code>load_matrix_sync</code> $\to$ Shared via <code>mma_store_direct</code>）</strong>：</p>
+<pre><code class="hljs language-cpp">__syncthreads();
+<span class="hljs-type">x_fragment_t</span> x;
+<span class="hljs-built_in">load_matrix_sync</span>(x, A + l + (ib + warp_id) * <span class="hljs-number">16</span> * k, k);
+<span class="hljs-built_in">mma_store_direct</span>(x, &amp;xx[warp_id][<span class="hljs-number">0</span>]);
+
+<span class="hljs-type">y_fragment_t</span> y;
+wmma::<span class="hljs-built_in">load_matrix_sync</span>(y, B + l + (jb + warp_id) * k * <span class="hljs-number">16</span>, k);
+<span class="hljs-built_in">mma_store_direct</span>(y, &amp;yy[warp_id][<span class="hljs-number">0</span>]);
+__syncthreads();
+</code></pre>
+<p><strong>更新后的计算循环（内层彻底化为纯向量化 <code>LDS.64</code> + <code>IMMA</code>）</strong>：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-type">y_fragment_t</span> y_fragments[<span class="hljs-number">3</span>];
+<span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> jj = <span class="hljs-number">0</span>; jj &lt; <span class="hljs-number">3</span>; ++jj) {
+    y_fragments[jj] = <span class="hljs-built_in">mma_load_direct</span>(&amp;yy[jj + <span class="hljs-number">3</span> * js][<span class="hljs-number">0</span>]);
+}
+<span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> ii = <span class="hljs-number">0</span>; ii &lt; <span class="hljs-number">3</span>; ++ii) {
+    <span class="hljs-type">x_fragment_t</span> x = <span class="hljs-built_in">mma_load_direct</span>(&amp;xx[ii + <span class="hljs-number">3</span> * is][<span class="hljs-number">0</span>]);
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> jj = <span class="hljs-number">0</span>; jj &lt; <span class="hljs-number">3</span>; ++jj) {
+        <span class="hljs-built_in">mma_sync</span>(v[jj][ii], x, y_fragments[jj], v[jj][ii]);
+    }
+}
+</code></pre>
+<p><strong>Shuffle 1 的剖析器表现与权衡（Slides 66–69）</strong>：</p>
+<ul>
+<li><strong>显著收益</strong>：
+<ul>
+<li><strong>寄存器溢出彻底消失（No more register spills）</strong>！移除内层循环中的 <code>load_matrix_sync</code> 后，活跃地址临时变量锐减，不再触碰寄存器上限。</li>
+<li><strong>Short Scoreboard 停顿降低</strong>（共享内存读取变成了干净利落的 <code>LDS.64</code>，无 Bank 冲突与多余指令）。</li>
+<li><strong>LG-Throttle 停顿大幅下降</strong>（寄存器溢出导致的 Local Memory 访问被消除）。</li>
+<li>主核函数耗时从 <strong>331.9 ms</strong> 暴降至 <strong>193.8 ms</strong>（~35.11 TOPS）。</li>
+</ul>
+</li>
+<li><strong>新出现的退化</strong>：
+<ul>
+<li><strong>全局内存访问量反而增加了，且 Long Scoreboard 停顿大幅上升</strong>（讲义 Slide 69 指出在局部对比下净增益受限，原因在于 <code>load_matrix_sync</code> 从全局内存抓取时，无法像先前手写的 <code>int4</code> 连续加载那样达到最优的 Sector 利用率与向量化合并度）。</li>
+</ul>
+</li>
+</ul>
+<h3 id="64-shuffle-2将布局洗牌彻底提至-on2-预处理核函数">6.4 Shuffle 2：将布局洗牌彻底提至 $O(n^2)$ 预处理核函数</h3>
+<p>既然「转置 $B$」可以作为 $O(n^2)$ 预处理从 $O(n^3)$ 主循环中剥离，那么<strong>将 $A$ 和 $B$ 的整个矩阵预先洗牌（Pre-swizzle）为 WMMA 内部 Fragment 线性布局</strong>同样是 $O(n^2)$ 操作！</p>
+<p><strong>离线预洗牌核函数 <code>swizzle_kernel_a</code>（$B$ 矩阵同理）</strong>：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">swizzle_kernel_a</span><span class="hljs-params">(<span class="hljs-type">x_fragment_t</span> *a,
+                                 <span class="hljs-type">const</span> <span class="hljs-type">int8_t</span> *a_raw, <span class="hljs-type">int</span> m, <span class="hljs-type">int</span> k)</span> </span>{
+    <span class="hljs-type">int</span> warp_id = threadIdx.x / <span class="hljs-number">32</span>;
+    <span class="hljs-type">int</span> i = <span class="hljs-number">2</span> * blockIdx.x + warp_id % <span class="hljs-number">2</span>;
+    <span class="hljs-type">int</span> j = <span class="hljs-number">2</span> * blockIdx.y + warp_id / <span class="hljs-number">2</span>;
+    <span class="hljs-keyword">if</span> (i * <span class="hljs-number">16</span> &gt;= m || j * <span class="hljs-number">16</span> &gt;= k)
+        <span class="hljs-keyword">return</span>;
+    <span class="hljs-type">x_fragment_t</span> x;
+    <span class="hljs-built_in">load_matrix_sync</span>(x, a_raw + (j + i * k) * <span class="hljs-number">16</span>, k);
+    <span class="hljs-built_in">mma_store_direct</span>(x, a + (j + i * k / <span class="hljs-number">16</span>) * <span class="hljs-number">32</span>);
+}
+</code></pre>
+<blockquote>
+<p><strong>指针步长注记</strong>：代码中 <code>a + (j + i * k / 16) * 32</code> 乘以 <code>32</code> 是因为每个线程的 <code>x_fragment_t</code> 实例大小为 8 字节（<code>int2</code>），一个 Warp（32 线程）的完整 $16 \times 16$ Fragment 占据连续的 $32 \times 8 = 256$ 字节，正好对应 32 个 <code>x_fragment_t</code> 槽位。</p>
+</blockquote>
+<p><strong>主 GEMM 核函数回归全链路线性向量化加载（Global $\to$ Reg $\to$ Shared $\to$ Reg）</strong>：</p>
+<pre><code class="hljs language-cpp">__syncthreads();
+<span class="hljs-type">x_fragment_t</span> x = <span class="hljs-built_in">mma_load_direct</span>(A + (l / <span class="hljs-number">16</span> + (ib + warp_id) * k / <span class="hljs-number">16</span>) * <span class="hljs-number">32</span>);
+<span class="hljs-built_in">mma_store_direct</span>(x, &amp;xx[warp_id][<span class="hljs-number">0</span>]);
+<span class="hljs-type">y_fragment_t</span> y = <span class="hljs-built_in">mma_load_direct</span>(B + (l / <span class="hljs-number">16</span> + (jb + warp_id) * k / <span class="hljs-number">16</span>) * <span class="hljs-number">32</span>);
+<span class="hljs-built_in">mma_store_direct</span>(y, &amp;yy[warp_id][<span class="hljs-number">0</span>]);
+__syncthreads();
+</code></pre>
+<p>内层计算循环保持完全不变！至此，主核函数中<strong>不再出现哪怕一次 <code>wmma::load_matrix_sync</code></strong>：</p>
+<ul>
+<li>全局内存读取变为完全合并的线性 <code>LDG.64</code>（<code>mma_load_direct</code>），全局访存总量恢复到先前的最优低值；</li>
+<li>共享内存写入与读取变为零 Bank 冲突的 <code>STS.64</code> / <code>LDS.64</code>；</li>
+<li>线性地址计算大幅减少了执行的整数地址指令总数，Warp Stalls 进一步收敛。</li>
+</ul>
+<hr>
+<h2 id="7-全流程基准测试编译器代码生成与-speed-of-light-评估">7. 全流程基准测试、编译器代码生成与 Speed-of-Light 评估</h2>
+<h3 id="71-六版本端到端性能对比quadro-rtx-4000n-15040">7.1 六版本端到端性能对比（Quadro RTX 4000，$n = 15040$）</h3>
+<p>讲义 Slide 78 给出了完整的实测演进数据表（$n = 15040$ 方阵，总计算量 $2 \times 15040^3 \approx 6.804\text{ TOps}$）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>性能指标（$n = 15040$）</th>
+<th><code>row-major</code></th>
+<th><code>col-major</code></th>
+<th><code>registers</code></th>
+<th><code>smem</code></th>
+<th><code>shuffle 1</code></th>
+<th><code>shuffle 2</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>preproc</code>（预处理耗时）</td>
+<td>—</td>
+<td>6.2 ms</td>
+<td>6.3 ms</td>
+<td>6.1 ms</td>
+<td>5.1 ms</td>
+<td>11.2 ms</td>
+</tr>
+<tr>
+<td><code>gemm</code>（主核函数耗时）</td>
+<td>1482.5 ms</td>
+<td>922.2 ms</td>
+<td>513.2 ms</td>
+<td>331.9 ms</td>
+<td>193.8 ms</td>
+<td><strong>178.3 ms</strong></td>
+</tr>
+<tr>
+<td>端到端总耗时（<code>preproc + gemm</code>）</td>
+<td>1482.5 ms</td>
+<td>928.4 ms</td>
+<td>519.5 ms</td>
+<td>338.0 ms</td>
+<td>198.9 ms</td>
+<td><strong>189.5 ms</strong></td>
+</tr>
+<tr>
+<td>GEMM 实测算力（TOPS）</td>
+<td>~4.59</td>
+<td>~7.38</td>
+<td>~13.26</td>
+<td>~20.50</td>
+<td>~35.11</td>
+<td><strong>~38.16</strong></td>
+</tr>
+<tr>
+<td>相对朴素版本加速比（GEMM）</td>
+<td>$1.00\times$</td>
+<td>$1.61\times$</td>
+<td>$2.89\times$</td>
+<td>$4.47\times$</td>
+<td>$7.65\times$</td>
+<td><strong>$8.31\times$</strong></td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>预处理权衡验证</strong>：从 <code>shuffle 1</code> 到 <code>shuffle 2</code>，预处理耗时翻倍（从 5.1 ms 增至 11.2 ms，增加 +6.1 ms，因为同时预洗牌 $A$ 与 $B$），但主 GEMM 耗时下降了 15.5 ms（193.8 ms $\to$ 178.3 ms），端到端净胜 <strong>9.4 ms</strong>，且矩阵越大，$O(n^2)$ 相对 $O(n^3)$ 的占比越小。</li>
+<li><strong>对比 Speed-of-Light</strong>：仅凭 Part I 的纯 C++ WMMA 代码（尚未启用双缓冲与更大分块），Tensor Core 利用率已达到约 <strong>40% SOL</strong>（对比 cuBLASLt 的近极限表现，Part I 在零内联汇编条件下完成了从 ~4% 到 ~40% 的十倍级跨越）。</li>
+</ul>
+<h3 id="72-编译器代码生成ptxas-sass与-epilogue-写回视角">7.2 编译器代码生成（<code>ptxas</code> / SASS）与 Epilogue 写回视角</h3>
+<p>虽然源码完全停留在标准 CUDA C++，理解 <code>nvcc</code> / <code>ptxas</code> 在 Turing（<code>sm_75</code>）上的代码生成行为是诊断上述每一步变化的关键：</p>
+<ol>
+<li><strong>WMMA 到 SASS 的降级（Lowering）</strong>：
+<ul>
+<li><code>wmma::mma_sync</code>（<code>16×16×16</code> <code>s8×s8→s32</code>）在 <code>sm_75</code> 上被 <code>ptxas</code> 展开为 4 条硬件原语 <strong><code>IMMA.8816.S32.S8.S8.SATF</code> / <code>IMMA.8816.S32.S8.S8</code></strong> 指令（每条完成 $8 \times 8 \times 16$ 矩阵乘累加，4 条拼出 $16 \times 16 \times 16$）。</li>
+<li><code>mma_load_direct</code> / <code>mma_store_direct</code> 中的 <code>int2</code> 指针读写被直接编译为单条 <strong><code>LDG.E.64</code> / <code>STS.64</code> / <code>LDS.64</code></strong>，而原始 <code>wmma::load_matrix_sync</code> 则生成多条窄位宽访存加复杂的地址计算与字节重排指令（<code>IMAD</code>/<code>PRMT</code>/<code>LOP3</code>），不仅增加指令发射压力，还抬高寄存器存活数量导致 Spilling。</li>
+</ul>
+</li>
+<li><strong>Epilogue 写回限制</strong>：
+<ul>
+<li>由于 <code>wmma::fragment&lt;accumulator, 16, 16, 16, int32_t&gt;</code> 的内部寄存器布局同样不透明，纯 WMMA 核函数在主循环结束后必须通过 <code>wmma::store_matrix_sync</code> 写回（对于 $3 \times 3$ 寄存器分块，按 <code>(ii, jj)</code> 依次将 9 个累加器 Fragment 写回全局内存或先经由共享内存暂存再合并写回）。若需要融合反量化缩放（Dequantization）或激活函数，纯 WMMA 通常需要经过共享内存中转（Epilogue Staging）。</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h2 id="8-展望part-ii-进阶优化路线与实践资源">8. 展望（Part II 进阶优化路线）与实践资源</h2>
+<p>Part I 在保持代码极度清晰、零内联汇编的前提下，已将 Tensor Core 利用率推升至 ~40%。讲义最后列出了 <strong>Part II</strong> 将进一步冲击 cuBLASLt 性能上限的四大核心优化方向（Slide 80）：</p>
+<ol>
+<li><strong>双缓冲（Double Buffering / 软件流水线）</strong>：在共享内存与寄存器层面建立双缓冲区，使当前瓦片的 <code>IMMA</code> 计算与下一瓦片的全局内存加载（<code>LDG</code>）重叠执行，彻底掩盖 Long Scoreboard 延迟。</li>
+<li><strong>更大的线程块分块尺寸（Large Block Sizes）</strong>：扩大块级输出瓦片与沿 $K$ 维度的分块步长（如 $K_{\text{tile}} = 32$ 或 $64$），进一步提升算术强度并成倍减少 <code>__syncthreads()</code> 同步频率。</li>
+<li><strong>全宽向量化（Full Vectorization）</strong>：将单次 64-bit（<code>int2</code>）加载合并升级为 GPU 最宽的 128-bit（<code>int4</code>）向量化加载/存储（例如每个线程连续搬运 2 个相邻 Fragment 或多步 $K$ 数据），减半访存指令数。</li>
+<li><strong>精细的指令排序（Careful Instruction Sequencing）</strong>：手工交错排列 <code>LDS</code>（共享内存加载）与 <code>IMMA</code>（Tensor Core 乘加）指令，避免寄存器记分牌（Scoreboard）阻塞，持续喂饱 Tensor Core 与 LSU 两条硬件流水线。</li>
+</ol>
+<blockquote>
+<p><strong>课程实验与交流</strong>：完整实践题目位于 <a href="https://ppc-exercises.cs.aalto.fi">Aalto 2025 Open (<code>ppc-exercises.cs.aalto.fi</code>)</a>；如对本讲代码或评测环境有任何疑问、建议或 Bug 反馈，可在 GPU MODE Discord 联系作者 <strong><code>@ngc92</code></strong>。</p>
+</blockquote>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-038/"><span class="pager-dir">← 上一讲 (L38)</span><span class="pager-title">L38 ARM CPU 低比特内核</span></a>
+        <a class="pager-card next" href="../lecture-084/"><span class="pager-dir">下一讲 (L84) →</span><span class="pager-title">L84 Numerics and AI 数值学</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-前置背景为什么选择-turing-上的-int8-矩阵乘法">1. 前置背景：为什么选择 Turing 上的 INT8 矩阵乘法？</a></li><li class="toc-h3"><a href="#11-教学目标与跨硬件意义">1.1 教学目标与跨硬件意义</a></li><li class="toc-h3"><a href="#12-课程目标非目标与实验平台">1.2 课程目标、非目标与实验平台</a></li><li class="toc-h2"><a href="#2-如何科学测试自定义矩阵乘法核函数">2. 如何科学测试自定义矩阵乘法核函数</a></li><li class="toc-h3"><a href="#21-编码调试者视角coders-perspective">2.1 编码调试者视角（Coder's Perspective）</a></li><li class="toc-h3"><a href="#22-计算验证视角computational-perspective">2.2 计算验证视角（Computational Perspective）</a></li><li class="toc-h2"><a href="#3-矩阵乘法的视角转换与朴素-wmma-实现">3. 矩阵乘法的视角转换与朴素 WMMA 实现</a></li><li class="toc-h3"><a href="#31-矩阵乘法的两种经典视角与固定分块分解">3.1 矩阵乘法的两种经典视角与固定分块分解</a></li><li class="toc-h3"><a href="#32-从标量朴素核函数到-cuda-wmma-朴素核函数">3.2 从标量朴素核函数到 CUDA WMMA 朴素核函数</a></li><li class="toc-h3"><a href="#33-朴素-wmma-的实测性能与瓶颈初诊">3.3 朴素 WMMA 的实测性能与瓶颈初诊</a></li><li class="toc-h2"><a href="#4-诊断与消除非合并访存转置-b-矩阵b-to-bt">4. 诊断与消除非合并访存：转置 $B$ 矩阵（$B \to B^T$）</a></li><li class="toc-h3"><a href="#41-为什么-rowmajor-的-b-会引发严重的-lg-throttle-停顿">4.1 为什么 row_major 的 B 会引发严重的 LG-Throttle 停顿？</a></li><li class="toc-h3"><a href="#42-用-on2-预处理转置-b-换取-colmajor-连续访存">4.2 用 $O(n^2)$ 预处理转置 $B$ 换取 col_major 连续访存</a></li><li class="toc-h3"><a href="#43-剖析器陷阱为什么-lg-throttle-停顿比例没有下降">4.3 剖析器陷阱：为什么 LG-Throttle 停顿比例没有下降？</a></li><li class="toc-h2"><a href="#5-第一步优化多级存储层级的数据复用memory-reuse">5. 第一步优化：多级存储层级的数据复用（Memory Reuse）</a></li><li class="toc-h3"><a href="#51-寄存器级复用每-warp-计算-3-times-3-fragment-瓦片">5.1 寄存器级复用：每 Warp 计算 $3 \times 3$ Fragment 瓦片</a></li><li class="toc-h3"><a href="#52-共享内存级复用9-warp-线程块分块144-times-144-输出瓦片">5.2 共享内存级复用：9-Warp 线程块分块（$144 \times 144$ 输出瓦片）</a></li><li class="toc-h3"><a href="#53-阶段性战果与新瓶颈浮现">5.3 阶段性战果与新瓶颈浮现</a></li><li class="toc-h2"><a href="#6-第二步优化数据布局与不透明-wmma-fragment-预重排">6. 第二步优化：数据布局与不透明 WMMA Fragment 预重排</a></li><li class="toc-h3"><a href="#61-洞察利用不透明-fragment-布局的运行期不变性">6.1 洞察：利用不透明 Fragment 布局的「运行期不变性」</a></li><li class="toc-h3"><a href="#62-直接透传不透明布局mmastoredirect-与-mmaloaddirect">6.2 直接透传不透明布局：mma_store_direct 与 mma_load_direct</a></li><li class="toc-h3"><a href="#63-shuffle-1在全局-to-共享搬运时完成洗牌内层循环直接向量化读取">6.3 Shuffle 1：在全局 $\to$ 共享搬运时完成洗牌，内层循环直接向量化读取</a></li><li class="toc-h3"><a href="#64-shuffle-2将布局洗牌彻底提至-on2-预处理核函数">6.4 Shuffle 2：将布局洗牌彻底提至 $O(n^2)$ 预处理核函数</a></li><li class="toc-h2"><a href="#7-全流程基准测试编译器代码生成与-speed-of-light-评估">7. 全流程基准测试、编译器代码生成与 Speed-of-Light 评估</a></li><li class="toc-h3"><a href="#71-六版本端到端性能对比quadro-rtx-4000n-15040">7.1 六版本端到端性能对比（Quadro RTX 4000，$n = 15040$）</a></li><li class="toc-h3"><a href="#72-编译器代码生成ptxas-sass与-epilogue-写回视角">7.2 编译器代码生成（ptxas / SASS）与 Epilogue 写回视角</a></li><li class="toc-h2"><a href="#8-展望part-ii-进阶优化路线与实践资源">8. 展望（Part II 进阶优化路线）与实践资源</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/widgets.js"></script>
+</body>
+</html>

@@ -1,0 +1,955 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 9: GPU 并行归约（Reductions）与数值非确定性 · 完整讲义版 · GPU MODE</title>
+  <meta name="description" content="Mark Saroufim · 树形归约、分歧消除、多流/分段归约、浮点精度敏感性与非确定性分析" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>完整讲义版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lecture-009/" class="">交互精学版</a>
+        <a href="./" class="active">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_009" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link active" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L09 · 完整讲义版</div>
+        <h1 class="chapter-title">Lecture 9: GPU 并行归约（Reductions）与数值非确定性</h1>
+        <p class="chapter-subtitle">Mark Saroufim · 树形归约、分歧消除、多流/分段归约、浮点精度敏感性与非确定性分析</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_009" target="_blank" rel="noopener">gpu-mode/lectures/lecture_009 ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lecture-009/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲为 GPU MODE 系列第 9 讲（主讲人：<strong>Mark Saroufim</strong>），围绕《Programming Massively Parallel Processors (PMPP)》第 10 章“并行归约（Reduction）”展开，系统呈现了从数学抽象、浮点数值精度与非确定性陷阱，到六阶段 CUDA 并行归约核函数演进（从朴素全局内存归约、消除分支分歧、引入共享内存、扩展至任意长度多块分段归约、线程粗化，再到多流/多设备异步流水线），最终衔接至 <code>torch.compile</code> / TorchInductor 自动生成的现代 Triton 归约内核。本页完整保留上游仓库 <code>upstream/lecture_009/</code> 的全部 <strong>6 个 CUDA 源文件与 5 个 Python 脚本</strong>，并附逐行工程解析。</p>
+<hr>
+<h2 id="1-归约reduction的代数抽象与通用模式">1. 归约（Reduction）的代数抽象与通用模式</h2>
+<p>在深度学习与科学计算中，求和（<code>sum</code>）、求积（<code>prod</code>）、最大值（<code>max</code>）、最小值（<code>min</code>）、<code>Softmax</code> 的分母累加、<code>LayerNorm</code>/<code>RMSNorm</code> 的均值方差统计以及分布式 <code>AllReduce</code>，本质上都属于同一种计算原语——<strong>归约（Reduction）</strong>：将一个包含 $N$ 个元素的集合通过二元运算符 $\oplus$ 折叠为单个标量输出。</p>
+<p>要将一个串行 $O(N)$ 循环改写为深度为 $O(\log_2 N)$ 的并行树形归约，二元运算与初始值必须满足特定的代数结构：</p>
+<ol>
+<li><strong>单位元（Identity Element, $e$）</strong>：对任意 $x$ 满足 $x \oplus e = e \oplus x = x$。在 GPU 并行归约中，当输入长度 $N$ 不是线程块大小（<code>BLOCK_DIM</code>）的整数倍时，越界线程必须填充单位元（例如求和填 <code>0.0f</code>，求最大值填 <code>-INFINITY</code>），否则会污染最终结果。</li>
+<li><strong>结合律（Associativity）</strong>：$(a \oplus b) \oplus c = a \oplus (b \oplus c)$。树形归约改变了加括号的顺序，严格来说只有满足结合律的运算才能保证并行重排后结果完全不变。</li>
+<li><strong>交换律（Commutativity）</strong>：$a \oplus b = b \oplus a$。当多个线程块通过 <code>atomicAdd</code> 按不可预测的调度顺序向同一全局地址累加时，需要交换律来保证顺序无关性（然而 IEEE 754 浮点数在有限精度下<strong>不满足结合律</strong>，这正是第 2 节讨论的核心问题）。</li>
+</ol>
+<h3 id="11-通用归约原语示例torchreductionspy">1.1 通用归约原语示例（<code>torch_reductions.py</code>）</h3>
+<p>上游脚本 <code>upstream/lecture_009/torch_reductions.py</code> 用 20 行纯 Python 清晰定义了通用高阶函数 <code>reduce(data, identity, op)</code>，并展示了求和、求积、最大值、最小值四种标准归约及其对应的单位元：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">reduce</span>(<span class="hljs-params">data, identity, op</span>):
+    result = identity
+    <span class="hljs-keyword">for</span> element <span class="hljs-keyword">in</span> data:
+        result = op(result, element)
+    <span class="hljs-keyword">return</span> result
+
+<span class="hljs-comment"># Example usage:</span>
+
+<span class="hljs-comment"># Summation</span>
+data = [<span class="hljs-number">1</span>, <span class="hljs-number">2</span>, <span class="hljs-number">3</span>, <span class="hljs-number">4</span>, <span class="hljs-number">5</span>]
+<span class="hljs-built_in">print</span>(reduce(data, <span class="hljs-number">0</span>, <span class="hljs-keyword">lambda</span> a, b: a + b))  <span class="hljs-comment"># Output: 15</span>
+
+<span class="hljs-comment"># Product</span>
+<span class="hljs-built_in">print</span>(reduce(data, <span class="hljs-number">1</span>, <span class="hljs-keyword">lambda</span> a, b: a * b))  <span class="hljs-comment"># Output: 120</span>
+
+<span class="hljs-comment"># Maximum</span>
+<span class="hljs-built_in">print</span>(reduce(data, <span class="hljs-built_in">float</span>(<span class="hljs-string">&#x27;-inf&#x27;</span>), <span class="hljs-built_in">max</span>))  <span class="hljs-comment"># Output: 5</span>
+
+<span class="hljs-comment"># Minimum</span>
+<span class="hljs-built_in">print</span>(reduce(data, <span class="hljs-built_in">float</span>(<span class="hljs-string">&#x27;inf&#x27;</span>), <span class="hljs-built_in">min</span>))  <span class="hljs-comment"># Output: 1</span>
+</code></pre>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">归约算子</th>
+<th style="text-align:left">二元运算 $\oplus$</th>
+<th style="text-align:left">数学/数值单位元 <code>identity</code></th>
+<th style="text-align:left">CUDA 越界填充值（FP32）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">求和（Sum）</td>
+<td style="text-align:left"><code>a + b</code></td>
+<td style="text-align:left"><code>0</code></td>
+<td style="text-align:left"><code>0.0f</code></td>
+</tr>
+<tr>
+<td style="text-align:left">求积（Prod）</td>
+<td style="text-align:left"><code>a * b</code></td>
+<td style="text-align:left"><code>1</code></td>
+<td style="text-align:left"><code>1.0f</code></td>
+</tr>
+<tr>
+<td style="text-align:left">最大值（Max）</td>
+<td style="text-align:left"><code>max(a, b)</code></td>
+<td style="text-align:left">$-\infty$（<code>float('-inf')</code>）</td>
+<td style="text-align:left"><code>-INFINITY</code> 或 <code>-FLT_MAX</code></td>
+</tr>
+<tr>
+<td style="text-align:left">最小值（Min）</td>
+<td style="text-align:left"><code>min(a, b)</code></td>
+<td style="text-align:left">$+\infty$（<code>float('inf')</code>）</td>
+<td style="text-align:left"><code>+INFINITY</code> 或 <code>+FLT_MAX</code></td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="2-浮点精度结合律失效与-gpu-非确定性">2. 浮点精度、结合律失效与 GPU 非确定性</h2>
+<p>在进入 CUDA 核函数实现之前，本讲首先通过三个精简的 Python 实验揭示了并行归约在深度学习系统中最容易被忽视的底层现象：<strong>低精度吞噬（Swamping）</strong>、<strong>运算顺序敏感性（Order Sensitivity）</strong>与<strong>并行归约的非确定性（Non-Determinism）</strong>。</p>
+<h3 id="21-fp32-与-fp16-的大数吃小数现象accuracypy">2.1 FP32 与 FP16 的大数吃小数现象（<code>accuracy.py</code>）</h3>
+<p>上游脚本 <code>upstream/lecture_009/accuracy.py</code> 对比了 <code>1000.0 + 1e-3</code> 在 <code>torch.float32</code> 与 <code>torch.float16</code> 下的计算结果：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
+large_value = torch.tensor([<span class="hljs-number">1000.0</span>], dtype=torch.float32)  <span class="hljs-comment"># Using float32 for initial value</span>
+
+<span class="hljs-comment"># Define a smaller value that is significant for float32 but not for float16</span>
+small_value = torch.tensor([<span class="hljs-number">1e-3</span>], dtype=torch.float32)  <span class="hljs-comment"># Small value in float32</span>
+
+<span class="hljs-comment"># Add small value to large value in float32</span>
+result_float32 = large_value + small_value
+
+<span class="hljs-comment"># Convert large value to float16 and add the small value (also converted to float16)</span>
+result_float16 = large_value.to(torch.float16) + small_value.to(torch.float16)
+
+<span class="hljs-comment"># Convert results back to float32 for accurate comparison</span>
+result_float32 = result_float32.item()
+result_float16_converted = result_float16.to(torch.float32).item()
+
+<span class="hljs-comment"># Print results</span>
+<span class="hljs-comment"># 1000.0009765625 1000.0</span>
+<span class="hljs-built_in">print</span>(result_float32, result_float16_converted)
+</code></pre>
+<p><strong>IEEE 754 硬件位级解释</strong>：</p>
+<ul>
+<li>数值 $1000.0$ 落在二进制区间 $[2^9, 2^{10}) = [512, 1024)$ 内，即二进制指数 $e = 9$。</li>
+<li><strong>FP16（1 位符号 + 5 位指数 + 10 位尾数）</strong>：在 $1000.0$ 处，相邻两个可表示浮点数的最小间隔（Unit in the Last Place, ULP）为：
+\[\text{ULP}_{\text{FP16}}(1000.0) = 2^{e - 10} = 2^{9 - 10} = 0.5\]
+在默认的就近偶数舍入（Round-to-Nearest-Even）模式下，任何严格小于 $\frac{1}{2}\text{ULP} = 0.25$ 的增量在对齐指数右移后都会被彻底截断。因此 <code>1000.0 + 0.001</code> 在 FP16 中严格等于 <code>1000.0</code>——在长达数百万元素的归约中，一旦累加器增长到较大数量级，后续较小的梯度或激活值将完全丢失。</li>
+<li><strong>FP32（1 位符号 + 8 位指数 + 23 位尾数）</strong>：在 $1000.0$ 处，$\text{ULP}_{\text{FP32}}(1000.0) = 2^{9 - 23} = 2^{-14} \approx 6.1035 \times 10^{-5}$。$10^{-3} / 2^{-14} = 16.384$，舍入为 $16$ 个 ULP，即 $16 \times 2^{-14} = 2^{-10} = 0.0009765625$，最终输出 <code>1000.0009765625</code>。</li>
+</ul>
+<p>这正是现代深度学习框架（PyTorch、cuBLAS、Triton）在执行 FP16/BF16/FP8 张量归约时，<strong>必须在内部提升至 FP32 累加器</strong>（Accumulate in FP32）的根本原因。</p>
+<h3 id="22-浮点非结合律与并行执行非确定性nondeterminismpy-amp-sensitivitypy">2.2 浮点非结合律与并行执行非确定性（<code>nondeterminism.py</code> &amp; <code>sensitivity.py</code>）</h3>
+<p>即便在双精度 FP64（Python 内置 <code>float</code>）下，浮点加法也<strong>不满足结合律</strong>，即 $(a + b) + c \neq a + (b + c)$。上游仓库中的 <code>nondeterminism.py</code> 与 <code>sensitivity.py</code> 通过同一组极端量级数组展示了顺序改变如何导致截然不同的结果：</p>
+<p><code>upstream/lecture_009/nondeterminism.py</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># We&#x27;ll use several small numbers that, when added together first, could show a difference</span>
+numbers = [<span class="hljs-number">1e-20</span>] * <span class="hljs-number">10</span> + [<span class="hljs-number">1e20</span>, -<span class="hljs-number">1e20</span>]  <span class="hljs-comment"># 10 small numbers followed by a large positive and negative number</span>
+
+<span class="hljs-comment"># Sum the list from left to right</span>
+sum_left_to_right_adjusted = <span class="hljs-built_in">sum</span>(numbers)
+
+<span class="hljs-comment"># Sum the list from right to left</span>
+sum_right_to_left_adjusted = <span class="hljs-built_in">sum</span>(<span class="hljs-built_in">reversed</span>(numbers))
+
+<span class="hljs-comment"># 0.0 9.999999999999997e-20</span>
+<span class="hljs-built_in">print</span>(sum_left_to_right_adjusted, sum_right_to_left_adjusted)
+</code></pre>
+<p><code>upstream/lecture_009/sensitivity.py</code>（与 <code>nondeterminism.py</code> 构成同一组数值敏感性演示脚本）：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># We&#x27;ll use several small numbers that, when added together first, could show a difference</span>
+numbers = [<span class="hljs-number">1e-20</span>] * <span class="hljs-number">10</span> + [<span class="hljs-number">1e20</span>, -<span class="hljs-number">1e20</span>]  <span class="hljs-comment"># 10 small numbers followed by a large positive and negative number</span>
+
+<span class="hljs-comment"># Sum the list from left to right</span>
+sum_left_to_right_adjusted = <span class="hljs-built_in">sum</span>(numbers)
+
+<span class="hljs-comment"># Sum the list from right to left</span>
+sum_right_to_left_adjusted = <span class="hljs-built_in">sum</span>(<span class="hljs-built_in">reversed</span>(numbers))
+
+<span class="hljs-built_in">print</span>(sum_left_to_right_adjusted, sum_right_to_left_adjusted)
+
+</code></pre>
+<p><strong>逐步执行轨迹分析</strong>：</p>
+<ol>
+<li><strong>从左到右求和（<code>sum(numbers)</code>）</strong>：
+<ul>
+<li>前 10 个 $10^{-20}$ 累加得到约 $10^{-19}$。</li>
+<li>接着加上 $10^{20}$：在 IEEE 754 FP64（52 位尾数）中，$10^{20} \in [2^{66}, 2^{67})$，$\text{ULP}_{\text{FP64}}(10^{20}) = 2^{66 - 52} = 2^{14} = 16384$。$10^{-19}$ 与 $10^{20}$ 相差 $39$ 个数量级，在对齐尾数时所有有效位全部移出，$10^{-19} + 10^{20} = 10^{20}$。</li>
+<li>最后加上 $-10^{20}$，完全抵消得到 <strong><code>0.0</code></strong>。</li>
+</ul>
+</li>
+<li><strong>从右到左求和（<code>sum(reversed(numbers))</code>）</strong>：
+<ul>
+<li>先计算 $-10^{20} + 10^{20} = 0.0$，大数优先抵消。</li>
+<li>随后将 10 个 $10^{-20}$ 依次加到 <code>0.0</code> 上，完整保留了小数部分的贡献，输出 <strong><code>9.999999999999997e-20</code></strong>。</li>
+</ul>
+</li>
+</ol>
+<p><strong>与 GPU 归约的直接关联</strong>：在单块树形归约中，虽然树拓扑是固定的，但一旦扩展到多块归约并使用 <code>atomicAdd(output, input_s[0])</code>（如后文第 3.4 节 <code>segment_reduce.cu</code>），硬件线程块调度器（GigaThread Engine）每次运行将各 Block 分配到 SM 并到达全局 <code>atomicAdd</code> 的先后顺序都可能不同。由于浮点加法不满足结合律，即使输入数据完全相同，两次调用同一个 CUDA 归约内核也可能产生按位（bit-wise）不同的结果。</p>
+<hr>
+<h2 id="3-cuda-并行归约内核的六阶段渐进演化">3. CUDA 并行归约内核的六阶段渐进演化</h2>
+<p>本讲核心内容是 6 个循序渐进的 CUDA C++ 归约内核文件，系统展示了如何逐项消除 GPU 硬件瓶颈：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">演化阶段</th>
+<th style="text-align:left">上游源文件</th>
+<th style="text-align:left">核心优化技术</th>
+<th style="text-align:left">解决的硬件瓶颈</th>
+<th style="text-align:left">适用规模</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">阶段 1</td>
+<td style="text-align:left"><code>simple_reduce.cu</code></td>
+<td style="text-align:left">交错寻址树形归约（Interleaved）</td>
+<td style="text-align:left">建立 $O(\log_2 N)$ 并行树形框架</td>
+<td style="text-align:left">单 Block（$N = 2048$）</td>
+</tr>
+<tr>
+<td style="text-align:left">阶段 2</td>
+<td style="text-align:left"><code>control_divergence_reduce.cu</code></td>
+<td style="text-align:left">收敛式顺序寻址（Sequential）</td>
+<td style="text-align:left">消除 Warp 控制分歧 + 实现全局内存合并访问</td>
+<td style="text-align:left">单 Block（$N = 2048$）</td>
+</tr>
+<tr>
+<td style="text-align:left">阶段 3</td>
+<td style="text-align:left"><code>shared_reduce.cu</code></td>
+<td style="text-align:left">共享内存 + 加载即首次归约</td>
+<td style="text-align:left">将 $\log_2 N$ 轮中间读写迁入片上 SMEM，大幅提升 L1 吞吐</td>
+<td style="text-align:left">单 Block（$N = 2048$）</td>
+</tr>
+<tr>
+<td style="text-align:left">阶段 4</td>
+<td style="text-align:left"><code>segment_reduce.cu</code></td>
+<td style="text-align:left">多块分段归约 + <code>atomicAdd</code></td>
+<td style="text-align:left">突破单块 1024 线程限制，支持任意非 2 次幂长度 $N$</td>
+<td style="text-align:left">任意长度（示例 $N = 100000$）</td>
+</tr>
+<tr>
+<td style="text-align:left">阶段 5</td>
+<td style="text-align:left"><code>reduce_coarsening.cu</code></td>
+<td style="text-align:left">线程粗化（Thread Coarsening）</td>
+<td style="text-align:left">每线程在寄存器中串行累加多块瓦片，降低块数、同步与原子争用</td>
+<td style="text-align:left">任意长度（示例 $N = 10000$）</td>
+</tr>
+<tr>
+<td style="text-align:left">阶段 6</td>
+<td style="text-align:left"><code>multistream-reduce.cu</code></td>
+<td style="text-align:left">多设备与 CUDA Streams 异步流水线</td>
+<td style="text-align:left">扩展至多 GPU 并利用异步拷贝/执行隐藏 H2D/D2H 延迟</td>
+<td style="text-align:left">多卡/多流（示例 <code>NUM_DEVICES = 2</code>）</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h3 id="31-阶段一朴素交错寻址归约simplereducecu">3.1 阶段一：朴素交错寻址归约（<code>simple_reduce.cu</code>）</h3>
+<p>第一个核函数直接将二分归约树映射到单个线程块（<code>1</code> 个 Block、<code>1024</code> 个线程处理 <code>2048</code> 个元素）。每个线程 $t$ 负责索引 $i = 2t$，步长 <code>stride</code> 从 <code>1</code> 倍增至 <code>blockDim.x</code>，仅当 <code>threadIdx.x % stride == 0</code> 时执行累加。</p>
+<p><code>upstream/lecture_009/simple_reduce.cu</code> 完整源码：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;iostream&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;cuda.h&gt;</span></span>
+
+<span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">SimpleSumReductionKernel</span><span class="hljs-params">(<span class="hljs-type">float</span>* input, <span class="hljs-type">float</span>* output)</span> </span>{
+    <span class="hljs-type">unsigned</span> <span class="hljs-type">int</span> i = <span class="hljs-number">2</span> * threadIdx.x;
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">unsigned</span> <span class="hljs-type">int</span> stride = <span class="hljs-number">1</span>; stride &lt;= blockDim.x; stride *= <span class="hljs-number">2</span>) {
+        <span class="hljs-keyword">if</span> (threadIdx.x % stride == <span class="hljs-number">0</span>) {
+            input[i] += input[i + stride];
+        }
+        __syncthreads();
+
+    }
+    <span class="hljs-keyword">if</span> (threadIdx.x == <span class="hljs-number">0</span>) {
+    *output = input[<span class="hljs-number">0</span>];
+    }
+}
+
+<span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">main</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// Size of the input data</span>
+    <span class="hljs-type">const</span> <span class="hljs-type">int</span> size = <span class="hljs-number">2048</span>;
+    <span class="hljs-type">const</span> <span class="hljs-type">int</span> bytes = size * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>);
+
+    <span class="hljs-comment">// Allocate memory for input and output on host</span>
+    <span class="hljs-type">float</span>* h_input = <span class="hljs-keyword">new</span> <span class="hljs-type">float</span>[size];
+    <span class="hljs-type">float</span>* h_output = <span class="hljs-keyword">new</span> <span class="hljs-type">float</span>;
+
+    <span class="hljs-comment">// Initialize input data on host</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; size; i++) {
+        h_input[i] = <span class="hljs-number">1.0f</span>; <span class="hljs-comment">// Example: Initialize all elements to 1</span>
+    }
+
+    <span class="hljs-comment">// Allocate memory for input and output on device</span>
+    <span class="hljs-type">float</span>* d_input;
+    <span class="hljs-type">float</span>* d_output;
+    <span class="hljs-built_in">cudaMalloc</span>(&amp;d_input, bytes);
+    <span class="hljs-built_in">cudaMalloc</span>(&amp;d_output, <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>));
+
+    <span class="hljs-comment">// Copy data from host to device</span>
+    <span class="hljs-built_in">cudaMemcpy</span>(d_input, h_input, bytes, cudaMemcpyHostToDevice);
+
+    <span class="hljs-comment">// Launch the kernel</span>
+    SimpleSumReductionKernel&lt;&lt;&lt;<span class="hljs-number">1</span>, size / <span class="hljs-number">2</span>&gt;&gt;&gt;(d_input, d_output);
+
+    <span class="hljs-comment">// Copy result back to host</span>
+    <span class="hljs-built_in">cudaMemcpy</span>(h_output, d_output, <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>), cudaMemcpyDeviceToHost);
+
+    <span class="hljs-comment">// Print the result</span>
+    std::cout &lt;&lt; <span class="hljs-string">&quot;Sum is &quot;</span> &lt;&lt; *h_output &lt;&lt; std::endl;
+
+    <span class="hljs-comment">// Cleanup</span>
+    <span class="hljs-keyword">delete</span>[] h_input;
+    <span class="hljs-keyword">delete</span> h_output;
+    <span class="hljs-built_in">cudaFree</span>(d_input);
+    <span class="hljs-built_in">cudaFree</span>(d_output);
+
+    <span class="hljs-keyword">return</span> <span class="hljs-number">0</span>;
+}
+</code></pre>
+<p><strong>代码与硬件剖析</strong>：</p>
+<ul>
+<li><strong>启动配置</strong>：<code>size = 2048</code>，每个线程在第一轮（<code>stride = 1</code>）将 <code>input[2*t]</code> 与 <code>input[2*t + 1]</code> 相加，因此只需 <code>size / 2 = 1024</code> 个线程（刚好达到 CUDA 单 Block 最大线程数上限 1024）。</li>
+<li><strong>同步屏障</strong>：每轮结束后必须调用 <code>__syncthreads()</code>，确保上一轮写回 <code>input[i]</code> 的部分和在下一轮被其他线程读取前已全部完成，避免数据竞争（Data Race）。</li>
+<li><strong>三大性能缺陷</strong>：
+<ol>
+<li><strong>严重的控制分歧（Control / Warp Divergence）</strong>：当 <code>stride = 2</code> 时，每个 32 线程 Warp 内偶数线程执行加法、奇数线程空转；到 <code>stride = 32</code> 及以后，<strong>全部 32 个 Warp 中每个 Warp 仅剩 1 个活跃线程</strong>，SIMT 算力利用率跌至 $1/32 = 3.125\%$，却没有一个 Warp 能提前退出分支。</li>
+<li><strong>非合并全局内存访问（Uncoalesced Global Memory Access）</strong>：线程 <code>0, 1, 2, ...</code> 访问 <code>input[0], input[2], input[4], ...</code>，步长为 2 个 <code>float</code>（8 字节），并且随着 <code>stride</code> 翻倍，活跃线程访问地址间距呈指数级扩大，极大浪费 128B 缓存行带宽。</li>
+<li><strong>原地反复读写全局内存与昂贵的取模运算</strong>：所有 $\log_2(2048) = 11$ 轮中间状态都直接读写全局内存（且破坏了原始输入数组）；此外运行时变量取模 <code>%</code> 指令开销远高于位运算或比较指令。</li>
+</ol>
+</li>
+</ul>
+<hr>
+<h3 id="32-阶段二收敛式顺序寻址消除分支分歧controldivergencereducecu">3.2 阶段二：收敛式顺序寻址消除分支分歧（<code>control_divergence_reduce.cu</code>）</h3>
+<p>为了消除分支分歧并恢复内存合并访问，第二版内核彻底翻转了步长演化方向：<code>stride</code> 从 <code>blockDim.x</code> 开始逐轮折半至 <code>1</code>，线程起始索引改为连续的 <code>i = threadIdx.x</code>，活跃条件改为 <code>threadIdx.x &lt; stride</code>。</p>
+<p><code>upstream/lecture_009/control_divergence_reduce.cu</code> 完整源码：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;iostream&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;cuda.h&gt;</span></span>
+
+<span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">FixDivergenceKernel</span><span class="hljs-params">(<span class="hljs-type">float</span>* input, <span class="hljs-type">float</span>* output)</span> </span>{
+    <span class="hljs-type">unsigned</span> <span class="hljs-type">int</span> i = threadIdx.x; <span class="hljs-comment">//threads start next to each other</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">unsigned</span> <span class="hljs-type">int</span> stride = blockDim.x; stride &gt;= <span class="hljs-number">1</span>; stride /= <span class="hljs-number">2</span>) { <span class="hljs-comment">// furthest element is blockDim away</span>
+        <span class="hljs-keyword">if</span> (threadIdx.x &lt; stride) { <span class="hljs-comment">// </span>
+            input[i] += input[i + stride]; <span class="hljs-comment">// each thread adds a distant element to its assigned position</span>
+        }
+        __syncthreads();
+
+    }
+    <span class="hljs-keyword">if</span> (threadIdx.x == <span class="hljs-number">0</span>) {
+    *output = input[<span class="hljs-number">0</span>];
+    }
+}
+
+<span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">main</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// Size of the input data</span>
+    <span class="hljs-type">const</span> <span class="hljs-type">int</span> size = <span class="hljs-number">2048</span>;
+    <span class="hljs-type">const</span> <span class="hljs-type">int</span> bytes = size * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>);
+
+    <span class="hljs-comment">// Allocate memory for input and output on host</span>
+    <span class="hljs-type">float</span>* h_input = <span class="hljs-keyword">new</span> <span class="hljs-type">float</span>[size];
+    <span class="hljs-type">float</span>* h_output = <span class="hljs-keyword">new</span> <span class="hljs-type">float</span>;
+
+    <span class="hljs-comment">// Initialize input data on host</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; size; i++) {
+        h_input[i] = <span class="hljs-number">1.0f</span>; <span class="hljs-comment">// Example: Initialize all elements to 1</span>
+    }
+
+    <span class="hljs-comment">// Allocate memory for input and output on device</span>
+    <span class="hljs-type">float</span>* d_input;
+    <span class="hljs-type">float</span>* d_output;
+    <span class="hljs-built_in">cudaMalloc</span>(&amp;d_input, bytes);
+    <span class="hljs-built_in">cudaMalloc</span>(&amp;d_output, <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>));
+
+    <span class="hljs-comment">// Copy data from host to device</span>
+    <span class="hljs-built_in">cudaMemcpy</span>(d_input, h_input, bytes, cudaMemcpyHostToDevice);
+
+    <span class="hljs-comment">// Launch the kernel</span>
+    FixDivergenceKernel&lt;&lt;&lt;<span class="hljs-number">1</span>, size / <span class="hljs-number">2</span>&gt;&gt;&gt;(d_input, d_output);
+
+    <span class="hljs-comment">// Copy result back to host</span>
+    <span class="hljs-built_in">cudaMemcpy</span>(h_output, d_output, <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>), cudaMemcpyDeviceToHost);
+
+    <span class="hljs-comment">// Print the result</span>
+    std::cout &lt;&lt; <span class="hljs-string">&quot;Sum is &quot;</span> &lt;&lt; *h_output &lt;&lt; std::endl;
+
+    <span class="hljs-comment">// Cleanup</span>
+    <span class="hljs-keyword">delete</span>[] h_input;
+    <span class="hljs-keyword">delete</span> h_output;
+    <span class="hljs-built_in">cudaFree</span>(d_input);
+    <span class="hljs-built_in">cudaFree</span>(d_output);
+
+    <span class="hljs-keyword">return</span> <span class="hljs-number">0</span>;
+}
+</code></pre>
+<p><strong>核心改进解析</strong>：</p>
+<ul>
+<li><strong>整 Warp 退场机制</strong>：对于 <code>blockDim.x = 1024</code>（32 个 Warp）：
+<ul>
+<li><code>stride = 1024</code>：全部 32 个 Warp 的所有 32 条 Lane 均满足 <code>threadIdx.x &lt; 1024</code>，零分歧。</li>
+<li><code>stride = 512</code>：Warp 0–15 全部执行加法，Warp 16–31 全部跳过分支直接抵达 <code>__syncthreads()</code>，<strong>零 Warp 内分歧</strong>。</li>
+<li><code>stride = 256, 128, 64, 32</code>：活跃 Warp 数量依次减半为 8、4、2、1，全过程均无 Warp 内控制分歧。</li>
+<li>仅在最后 5 轮（<code>stride = 16, 8, 4, 2, 1</code>）中，仅存的 Warp 0 内部才会发生分支分歧。</li>
+</ul>
+</li>
+<li><strong>100% 合并全局内存访问</strong>：在任意一轮中，同一 Warp 内的相邻线程 $t, t+1, \dots, t+31$ 分别读取 <code>input[t .. t+31]</code> 和 <code>input[t+stride .. t+stride+31]</code>，两段地址各自完全连续对齐，单次内存事务即可喂饱整个 Warp。</li>
+<li><strong>遗留瓶颈</strong>：每一轮中间结果依然写回并重读全局内存指针 <code>input</code>，不仅修改了调用方的输入缓冲区，而且未充分利用 SM 片上低延迟共享内存。</li>
+</ul>
+<hr>
+<h3 id="33-阶段三共享内存与加载即首次归约sharedreducecu">3.3 阶段三：共享内存与加载即首次归约（<code>shared_reduce.cu</code>）</h3>
+<p>第三版内核遵循 PMPP 第 10 章的经典设计：在片上声明 <code>__shared__ float input_s[BLOCK_DIM]</code>，将第一轮归约直接合并到从全局内存加载到共享内存的语句中（First-Add-During-Load），随后全部树形迭代都在片上 Shared Memory 中完成，不再修改原始 <code>input</code> 数组。</p>
+<p><code>upstream/lecture_009/shared_reduce.cu</code> 完整源码：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;iostream&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;cuda.h&gt;</span></span>
+
+<span class="hljs-meta">#<span class="hljs-keyword">define</span> BLOCK_DIM 1024</span>
+
+<span class="hljs-comment">// This is the code from the book but I couldn&#x27;t get this to run faster even with occupancy calculator</span>
+<span class="hljs-comment">// L1 throughput is dramatically increased though</span>
+<span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">SharedMemoryReduction</span><span class="hljs-params">(<span class="hljs-type">float</span>* input, <span class="hljs-type">float</span>* output)</span> </span>{
+    __shared__ <span class="hljs-type">float</span> input_s[BLOCK_DIM];
+    <span class="hljs-type">unsigned</span> <span class="hljs-type">int</span> t = threadIdx.x;
+    input_s[t] = input[t] + input[t  + BLOCK_DIM];
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">unsigned</span> <span class="hljs-type">int</span> stride = blockDim.x/<span class="hljs-number">2</span>; stride &gt;= <span class="hljs-number">1</span>; stride /=<span class="hljs-number">2</span>) {
+        __syncthreads();
+        <span class="hljs-keyword">if</span> (threadIdx.x &lt; stride) {
+            input_s[t] += input_s[t + stride];
+        }
+    }
+
+    <span class="hljs-keyword">if</span> (threadIdx.x == <span class="hljs-number">0</span>) {
+        *output = input_s[<span class="hljs-number">0</span>];
+    }
+}
+
+
+<span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">main</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// Size of the input data</span>
+    <span class="hljs-type">const</span> <span class="hljs-type">int</span> size = <span class="hljs-number">2048</span>;
+    <span class="hljs-type">const</span> <span class="hljs-type">int</span> bytes = size * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>);
+
+    <span class="hljs-comment">// Allocate memory for input and output on host</span>
+    <span class="hljs-type">float</span>* h_input = <span class="hljs-keyword">new</span> <span class="hljs-type">float</span>[size];
+    <span class="hljs-type">float</span>* h_output = <span class="hljs-keyword">new</span> <span class="hljs-type">float</span>;
+
+    <span class="hljs-comment">// Initialize input data on host</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; size; i++) {
+        h_input[i] = <span class="hljs-number">1.0f</span>; <span class="hljs-comment">// Example: Initialize all elements to 1</span>
+    }
+
+    <span class="hljs-comment">// Allocate memory for input and output on device</span>
+    <span class="hljs-type">float</span>* d_input;
+    <span class="hljs-type">float</span>* d_output;
+    <span class="hljs-built_in">cudaMalloc</span>(&amp;d_input, bytes);
+    <span class="hljs-built_in">cudaMalloc</span>(&amp;d_output, <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>));
+
+    <span class="hljs-comment">// Copy data from host to device</span>
+    <span class="hljs-built_in">cudaMemcpy</span>(d_input, h_input, bytes, cudaMemcpyHostToDevice);
+
+    <span class="hljs-comment">// Launch the kernel</span>
+    SharedMemoryReduction&lt;&lt;&lt;<span class="hljs-number">1</span>, size / <span class="hljs-number">2</span>&gt;&gt;&gt;(d_input, d_output);
+
+    <span class="hljs-comment">// Copy result back to host</span>
+    <span class="hljs-built_in">cudaMemcpy</span>(h_output, d_output, <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>), cudaMemcpyDeviceToHost);
+
+    <span class="hljs-comment">// Print the result</span>
+    std::cout &lt;&lt; <span class="hljs-string">&quot;Sum is &quot;</span> &lt;&lt; *h_output &lt;&lt; std::endl;
+
+    <span class="hljs-comment">// Cleanup</span>
+    <span class="hljs-keyword">delete</span>[] h_input;
+    <span class="hljs-keyword">delete</span> h_output;
+    <span class="hljs-built_in">cudaFree</span>(d_input);
+    <span class="hljs-built_in">cudaFree</span>(d_output);
+
+    <span class="hljs-keyword">return</span> <span class="hljs-number">0</span>;
+}
+</code></pre>
+<p><strong>代码细节与讲师实测剖析</strong>：</p>
+<ul>
+<li><strong>加载即首次归约</strong>：<code>input_s[t] = input[t] + input[t + BLOCK_DIM];</code> 一次性将 <code>2048</code> 个全局元素归约为 <code>1024</code> 个共享内存元素（4 KB），使循环起始步长直接减半为 <code>blockDim.x / 2 = 512</code>，同时保持全局内存不发生写操作（只读 <code>input</code>）。</li>
+<li><strong>无 Shared Memory Bank 冲突</strong>：由于沿用了收敛式顺序寻址（<code>input_s[t]</code> 与 <code>input_s[t + stride]</code>），当 <code>stride &gt;= 32</code> 时，同一个 Warp 内的 32 个线程访问连续的 32 个 4 字节 Bank，实现 <strong>0 Bank Conflict</strong>；当 <code>stride &lt; 32</code> 时，仅前 <code>stride</code> 个线程活跃，依然映射到互不冲突的 Bank。</li>
+<li><strong>为什么 Mark 在注释中提到“未能跑得更快，但 L1 吞吐大幅上升”？</strong>
+<ol>
+<li><strong>问题规模过小（<code>size = 2048</code>，仅 8 KB）</strong>：对于现代 GPU（L1/SMEM 统一缓存每 SM 128–256 KB，L2 缓存 40–96 MB），8 KB 数据在阶段二中其实完全驻留在 L1/L2 Cache 中，并未触发真实的 HBM 反复读写；</li>
+<li><strong>单块执行受限于核函数启动开销（Kernel Launch Overhead）</strong>：仅启动 1 个 Block 时，几微秒的启动与主机同步延迟掩盖了 SM 内部几十纳秒的指令差异；</li>
+<li><strong>同步位置细节</strong>：注意本代码中 <code>__syncthreads()</code> 位于循环体顶部，确保上一轮写共享内存完成；最后一轮 <code>stride = 1</code> 执行完毕后未再同步，但由于紧接着的 <code>if (threadIdx.x == 0) *output = input_s[0];</code> 仅由刚刚写入 <code>input_s[0]</code> 的线程 0 自己读取，因此程序语义依然正确。</li>
+</ol>
+</li>
+</ul>
+<hr>
+<h3 id="34-阶段四任意长度多块分段归约与原子累加segmentreducecu">3.4 阶段四：任意长度多块分段归约与原子累加（<code>segment_reduce.cu</code>）</h3>
+<p>前三版内核均局限于单个线程块（最多处理 2048 个元素）。实际深度学习张量动辄包含数百万到数十亿元素，必须将输入切分为多个段（Segments），分配给多个线程块并行执行块内共享内存归约，再通过全局内存 <code>atomicAdd</code> 合并各块的部分和（Partial Sum）。</p>
+<p><code>upstream/lecture_009/segment_reduce.cu</code> 完整源码：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;iostream&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;cuda.h&gt;</span></span>
+
+<span class="hljs-meta">#<span class="hljs-keyword">define</span> BLOCK_DIM 1024</span>
+
+<span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">SharedMemoryReduction</span><span class="hljs-params">(<span class="hljs-type">float</span>* input, <span class="hljs-type">float</span>* output, <span class="hljs-type">int</span> n)</span> </span>{
+    __shared__ <span class="hljs-type">float</span> input_s[BLOCK_DIM]; 
+    <span class="hljs-type">unsigned</span> <span class="hljs-type">int</span> idx = blockIdx.x * blockDim.x + threadIdx.x; <span class="hljs-comment">// global index</span>
+    <span class="hljs-type">unsigned</span> <span class="hljs-type">int</span> t = threadIdx.x; <span class="hljs-comment">// index within a block</span>
+
+    <span class="hljs-comment">// Load elements into shared memory</span>
+    <span class="hljs-keyword">if</span> (idx &lt; n) {
+        input_s[t] = input[idx];
+    } <span class="hljs-keyword">else</span> {
+        input_s[t] = <span class="hljs-number">0.0f</span>;
+    }
+    __syncthreads();
+
+    <span class="hljs-comment">// Reduction in shared memory</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">unsigned</span> <span class="hljs-type">int</span> stride = blockDim.x / <span class="hljs-number">2</span>; stride &gt; <span class="hljs-number">0</span>; stride &gt;&gt;= <span class="hljs-number">1</span>) {
+        <span class="hljs-keyword">if</span> (t &lt; stride &amp;&amp; idx + stride &lt; n) {
+            input_s[t] += input_s[t + stride];
+        }
+        __syncthreads();
+    }
+
+    <span class="hljs-comment">// Reduction across blocks in global memory</span>
+    <span class="hljs-comment">// needs to be atomic to avoid contention</span>
+    <span class="hljs-keyword">if</span> (t == <span class="hljs-number">0</span>) {
+        <span class="hljs-built_in">atomicAdd</span>(output, input_s[<span class="hljs-number">0</span>]);
+    }
+}
+
+
+
+<span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">main</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-comment">// Size of the input data</span>
+    <span class="hljs-type">const</span> <span class="hljs-type">int</span> size = <span class="hljs-number">100000</span>;
+    <span class="hljs-type">const</span> <span class="hljs-type">int</span> bytes = size * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>);
+
+    <span class="hljs-comment">// Allocate memory for input and output on host</span>
+    <span class="hljs-type">float</span>* h_input = <span class="hljs-keyword">new</span> <span class="hljs-type">float</span>[size];
+    <span class="hljs-type">float</span>* h_output = <span class="hljs-keyword">new</span> <span class="hljs-type">float</span>;
+
+    <span class="hljs-comment">// Initialize input data on host</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; size; i++) {
+        h_input[i] = <span class="hljs-number">1.0f</span>; <span class="hljs-comment">// Example: Initialize all elements to 1</span>
+    }
+
+    <span class="hljs-comment">// Allocate memory for input and output on device</span>
+    <span class="hljs-type">float</span>* d_input;
+    <span class="hljs-type">float</span>* d_output;
+
+    <span class="hljs-built_in">cudaMalloc</span>(&amp;d_input, bytes);
+    <span class="hljs-built_in">cudaMalloc</span>(&amp;d_output, <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>));
+
+    <span class="hljs-comment">// Copy data from host to device</span>
+    <span class="hljs-type">float</span> zero = <span class="hljs-number">0.0f</span>;
+    <span class="hljs-built_in">cudaMemcpy</span>(d_output, &amp;zero, <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>), cudaMemcpyHostToDevice);
+    <span class="hljs-built_in">cudaMemcpy</span>(d_input, h_input, bytes, cudaMemcpyHostToDevice);
+
+    <span class="hljs-comment">// Launch the kernel</span>
+    <span class="hljs-type">int</span> numBlocks = (size + BLOCK_DIM - <span class="hljs-number">1</span>) / BLOCK_DIM;
+    SharedMemoryReduction&lt;&lt;&lt;numBlocks, BLOCK_DIM&gt;&gt;&gt;(d_input, d_output, size);
+
+    <span class="hljs-comment">// Copy result back to host</span>
+    <span class="hljs-built_in">cudaMemcpy</span>(h_output, d_output, <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>), cudaMemcpyDeviceToHost);
+
+    <span class="hljs-comment">// Print the result</span>
+    std::cout &lt;&lt; <span class="hljs-string">&quot;Sum is &quot;</span> &lt;&lt; *h_output &lt;&lt; std::endl;
+
+    <span class="hljs-comment">// Cleanup</span>
+    <span class="hljs-keyword">delete</span>[] h_input;
+    <span class="hljs-keyword">delete</span> h_output;
+    <span class="hljs-built_in">cudaFree</span>(d_input);
+    <span class="hljs-built_in">cudaFree</span>(d_output);
+
+    <span class="hljs-keyword">return</span> <span class="hljs-number">0</span>;
+}
+</code></pre>
+<p><strong>关键工程要点</strong>：</p>
+<ol>
+<li><strong>向上取整的网格尺寸与零填充（Zero Padding）</strong>：针对非 2 次幂长度 <code>size = 100000</code>，<code>numBlocks = (100000 + 1024 - 1) / 1024 = 98</code>。最后一个 Block 中 <code>idx &gt;= n</code> 的越界线程向 <code>input_s[t]</code> 写入加法单位元 <code>0.0f</code>，保证块内二分树归约安全无越界。</li>
+<li><strong>输出缓冲区的零初始化</strong>：由于核函数采用 <code>atomicAdd(output, input_s[0])</code> 累加而非覆盖写入，主函数在启动核函数前必须通过 <code>cudaMemcpy(d_output, &amp;zero, ...)</code>（或 <code>cudaMemset</code>）将 <code>d_output</code> 清零，否则会混入显存残留垃圾值。</li>
+<li><strong>私有化（Privatization）降低原子争用</strong>：如果让全部 100,000 个线程直接调用 <code>atomicAdd</code>，全局单点争用会彻底串行化整张 GPU。通过先在共享内存完成 1024 路归约，仅由每个块的 <code>t == 0</code> 线程执行一次 <code>atomicAdd</code>，原子操作次数直接缩减为 <code>98</code> 次（降低 $1024\times$）。</li>
+<li><strong>遗留的线程利用率缺陷</strong>：与阶段三相比，本版每个线程加载仅 1 个元素后就立刻进入 <code>stride = 512</code> 的循环——这意味着加载完成后的第一轮归约中，<strong>高半区 512 个线程什么算术也没做就直接闲置</strong>。下一阶段的“线程粗化”正是为了解决这一浪费。</li>
+</ol>
+<hr>
+<h3 id="35-阶段五线程粗化reducecoarseningcu">3.5 阶段五：线程粗化（<code>reduce_coarsening.cu</code>）</h3>
+<p>线程粗化（Thread Coarsening）让每个线程块处理 <code>COARSE_FACTOR</code> 倍的数据瓦片：每个线程先在一个串行循环中将多个元素累加到<strong>私有寄存器 <code>float sum</code></strong> 中，然后再写入共享内存执行块内树形归约。</p>
+<p><code>upstream/lecture_009/reduce_coarsening.cu</code> 完整源码：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;iostream&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;cuda.h&gt;</span></span>
+
+<span class="hljs-meta">#<span class="hljs-keyword">define</span> BLOCK_DIM 1024</span>
+<span class="hljs-meta">#<span class="hljs-keyword">define</span> COARSE_FACTOR 2</span>
+
+<span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">CoarsenedReduction</span><span class="hljs-params">(<span class="hljs-type">float</span>* input, <span class="hljs-type">float</span>* output, <span class="hljs-type">int</span> size)</span> </span>{
+    __shared__ <span class="hljs-type">float</span> input_s[BLOCK_DIM];
+
+    <span class="hljs-type">unsigned</span> <span class="hljs-type">int</span> i = blockIdx.x * blockDim.x * COARSE_FACTOR + threadIdx.x;
+    <span class="hljs-type">unsigned</span> <span class="hljs-type">int</span> t = threadIdx.x;
+    <span class="hljs-type">float</span> sum = <span class="hljs-number">0.0f</span>;
+
+    <span class="hljs-comment">// Reduce within a thread</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">unsigned</span> <span class="hljs-type">int</span> tile = <span class="hljs-number">0</span>; tile &lt; COARSE_FACTOR; ++tile) {
+        <span class="hljs-type">unsigned</span> <span class="hljs-type">int</span> index = i + tile * blockDim.x;
+        <span class="hljs-keyword">if</span> (index &lt; size) {
+            sum += input[index];
+        }
+    }
+
+    input_s[t] = sum;
+    __syncthreads();
+    
+    <span class="hljs-comment">//Reduce within a block</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">unsigned</span> <span class="hljs-type">int</span> stride = blockDim.x / <span class="hljs-number">2</span>; stride &gt; <span class="hljs-number">0</span>; stride &gt;&gt;= <span class="hljs-number">1</span>) {
+        <span class="hljs-keyword">if</span> (t &lt; stride) {
+            input_s[t] += input_s[t + stride];
+        }
+        __syncthreads();
+    }
+
+    <span class="hljs-comment">//Reduce over blocks</span>
+    <span class="hljs-keyword">if</span> (t == <span class="hljs-number">0</span>) {
+        <span class="hljs-built_in">atomicAdd</span>(output, input_s[<span class="hljs-number">0</span>]);
+    }
+}
+
+<span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">main</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-type">const</span> <span class="hljs-type">int</span> size = <span class="hljs-number">10000</span>;
+    <span class="hljs-type">const</span> <span class="hljs-type">int</span> bytes = size * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>);
+
+    <span class="hljs-comment">// Allocate memory for input and output on host</span>
+    <span class="hljs-type">float</span>* h_input = <span class="hljs-keyword">new</span> <span class="hljs-type">float</span>[size];
+    <span class="hljs-type">float</span>* h_output = <span class="hljs-keyword">new</span> <span class="hljs-type">float</span>;
+
+    <span class="hljs-comment">// Initialize input data on host</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; size; i++) {
+        h_input[i] = <span class="hljs-number">1.0f</span>;  <span class="hljs-comment">// Example: Initialize all elements to 1</span>
+    }
+
+    <span class="hljs-comment">// Allocate memory for input and output on device</span>
+    <span class="hljs-type">float</span>* d_input;
+    <span class="hljs-type">float</span>* d_output;
+    <span class="hljs-built_in">cudaMalloc</span>(&amp;d_input, bytes);
+    <span class="hljs-built_in">cudaMalloc</span>(&amp;d_output, <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>));
+
+    <span class="hljs-comment">// Copy data from host to device</span>
+    <span class="hljs-built_in">cudaMemcpy</span>(d_input, h_input, bytes, cudaMemcpyHostToDevice);
+    <span class="hljs-built_in">cudaMemset</span>(d_output, <span class="hljs-number">0</span>, <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>));  <span class="hljs-comment">// Initialize output to 0</span>
+
+    <span class="hljs-comment">// Launch the kernel with coarsening</span>
+    <span class="hljs-comment">// Adjust the launch configuration if necessary</span>
+    <span class="hljs-type">int</span> numBlocks = (size + BLOCK_DIM * COARSE_FACTOR - <span class="hljs-number">1</span>) / (BLOCK_DIM * COARSE_FACTOR);
+    CoarsenedReduction&lt;&lt;&lt;numBlocks, BLOCK_DIM&gt;&gt;&gt;(d_input, d_output, size);
+
+    <span class="hljs-comment">// Copy result back to host</span>
+    <span class="hljs-built_in">cudaMemcpy</span>(h_output, d_output, <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>), cudaMemcpyDeviceToHost);
+
+    <span class="hljs-comment">// Print the result</span>
+    std::cout &lt;&lt; <span class="hljs-string">&quot;Sum is &quot;</span> &lt;&lt; *h_output &lt;&lt; std::endl;
+
+    <span class="hljs-comment">// Cleanup</span>
+    <span class="hljs-keyword">delete</span>[] h_input;
+    <span class="hljs-keyword">delete</span> h_output;
+    <span class="hljs-built_in">cudaFree</span>(d_input);
+    <span class="hljs-built_in">cudaFree</span>(d_output);
+
+    <span class="hljs-keyword">return</span> <span class="hljs-number">0</span>;
+}
+</code></pre>
+<p><strong>三层硬件层次归约架构</strong>：</p>
+<p>本核函数清晰地体现了 GPU 归约的<strong>三级分层归约范式</strong>：</p>
+<ol>
+<li><strong>线程级寄存器归约（Thread-Level Register Reduction）</strong>：每个线程以 <code>blockDim.x</code> 为步长跨瓦片读取（<code>index = i + tile * blockDim.x</code>）。之所以按 <code>blockDim.x</code> 步长跳跃而非让单个线程连续读取 <code>COARSE_FACTOR</code> 个相邻元素，是为了保证在同一 <code>tile</code> 迭代下，<strong>同一 Warp 内的 32 个相邻线程访问的是完全连续的全局内存地址</strong>，维持 100% 内存合并度。累加全部在寄存器 <code>sum</code> 中完成，零共享内存访问、零同步开销。</li>
+<li><strong>块级共享内存归约（Block-Level Shared Memory Reduction）</strong>：所有线程将私有 <code>sum</code> 写入 <code>input_s[t]</code>（越界元素天然贡献 <code>0.0f</code>，因此树形循环中只需判断 <code>t &lt; stride</code>），执行 $\log_2(\text{BLOCK\_DIM})$ 轮无分歧、无 Bank 冲突的树形归约。</li>
+<li><strong>网格级原子归约（Grid-Level Atomic Reduction）</strong>：块数减少为原来的 $1 / \text{COARSE\_FACTOR}$，全局 <code>atomicAdd</code> 争用次数同步按比例下降。同时主函数改用更惯用的 <code>cudaMemset(d_output, 0, sizeof(float))</code> 完成清零。</li>
+</ol>
+<hr>
+<h3 id="36-阶段六多设备与多流流水线归约multistream-reducecu">3.6 阶段六：多设备与多流流水线归约（<code>multistream-reduce.cu</code>）</h3>
+<p>最后一版 CUDA 代码展示了如何利用 CUDA Streams（<code>cudaStream_t</code>）、多 GPU 设备切换（<code>cudaSetDevice</code>）、页锁定主机内存（<code>cudaMallocHost</code>）与异步传输（<code>cudaMemcpyAsync</code>），将上述 <code>CoarsenedReduction</code> 核函数编排为跨设备/多流并行流水线。</p>
+<p><code>upstream/lecture_009/multistream-reduce.cu</code> 完整源码：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;iostream&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;cuda.h&gt;</span></span>
+
+<span class="hljs-meta">#<span class="hljs-keyword">define</span> BLOCK_DIM 1024</span>
+<span class="hljs-meta">#<span class="hljs-keyword">define</span> COARSE_FACTOR 2</span>
+<span class="hljs-meta">#<span class="hljs-keyword">define</span> NUM_DEVICES 2</span>
+
+<span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">CoarsenedReduction</span><span class="hljs-params">(<span class="hljs-type">float</span>* input, <span class="hljs-type">float</span>* output, <span class="hljs-type">int</span> size)</span> </span>{
+    __shared__ <span class="hljs-type">float</span> input_s[BLOCK_DIM];
+
+    <span class="hljs-type">unsigned</span> <span class="hljs-type">int</span> i = blockIdx.x * blockDim.x * COARSE_FACTOR + threadIdx.x;
+    <span class="hljs-type">unsigned</span> <span class="hljs-type">int</span> t = threadIdx.x;
+    <span class="hljs-type">float</span> sum = <span class="hljs-number">0.0f</span>;
+
+    <span class="hljs-comment">// Reduce within a thread</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">unsigned</span> <span class="hljs-type">int</span> tile = <span class="hljs-number">0</span>; tile &lt; COARSE_FACTOR; ++tile) {
+        <span class="hljs-type">unsigned</span> <span class="hljs-type">int</span> index = i + tile * blockDim.x;
+        <span class="hljs-keyword">if</span> (index &lt; size) {
+            sum += input[index];
+        }
+    }
+
+    input_s[t] = sum;
+    __syncthreads();
+
+    <span class="hljs-comment">// Reduce within a block</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">unsigned</span> <span class="hljs-type">int</span> stride = blockDim.x / <span class="hljs-number">2</span>; stride &gt; <span class="hljs-number">0</span>; stride &gt;&gt;= <span class="hljs-number">1</span>) {
+        <span class="hljs-keyword">if</span> (t &lt; stride) {
+            input_s[t] += input_s[t + stride];
+        }
+        __syncthreads();
+    }
+
+    <span class="hljs-comment">// Reduce over blocks</span>
+    <span class="hljs-keyword">if</span> (t == <span class="hljs-number">0</span>) {
+        <span class="hljs-built_in">atomicAdd</span>(output, input_s[<span class="hljs-number">0</span>]);
+    }
+}
+
+<span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">main</span><span class="hljs-params">()</span> </span>{
+    <span class="hljs-type">const</span> <span class="hljs-type">int</span> size = <span class="hljs-number">10000</span>;
+    <span class="hljs-type">const</span> <span class="hljs-type">int</span> bytes = size * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>);
+
+    <span class="hljs-comment">// Allocate memory for input and output on host</span>
+    <span class="hljs-type">float</span>* h_input = <span class="hljs-keyword">new</span> <span class="hljs-type">float</span>[size];
+    <span class="hljs-type">float</span>* h_output = <span class="hljs-keyword">new</span> <span class="hljs-type">float</span>;
+
+    <span class="hljs-comment">// Initialize input data on host</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; size; i++) {
+        h_input[i] = <span class="hljs-number">1.0f</span>;  <span class="hljs-comment">// Example: Initialize all elements to 1</span>
+    }
+
+    <span class="hljs-comment">// Create CUDA streams for pipelining</span>
+    cudaStream_t streams[NUM_DEVICES];
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; NUM_DEVICES; ++i) {
+        <span class="hljs-built_in">cudaSetDevice</span>(i);
+        <span class="hljs-built_in">cudaStreamCreate</span>(&amp;streams[i]);
+    }
+
+    <span class="hljs-comment">// Allocate memory for input and output on each device</span>
+    <span class="hljs-type">float</span>* d_input[NUM_DEVICES];
+    <span class="hljs-type">float</span>* d_output[NUM_DEVICES];
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; NUM_DEVICES; ++i) {
+        <span class="hljs-built_in">cudaSetDevice</span>(i);
+        <span class="hljs-built_in">cudaMalloc</span>(&amp;d_input[i], bytes);
+        <span class="hljs-built_in">cudaMalloc</span>(&amp;d_output[i], <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>));
+        <span class="hljs-built_in">cudaMemset</span>(d_output[i], <span class="hljs-number">0</span>, <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>));  <span class="hljs-comment">// Initialize output to 0</span>
+    }
+
+    <span class="hljs-comment">// Copy data from host to each device</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; NUM_DEVICES; ++i) {
+        <span class="hljs-built_in">cudaSetDevice</span>(i);
+        <span class="hljs-built_in">cudaMemcpyAsync</span>(d_input[i], h_input, bytes, cudaMemcpyHostToDevice, streams[i]);
+    }
+
+    <span class="hljs-comment">// Launch the kernel with coarsening on each device</span>
+    <span class="hljs-type">int</span> numBlocks = (size + BLOCK_DIM * COARSE_FACTOR - <span class="hljs-number">1</span>) / (BLOCK_DIM * COARSE_FACTOR);
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; NUM_DEVICES; ++i) {
+        <span class="hljs-built_in">cudaSetDevice</span>(i);
+        CoarsenedReduction&lt;&lt;&lt;numBlocks, BLOCK_DIM, <span class="hljs-number">0</span>, streams[i]&gt;&gt;&gt;(d_input[i], d_output[i], size);
+    }
+
+    <span class="hljs-comment">// Copy results back to host from each device</span>
+    <span class="hljs-type">float</span>* d_output_host[NUM_DEVICES];
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; NUM_DEVICES; ++i) {
+        <span class="hljs-built_in">cudaMallocHost</span>(&amp;d_output_host[i], <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>));
+        <span class="hljs-built_in">cudaSetDevice</span>(i);
+        <span class="hljs-built_in">cudaMemcpyAsync</span>(d_output_host[i], d_output[i], <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>), cudaMemcpyDeviceToHost, streams[i]);
+    }
+
+    <span class="hljs-comment">// Wait for all streams to complete</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; NUM_DEVICES; ++i) {
+        <span class="hljs-built_in">cudaSetDevice</span>(i);
+        <span class="hljs-built_in">cudaStreamSynchronize</span>(streams[i]);
+    }
+
+    <span class="hljs-comment">// Sum the results from each device on the host</span>
+    <span class="hljs-type">float</span> final_sum = <span class="hljs-number">0.0f</span>;
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; NUM_DEVICES; ++i) {
+        final_sum += *d_output_host[i];
+    }
+
+    <span class="hljs-comment">// Print the result</span>
+    std::cout &lt;&lt; <span class="hljs-string">&quot;Sum is &quot;</span> &lt;&lt; final_sum &lt;&lt; std::endl;
+
+    <span class="hljs-comment">// Cleanup</span>
+    <span class="hljs-keyword">delete</span>[] h_input;
+    <span class="hljs-keyword">delete</span> h_output;
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; NUM_DEVICES; ++i) {
+        <span class="hljs-built_in">cudaSetDevice</span>(i);
+        <span class="hljs-built_in">cudaFree</span>(d_input[i]);
+        <span class="hljs-built_in">cudaFree</span>(d_output[i]);
+        <span class="hljs-built_in">cudaFreeHost</span>(d_output_host[i]);
+        <span class="hljs-built_in">cudaStreamDestroy</span>(streams[i]);
+    }
+
+    <span class="hljs-keyword">return</span> <span class="hljs-number">0</span>;
+}
+</code></pre>
+<p><strong>上游示例代码的三个关键生产级工程陷阱标注</strong>：</p>
+<p>本文件忠实保留了上游演示代码，在实际生产系统中移植该模式时必须修正以下三处细节：</p>
+<ol>
+<li><strong>输入数据未切分导致结果翻倍</strong>：第 71–74 行将完整的 <code>h_input</code>（全部 <code>size = 10000</code> 个元素）分别拷贝到了 2 张 GPU 上，每张卡各自算出 <code>10000</code>，最后主机相加输出 <code>20000</code> 而非 <code>10000</code>。正确的多卡分片应当按 <code>chunk = size / NUM_DEVICES</code> 切片，第 <code>i</code> 张卡仅拷贝 <code>h_input + i * chunk</code> 并传入对应 <code>chunk</code> 长度。</li>
+<li><strong>可分页主机内存阻塞真正异步拷贝</strong>：第 86 行输出缓冲区使用了页锁定内存（Pinned Memory）<code>cudaMallocHost</code>，因此 D2H 的 <code>cudaMemcpyAsync</code> 可由 DMA 引擎真正异步执行；但第 45 行的输入 <code>h_input</code> 仍由普通 <code>new float[size]</code>（可分页内存，Pageable Memory）分配。根据 CUDA Runtime 规范，源/目的为可分页内存时，<code>cudaMemcpyAsync</code> 会退化为在主机端同步等待暂存拷贝完成，无法实现跨流重叠。生产中应将 <code>h_input</code> 同样替换为 <code>cudaMallocHost</code>。</li>
+<li><strong>默认流隐式同步与冗余分配</strong>：第 67 行使用同步版 <code>cudaMemset</code>（作用于默认流 <code>stream 0</code>），应替换为 <code>cudaMemsetAsync(d_output[i], 0, sizeof(float), streams[i])</code> 以避免与非默认流产生隐式串行化；此外第 46 行的 <code>h_output</code> 分配后未被使用，可直接移除。</li>
+</ol>
+<hr>
+<h2 id="4-现代编译器视角使用-torchcompile-检视-triton-归约代码生成">4. 现代编译器视角：使用 <code>torch.compile</code> 检视 Triton 归约代码生成</h2>
+<p>手写 6 阶段 CUDA 归约核函数有助于吃透硬件底层，但在 PyTorch 2.x 生态中，日常业务中的归约与融合算子（如 <code>sum</code>、<code>mean</code>、<code>LayerNorm</code>、<code>Softmax</code>）通常由编译器自动生成。上游脚本 <code>upstream/lecture_009/reduce_compile.py</code> 演示了如何仅用一行环境变量 <code>TORCH_LOGS=&quot;output_code&quot;</code> 导出 TorchInductor 生成的底层 Triton 归约内核源码：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># TORCH_LOGS=&quot;output_code&quot; python reduce_compile.py</span>
+<span class="hljs-keyword">import</span> torch 
+
+<span class="hljs-meta">@torch.compile</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">f</span>(<span class="hljs-params">a</span>):
+    c = torch.<span class="hljs-built_in">sum</span>(a)
+    <span class="hljs-keyword">return</span> c
+
+f(torch.randn(<span class="hljs-number">10</span>).cuda())
+</code></pre>
+<p>运行 <code>TORCH_LOGS=&quot;output_code&quot; python reduce_compile.py</code> 后，TorchInductor 会根据归约维度长度自动选择两类代码生成策略：</p>
+<ul>
+<li><strong>持久化单趟归约（Persistent Reduction，<code>triton_per_fused_sum_0</code>）</strong>：当归约维度较短（如本例中的 <code>10</code> 个元素，向上对齐到 2 次幂 <code>RBLOCK = 16</code>）时，Inductor 生成无需循环的单块持久化核函数：直接通过带掩码的 <code>tl.load(in_ptr0 + rindex, rmask, other=0.0)</code> 加载并自动零填充，再调用 <code>tl.sum(tmp0, 0)</code>。</li>
+<li><strong>循环分块归约（Looped Reduction，<code>triton_red_fused_sum_0</code>）</strong>：当归约维度超过单次寄存器/共享内存容量（如数百万元素）时，Inductor 自动应用类似 <code>reduce_coarsening.cu</code> 的循环累加策略，在寄存器中分块累加 <code>RBLOCK</code> 后再执行树形归约，并在必要时自动拆分为多块两阶段归约（Split-Reduction）。</li>
+<li><strong>底层 PTX 降级</strong>：Triton 编译器会自动将 <code>tl.sum</code> 降级为 Warp 级洗牌指令（<code>shfl.sync.bfly.b32</code> / Hopper 架构的 <code>redux.sync.add</code>）结合极少量的 Shared Memory 跨 Warp 归约，彻底省去了手工管理 <code>__syncthreads()</code> 和尾部分支的繁琐工作。</li>
+</ul>
+<hr>
+<h2 id="5-本讲全部源码文件清单与核心要点总结">5. 本讲全部源码文件清单与核心要点总结</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">类别</th>
+<th style="text-align:left">上游文件</th>
+<th style="text-align:left">核心主题</th>
+<th style="text-align:left">关键技术与结论</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">概念抽象</td>
+<td style="text-align:left"><code>torch_reductions.py</code></td>
+<td style="text-align:left">通用归约原语</td>
+<td style="text-align:left"><code>reduce(data, identity, op)</code> 与加/乘/最大/最小单位元</td>
+</tr>
+<tr>
+<td style="text-align:left">数值精度</td>
+<td style="text-align:left"><code>accuracy.py</code></td>
+<td style="text-align:left">FP16 吞噬效应</td>
+<td style="text-align:left"><code>1000.0 + 1e-3</code> 在 FP16 中退化为 <code>1000.0</code>（$\text{ULP} = 0.5$）</td>
+</tr>
+<tr>
+<td style="text-align:left">数值稳定性</td>
+<td style="text-align:left"><code>nondeterminism.py</code></td>
+<td style="text-align:left">浮点非结合律与非确定性</td>
+<td style="text-align:left">正序 <code>0.0</code> vs 逆序 <code>9.999999999999997e-20</code>，揭示 <code>atomicAdd</code> 顺序风险</td>
+</tr>
+<tr>
+<td style="text-align:left">数值稳定性</td>
+<td style="text-align:left"><code>sensitivity.py</code></td>
+<td style="text-align:left">求和顺序敏感性实验</td>
+<td style="text-align:left">同组数据演示极端量级抵消对运算顺序的高度敏感性</td>
+</tr>
+<tr>
+<td style="text-align:left">CUDA 阶段 1</td>
+<td style="text-align:left"><code>simple_reduce.cu</code></td>
+<td style="text-align:left">交错寻址树形归约</td>
+<td style="text-align:left">$O(\log_2 N)$ 并行框架，但存在严重 Warp 分歧与非合并访存</td>
+</tr>
+<tr>
+<td style="text-align:left">CUDA 阶段 2</td>
+<td style="text-align:left"><code>control_divergence_reduce.cu</code></td>
+<td style="text-align:left">收敛式顺序寻址</td>
+<td style="text-align:left"><code>stride /= 2</code> + <code>t &lt; stride</code>，消除分歧（<code>stride &gt;= 32</code>）并实现合并访存</td>
+</tr>
+<tr>
+<td style="text-align:left">CUDA 阶段 3</td>
+<td style="text-align:left"><code>shared_reduce.cu</code></td>
+<td style="text-align:left">共享内存 + 首次加载归约</td>
+<td style="text-align:left">4 KB SMEM 无 Bank 冲突归约，解析小规模下 L1 吞吐与墙钟时间的背离</td>
+</tr>
+<tr>
+<td style="text-align:left">CUDA 阶段 4</td>
+<td style="text-align:left"><code>segment_reduce.cu</code></td>
+<td style="text-align:left">多块分段归约</td>
+<td style="text-align:left">零填充支持任意长度 $N$，块内 SMEM 私有化 + 块间 <code>atomicAdd</code></td>
+</tr>
+<tr>
+<td style="text-align:left">CUDA 阶段 5</td>
+<td style="text-align:left"><code>reduce_coarsening.cu</code></td>
+<td style="text-align:left">线程粗化</td>
+<td style="text-align:left">寄存器跨瓦片合并加载累加，减少 Block 数、屏障与原子操作</td>
+</tr>
+<tr>
+<td style="text-align:left">CUDA 阶段 6</td>
+<td style="text-align:left"><code>multistream-reduce.cu</code></td>
+<td style="text-align:left">多设备多流异步归约</td>
+<td style="text-align:left"><code>cudaStream_t</code> + <code>cudaMemcpyAsync</code> + <code>cudaMallocHost</code> 流水线及 3 处生产陷阱</td>
+</tr>
+<tr>
+<td style="text-align:left">编译器工具</td>
+<td style="text-align:left"><code>reduce_compile.py</code></td>
+<td style="text-align:left"><code>torch.compile</code> 归约生成</td>
+<td style="text-align:left"><code>TORCH_LOGS=&quot;output_code&quot;</code> 检视 TorchInductor 自动生成的 Triton 归约代码</td>
+</tr>
+</tbody>
+</table></div>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-008/"><span class="pager-dir">← 上一讲 (L08)</span><span class="pager-title">L08 CUDA 性能优化清单</span></a>
+        <a class="pager-card next" href="../lecture-012/"><span class="pager-dir">下一讲 (L12) →</span><span class="pager-title">L12 FlashAttention 手写实现</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-归约reduction的代数抽象与通用模式">1. 归约（Reduction）的代数抽象与通用模式</a></li><li class="toc-h3"><a href="#11-通用归约原语示例torchreductionspy">1.1 通用归约原语示例（torch_reductions.py）</a></li><li class="toc-h2"><a href="#2-浮点精度结合律失效与-gpu-非确定性">2. 浮点精度、结合律失效与 GPU 非确定性</a></li><li class="toc-h3"><a href="#21-fp32-与-fp16-的大数吃小数现象accuracypy">2.1 FP32 与 FP16 的大数吃小数现象（accuracy.py）</a></li><li class="toc-h3"><a href="#22-浮点非结合律与并行执行非确定性nondeterminismpy-amp-sensitivitypy">2.2 浮点非结合律与并行执行非确定性（nondeterminism.py &amp;amp; sensitivity.py）</a></li><li class="toc-h2"><a href="#3-cuda-并行归约内核的六阶段渐进演化">3. CUDA 并行归约内核的六阶段渐进演化</a></li><li class="toc-h3"><a href="#31-阶段一朴素交错寻址归约simplereducecu">3.1 阶段一：朴素交错寻址归约（simple_reduce.cu）</a></li><li class="toc-h3"><a href="#32-阶段二收敛式顺序寻址消除分支分歧controldivergencereducecu">3.2 阶段二：收敛式顺序寻址消除分支分歧（control_divergence_reduce.cu）</a></li><li class="toc-h3"><a href="#33-阶段三共享内存与加载即首次归约sharedreducecu">3.3 阶段三：共享内存与加载即首次归约（shared_reduce.cu）</a></li><li class="toc-h3"><a href="#34-阶段四任意长度多块分段归约与原子累加segmentreducecu">3.4 阶段四：任意长度多块分段归约与原子累加（segment_reduce.cu）</a></li><li class="toc-h3"><a href="#35-阶段五线程粗化reducecoarseningcu">3.5 阶段五：线程粗化（reduce_coarsening.cu）</a></li><li class="toc-h3"><a href="#36-阶段六多设备与多流流水线归约multistream-reducecu">3.6 阶段六：多设备与多流流水线归约（multistream-reduce.cu）</a></li><li class="toc-h2"><a href="#4-现代编译器视角使用-torchcompile-检视-triton-归约代码生成">4. 现代编译器视角：使用 torch.compile 检视 Triton 归约代码生成</a></li><li class="toc-h2"><a href="#5-本讲全部源码文件清单与核心要点总结">5. 本讲全部源码文件清单与核心要点总结</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/widgets.js"></script>
+</body>
+</html>

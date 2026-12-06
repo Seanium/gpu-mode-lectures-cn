@@ -1,0 +1,808 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 4: GPU 计算与内存架构导论 · 完整讲义版 · GPU MODE</title>
+  <meta name="description" content="Thomas Viehmann · PMPP Ch.4–5、SM 调度、Warp 执行、Global/Shared Memory 与 Roofline" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>完整讲义版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lecture-004/" class="">交互精学版</a>
+        <a href="./" class="active">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_004" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link active" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L04 · 完整讲义版</div>
+        <h1 class="chapter-title">Lecture 4: GPU 计算与内存架构导论</h1>
+        <p class="chapter-subtitle">Thomas Viehmann · PMPP Ch.4–5、SM 调度、Warp 执行、Global/Shared Memory 与 Roofline</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_004" target="_blank" rel="noopener">gpu-mode/lectures/lecture_004 ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lecture-004/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲为 <strong>GPU MODE Session 4（2024 年 2 月 3 日）</strong>，由 <strong>Thomas Viehmann</strong>（MathInf GmbH）主讲，核心内容基于教材 <em>Programming Massively Parallel Processors</em>（PMPP，Wen-mei W. Hwu、David B. Kirk、Izzat El Hajj 著）<strong>第 4 章（计算架构与调度）</strong>与<strong>第 5 章（内存架构与数据局部性）</strong>，并结合完整的 PyTorch <code>load_inline</code> CUDA 实战 Notebook（基于第 3 讲 Jeremy Howard 的代码框架扩展），从 SM 硬件微架构、Warp 执行与分支发散、占用率与资源平衡、Roofline 性能模型，一路推演到算子融合与共享内存分块矩阵乘法（Tiled Matmul）。</p>
+<hr>
+<h2 id="第一部分-第-4-章计算架构与调度如何让整块-gpu-满载运行">第一部分 · 第 4 章：计算架构与调度（如何让整块 GPU 满载运行）</h2>
+<h3 id="11-cpu-核心-vs-gpu-流多处理器sm">1.1 CPU 核心 vs GPU 流多处理器（SM）</h3>
+<p>从高层微架构定位看，CPU 核心（CPU Core）针对单线程低延迟优化，将大量芯片面积投入<strong>大容量缓存（Large Cache）</strong>、<strong>乱序执行控制逻辑（Out-of-order Control Logic）</strong>、<strong>分支预测器（Branch Predictor）</strong>和<strong>内存预取器（Memory Prefetcher）</strong>，仅配少量算术逻辑单元（ALU）和单一执行上下文（Execution Context）。</p>
+<p>相比之下，GPU 的<strong>流多处理器（Streaming Multiprocessor, SM）</strong>针对大规模吞吐量优化：多个并行 ALU 共享同一套<strong>取指/译码前端（Fetch / Decode）</strong>，配备大量细粒度的每线程执行上下文（CTX）以及面向线程块的共享执行上下文（Shared Execution Context）。</p>
+<ul>
+<li><strong>硬件对应关系</strong>：在实际芯片规模上，<strong>1 个现代 SM 大致相当于 4 个精简向量化“CPU Core”</strong>（即 4 个 SM 子分区 / Sub-partitions）。</li>
+<li><strong>程序计数器（PC）的演进</strong>：在早期架构（<strong>$\le$ Pascal</strong>）中，同一 Warp 内的所有线程共享单个程序计数器；从 <strong>Volta 及之后架构</strong>起，每个线程都拥有独立的程序计数器（Independent Thread Scheduling）。</li>
+</ul>
+<h3 id="12-cuda-gpu-顶层架构与-rtx-3090ga102芯片剖面">1.2 CUDA GPU 顶层架构与 RTX 3090（GA102）芯片剖面</h3>
+<p>根据 PMPP <strong>Figure 4.1（CUDA GPU 顶层架构）</strong>，一颗 CUDA GPU 由多组并行的 <strong>SM</strong> 构成：每个 SM 内部包含控制单元（Control）、并行计算单元阵列以及片上存储器（Memory）；所有 SM 通过片上互连网络经由多组 Load/Store 单元共同访问大容量的<strong>全局内存（Global Memory）</strong>。</p>
+<p>以课程实战所用的 <strong>NVIDIA RTX 3090（Ampere 架构 GA102 芯片）</strong> 为例，其芯片级组织如下：</p>
+<ul>
+<li><strong>主机接口与全局调度</strong>：顶部为 PCI Express 4.0 Host Interface 与 <strong>GigaThread Engine</strong>（负责将 Grid 中的 Thread Blocks 分发至各个 SM）。</li>
+<li><strong>82 个流多处理器（SM）</strong>：完整 GA102 晶片由 7 个 GPC（Graphics Processing Cluster）组成，每个 GPC 含 6 个 TPC（每 TPC 含 2 个 SM），共 84 个 SM；RTX 3090 产品规格启用了 <strong>82 个 SM</strong>。</li>
+<li><strong>统一的共享 L2 缓存</strong>：芯片中央为 <strong>1 个所有 SM 共享的 L2 Cache</strong>，两侧分布多组显存控制器（Memory Controller），底部配有 High-Speed Hub 与 4 条 x4 NVLink 链路。</li>
+<li><strong>消费级 GPU 的 FP64 硬件限制</strong>：消费级/非数据中心 GPU 几乎不配置 FP64 双精度浮点单元。GA102 白皮书特别指出，完整 GA102 仅配备 168 个 FP64 单元（<strong>每 SM 仅 2 个 FP64 单元，而 FP32 单元高达 128 个</strong>），因此 <strong>FP64 的理论 TFLOP 吞吐仅为 FP32 的 $1/64$</strong>。这极少数 FP64 硬件单元仅用于确保任何包含 FP64 指令（含 FP64 Tensor Core 代码）的程序都能正确执行，而非追求双精度性能。</li>
+</ul>
+<h3 id="13-流多处理器ga10x-sm内部微架构">1.3 流多处理器（GA10x SM）内部微架构</h3>
+<p>依据 GA102 白皮书 <strong>Figure 3（GA10x Streaming Multiprocessor）</strong>，每个 SM 划分为 <strong>4 个对称的子分区（Processing Blocks / Sub-partitions）</strong>，关键执行规则与资源规格如下：</p>
+<ol>
+<li><strong>线程块（Thread Block）到 SM 的绑定</strong>：
+<ul>
+<li>每个 Thread Block 必须完整分配到<strong>同一个 SM</strong> 上执行（GA102 每 SM 最多同时驻留 <strong>1536 个线程</strong>）。</li>
+<li>编程模型不提供对 Grid 内各 Block 执行次序和物理 SM 落点的控制权（注：从 Hopper 架构起引入了 Thread Block Clusters/Groups 以支持跨 SM 协作）。</li>
+</ul>
+</li>
+<li><strong>Warp 调度与指令发射</strong>：
+<ul>
+<li>SM 内有 4 个子分区，每个子分区配备独立的 <code>L0 I-Cache + Warp Scheduler + Dispatch (32 thread/clk)</code>。</li>
+<li>每个时钟周期最多有 <strong>4 个 Warp（或部分 Warp）</strong>同时执行计算；同一时刻在同一子分区执行的线程<strong>共享同一条指令</strong>（即便 Volta+ 架构赋予了每线程独立 PC，同一周期被发射的活跃子集仍共享指令）。</li>
+</ul>
+</li>
+<li><strong>计算单元（每子分区 / 每 SM）</strong>：
+<ul>
+<li>每个子分区拥有 <strong>32 个 FP32 单元</strong>（正好对应 Warp 内每线程 1 个），其中 <strong>16 个为 FP32/INT32 混合单元</strong>，另 <strong>16 个为纯 FP32 单元</strong>（整颗 SM 合计 128 个 FP32、64 个 INT32）。</li>
+<li>每个子分区还配备 <strong>1 个第 3 代 Tensor Core</strong>、<strong>4 个 LD/ST 访存单元</strong>以及 <strong>1 个特殊函数单元（SFU）</strong>。</li>
+</ul>
+</li>
+<li><strong>寄存器文件（Register File）</strong>：
+<ul>
+<li>每个子分区拥有 <strong>16K（16,384）个 32-bit 寄存器</strong>（整 SM 合计 64K 个 32-bit 寄存器），由调度到该 SM 上的所有线程块和线程共享分配。</li>
+</ul>
+</li>
+<li><strong>片上 L1 数据缓存与共享内存（Shared Memory）</strong>：
+<ul>
+<li>4 个子分区共享位于 SM 底部的 <strong>128 KB 统一片上 SRAM 硬件</strong>（同时连接 4 个纹理单元 <code>Tex</code> 与 1 个第 2 代 <code>RT Core</code>）。</li>
+<li>Shared Memory 容量可在 <strong><code>0 / 8 / 16 / 32 / 64 / 100 KB</code></strong> 档位之间按需配置，剩余容量（始终 $\ge 28\text{ KB}$）自动分配给 L1 Data Cache。</li>
+</ul>
+</li>
+</ol>
+<h3 id="14-warp-分支发散warp-divergence与同步原语">1.4 Warp 分支发散（Warp Divergence）与同步原语</h3>
+<p>考虑同一 Warp 内发生条件分支的典型代码：</p>
+<pre><code class="hljs">if (threadIdx.x &lt; 4) {
+    A;
+    B;
+} else {
+    X;
+    Y;
+}
+Z;
+</code></pre>
+<p>不同代际 GPU 架构对上述分歧的处理机制截然不同：</p>
+<h4>1. Pascal 及之前架构（$\le$ Pascal）</h4>
+<ul>
+<li><strong>单 PC + 活跃掩码（Active Mask）</strong>：Warp 内所有线程共享同一个程序计数器，硬件通过活跃掩码屏蔽未命中的分支线程。</li>
+<li>执行路径严格串行化：首先仅激活满足 <code>threadIdx.x &lt; 4</code> 的线程执行 <code>A; B;</code>，随后翻转掩码激活其余线程执行 <code>X; Y;</code>。</li>
+<li><strong>自动重汇聚（Automatic Reconvergence）</strong>：离开 <code>if-else</code> 结构后，硬件自动在汇聚点合并全部线程，同步执行 <code>Z;</code>。</li>
+<li><strong>重要警告</strong>：切勿在未指定参与掩码的情况下，于 <code>if</code> 分支内部执行线程间通信或同步操作（极易导致死锁或未定义行为）。</li>
+<li><strong>注记（N.B.）</strong>：由于 GPU 指令集支持条件/谓词化（Predicated）执行及加载/存储指令，诸如 <code>(cond ? x[i] : 0.f)</code> 的典型边界判断模式会被编译器直接翻译为条件指令，<strong>不会引发真正的 Warp 控制流发散</strong>。</li>
+</ul>
+<h4>2. Volta 及之后架构（$\ge$ Volta：独立线程调度）</h4>
+<ul>
+<li><strong>每线程独立程序计数器（Per-thread PC）</strong>：硬件追踪 Warp 内每条线程各自的 PC，并在调度时按当前 PC 相同的线程子集分组发射执行。</li>
+<li><strong>无自动重汇聚，但延迟隐藏可能更优</strong>：两个分支的指令可以交错执行（例如先执行 <code>A;</code>，再执行 <code>X;</code>，接着 <code>B;</code>，再 <code>Y;</code>，之后满足条件的线程可能直接先执行 <code>Z;</code>，而另一组线程稍后才执行 <code>Z;</code>）。如果两个分支都需要从 DRAM 加载数据，这种交错执行能带来更好的内存延迟隐藏。</li>
+<li><strong>显式重汇聚与同步规则</strong>：
+<ul>
+<li>由于不再保证自动重汇聚，若需要在分支结束后重新对齐整个 Warp，必须显式调用 <strong><code>__syncwarp()</code></strong>。</li>
+<li>Warp 级线程间通信原语（例如 Shuffle 指令 <code>__shfl_sync</code>）同样会同步所有参与通信的线程。</li>
+<li><strong><code>__syncthreads()</code></strong> 同步的是<strong>整个 Thread Block 内的全部线程</strong>，而不仅仅是单个 Warp。</li>
+</ul>
+</li>
+</ul>
+<h4>3. 变长循环上限导致的分歧</h4>
+<p>即便没有显式的 <code>if-else</code>，循环次数因线程而异同样会触发 Warp Divergence（PMPP 经典示例，pre-Volta 图示）：</p>
+<pre><code class="hljs">N = a[threadIdx.x];
+for (i = 0; i &lt; N; ++i) {
+    A;
+}
+</code></pre>
+<p>假设同一个 Warp 的 32 条线程读取到的循环上限依次为 <code>N = 8, 6, 7, 4, 5, 6, 8, ..., 7</code>。在前 4 轮迭代中全部线程处于活跃状态；从第 5 轮起，已完成循环的线程（如 <code>N = 4</code> 的线程）进入非活跃屏蔽状态，但仍占用硬件执行槽位。<strong>在 Warp 内最慢的那条线程完成全部 8 次迭代之前，整个 Warp 都无法结束并释放资源。</strong></p>
+<h3 id="15-线程块映射二维线程线性化与透明可扩展性">1.5 线程块映射、二维线程线性化与透明可扩展性</h3>
+<p>课件通过 PMPP 第 4 章的三幅核心架构图明确了软件线程网格到硬件执行的映射规则：</p>
+<ol>
+<li><strong>PMPP Figure 4.2（线程块到 SM 的分配）</strong>：每个线程块包含线程 <code>t0, t1, t2, ..., tm</code>，整块被指派给某个 SM；单个 SM 可以同时接纳并并发驻留多个线程块，只要其线程数、寄存器和共享内存总量不超限。</li>
+<li><strong>PMPP Figure 4.7（二维线程块的线性布局）</strong>：逻辑上按二维组织的线程块（如 $4 \times 4$ 的 $T_{0,0} \dots T_{3,3}$）在划分为 Warp 时，按<strong>行主序（Row-Major）</strong>展开为一维线性顺序：
+\[T_{0,0}, T_{0,1}, T_{0,2}, T_{0,3}, T_{1,0}, T_{1,1}, T_{1,2}, T_{1,3}, T_{2,0}, \dots, T_{3,3}\]
+即 <strong><code>threadIdx.x</code> 是变化最快的维度</strong>，线性线程号为 $\text{tid} = \text{threadIdx.y} \times \text{blockDim.x} + \text{threadIdx.x}$（3D 时加上 $\text{threadIdx.z} \times \text{blockDim.y} \times \text{blockDim.x}$），硬件每连续 32 个线性线程组成一个 Warp。</li>
+<li><strong>PMPP Figure 4.5（块间无同步约束带来的透明可扩展性，Transparent Scalability）</strong>：由于 CUDA 规定 Grid 内不同 Block 之间没有内置屏障同步约束，每个 Block 可以相对于其他 Block 以任意顺序执行。因此同一个包含 8 个 Block（Block 0–7）的内核，在仅有 2 个 SM 的低端设备上会自动分 4 波依次执行，而在 4 个 SM 的高端设备上则自动分 2 波并行执行，无需修改一行代码即可透明扩展性能。</li>
+</ol>
+<h3 id="16-获取高占用率occupancy与资源平衡清单">1.6 获取高占用率（Occupancy）与资源平衡清单</h3>
+<p>要让 GPU 硬件保持高利用率，必须同时平衡多维资源约束：</p>
+<ul>
+<li><strong>充足的线程块数量</strong>：RTX 3090 拥有 82 个 SM（对比嵌入式平台 Jetson Xavier 仅有 8 个 Volta SM），Grid 中必须启动足够多的 Block 才能填满所有 SM 并实现负载均衡。</li>
+<li><strong>合理的 Block 大小</strong>：GA102 每 SM 最多调度 <strong>1536 个线程</strong>（部分其他架构如 A100/H100 为 2048 线程），因此通常优先选择 <strong>$< 512$（或能整除 1536）的 2 的幂次</strong>作为 Block 线程数（例如 128、256、512 分别对应 12、6、3 个 Block，可满载 1536 线程；而 1024 线程每 SM 仅能放 1 个 Block，浪费 1/3 槽位）。</li>
+<li><strong>消除分支发散</strong>：尽量避免 Warp Divergence，确保每个周期发射的指令都能驱动完整的 32 条线程有效计算。</li>
+<li><strong>规避低吞吐数据类型</strong>：在 Gx102（GeForce / 工作站系列 GPU）上尽量避免使用 <strong>FP64</strong> 与 <strong>INT64</strong> 运算。</li>
+<li><strong>平衡 Shared Memory 与 Register File 消耗</strong>：这两类片上资源直接决定单个 SM 上能并发驻留的 Block 数量。
+<ul>
+<li>可使用 CUDA 的 <strong><code>__launch_bounds__</code></strong>（或在 PyTorch C++ 扩展中使用 <code>C10_LAUNCH_BOUNDS</code>）告知编译器每个 Block 的最大线程数及期望每 SM 最小活跃 Block 数，引导编译器控制每线程寄存器分配量；但需谨防过度限制引发<strong>寄存器溢出（Register Spill）</strong>到慢速本地内存，反而导致性能骤降。</li>
+</ul>
+</li>
+<li><strong>占用率分析工具</strong>：早期开发者通过 NVIDIA 提供的 Excel 表格手动核算占用率，如今该功能已完整集成在 <strong>Nsight Compute</strong> 中。</li>
+<li><strong>运行时查询硬件属性</strong>：在 PyTorch 中可调用 <code>torch.cuda.get_device_properties(&lt;gpu_num&gt;)</code> 获取设备参数（例如 <code>max_threads_per_multi_processor</code>）；原生 CUDA Runtime API（<code>cudaGetDeviceProperties</code>，详见 <a href="https://developer.download.nvidia.com/compute/DevZone/docs/html/C/doc/html/group__CUDART__DEVICE_g5aa4f47938af8276f08074d09b7d520c.html">CUDA Device Management 文档</a>）提供了更为详尽的硬件属性字段。</li>
+</ul>
+<hr>
+<h2 id="第二部分-第-5-章内存架构与数据局部性编写高速内核的基础">第二部分 · 第 5 章：内存架构与数据局部性（编写高速内核的基础）</h2>
+<h3 id="21-pytorch-程序的时间去向与-thomas-经验法则">2.1 PyTorch 程序的时间去向与 Thomas 经验法则</h3>
+<p>从宏观视角拆解，一个 PyTorch 程序的端到端耗时由四部分组成：</p>
+<ol>
+<li><strong>Python 侧解释与控制流处理</strong>；</li>
+<li><strong>数据“管理开销（Administrative Overhead）”</strong>（如分配 Tensor 元数据结构体等）；</li>
+<li><strong>数据获取（Data Acquisition / I/O）</strong> $\leftarrow$ <strong>在投入 GPU 内核优化前，务必优先排查此项</strong>；</li>
+<li><strong>GPU 计算阶段</strong>：
+<ul>
+<li><strong>固定开销</strong>：内核启动延迟（Kernel Launch）等；</li>
+<li><strong>内存访问</strong>：读取输入张量、写回计算结果 $\leftarrow$ <strong>第 5 章的核心焦点</strong>；</li>
+<li><strong>“真实”算术计算（FLOPs）</strong> $\leftarrow$ <strong>第 4 章的占用率与执行调度核心</strong>。</li>
+</ul>
+</li>
+</ol>
+<p><strong>Thomas 工程经验法则（Rules of Thumb）</strong>：</p>
+<ul>
+<li>只要 <code>nvidia-smi</code> 显示的 GPU 利用率尚未接近 100%，就应该先优化数据加载与预处理管道（Data Acquisition），而不是急于手写 CUDA 内核。</li>
+<li>只要张量规模达到数百个元素以上，“Python 很慢”以及框架数据结构管理开销通常只占<strong>个位数百分比</strong>。</li>
+<li>算法复杂度本身当然同样关键（并行归约、扫描等并行算法将在后续章节讨论），而本讲聚焦于硬件访存与计算微架构本身。</li>
+</ul>
+<h3 id="22-内存访问瓶颈与算子融合kernel-fusion">2.2 内存访问瓶颈与算子融合（Kernel Fusion）</h3>
+<p>在 PyTorch 的 <strong>Eager（即时执行）模式</strong>下，每一个独立算子都要完整经历一次 <strong><code>读输入（HBM）→ 计算 → 写输出（HBM）</code></strong> 的往返循环。若能将多个连续算子合并为单个融合内核（Fused Kernel），执行模式便变为 <strong><code>读输入 → 连续计算、计算、计算…… → 写输出</code></strong>，大幅削减片外显存带宽消耗。</p>
+<p>算子融合一直是 PyTorch 性能优化的主线演进方向：</p>
+<ul>
+<li><strong>第一代 PyTorch JIT</strong>：最初的核心动机正是将逐点（Pointwise）算子融合进单个内核——这曾是让 PyTorch 的 LSTM 性能逼近 cuDNN 的关键技术。</li>
+<li><strong>第二代 PyTorch JIT Fuser 与 NVFuser</strong>：进一步加入张量缩并（Contractions）等更复杂模式的融合（NVIDIA 独立开源项目 <a href="https://github.com/NVIDIA/Fuser">NVIDIA/Fuser</a> 持续扩展超出 PyTorch 原生范围的融合能力）。</li>
+<li><strong>现代 TorchInductor / Triton</strong>：同样以算子融合为核心基石之一，并支持更加复杂的算子图与分块代码生成。</li>
+<li><strong>FlashAttention</strong>：融合与分块思想在注意力机制上的巅峰体现。</li>
+</ul>
+<p>根据 Tri Dao 等人 <em>FlashAttention</em> 论文给出的典型 GPU（A100 40GB）内存层级金字塔，不同存储层级的带宽与容量差异高达数个数量级：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">存储层级</th>
+<th style="text-align:left">典型带宽</th>
+<th style="text-align:left">典型容量</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>GPU SRAM（片上 Shared Memory / Register）</strong></td>
+<td style="text-align:left"><strong>19 TB/s</strong></td>
+<td style="text-align:left"><strong>20 MB</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>GPU HBM（片外高带宽显存 / Global Memory）</strong></td>
+<td style="text-align:left"><strong>1.5 TB/s</strong></td>
+<td style="text-align:left"><strong>40 GB</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Main Memory（主机 CPU DRAM，经 PCIe）</strong></td>
+<td style="text-align:left"><strong>12.8 GB/s</strong></td>
+<td style="text-align:left"><strong>&gt; 1 TB</strong></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="23-计算与访存的光速定量建模rgb2gray-案例">2.3 计算与访存的“光速”定量建模：<code>rgb2gray</code> 案例</h3>
+<p>以处理一张 <strong>$2048 \times 2048$</strong>（约 $4\text{M}$ 像素）的 RGB 图像转为灰度图 <code>rgb2gray</code> 为例，逐像素分析硬件负载：</p>
+<ul>
+<li><strong>内存读取</strong>：读取 3 字节（R、G、B 各 1 字节 <code>uint8</code>）；</li>
+<li><strong>索引计算</strong>：计算像素索引 <code>i</code>（1 次 32 位整数乘法 + 1 次加法）；</li>
+<li><strong>算术计算</strong>：5 次浮点运算（3 次乘法 + 2 次加法，务必使用 32 位 FP32）外加数据类型转换；</li>
+<li><strong>内存写入</strong>：写回 1 字节灰度结果。</li>
+</ul>
+<p>在 <strong>RTX 3090</strong> 上计算该内核的理论极限速度（“Speed of Light”）：</p>
+<ol>
+<li><strong>显存带宽极限</strong>：NVIDIA 标称显存带宽约 $\sim 900\text{ GB/s}$。每像素共传输 $3 + 1 = 4\text{ B}$，总数据量为 $4 \times 4\text{M} \approx 16\text{ MB}$，纯带宽耗时下限为：
+\[T_{\text{mem}} \approx \frac{16\text{ MB}}{900\text{ GB/s}} \approx 18\ \mu\text{s}\]</li>
+<li><strong>算力计算极限</strong>：RTX 3090 提供 $35.6\text{ TFLOP/s}$ FP32 算力与 $16.8\text{ TOP/s}$ INT32 算力，上述计算耗时按宽裕估计仅约 $\sim 2\ \mu\text{s}$（未计跨 Warp 延迟隐藏）。</li>
+<li><strong>内核启动开销</strong>：若使用 <code>%timeit</code> 测量，单次 Kernel Launch 约 $\sim 3\ \mu\text{s}$（可通过后文空内核实验直接测出）。</li>
+<li><strong>注意事项</strong>：计算其他算子的数据量时，切勿遗漏 32-bit（4 字节）或 16-bit（2 字节）的元素字节宽度。</li>
+</ol>
+<p><strong>实测结果与工程细节</strong>：</p>
+<ul>
+<li>将浮点常量加上 <code>f</code> 后缀（确保走 FP32 而非 FP64）后，实测内核耗时约 <strong>$27\ \mu\text{s}$</strong>，已达到理论“光速”上限的 <strong>$\sim 74\%$</strong>。</li>
+<li>代码中专门编写了 <code>rgb_to_grayscale_out</code> 函数将输出张量分配剥离出计时循环（尽管在启用 PyTorch Caching Allocator 时动态分配本身也相当快）。</li>
+<li><strong>注记（N.B.）</strong>：内存地址对齐对带宽利用率很有帮助（读者可自行编写带偏移量的拷贝内核做对比测试）。</li>
+</ul>
+<h3 id="24-引入延迟隐藏的-roofline-模型">2.4 引入延迟隐藏的 Roofline 模型</h3>
+<p>当 SM 上同时驻留多个 Warp 时，<strong>延迟隐藏（Latency Hiding）</strong>机制允许一部分 Warp 在另一部分 Warp 等待显存数据返回期间继续执行算术指令。因此，总执行时间不再是访存时间与计算时间的简单相加（$T_{\text{mem}} + T_{\text{comp}}$），而是趋近于两者的最大值（$\max(T_{\text{mem}}, T_{\text{comp}})$），这直接导出了经典的 <strong>Roofline 性能模型</strong>：</p>
+<ul>
+<li><strong>核心横轴指标</strong>：<strong>计算强度（Computational Intensity）</strong>，即每传输 1 字节全局内存所执行的浮点运算次数（$\text{FLOP/Byte}$）。</li>
+<li><strong>纵轴指标</strong>：实际可达计算吞吐量（$\text{GFLOPS}$）。</li>
+<li><strong>受限区域划分</strong>：
+<ul>
+<li><strong>内存受限区（Memory Bound，斜坡段）</strong>：吞吐量受限于 $\text{Peak Bandwidth (GB/s)} \times \text{FLOP/B}$。课件图示中的内核 $A_1$ 与 $A_2$ 位于斜坡下方，属于内存瓶颈型算子（其中 $A_1$ 比 $A_2$ 更接近硬件带宽屋顶）。</li>
+<li><strong>计算受限区（Compute Bound，水平屋顶段）</strong>：当计算强度超过拐点（Ridge Point）后，吞吐量受限于硬件峰值算力 $\text{Peak Throughput (GFLOPS)}$，如图示中的内核 $A_3$。</li>
+</ul>
+</li>
+</ul>
+<h3 id="25-cuda-设备内存模型与变量限定符">2.5 CUDA 设备内存模型与变量限定符</h3>
+<p>依据 PMPP <strong>Figure 5.2（CUDA 设备内存模型概览）</strong>：</p>
+<ul>
+<li><strong>设备端代码（Device Code）</strong>可以：
+<ul>
+<li>读写每线程私有的 <strong>Registers（寄存器）</strong>；</li>
+<li>读写每线程私有的 <strong>Local Memory（本地内存）</strong>；</li>
+<li>读写每线程块共享的 <strong>Shared Memory（共享内存）</strong>；</li>
+<li>读写整个网格共享的 <strong>Global Memory（全局内存）</strong>；</li>
+<li>只读访问整个网格共享的 <strong>Constant Memory（常量内存）</strong>。</li>
+</ul>
+</li>
+<li><strong>主机端代码（Host Code）</strong>可以：向/从 Grid 级别的 <strong>Global Memory</strong> 与 <strong>Constant Memory</strong> 传输数据。</li>
+<li><em>(注：另一类重要的 CUDA 内存是 Texture Memory 纹理内存，PMPP 教材未展开，故 Figure 5.2 未绘出。)</em></li>
+</ul>
+<p>PMPP <strong>Table 5.1</strong> 总结了各类 CUDA 变量声明限定符对应的物理内存空间、作用域（Scope）与生命周期（Lifetime）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">变量声明（Variable declaration）</th>
+<th style="text-align:left">物理内存（Memory）</th>
+<th style="text-align:left">作用域（Scope）</th>
+<th style="text-align:left">生命周期（Lifetime）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">非数组类型的自动局部标量变量（Automatic variables other than arrays）</td>
+<td style="text-align:left"><strong>Register</strong></td>
+<td style="text-align:left">Thread</td>
+<td style="text-align:left">Grid（线程执行期）</td>
+</tr>
+<tr>
+<td style="text-align:left">自动数组变量（Automatic array variables）</td>
+<td style="text-align:left"><strong>Local</strong></td>
+<td style="text-align:left">Thread</td>
+<td style="text-align:left">Grid（线程执行期）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>__device__ __shared__ int SharedVar;</code></td>
+<td style="text-align:left"><strong>Shared</strong></td>
+<td style="text-align:left">Block</td>
+<td style="text-align:left">Grid（块执行期）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>__device__ int GlobalVar;</code></td>
+<td style="text-align:left"><strong>Global</strong></td>
+<td style="text-align:left">Grid</td>
+<td style="text-align:left">Application</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>__device__ __constant__ int ConstVar;</code></td>
+<td style="text-align:left"><strong>Constant</strong></td>
+<td style="text-align:left">Grid</td>
+<td style="text-align:left">Application</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p><strong>课堂思考题（Slide 21）：<code>rgb2gray</code> 内核实际用到了哪些种类的内存？</strong></p>
+<ul>
+<li><strong>Global Memory</strong>：指针 <code>in</code> 和 <code>out</code> 指向显存中的输入 RGB 图像与输出灰度图张量；</li>
+<li><strong>Registers</strong>：线程内的自动标量变量 <code>i</code>、中间浮点乘加临时值（<code>ptxas</code> 实测使用 14 个寄存器）；</li>
+<li><strong>Constant Memory（<code>cmem[0]</code>）</strong>：内核函数参数（<code>out</code>、<code>in</code>、<code>n</code>）以及编译器放置的常量表（<code>ptxas</code> 实测占用 <code>372 bytes cmem[0]</code>）。该内核未使用 Shared Memory 与 Local Memory。</li>
+</ul>
+</blockquote>
+<h3 id="26-分块tiling原理与工程实践">2.6 分块（Tiling）原理与工程实践</h3>
+<h4>1. 为什么矩阵乘法必须使用 Tiling？</h4>
+<p>考察两个 $n \times n$ 矩阵相乘：</p>
+<ul>
+<li>共有 $n^2$ 个输出元素，每个输出元素需要读取 $2n$ 个输入元素（一行 + 一列）；</li>
+<li>每个输入元素在数学上会被复用 <strong>$n$ 次</strong>，但朴素实现每次计算都直接从 Global Memory（主存）重新读取，导致每个输入元素被重复从 HBM 读取 $n$ 次，效率极低；</li>
+<li>优化目标是把输入数据加载到片上高速 SRAM（Shared Memory）中<strong>反复复用</strong>。类似的局部性复用结构同样存在于<strong>卷积（Convolution）</strong>与 <strong>FlashAttention</strong> 中。</li>
+</ul>
+<h4>2. 二维分块策略</h4>
+<p>将输入矩阵 $A$、$B$ 与输出矩阵 $C$ 均划分为边长为 <code>TILE_SIZE</code>（例如 $16 \times 16$）的子块（Tiles）：</p>
+<ul>
+<li>假设 <code>TILE_SIZE</code> 整除 $n$，则每个输出子块 $C_{\text{sub}}$ 仅依赖于 $A$ 对应行带上的 $n / \text{TILE\_SIZE}$ 个子块和 $B$ 对应列带上的 $n / \text{TILE\_SIZE}$ 个子块，合计 <strong>$2n / \text{TILE\_SIZE}$</strong> 个大小为 $\text{TILE\_SIZE} \times \text{TILE\_SIZE}$ 的输入子块；</li>
+<li>全矩阵共有 $(n / \text{TILE\_SIZE})^2$ 个输出子块，因此每个输入元素仅需从主存读取 <strong>$n / \text{TILE\_SIZE}$ 次</strong>（相比朴素实现减少了 <code>TILE_SIZE</code> 倍全局内存读取）；</li>
+<li>需将当前步的输入子块存入 <strong>Shared Memory</strong>，使其能被同一 Thread Block 内的不同线程复用 <code>TILE_SIZE</code> 次；</li>
+<li>最直观的线程配置是每个 Thread Block 启动 <strong>$\text{TILE\_SIZE}^2$</strong> 个线程（每线程负责加载 1 个 $M$ 元素、1 个 $N$ 元素，并累加 1 个输出元素）。</li>
+</ul>
+<h4>3. 工程实现要点（Slide 24）</h4>
+<ul>
+<li><strong>非整除边界填充（Tile Padding）</strong>：当 <code>TILE_SIZE</code> 不能整除矩阵维度 $n$（如 $3 \times 3$ 矩阵配 $2 \times 2$ 分块）时，需在读写全局内存处进行边界检查：读取越界位置时向 Shared Memory 填入 <strong><code>0.0f</code></strong>，写回输出时仅合法坐标写入。例如在 $3 \times 3$ 矩阵第 2 步分块中，加载 $M$ 子块时线程 <code>(0, 1)</code>、<code>(1, 1)</code> 越界，加载 $N$ 子块时线程 <code>(1, 0)</code>、<code>(1, 1)</code> 越界，均需补零。</li>
+<li><strong>三元表达式写法</strong>：推荐使用三元运算符 <code>(valid ? x[i] : 0.0f)</code> 表达越界补零，它在直观上与无分支发散契合（即使写成 <code>if</code> 语句，编译器通常也会将其编译为条件/谓词加载指令）。</li>
+<li><strong>权衡 Shared Memory 与占用率</strong>：分块越大复用越多，但单块 Shared Memory 消耗按 $\text{TILE\_SIZE}^2$ 增长，需平衡 SM 占用率。</li>
+<li><strong>两次屏障同步（<code>__syncthreads()</code>）</strong>：在完成 Shared Memory 读取（加载）后、以及完成本轮乘加计算进入下一轮加载前，<strong>切勿遗漏两次 <code>__syncthreads()</code></strong>（课堂问题：<em>为什么两次都必不可少？</em> —— 详析见精学版双屏障不变量推导）。</li>
+<li><strong>后续进阶方向</strong>：之后将进一步讨论如何调整单个线程承担的工作量，即<strong>线程粗化（Thread Coarsening）</strong>。</li>
+</ul>
+<h3 id="27-进阶分块与算子融合flashattention">2.7 进阶分块与算子融合：FlashAttention</h3>
+<p>Tri Dao 等人的 <strong>FlashAttention</strong> 是高级分块与深度算子融合的代表作：</p>
+<ul>
+<li><strong>分块数据流</strong>：外层循环（Outer Loop）遍历 $K^T$（$d \times N$）与 $V$（$N \times d$）分块并拷贝至片上 SRAM，内层循环（Inner Loop）遍历 $Q$（$N \times d$）分块拷贝至 SRAM，在 SRAM 上直接完成 $QK^T$ 矩阵乘、Mask、在线 Softmax、Dropout 以及乘以 $V$ 的全套融合计算，仅将最终输出 $\text{sm}(QK^T)V$（$N \times d$）写回 HBM，彻底避免了 $O(N^2)$ 中间注意力矩阵往返 HBM。</li>
+<li><strong>实测收益</strong>：在 GPT-2 注意力层基准测试中，PyTorch 原生拆分执行（Matmul → Mask → Softmax → Dropout → Matmul）总计耗时约 <strong>17 ms</strong>，而 FlashAttention 单个融合内核仅耗时约 <strong>2.3 ms</strong>，带来 <strong>3× 的 GPT-2 端到端训练加速</strong>，对更大规模模型收益更加显著。</li>
+<li><strong>课后挑战练习</strong>：尝试从零手写实现 FlashAttention。</li>
+</ul>
+<h3 id="28-本讲总结与参考文献">2.8 本讲总结与参考文献</h3>
+<p><strong>第 4 章与第 5 章核心要点</strong>：</p>
+<ul>
+<li>理解 GPU 如何按 Thread / Warp / Block 层次组织并行计算；</li>
+<li>尽可能充分利用硬件资源（Occupancy），平衡线程、寄存器与共享内存瓶颈；</li>
+<li>避免 Warp 分支发散（Thread Divergence）；</li>
+<li>运用 Roofline 模型与“理论极限速度”评估内核性能；</li>
+<li>尽量减少对 Global Memory 的冗余读写。</li>
+</ul>
+<p><strong>下一章预告</strong>：如何读写连续且对齐的全局内存地址（<strong>合并内存访问，Coalesced Memory Access</strong>）及其硬件工作细节。</p>
+<p><strong>官方参考资料（Sources）</strong>：</p>
+<ul>
+<li>Wen-mei W. Hwu, David B. Kirk, Izzat El Hajj: <em>Programming Massively Parallel Processors</em> (PMPP)</li>
+<li>NVIDIA Ampere GA102 GPU Architecture Whitepaper（提醒：白皮书参数需结合设备属性查询 API 交叉核对）：<a href="https://www.nvidia.com/content/PDF/nvidia-ampere-ga-102-gpu-architecture-whitepaper-v2.pdf">nvidia-ampere-ga-102-gpu-architecture-whitepaper-v2.pdf</a></li>
+<li>Inside Volta（独立线程调度架构深度解析）：<a href="https://developer.nvidia.com/blog/inside-volta/">https://developer.nvidia.com/blog/inside-volta/</a></li>
+<li>Tri Dao et al.: <em>FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness</em>, <a href="https://arxiv.org/abs/2205.14135">https://arxiv.org/abs/2205.14135</a></li>
+</ul>
+<hr>
+<h2 id="第三部分-配套实战-notebook-完整代码与基准实测cuda-mode-session-4ipynb">第三部分 · 配套实战 Notebook 完整代码与基准实测（<code>cuda-mode-session-4.ipynb</code>）</h2>
+<p>以下完整保留 Thomas Viehmann 课堂演示 Notebook 的全部代码单元，并附注原始运行环境（<strong>RTX 3090 / <code>sm_86</code> / CUDA 12.1</strong>）的 <code>ptxas</code> 编译器资源统计与实测性能输出。</p>
+<h3 id="31-编译环境配置">3.1 编译环境配置</h3>
+<p>安装 <code>ninja</code>、<code>g++-11</code> 与 <code>ccache</code>，并通过环境变量启用 <code>ccache</code> 加速 PyTorch C++/CUDA 内联扩展的重复编译：</p>
+<pre><code class="hljs language-python">!pip install ninja
+!sudo apt update
+!sudo apt install g++-<span class="hljs-number">11</span> -y
+!sudo apt install ccache -y
+</code></pre>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> torch.utils.cpp_extension
+<span class="hljs-keyword">import</span> os
+os.environ[<span class="hljs-string">&#x27;CXX&#x27;</span>] = <span class="hljs-string">&#x27;/usr/lib/ccache/g++-11&#x27;</span>
+os.environ[<span class="hljs-string">&#x27;CC&#x27;</span>] = <span class="hljs-string">&#x27;/usr/lib/ccache/gcc-11&#x27;</span>
+</code></pre>
+<h3 id="32-rgbtograyscale-内核fp32-常量修复与-profiler-性能拆解">3.2 <code>rgb_to_grayscale</code> 内核、FP32 常量修复与 Profiler 性能拆解</h3>
+<p>该代码基于 Lecture 3 中 Jeremy Howard 的模板扩展：添加了 <code>rgb_to_grayscale_out</code> 以在基准循环中剥离显存分配开销，修复了浮点常量缺少 <code>f</code> 后缀导致触发 FP64 的问题（<code>// fix with f found by Andreas...</code>），并在编译参数中传入 <code>--ptxas-options=-v</code> 查看寄存器与内存占用。</p>
+<pre><code class="hljs language-python">
+<span class="hljs-comment"># based on Jeremy&#x27;s Lecture 3 notebook</span>
+cuda_begin = <span class="hljs-string">r&#x27;&#x27;&#x27;
+#include &lt;torch/extension.h&gt;
+#include &lt;stdio.h&gt;
+#include &lt;c10/cuda/CUDAException.h&gt;
+
+#define CHECK_CUDA(x) TORCH_CHECK(x.device().is_cuda(), #x &quot; must be a CUDA tensor&quot;)
+#define CHECK_CONTIGUOUS(x) TORCH_CHECK(x.is_contiguous(), #x &quot; must be contiguous&quot;)
+#define CHECK_INPUT(x) CHECK_CUDA(x); CHECK_CONTIGUOUS(x)
+
+inline unsigned int cdiv(unsigned int a, unsigned int b) { return (a + b - 1) / b;}
+&#x27;&#x27;&#x27;</span>
+
+cuda_src = cuda_begin + <span class="hljs-string">r&#x27;&#x27;&#x27;
+__global__ void rgb_to_grayscale_kernel(unsigned char* out, unsigned char* in, int n) {
+    int i = blockIdx.x*blockDim.x + threadIdx.x;
+    if (i &gt;= n) return;
+    out[i] = 0.2989f*in[i] + 0.5870f*in[i+n] + 0.1140f*in[i+2*n];  // fix with f found by Andreas...
+}
+
+torch::Tensor rgb_to_grayscale_out(torch::Tensor output, const torch::Tensor&amp; input) {
+    CHECK_INPUT(input);
+    int h = input.size(1);
+    int w = input.size(2);
+    TORCH_CHECK((h == output.size(0)) || (w == output.size(1)) || (output.device() == input.device())
+                || (output.scalar_type() == input.scalar_type()));
+    int threads = 256;
+    rgb_to_grayscale_kernel&lt;&lt;&lt;cdiv(w*h,threads), threads&gt;&gt;&gt;(
+        output.data_ptr&lt;unsigned char&gt;(), input.data_ptr&lt;unsigned char&gt;(), w*h);
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
+    return output;
+}
+
+torch::Tensor rgb_to_grayscale(const torch::Tensor&amp; input) {
+    CHECK_INPUT(input);
+    int h = input.size(1);
+    int w = input.size(2);
+    auto output = torch::empty({h,w}, input.options());
+    rgb_to_grayscale_out(output, input);
+    return output;
+}
+&#x27;&#x27;&#x27;</span>
+
+cpp_src = <span class="hljs-string">&quot;&quot;&quot;
+torch::Tensor rgb_to_grayscale(const torch::Tensor&amp; input);
+torch::Tensor rgb_to_grayscale_out(torch::Tensor outpuit, const torch::Tensor&amp; input);
+&quot;&quot;&quot;</span>
+
+<span class="hljs-keyword">import</span> os
+os.environ[<span class="hljs-string">&#x27;CXX&#x27;</span>] = <span class="hljs-string">&#x27;/usr/lib/ccache/g++-11&#x27;</span>
+os.environ[<span class="hljs-string">&#x27;CC&#x27;</span>] = <span class="hljs-string">&#x27;/usr/lib/ccache/gcc-11&#x27;</span>
+
+module = torch.utils.cpp_extension.load_inline(
+    <span class="hljs-string">&quot;test_ext&quot;</span>, cpp_src, cuda_src, 
+    functions=[<span class="hljs-string">&#x27;rgb_to_grayscale&#x27;</span>, <span class="hljs-string">&#x27;rgb_to_grayscale_out&#x27;</span>], extra_cuda_cflags=[<span class="hljs-string">&#x27;--ptxas-options=-v&#x27;</span>], verbose=<span class="hljs-literal">True</span>)
+
+
+
+n = <span class="hljs-number">2048</span>
+t = torch.randint(<span class="hljs-number">0</span>, <span class="hljs-number">256</span>, (<span class="hljs-number">3</span>, n, n), dtype=torch.uint8, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+out = module.rgb_to_grayscale(t); torch.cuda.synchronize()
+
+<span class="hljs-keyword">import</span> time
+t0 = time.perf_counter_ns()
+<span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">10_000</span>):
+    module.rgb_to_grayscale_out(out, t)
+torch.cuda.synchronize()
+t1 = time.perf_counter_ns()
+
+<span class="hljs-built_in">print</span>((t1-t0) / <span class="hljs-number">10_000</span> / <span class="hljs-number">1_000</span>, <span class="hljs-string">&quot;µs&quot;</span>) 
+
+
+<span class="hljs-keyword">with</span> torch.profiler.profile() <span class="hljs-keyword">as</span> prof:
+    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">10_000</span>):
+        module.rgb_to_grayscale_out(out, t)
+        torch.cuda.synchronize()
+
+<span class="hljs-built_in">print</span>(prof.key_averages().table())
+
+</code></pre>
+<p><strong>RTX 3090（<code>sm_86</code>）编译与运行输出摘要</strong>：</p>
+<ul>
+<li><strong><code>ptxas</code> 报告</strong>：<code>Used 14 registers, 372 bytes cmem[0]</code>（0 字节栈帧与寄存器溢出）。</li>
+<li><strong><code>perf_counter_ns</code> 平均耗时</strong>：<code>26.803 µs</code>。</li>
+<li><strong>PyTorch Profiler 摘要（10,000 次调用）</strong>：
+<ul>
+<li><code>rgb_to_grayscale_kernel</code> 平均 CUDA 耗时：<strong><code>26.941 µs</code></strong>（占 GPU 总时间 100%）；</li>
+<li><code>cudaLaunchKernel</code> 平均 CPU 耗时：<strong><code>3.259 µs</code></strong>；</li>
+<li><code>cudaDeviceSynchronize</code> 平均 CPU 耗时：<strong><code>21.943 µs</code></strong>。</li>
+</ul>
+</li>
+</ul>
+<h3 id="33-近似-gelu-算子融合实战">3.3 近似 GELU 算子融合实战</h3>
+<p>作为算子融合（Kernel Fusion）的直观范例，首先按照 PyTorch 官方文档在 Python Eager 模式下手写 Tanh 近似版 GELU，并与 PyTorch 内置的融合实现对比：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># as per the pytorch doc, implemented manually</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">gelu</span>(<span class="hljs-params">x</span>):
+    <span class="hljs-keyword">return</span> <span class="hljs-number">0.5</span> * x * (<span class="hljs-number">1</span>+ torch.tanh((<span class="hljs-number">2</span>/torch.pi)**<span class="hljs-number">0.5</span> * (x+<span class="hljs-number">0.044715</span> * x**<span class="hljs-number">3</span>)))
+
+x = torch.randn(<span class="hljs-number">1024</span>, <span class="hljs-number">1024</span>, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+</code></pre>
+<p>验证数值等价性并对比执行速度：</p>
+<pre><code class="hljs language-python">gelu(x) - torch.nn.functional.gelu(x, approximate=<span class="hljs-string">&#x27;tanh&#x27;</span>)
+</code></pre>
+<pre><code class="hljs language-python">%timeit gelu(x); torch.cuda.synchronize()
+%timeit torch.nn.functional.gelu(x, approximate=<span class="hljs-string">&#x27;tanh&#x27;</span>); torch.cuda.synchronize()
+</code></pre>
+<p><strong>实测结果</strong>：</p>
+<ul>
+<li>手写 Eager PyTorch <code>gelu(x)</code>：<strong><code>435 µs ± 1.82 µs</code></strong>（每一步逐点运算都独立启动内核并往返 HBM 读写完整 $1024 \times 1024$ 张量）；</li>
+<li>内置融合版 <code>torch.nn.functional.gelu(x, approximate='tanh')</code>：<strong><code>61.6 µs ± 1.21 µs</code></strong>（快 <strong>7.06×</strong>）。</li>
+</ul>
+<h4>手写融合 CUDA GELU 内核（为何 Eager 版这么慢？）</h4>
+<p>将整个公式融合为单次全局内存读取、片上寄存器内连贯计算、单次全局内存写回：</p>
+<pre><code class="hljs language-python">cuda_src = cuda_begin + <span class="hljs-string">r&#x27;&#x27;&#x27;
+__global__ void my_gelu_kernel(float* out, float* inp, int n) {
+    int i = blockIdx.x*blockDim.x + threadIdx.x;
+    if (i &gt;= n) return;
+    float x = inp[i];
+    out[i] = 0.5f * x * (1.0f+ tanhf(sqrtf(2.0f/3.141592653589793f) * (x+0.044715f * (x*x*x))));
+}
+
+torch::Tensor my_gelu_out(torch::Tensor output, const torch::Tensor&amp; inp) {
+    CHECK_INPUT(inp);
+    int n = inp.numel();
+    TORCH_CHECK((output.sizes() == inp.sizes())  || (output.device() == inp.device())
+                || (output.scalar_type() == inp.scalar_type()));
+    int threads = 256;
+    my_gelu_kernel&lt;&lt;&lt;cdiv(n, threads), threads&gt;&gt;&gt;(
+        output.data_ptr&lt;float&gt;(), inp.data_ptr&lt;float&gt;(), n);
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
+    return output;
+}
+
+torch::Tensor my_gelu(const torch::Tensor&amp; inp) {
+    CHECK_INPUT(inp);
+    auto output = torch::empty_like(inp);
+    my_gelu_out(output, inp);
+    return output;
+}
+&#x27;&#x27;&#x27;</span>
+
+cpp_src = <span class="hljs-string">&quot;&quot;&quot;
+torch::Tensor my_gelu(const torch::Tensor&amp; inp);
+torch::Tensor my_gelu_out(torch::Tensor output, const torch::Tensor&amp; inp);
+&quot;&quot;&quot;</span>
+
+<span class="hljs-keyword">import</span> os
+os.environ[<span class="hljs-string">&#x27;CXX&#x27;</span>] = <span class="hljs-string">&#x27;/usr/lib/ccache/g++-11&#x27;</span>
+os.environ[<span class="hljs-string">&#x27;CC&#x27;</span>] = <span class="hljs-string">&#x27;/usr/lib/ccache/gcc-11&#x27;</span>
+
+gelu_module = torch.utils.cpp_extension.load_inline(
+    <span class="hljs-string">&quot;test_ext_gelu&quot;</span>, cpp_src, cuda_src, 
+    functions=[<span class="hljs-string">&#x27;my_gelu&#x27;</span>, <span class="hljs-string">&#x27;my_gelu_out&#x27;</span>], extra_cuda_cflags=[<span class="hljs-string">&#x27;--ptxas-options=-v&#x27;</span>], verbose=<span class="hljs-literal">True</span>)
+</code></pre>
+<p>校验最大绝对误差并计时：</p>
+<pre><code class="hljs language-python">(gelu_module.my_gelu(x) - gelu(x)).<span class="hljs-built_in">abs</span>().<span class="hljs-built_in">max</span>()
+</code></pre>
+<pre><code class="hljs language-python">%timeit gelu_module.my_gelu(x); torch.cuda.synchronize()
+</code></pre>
+<p><strong>RTX 3090 实测输出</strong>：</p>
+<ul>
+<li><strong><code>ptxas</code> 报告</strong>：<code>Used 12 registers, 372 bytes cmem[0]</code>（0 字节溢出）；</li>
+<li><strong>最大绝对误差</strong>：<code>2.3842e-07</code>；</li>
+<li><strong>执行耗时</strong>：<strong><code>55.9 µs ± 1.32 µs</code></strong>，相比 Eager PyTorch 提速 <strong>7.78×</strong>，甚至略快于 PyTorch 内置 <code>F.gelu</code>（<code>61.6 µs</code>）。</li>
+</ul>
+<h3 id="34-空内核测量-kernel-launch-固定延迟">3.4 空内核测量 Kernel Launch 固定延迟</h3>
+<p>为了准确剥离内核启动与同步的固定开销，构造一个完全空函数体的 <code>my_empty_kernel</code>：</p>
+<pre><code class="hljs language-python">cuda_src = cuda_begin + <span class="hljs-string">r&#x27;&#x27;&#x27;
+__global__ void my_empty_kernel(float* out, float* inp, int n) {
+}
+
+torch::Tensor my_empty_out(torch::Tensor output, const torch::Tensor&amp; inp) {
+    CHECK_INPUT(inp);
+    int n = inp.numel();
+    TORCH_CHECK((output.sizes() == inp.sizes())  || (output.device() == inp.device())
+                || (output.scalar_type() == inp.scalar_type()));
+    int threads = 256;
+    my_empty_kernel&lt;&lt;&lt;cdiv(n, threads), threads&gt;&gt;&gt;(
+        output.data_ptr&lt;float&gt;(), inp.data_ptr&lt;float&gt;(), n);
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
+    return output;
+}
+
+torch::Tensor my_empty(const torch::Tensor&amp; inp) {
+    CHECK_INPUT(inp);
+    auto output = torch::empty_like(inp);
+    my_empty_out(output, inp);
+    return output;
+}
+&#x27;&#x27;&#x27;</span>
+
+cpp_src = <span class="hljs-string">&quot;&quot;&quot;
+torch::Tensor my_empty(const torch::Tensor&amp; inp);
+torch::Tensor my_empty_out(torch::Tensor output, const torch::Tensor&amp; inp);
+&quot;&quot;&quot;</span>
+
+<span class="hljs-keyword">import</span> os
+os.environ[<span class="hljs-string">&#x27;CXX&#x27;</span>] = <span class="hljs-string">&#x27;/usr/lib/ccache/g++-11&#x27;</span>
+os.environ[<span class="hljs-string">&#x27;CC&#x27;</span>] = <span class="hljs-string">&#x27;/usr/lib/ccache/gcc-11&#x27;</span>
+
+empty_module = torch.utils.cpp_extension.load_inline(
+    <span class="hljs-string">&quot;test_ext_empty&quot;</span>, cpp_src, cuda_src, 
+    functions=[<span class="hljs-string">&#x27;my_empty&#x27;</span>, <span class="hljs-string">&#x27;my_empty_out&#x27;</span>], extra_cuda_cflags=[<span class="hljs-string">&#x27;--ptxas-options=-v&#x27;</span>], verbose=<span class="hljs-literal">True</span>)
+</code></pre>
+<pre><code class="hljs language-python">%timeit empty_module.my_empty_out(x, x); torch.cuda.synchronize()
+
+<span class="hljs-keyword">with</span> torch.profiler.profile() <span class="hljs-keyword">as</span> prof:
+    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">10_000</span>):
+        empty_module.my_empty_out(x, x)
+        torch.cuda.synchronize()
+<span class="hljs-built_in">print</span>(prof.key_averages().table())
+</code></pre>
+<p><strong>RTX 3090 实测输出</strong>：</p>
+<ul>
+<li><strong><code>ptxas</code> 报告</strong>：<code>Used 4 registers, 372 bytes cmem[0]</code>；</li>
+<li><strong><code>%timeit</code> 含同步总耗时</strong>：<strong><code>15.6 µs ± 261 ns</code></strong>；</li>
+<li><strong>PyTorch Profiler 细粒度拆分</strong>：
+<ul>
+<li><code>cudaLaunchKernel</code>（CPU 侧发射）：<code>4.218 µs</code>；</li>
+<li><code>my_empty_kernel</code>（GPU 侧空执行）：<strong><code>3.000 µs</code></strong>（即课件 Slide 18 所引用的 $\sim 3\ \mu\text{s}$ 启动开销）；</li>
+<li><code>cudaDeviceSynchronize</code>（CPU 同步等待）：<code>1.002 µs</code>。</li>
+</ul>
+</li>
+</ul>
+<h3 id="35-朴素矩阵乘法simple-matmul">3.5 朴素矩阵乘法（Simple Matmul）</h3>
+<p>每个线程直接从全局内存读取 $M$ 的一整行和 $N$ 的一整列，计算输出矩阵的一个元素：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment">## Matmul</span>
+</code></pre>
+<pre><code class="hljs language-python">cuda_src = cuda_begin + <span class="hljs-string">r&#x27;&#x27;&#x27;
+__global__ void simple_matmul_k(float* m, float* n, float* out, int h, int w, int k) {
+    int r = blockIdx.y*blockDim.y + threadIdx.y;
+    int c = blockIdx.x*blockDim.x + threadIdx.x;
+
+    if (r&gt;=h || c&gt;=w) return;
+    float o = 0;
+    for (int i = 0; i&lt;k; ++i) o += m[r*k+i] * n[i*w+c];
+    out[r*w+c] = o;
+}
+
+torch::Tensor simple_matmul(const torch::Tensor&amp; m, const torch::Tensor&amp; n) {
+    CHECK_INPUT(m); CHECK_INPUT(n);
+    int h = m.size(0);
+    int w = n.size(1);
+    int k = m.size(1);
+    TORCH_CHECK(k==n.size(0), &quot;Size mismatch!&quot;);
+    auto output = torch::zeros({h, w}, m.options());
+
+    dim3 tpb(16,16);
+    dim3 blocks(cdiv(w, tpb.x), cdiv(h, tpb.y));
+    simple_matmul_k&lt;&lt;&lt;blocks, tpb&gt;&gt;&gt;(
+        m.data_ptr&lt;float&gt;(), n.data_ptr&lt;float&gt;(), output.data_ptr&lt;float&gt;(), h, w, k);
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
+    return output;
+}
+&#x27;&#x27;&#x27;</span>
+
+cpp_src = <span class="hljs-string">&quot;&quot;&quot;
+torch::Tensor simple_matmul(const torch::Tensor&amp; m, const torch::Tensor&amp; n);
+&quot;&quot;&quot;</span>
+
+simple_matmul_module = torch.utils.cpp_extension.load_inline(
+    <span class="hljs-string">&quot;test_ext_simple_matmul&quot;</span>, cpp_src, cuda_src, 
+    functions=[<span class="hljs-string">&#x27;simple_matmul&#x27;</span>], extra_cuda_cflags=[<span class="hljs-string">&#x27;--ptxas-options=-v&#x27;</span>], verbose=<span class="hljs-literal">True</span>)
+</code></pre>
+<pre><code class="hljs language-python">a = torch.randn(<span class="hljs-number">1024</span>, <span class="hljs-number">1024</span>, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+b = torch.randn(<span class="hljs-number">1024</span>, <span class="hljs-number">1024</span>, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+%timeit simple_matmul_module.simple_matmul(a, b)
+
+(simple_matmul_module.simple_matmul(a, b) - a@b).<span class="hljs-built_in">abs</span>().<span class="hljs-built_in">max</span>()
+</code></pre>
+<p><strong>RTX 3090 实测输出</strong>：</p>
+<ul>
+<li>$1024 \times 1024$ FP32 耗时：<strong><code>934 µs ± 1.42 µs</code></strong>；</li>
+<li>与 <code>a @ b</code> 最大绝对误差：<code>0.0002</code>。</li>
+</ul>
+<h3 id="36-共享内存分块矩阵乘法tiled-matmul与占用率分析">3.6 共享内存分块矩阵乘法（Tiled Matmul）与占用率分析</h3>
+<p>使用 <code>TILE_SIZE = 16</code> 的静态共享内存分块，包含完整非整除尺寸的越界补零三元加载与循环内双 <code>__syncthreads()</code> 同步：</p>
+<pre><code class="hljs language-python">cuda_src = cuda_begin + <span class="hljs-string">r&quot;&quot;&quot;
+constexpr int TILE_SIZE = 16;
+
+__global__ void tiled_matmul_kernel(float* out, float* M, float* N, int h, int w, int k) {
+  __shared__ float M_tile[TILE_SIZE][TILE_SIZE];
+  __shared__ float N_tile[TILE_SIZE][TILE_SIZE];
+  
+  // idxes into tile
+  int ir = threadIdx.y;
+  int ic = threadIdx.x;
+  
+  int r = blockIdx.y * blockDim.y + threadIdx.y;
+  int c = blockIdx.x * blockDim.x + threadIdx.x;
+
+  // note: cannot just exit if we want to do padding!
+  
+  float res = 0.0f;
+  for (int K_tileidx = 0; K_tileidx &lt; (k + TILE_SIZE -1) / TILE_SIZE; K_tileidx++) {
+    // note how threadIdx.x is the fastes moving bit --&gt; coalesced memory access
+    M_tile[ir][ic] = (((r &lt; h) &amp;&amp; (K_tileidx * TILE_SIZE + ic &lt; k)) ? M[r * k + K_tileidx * TILE_SIZE + ic] : 0.f);
+    N_tile[ir][ic] = ((((K_tileidx * TILE_SIZE + ir) &lt; k) &amp;&amp; (c &lt; w)) ? N[(K_tileidx * TILE_SIZE + ir) * w + c] : 0.f);
+    //M_tile[ir][ic] = M[r * k + K_tileidx * TILE_SIZE + ic];
+    //N_tile[ir][ic] = N[(K_tileidx * TILE_SIZE + ir) * w + c];
+    __syncthreads();
+    for (int idx = 0; idx &lt; TILE_SIZE; idx++) {
+       res += M_tile[ir][idx] * N_tile[idx][ic];
+    }
+    __syncthreads(); // important! (why?)
+  }
+  if ((r &lt; h) &amp;&amp; (c &lt; w)) {
+    out[r * w + c] = res;
+  }
+}
+
+torch::Tensor tiled_matmul(const torch::Tensor&amp; m, const torch::Tensor&amp; n) {
+    CHECK_INPUT(m); CHECK_INPUT(n);
+    int h = m.size(0);
+    int w = n.size(1);
+    int k = m.size(1);
+    TORCH_CHECK(k==n.size(0), &quot;Size mismatch&quot;);
+    //TORCH_CHECK((k % TILE_SIZE == 0) &amp;&amp; (h % TILE_SIZE == 0) &amp;&amp; (w % TILE_SIZE == 0), &quot;Padding not done&quot;);
+    auto output = torch::empty({h, w}, m.options());
+
+    dim3 tpb(TILE_SIZE, TILE_SIZE);
+    dim3 blocks(cdiv(w, tpb.x), cdiv(h, tpb.y));
+    tiled_matmul_kernel&lt;&lt;&lt;blocks, tpb&gt;&gt;&gt;(
+        output.data_ptr&lt;float&gt;(), m.data_ptr&lt;float&gt;(), n.data_ptr&lt;float&gt;(), h, w, k);
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
+    return output;
+}
+
+&quot;&quot;&quot;</span>
+cpp_src = <span class="hljs-string">&quot;&quot;&quot;
+torch::Tensor tiled_matmul(const torch::Tensor&amp; m, const torch::Tensor&amp; n);
+&quot;&quot;&quot;</span>
+
+tiled_matmul_module = torch.utils.cpp_extension.load_inline(
+    <span class="hljs-string">&quot;test_ext_tiled_matmul&quot;</span>, cpp_src, cuda_src, 
+    functions=[<span class="hljs-string">&#x27;tiled_matmul&#x27;</span>], extra_cuda_cflags=[<span class="hljs-string">&#x27;--ptxas-options=-v&#x27;</span>], verbose=<span class="hljs-literal">True</span>)
+</code></pre>
+<p>性能基准与非整除矩阵尺寸正确性验证：</p>
+<pre><code class="hljs language-python">%timeit tiled_matmul_module.tiled_matmul(a, b)
+</code></pre>
+<pre><code class="hljs language-python">aa = torch.randn(<span class="hljs-number">500</span>, <span class="hljs-number">200</span>, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+bb = torch.randn(<span class="hljs-number">200</span>, <span class="hljs-number">1000</span>, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+
+
+(tiled_matmul_module.tiled_matmul(aa, bb) - aa@bb).<span class="hljs-built_in">abs</span>().<span class="hljs-built_in">max</span>()
+
+</code></pre>
+<p><strong>RTX 3090 实测输出</strong>：</p>
+<ul>
+<li><strong><code>ptxas</code> 报告</strong>：<code>Used 36 registers, 2048 bytes smem, 388 bytes cmem[0]</code>（两块 $16 \times 16 \times 4\text{ B} = 1024\text{ B}$ 共计 2048 字节共享内存）；</li>
+<li><strong>$1024 \times 1024$ 耗时</strong>：<strong><code>707 µs ± 6.36 µs</code></strong>（相比朴素版的 <code>934 µs</code> 提速约 <strong>1.32×</strong>）；</li>
+<li><strong>非整除尺寸验证（$500 \times 200$ 乘 $200 \times 1000$）</strong>：最大绝对误差 <code>4.5776e-05</code>。</li>
+</ul>
+<h4>Notebook 末尾占用率估算笔记（Occupancy?）</h4>
+<p>以 <code>TILE_SIZE = 16</code>（每块 256 线程、2 KB 共享内存）部署在 RTX 3090（每 SM 1536 线程、假设 64 KB 共享内存档位）为例：</p>
+<ul>
+<li><strong>Shared Memory 维度</strong>：$64\text{ KB} / 2\text{ KB} \rightarrow 32$ 个 Block；</li>
+<li><strong>Threads 维度</strong>：$1536 / 256 \rightarrow 6$ 个 Block；</li>
+<li><strong>结论</strong>：共享内存远未成为瓶颈，$\rightarrow$ <strong>我们完全可以负担更大的分块尺寸（Larger Tiles）</strong>。</li>
+</ul>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-003/"><span class="pager-dir">← 上一讲 (L03)</span><span class="pager-title">L03 Getting Started With CUDA</span></a>
+        <a class="pager-card next" href="../lecture-005/"><span class="pager-dir">下一讲 (L05) →</span><span class="pager-title">L05 CUDA Matmul 进阶</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#第一部分-第-4-章计算架构与调度如何让整块-gpu-满载运行">第一部分 · 第 4 章：计算架构与调度（如何让整块 GPU 满载运行）</a></li><li class="toc-h3"><a href="#11-cpu-核心-vs-gpu-流多处理器sm">1.1 CPU 核心 vs GPU 流多处理器（SM）</a></li><li class="toc-h3"><a href="#12-cuda-gpu-顶层架构与-rtx-3090ga102芯片剖面">1.2 CUDA GPU 顶层架构与 RTX 3090（GA102）芯片剖面</a></li><li class="toc-h3"><a href="#13-流多处理器ga10x-sm内部微架构">1.3 流多处理器（GA10x SM）内部微架构</a></li><li class="toc-h3"><a href="#14-warp-分支发散warp-divergence与同步原语">1.4 Warp 分支发散（Warp Divergence）与同步原语</a></li><li class="toc-h3"><a href="#15-线程块映射二维线程线性化与透明可扩展性">1.5 线程块映射、二维线程线性化与透明可扩展性</a></li><li class="toc-h3"><a href="#16-获取高占用率occupancy与资源平衡清单">1.6 获取高占用率（Occupancy）与资源平衡清单</a></li><li class="toc-h2"><a href="#第二部分-第-5-章内存架构与数据局部性编写高速内核的基础">第二部分 · 第 5 章：内存架构与数据局部性（编写高速内核的基础）</a></li><li class="toc-h3"><a href="#21-pytorch-程序的时间去向与-thomas-经验法则">2.1 PyTorch 程序的时间去向与 Thomas 经验法则</a></li><li class="toc-h3"><a href="#22-内存访问瓶颈与算子融合kernel-fusion">2.2 内存访问瓶颈与算子融合（Kernel Fusion）</a></li><li class="toc-h3"><a href="#23-计算与访存的光速定量建模rgb2gray-案例">2.3 计算与访存的“光速”定量建模：rgb2gray 案例</a></li><li class="toc-h3"><a href="#24-引入延迟隐藏的-roofline-模型">2.4 引入延迟隐藏的 Roofline 模型</a></li><li class="toc-h3"><a href="#25-cuda-设备内存模型与变量限定符">2.5 CUDA 设备内存模型与变量限定符</a></li><li class="toc-h3"><a href="#26-分块tiling原理与工程实践">2.6 分块（Tiling）原理与工程实践</a></li><li class="toc-h3"><a href="#27-进阶分块与算子融合flashattention">2.7 进阶分块与算子融合：FlashAttention</a></li><li class="toc-h3"><a href="#28-本讲总结与参考文献">2.8 本讲总结与参考文献</a></li><li class="toc-h2"><a href="#第三部分-配套实战-notebook-完整代码与基准实测cuda-mode-session-4ipynb">第三部分 · 配套实战 Notebook 完整代码与基准实测（cuda-mode-session-4.ipynb）</a></li><li class="toc-h3"><a href="#31-编译环境配置">3.1 编译环境配置</a></li><li class="toc-h3"><a href="#32-rgbtograyscale-内核fp32-常量修复与-profiler-性能拆解">3.2 rgb_to_grayscale 内核、FP32 常量修复与 Profiler 性能拆解</a></li><li class="toc-h3"><a href="#33-近似-gelu-算子融合实战">3.3 近似 GELU 算子融合实战</a></li><li class="toc-h3"><a href="#34-空内核测量-kernel-launch-固定延迟">3.4 空内核测量 Kernel Launch 固定延迟</a></li><li class="toc-h3"><a href="#35-朴素矩阵乘法simple-matmul">3.5 朴素矩阵乘法（Simple Matmul）</a></li><li class="toc-h3"><a href="#36-共享内存分块矩阵乘法tiled-matmul与占用率分析">3.6 共享内存分块矩阵乘法（Tiled Matmul）与占用率分析</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/widgets.js"></script>
+</body>
+</html>

@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 33: BitBLAS / Ladder — 高效混合精度低比特深度学习计算 · 交互精学版 · GPU MODE</title>
+  <meta name="description" content="Lei Wang · $W_{A}A_{B}$ 异构位宽 GEMM、LOP3 快速反量化、数据布局变换与 NVIDIA/AMD 跨平台代码生成" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../lecture-033/" class="">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_033" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link active" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L33 · 交互精学版</div>
+        <h1 class="chapter-title">Lecture 33: BitBLAS / Ladder — 高效混合精度低比特深度学习计算</h1>
+        <p class="chapter-subtitle">Lei Wang · $W_{A}A_{B}$ 异构位宽 GEMM、LOP3 快速反量化、数据布局变换与 NVIDIA/AMD 跨平台代码生成</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_033" target="_blank" rel="noopener">gpu-mode/lectures/lecture_033 ↗</a></span>
+          <span>·</span>
+          <a href="../../lecture-033/">切换至完整讲义版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>在现代大语言模型推理栈中，<strong>低比特混合精度矩阵乘（$W_A A_B$ GEMM，如 $W_4 A_{16}$、$W_2 A_{16}$、$W_{1.58} A_8$、$W_{\text{NF4}} A_{16}$）</strong>是决定 Decode 延迟与单卡部署上限的核心算子。本精学指南从 GPU 微架构与编译器底层出发，系统拆解 <strong>BitBLAS / Ladder（OSDI 2024）</strong> 如何通过<strong>Roofline 瓶颈迁移分析</strong>、<strong>寄存器级 <code>LOP3</code> + <code>HFMA2</code> 零移位/零洗牌快速反量化</strong>以及<strong>硬件对齐的全局布局传播（Holistic Layout Propagation）</strong>，让全自动编译生成的内核同时在 NVIDIA Tensor Core 与 AMD MFMA 上追平乃至超越 Marlin 与 TensorRT-LLM 等手工汇编级内核。</p>
+<hr>
+<h2 id="1-系统全局定位与核心瓶颈为什么-decode-量化常被反量化-alu反杀">1. 系统全局定位与核心瓶颈：为什么 Decode 量化常被“反量化 ALU”反杀？</h2>
+<p>在 LLM 推理中，自回归生成（Decode）阶段的线性投影层执行 $C_{M \times N} = A_{M \times K} \times W_{K \times N}$（通常 $M \in [1, 16]$ 为当前批次 Token 数，而 $N, K \in [4096, 28672]$ 为模型隐藏维度）。</p>
+<h3 id="11-roofline-算术强度推导与拐点迁移">1.1 Roofline 算术强度推导与拐点迁移</h3>
+<p>设激活张量 $A$ 采用 FP16（每元素 2 字节），输出 $C$ 采用 FP16（每元素 2 字节），权重 $W$ 量化为 $b_W$ 比特（每元素 $b_W / 8$ 字节，忽略每组 128 元素的 FP16 Scale 约 $0.125$ bit/weight 的微小开销）。则一次矩阵乘的总浮点运算量与 HBM 最小访存字节数为：</p>
+<p>\[\text{FLOPs} = 2 M N K, \qquad \text{Bytes}_{\text{HBM}} = 2 M K + \frac{b_W}{8} N K + 2 M N\]</p>
+<p>当 Decode 处于小批量区间 $M \ll \min(N, K)$ 时，权重访存 $\frac{b_W}{8} N K$ 占据绝对主导，算术强度（Arithmetic Intensity, AI）近似简化为：</p>
+<p>\[\text{AI}(M, b_W) = \frac{2 M N K}{2 M K + \frac{b_W}{8} N K + 2 M N} \approx \frac{16 M}{b_W}\ \text{FLOPs/Byte}\]</p>
+<p>以 <strong>NVIDIA A100 SXM4 80GB</strong> 为硬件锚点（HBM2e 峰值带宽 $B_{\text{HBM}} = 2.0\text{ TB/s}$，FP16 Dense Tensor Core 峰值算力 $P_{\text{TC}} = 312\text{ TFLOPS}$，硬件算力拐点 $\text{AI}_{\text{ridge}} = 312 / 2.0 = 156\text{ FLOPs/Byte}$）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">精度组合</th>
+<th style="text-align:center">单权重字节数</th>
+<th style="text-align:center">$M=1$ 算术强度</th>
+<th style="text-align:center">达到 Tensor Core 拐点所需最小 $M$</th>
+<th style="text-align:center">$M=1$ HBM 理论加速上限</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">$W_{16}A_{16}$ (FP16)</td>
+<td style="text-align:center">2.0 B</td>
+<td style="text-align:center">$1.0\text{ FLOP/B}$</td>
+<td style="text-align:center">$M \ge 156$</td>
+<td style="text-align:center">$1.0\times$</td>
+</tr>
+<tr>
+<td style="text-align:left">$W_8 A_{16}$ (INT8)</td>
+<td style="text-align:center">1.0 B</td>
+<td style="text-align:center">$2.0\text{ FLOP/B}$</td>
+<td style="text-align:center">$M \ge 78$</td>
+<td style="text-align:center">$2.0\times$</td>
+</tr>
+<tr>
+<td style="text-align:left">$W_4 A_{16}$ (INT4)</td>
+<td style="text-align:center">0.5 B</td>
+<td style="text-align:center">$4.0\text{ FLOP/B}$</td>
+<td style="text-align:center">$M \ge 39$</td>
+<td style="text-align:center">$4.0\times$</td>
+</tr>
+<tr>
+<td style="text-align:left">$W_2 A_{16}$ (INT2)</td>
+<td style="text-align:center">0.25 B</td>
+<td style="text-align:center">$8.0\text{ FLOP/B}$</td>
+<td style="text-align:center">$M \ge 20$</td>
+<td style="text-align:center">$8.0\times$</td>
+</tr>
+<tr>
+<td style="text-align:left">$W_1 A_{16}$ (INT1)</td>
+<td style="text-align:center">0.125 B</td>
+<td style="text-align:center">$16.0\text{ FLOP/B}$</td>
+<td style="text-align:center">$M \ge 10$</td>
+<td style="text-align:center">$16.0\times$</td>
+</tr>
+</tbody>
+</table></div>
+<p>从上表可见，$W_4 A_{16}$ 与 $W_2 A_{16}$ 将达到算力饱和所需的批大小 $M$ 压缩了 $4\times\text{–}8\times$；在 $M=1\text{–}16$ 区间内，HBM 带宽理论允许 $4\times\text{–}8\times$ 的延迟缩减。</p>
+<h3 id="12-隐形悬崖标量反量化引发的反量化-alu-受限相变">1.2 隐形悬崖：标量反量化引发的“反量化 ALU 受限”相变</h3>
+<p>然而，硬件并无原生 <code>FP16 × INT4</code> Tensor Core 指令，权重在送入 <code>HMMA</code> 之前必须在片上反量化回 FP16。这一步由标量 <strong>CUDA Core（INT32 / FP32 / ALU 流水线）</strong> 执行，其指令吞吐远低于 Tensor Core！</p>
+<p>定量核算 A100 的标量指令天花板：A100 拥有 108 个 SM，工作频率约 $1.41\text{ GHz}$，每 SM 每周期最多发射 64 条 INT32/位逻辑指令或 64 条 FP32 指令，即全卡标量指令发射峰值仅约：</p>
+<p>\[R_{\text{ALU}} \approx 108 \times 64 \times 1.41\text{ GHz} \approx 9.75\text{ T inst/s}\]</p>
+<p>当内核以满载 HBM 带宽（$2.0\text{ TB/s}$）源源不断流式读入低比特权重时，每秒涌入片上的权重元素数 $R_W$ 为：</p>
+<p>\[R_W(b_W) = \frac{B_{\text{HBM}}}{b_W / 8} = \frac{16\text{ TB/s}}{b_W}\]</p>
+<ul>
+<li>对 $W_4 A_{16}$（$b_W = 4$）：$R_W = 4.0\text{ T weights/s}$，全卡平均<strong>每个权重最多只能消耗 $9.75 / 4.0 \approx 2.44$ 条标量 ALU 指令</strong>！</li>
+<li>对 $W_2 A_{16}$（$b_W = 2$）：$R_W = 8.0\text{ T weights/s}$，全卡平均<strong>每个权重最多只能消耗 $9.75 / 8.0 \approx 1.22$ 条标量 ALU 指令</strong>！</li>
+</ul>
+<p>再看<strong>朴素标量反量化</strong>每处理 1 个 INT4 权重的指令账单：右移（<code>SHR</code>）+ 掩码（<code>AND</code>）+ 符号扩展/偏移（<code>SUB</code>/<code>BFE</code>）+ 整转浮（<code>I2F.F16.S32</code>，且在多数架构上走吞吐更低的转换管线）+ 乘以缩放因子（<code>HMUL</code>）$\ge 5\text{–}6$ 条指令/权重！此时，反量化吞吐上限被死死钉在 $9.75 / 5.5 \approx 1.77\text{ T weights/s}$，HBM 有效带宽瞬间跌落至 $0.88\text{ TB/s}$（不足峰值的 45%），<strong>内核从 HBM 带宽受限退化为反量化 ALU 受限</strong>。这正是 Slide 21 中 <code>BitBLAS-Naive</code> 相比 <code>BitBLAS-Fast</code> 落后 30%–45% 的微架构根源。</p>
+<div class="callout"><p><strong>核心微架构判据（Dequant-ALU Budget）</strong>
+在带宽 $B_{\text{HBM}}$、标量指令发射率 $R_{\text{ALU}}$ 的 GPU 上，若反量化单权重消耗 $I_{\text{deq}}$ 条标量指令，则不拖累 HBM 满带宽流式读取的硬性上限为：
+\[I_{\text{deq}} \le \frac{R_{\text{ALU}} \cdot b_W}{8 \cdot B_{\text{HBM}}}\]
+对 A100 而言，4-bit 权重的预算仅约 $2.4$ 条指令/权重，2-bit 权重仅约 $1.2$ 条指令/权重。要将 $I_{\text{deq}}$ 压至 $1.1\text{–}1.5$ 条/权重，必须彻底消灭 <code>I2F</code> 整转浮指令与跨线程洗牌（Shuffle）。</p>
+</div>
+<hr>
+<h2 id="2-数值位布局与-lop3-hfma2-向量化反量化逐位推导">2. 数值位布局与 <code>LOP3</code> + <code>HFMA2</code> 向量化反量化逐位推导</h2>
+<p>在深入反量化位操作前，可通过下方交互工具直观检视 FP32、BF16、FP16、FP8（E4M3/E5M2）与 FP4（E2M1）的符号位、指数位与尾数位切分方式，重点观察 <strong>FP16 的 5-bit 指数（偏置 15）与 10-bit 尾数</strong>结构：</p>
+<div data-widget="gm-quant-bits"></div>
+<h3 id="21-ieee-754-fp16-魔数构造的严格证明">2.1 IEEE 754 FP16 魔数构造的严格证明</h3>
+<p>标准 IEEE 754 FP16（16-bit）由 1-bit 符号 $S$（bit 15）、5-bit 指数 $E$（bits 14..10，偏置 15）与 10-bit 尾数 $M$（bits 9..0）构成，正规数数值为：</p>
+<p>\[V(S, E, M) = (-1)^S \cdot 2^{E - 15} \cdot \left(1 + \frac{M}{2^{10}}\right) = (-1)^S \cdot 2^{E - 15} \cdot \left(1 + \frac{M}{1024}\right)\]</p>
+<p>我们的目标是将寄存器中任意 4-bit 无符号整数 $q \in \{0, 1, \dots, 15\}$ 不经任何 <code>I2F</code> 转换硬件单元，直接通过位拼接变成精确的 FP16 浮点数。关键在于<strong>选取合适的指数 $E$，令尾数域中 $q$ 所在比特位的步长恰好等于 $1.0$</strong>：</p>
+<h4>情形 A：$q$ 位于 16-bit 半字的低 4 位（bits <code>[3:0]</code>）</h4>
+<p>此时 $q$ 直接充当尾数低 4 位（$M = q$）。令 $2^{E-15} / 1024 = 1 \implies E - 15 = 10 \implies E = 25 = \texttt{11001}_2$。对应的符号+指数魔数为：</p>
+<p>\[\text{MAGIC}_{\text{lo}} = \texttt{0\_11001\_0000000000}_2 = \texttt{0x6400} \quad (\text{FP16 值 } = 1024.0)\]</p>
+<p>将 $\texttt{0x6400}$ 与 $q$ 按位或，得到精确 FP16 数值：</p>
+<p>\[\text{fp16}(\texttt{0x6400} \mid q) = 2^{25-15} \cdot \left(1 + \frac{q}{1024}\right) = 1024.0 + q\]</p>
+<h4>情形 B：$q$ 位于 16-bit 半字的次低 4 位（bits <code>[7:4]</code>）——彻底省去右移！</h4>
+<p>当 $q$ 处于 bits <code>[7:4]</code> 时，它在 10-bit 尾数域中的整数贡献为 $M = 16 q$。令步长因子满足 $2^{E-15} \cdot \frac{16}{1024} = 1 \implies 2^{E-15} = 64 = 2^6 \implies E = 21 = \texttt{10101}_2$。对应的魔数为：</p>
+<p>\[\text{MAGIC}_{\text{hi}} = \texttt{0\_10101\_0000000000}_2 = \texttt{0x5400} \quad (\text{FP16 值 } = 64.0)\]</p>
+<p>将 $\texttt{0x5400}$ 与 $(q \ll 4)$ 直接按位或（<strong>无需将 $q$ 右移 4 位</strong>！），即得精确 FP16 数值：</p>
+<p>\[\text{fp16}(\texttt{0x5400} \mid (q \ll 4)) = 2^{21-15} \cdot \left(1 + \frac{16 q}{1024}\right) = 64.0 + q\]</p>
+<h3 id="22-离线权重交错interleaving-lop3b32-真值表推导">2.2 离线权重交错（Interleaving）+ <code>LOP3.b32</code> 真值表推导</h3>
+<p>NVIDIA GPU 的 <code>HFMA2</code> / <code>HSUB2</code> 指令天然在 32-bit 寄存器上并行运算一对 <code>half2</code>（低 16 位存偶数元素，高 16 位存奇数元素），而 <code>mma.sync.aligned.m16n8k16</code> 指令同样要求每个线程的 32-bit 寄存器按相邻对 <code>(e0, e1)</code>、<code>(e2, e3)</code>、<code>(e4, e5)</code>、<code>(e6, e7)</code> 存放权重。</p>
+<p>如果 8 个 4-bit 权重在 32-bit 寄存器中按自然顺序 <code>[e0, e1, e2, e3, e4, e5, e6, e7]</code> 紧密排列，那么 <code>e0</code> 在 bits <code>[3:0]</code> 而 <code>e1</code> 在 bits <code>[7:4]</code>，二者挤在同一个低 16-bit 半字内，无法一步配对成 <code>half2(e0, e1)</code>。</p>
+<p><strong>BitBLAS / Ladder 的解法是离线重排交错（Offline Interleaved Packing）</strong>：利用静态权重常量折叠，在加载/编译期把每 8 个 4-bit 权重按以下顺序打包进单个 <code>uint32_t</code> 寄存器 <code>q_pack</code>（nibble 0 为最低位 bits <code>[3:0]</code>，nibble 7 为最高位 bits <code>[31:28]</code>）：</p>
+<pre><code class="hljs language-text">32-bit 寄存器 q_pack (高位 31 &lt;---------------------------------&gt; 低位 0)
++-------+-------+-------+-------+-------+-------+-------+-------+
+|  e7   |  e5   |  e3   |  e1   |  e6   |  e4   |  e2   |  e0   |
+| 31:28 | 27:24 | 23:20 | 19:16 | 15:12 | 11:8  |  7:4  |  3:0  |
++-------+-------+-------+-------+-------+-------+-------+-------+
+  nib7    nib6    nib5    nib4    nib3    nib2    nib1    nib0
+</code></pre>
+<p>观察这种排列的数学美感：</p>
+<ul>
+<li><code>(e0, e1)</code> 恰好对齐 bits <code>[3:0]</code> 与 <code>[19:16]</code>（两半字的低 4 位）！</li>
+<li><code>(e2, e3)</code> 恰好对齐 bits <code>[7:4]</code> 与 <code>[23:20]</code>（两半字的次低 4 位）！</li>
+<li>将整个 32-bit 寄存器一次性右移 8 位 <code>q_hi = q_pack &gt;&gt; 8</code> 后，<code>(e4, e5)</code> 落入 <code>[3:0]</code> / <code>[19:16]</code>，<code>(e6, e7)</code> 落入 <code>[7:4]</code> / <code>[23:20]</code>！</li>
+</ul>
+<p>随后借助 NVIDIA Maxwell 及之后架构特有的三元按位查找表指令 <strong><code>lop3.b32 d, a, b, c, immLut</code></strong>，把“掩码提取”与“拼接魔数”两条指令合并为 <strong>1 条单周期指令</strong>：</p>
+<p>\[d = (a \ \& \ b) \mid c\]</p>
+<p>如何求 PTX 立即数 <code>immLut</code>？在 PTX 规范中，三个输入通道的基础真值表掩码固定为 $T_a = \texttt{0xF0}$、$T_b = \texttt{0xCC}$、$T_c = \texttt{0xAA}$，直接代入逻辑表达式即得：</p>
+<p>\[\texttt{immLut} = (T_a \ \& \ T_b) \mid T_c = (\texttt{0xF0} \ \& \ \texttt{0xCC}) \mid \texttt{0xAA} = \texttt{0xC0} \mid \texttt{0xAA} = \texttt{0xEA}\]</p>
+<h3 id="23-融合-scale-与-zero-point-的完整-ptxcuda-指令账单">2.3 融合 Scale 与 Zero-Point 的完整 PTX/CUDA 指令账单</h3>
+<p>更进一步，实际量化权重（如 GPTQ/AWQ 分组量化）的数学还原公式为 $w = s \cdot (q - z)$。借助 <code>HFMA2</code>（<code>fma.rn.f16x2</code>），我们可以把减去魔数偏置（<code>1024.0</code> 或 <code>64.0</code>）、减去零点 $z$、乘以缩放因子 $s$ 三步代数融合为<strong>单条 <code>HFMA2</code></strong>：</p>
+<p>\[w = s \cdot (q - z) = s \cdot (1024.0 + q) + \bigl(-s \cdot (1024.0 + z)\bigr)\]</p>
+<p>完整 8 个 INT4 权重（1 个 <code>uint32_t</code>）解包为 4 个 <code>half2</code> 寄存器（可直接喂入 <code>mma.m16n8k16</code>）的指令序列如下：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-comment">// 输入: uint32_t q_pack = [e7, e5, e3, e1, e6, e4, e2, e0]</span>
+<span class="hljs-comment">//       half2 s2 = (s, s)</span>
+<span class="hljs-comment">//       half2 b_lo = (-s*(1024+z), -s*(1024+z))</span>
+<span class="hljs-comment">//       half2 b_hi = (-s*(64+z),   -s*(64+z))</span>
+<span class="hljs-comment">// 输出: uint32_t h[4] 依次存储 half2(e0,e1), half2(e2,e3), half2(e4,e5), half2(e6,e7)</span>
+
+<span class="hljs-type">uint32_t</span> q_hi = q_pack &gt;&gt; <span class="hljs-number">8</span>;                                       <span class="hljs-comment">// [1 条 SHR]</span>
+
+<span class="hljs-comment">// LOP3 掩码 + 魔数拼接: (a &amp; b) | c  =&gt;  immLut = 0xEA</span>
+<span class="hljs-function"><span class="hljs-keyword">asm</span> <span class="hljs-title">volatile</span><span class="hljs-params">(<span class="hljs-string">&quot;lop3.b32 %0, %1, %2, %3, 0xEA;&quot;</span> : <span class="hljs-string">&quot;=r&quot;</span>(h[<span class="hljs-number">0</span>]) : <span class="hljs-string">&quot;r&quot;</span>(q_pack), <span class="hljs-string">&quot;n&quot;</span>(<span class="hljs-number">0x000F000F</span>), <span class="hljs-string">&quot;n&quot;</span>(<span class="hljs-number">0x64006400</span>))</span></span>; <span class="hljs-comment">// [2]</span>
+<span class="hljs-function"><span class="hljs-keyword">asm</span> <span class="hljs-title">volatile</span><span class="hljs-params">(<span class="hljs-string">&quot;lop3.b32 %0, %1, %2, %3, 0xEA;&quot;</span> : <span class="hljs-string">&quot;=r&quot;</span>(h[<span class="hljs-number">1</span>]) : <span class="hljs-string">&quot;r&quot;</span>(q_pack), <span class="hljs-string">&quot;n&quot;</span>(<span class="hljs-number">0x00F000F0</span>), <span class="hljs-string">&quot;n&quot;</span>(<span class="hljs-number">0x54005400</span>))</span></span>; <span class="hljs-comment">// [3]</span>
+<span class="hljs-function"><span class="hljs-keyword">asm</span> <span class="hljs-title">volatile</span><span class="hljs-params">(<span class="hljs-string">&quot;lop3.b32 %0, %1, %2, %3, 0xEA;&quot;</span> : <span class="hljs-string">&quot;=r&quot;</span>(h[<span class="hljs-number">2</span>]) : <span class="hljs-string">&quot;r&quot;</span>(q_hi),   <span class="hljs-string">&quot;n&quot;</span>(<span class="hljs-number">0x000F000F</span>), <span class="hljs-string">&quot;n&quot;</span>(<span class="hljs-number">0x64006400</span>))</span></span>; <span class="hljs-comment">// [4]</span>
+<span class="hljs-function"><span class="hljs-keyword">asm</span> <span class="hljs-title">volatile</span><span class="hljs-params">(<span class="hljs-string">&quot;lop3.b32 %0, %1, %2, %3, 0xEA;&quot;</span> : <span class="hljs-string">&quot;=r&quot;</span>(h[<span class="hljs-number">3</span>]) : <span class="hljs-string">&quot;r&quot;</span>(q_hi),   <span class="hljs-string">&quot;n&quot;</span>(<span class="hljs-number">0x00F000F0</span>), <span class="hljs-string">&quot;n&quot;</span>(<span class="hljs-number">0x54005400</span>))</span></span>; <span class="hljs-comment">// [5]</span>
+
+<span class="hljs-comment">// HFMA2 并行完成: 减去魔数偏置 + 减去 Zero-Point + 乘以 Scale</span>
+*<span class="hljs-keyword">reinterpret_cast</span>&lt;half2*&gt;(&amp;h[<span class="hljs-number">0</span>]) = __hfma2(*<span class="hljs-keyword">reinterpret_cast</span>&lt;half2*&gt;(&amp;h[<span class="hljs-number">0</span>]), s2, b_lo); <span class="hljs-comment">// [6]</span>
+*<span class="hljs-keyword">reinterpret_cast</span>&lt;half2*&gt;(&amp;h[<span class="hljs-number">1</span>]) = __hfma2(*<span class="hljs-keyword">reinterpret_cast</span>&lt;half2*&gt;(&amp;h[<span class="hljs-number">1</span>]), s2, b_hi); <span class="hljs-comment">// [7]</span>
+*<span class="hljs-keyword">reinterpret_cast</span>&lt;half2*&gt;(&amp;h[<span class="hljs-number">2</span>]) = __hfma2(*<span class="hljs-keyword">reinterpret_cast</span>&lt;half2*&gt;(&amp;h[<span class="hljs-number">2</span>]), s2, b_lo); <span class="hljs-comment">// [8]</span>
+*<span class="hljs-keyword">reinterpret_cast</span>&lt;half2*&gt;(&amp;h[<span class="hljs-number">3</span>]) = __hfma2(*<span class="hljs-keyword">reinterpret_cast</span>&lt;half2*&gt;(&amp;h[<span class="hljs-number">3</span>]), s2, b_hi); <span class="hljs-comment">// [9]</span>
+</code></pre>
+<p><strong>总开销核算</strong>：解包 + 去零点 + 缩放 <strong>8 个权重仅需 9 条指令 = $1.125$ 条指令/权重</strong>！且其中 4 条是吞吐更高的 <code>HFMA2</code>（走 FP16 管线），仅 5 条占用 INT32/ALU 管线（<strong>$0.625$ 条 INT32 指令/权重</strong>），彻底远离 A100 的 $2.44$ 条指令/权重悬崖！</p>
+<h3 id="24-推广至-12-bit-与-fp8分块交错chunk-level-interleave与-prmt">2.4 推广至 1/2-bit 与 FP8：分块交错（Chunk-Level Interleave）与 <code>PRMT</code></h3>
+<p>当位宽降至 2-bit（每 32-bit 打包 16 个权重）或 1-bit（每 32-bit 打包 32 个权重）时，如果继续使用上述固定间隔的逐元素交错，由于 16-bit 魔数步长远大于 2-bit 元素宽度，寄存器内会产生大量空洞（<code>e0, e4, e8, e12, N/A, N/A, ...</code>）。</p>
+<p>BitBLAS 的<strong>分块级交错（Chunk-Level Interleave）</strong>将交错粒度从单元素提升至连续位块（Chunk，如 8-bit 字节块或 16-bit 半字块）：</p>
+<ul>
+<li><strong>离线常量折叠</strong>：将 32-bit 内的四个 8-bit 块按 <code>[CHUNK0, CHUNK2, CHUNK1, CHUNK3]</code> 重排，使需要配对形成 <code>half2</code> 的权重分别落入字节 0 与字节 2；</li>
+<li><strong>运行期解包</strong>：配合 <strong><code>prmt.b32</code>（Byte Permute，单周期字节重排指令）</strong> 快速将任意两字节抽取并零扩展至 <code>[0x00, byte_hi, 0x00, byte_lo]</code>，再衔接 <code>LOP3</code>（<code>0x64006400</code> 魔数或 2-bit 查找掩码）+ <code>HFMA2</code>。对于 <code>FP8 (E4M3) -&gt; FP16</code>，同样通过 <code>PRMT</code> 将两个 8-bit 浮点分散到 32-bit 的高低半字，再用 <code>LOP3</code> 完成指数偏置重对齐（E4M3 偏置 7 $\to$ FP16 偏置 15，尾数左移补零）并乘以 $2^8$ 常数缩放（或直接校正指数位）。</li>
+</ul>
+<hr>
+<h2 id="3-硬件对齐的全局布局传播与跨平台流水线">3. 硬件对齐的全局布局传播与跨平台流水线</h2>
+<p>仅靠单线程寄存器内的 <code>LOP3</code> 技巧还不够：如果从 HBM 读入的 32-bit 字在解包后，里面的 8 个权重并不正好属于当前线程在 <code>mma.m16n8k16</code> 中所需的那 8 个矩阵坐标，线程之间就必须发起代价高昂的 Warp Shuffle 或写回共享内存二次转置。</p>
+<p><strong>Ladder / BitBLAS 的本质突破，是将“Tensor Core 指令片段布局”与“离线权重量化交错打包”统一在同一套解析布局变换代数之下。</strong></p>
+<h3 id="31-离线权重重排-to-寄存器级反量化-to-tensor-core-mma-全链路架构图">3.1 离线权重重排 $\to$ 寄存器级反量化 $\to$ Tensor Core MMA 全链路架构图</h3>
+<pre><code class="hljs language-text">====================== [ 离线编译 / 权重加载期 (Zero Runtime Cost) ] ======================
+  原始权重 W_q [N, K] (INT4/INT2/NF4)
+        │
+        ▼ (1) Bottom-Up tDevice 硬件布局推导: 对齐 mma.m16n8k16 / mfma.m16n8k16 片段坐标
+        │     IndexMap f(n, k) = (n//16, k//16, lane_map(n%16, k%16), frag_elem)
+        ▼ (2) 跨算子块布局传播: Linear(Transpose) / Compressed(8×INT4 -&gt; 1×u32)
+        │     遇到非单射 Group-Scale S[n, k//G] -&gt; 布局自动微分求逆 f&#x27; 对齐索引 S[f&#x27;(n,k)]
+        ▼ (3) Chunk-Level / Nibble Interleave 重排: [e0..e7] -&gt; [e7,e5,e3,e1,e6,e4,e2,e0]
+  预重排静态权重 W_packed (常量折叠落盘至 HBM, 满足 128-bit 完美合并访存)
+===========================================================================================
+                                      │
+=============== [ GPU 内核运行期：Software Pipelining 多级异步流水线 ] ===============
+  Stage 0 (GMEM -&gt; SMEM, 异步重叠):
+    Activation A (FP16) ──[cp.async.cg 128B]──► SMEM_A (XOR-Swizzled, 无 Bank 冲突)
+    Weight W_packed     ──[cp.async.cg 128B]──► SMEM_W (压缩态存储, 节省 4x~8x SMEM 容量)
+                                      │
+  Stage 1 (SMEM -&gt; REG + 零洗牌在位反量化):
+    SMEM_A ──[ldmatrix.sync.aligned.m8n8.x4]──► REG_A (4×u32 = 8×FP16 per thread)
+    SMEM_W ──[ld.shared.u32 / ldmatrix]───────► REG_Wq (1×u32 = 8×INT4, 精确匹配本线程片段!)
+                                                      │
+         ┌────────────────────────────────────────────┘
+         ▼ (零 __shfl_sync! 仅 1 SHR + 4 LOP3(0xEA) + 4 HFMA2)
+    REG_Wq ──► [0x000F000F | 0x64006400] &amp; [0x00F000F0 | 0x54005400] (+ PRMT for INT2/FP8)
+         ──► HFMA2(magic_h2, scale2, -scale2*(magic_bias + zp2))
+         ──► REG_W_fp16 (4×half2 = 8×FP16, 逐位对齐 MMA Operand B Fragment!)
+                                      │
+  Stage 2 (Tensor Core / MFMA 矩阵乘累加, 与下一轮 Stage 0/1 并发掩盖延迟):
+    REG_A (FP16) × REG_W_fp16 (FP16) ──[mma.sync.aligned.m16n8k16 / v_mfma]──► REG_C (FP32/FP16)
+===========================================================================================
+</code></pre>
+<h3 id="32-布局传播三规则与布局自动微分layout-auto-differentiation">3.2 布局传播三规则与布局自动微分（Layout Auto Differentiation）</h3>
+<p>在 Ladder 的 IR 中，推导出的目标布局表示为二维或多维索引映射函数 $f: (i, j) \mapsto (i', j')$。当把 $f$ 从 <code>MMA</code> 反向穿透外围算子（<code>Copy</code>、<code>Dequant</code>、<code>Im2Col</code>、<code>Transpose</code>）时，编译器严格按算子映射的数学性质分流：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">变换类型</th>
+<th style="text-align:left">典型算子</th>
+<th style="text-align:left">数学映射性质</th>
+<th style="text-align:left">布局传播规则</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Case 1: 线性变换</strong></td>
+<td style="text-align:left"><code>Transpose</code>、<code>Reshape</code></td>
+<td style="text-align:left">双射（Bijective）</td>
+<td style="text-align:left">直接做变量置换与线性复合：$f_{\text{in}} = f \circ g$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Case 2: 压缩变换</strong></td>
+<td style="text-align:left"><code>Dequant</code>（权重张量侧）</td>
+<td style="text-align:left">满射打包（$p$ 个低比特元素压缩入 1 个定宽存储词）</td>
+<td style="text-align:left">沿压缩维度以步长 $p$ 折叠商/余项（如 <code>j // 8 * 4</code> 折叠为 <code>j * 4</code>，余项 <code>j % 8</code> 转为词内比特偏移）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Case 3: 非单射变换</strong></td>
+<td style="text-align:left"><code>Group-Wise Scale</code> / <code>Zero-Point</code></td>
+<td style="text-align:left">多对一广播（组内 $G$ 个权重共享 1 个 Scale）</td>
+<td style="text-align:left"><strong>不可直接传播</strong>；对权重侧布局 $f$ 执行<strong>布局自动微分</strong>求解析逆变换 $f^{-1}$（即 $f'$），使反量化算子按 $S[f'(j, k)]$ 精确对齐读取</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>为什么布局自动微分必须解析求逆？</strong> 因为传统编译器若在运行期存储查找表或强行重排 Scale，会破坏缓存局部性；而索引映射通常由整除 <code>//</code>、取模 <code>%</code>、乘加 <code>* / +</code> 构成的有向无环图（DAG），Ladder 将其拆维节点 <code>(i // C, i % C)</code> 直接反演为合维节点 <code>i0 * C + i1</code>，在编译期以 $O(1)$ 复杂度符号化生成 $f'$，且能与多分支残差边上的 <strong>CSE（公共子表达式消除）</strong> 联动，将两次不兼容布局转换合并为单次差分变换（Slide 17 显示在 Conv+Residual 子图上带来 10% 额外提速）。</p>
+<h3 id="33-一套抽象统一调度-nvidia-tensor-core-与-amd-mfma">3.3 一套抽象统一调度 NVIDIA Tensor Core 与 AMD MFMA</h3>
+<p>BitBLAS / Ladder 能在 NVIDIA（V100/RTX 3090/A100/H100）与 AMD（MI250/MI300 CDNA）上同时逼近硬件峰值，核心归功于 <strong><code>tDevice</code> 硬件描述符</strong>将微架构差异完全收敛为声明式规则，而非硬编码调度脚本：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">微架构维度</th>
+<th style="text-align:left">NVIDIA Ampere/Hopper (CUDA)</th>
+<th style="text-align:left">AMD CDNA2/CDNA3 (MI250/MI300 HIP)</th>
+<th style="text-align:left">Ladder / BitBLAS 统一抽象</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>执行粒度</strong></td>
+<td style="text-align:left">Warp（32 线程）</td>
+<td style="text-align:left">Wavefront（64 线程）</td>
+<td style="text-align:left"><code>tDevice</code> 声明 Warp/Wave 尺寸</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>矩阵乘指令</strong></td>
+<td style="text-align:left"><code>mma.sync.aligned.m16n8k16</code></td>
+<td style="text-align:left"><code>v_mfma_f32_16x16x16_f16</code> / <code>mfma.m16n8k16</code></td>
+<td style="text-align:left">比特最近邻指令库自动匹配</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>共享内存加载</strong></td>
+<td style="text-align:left"><code>ldmatrix.sync.aligned.m8n8.x4</code></td>
+<td style="text-align:left"><code>ds_read_b128</code>（LDS 宽读）</td>
+<td style="text-align:left">自底向上指令链自动推导无 Bank 冲突布局</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>跨算子融合</strong></td>
+<td style="text-align:left">L0 Register / L1 SMEM</td>
+<td style="text-align:left">VGPR / LDS（Local Data Share）</td>
+<td style="text-align:left">Tile-Graph 统一建模 + 延迟导向搜索反量化层级</td>
+</tr>
+</tbody>
+</table></div>
+<p>特别是在 AMD MI250 上，传统 <code>rocBLAS</code> 依赖有限的预设手写分块库，遇到 LLM 的非方阵或特殊隐藏维度时峰值利用率暴跌至 32%–40%；而 Ladder 通过 <code>tDevice</code> 解析推导直接生成完美契合 LDS 与 MFMA 片段的布局，在全部 6 个 LLM 形状上稳定维持 <strong>73%–76% 的硬件峰值 FLOPS</strong>（Slide 25）。</p>
+<div class="callout"><p><strong>何时在 REG 反量化 vs 何时在 SMEM 反量化？（Slide 18 决策直觉）</strong></p>
+<ul>
+<li><strong>Decode ($M = 1\text{–}16$)</strong>：每个加载到 SMEM 的权重 Tile 仅被少量激活行复用（复用次数 $\approx M / 16 \le 1$），在 <strong>REG</strong> 反量化能让 SMEM 保持低比特压缩态，SMEM 占用降低 $4\times\text{–}8\times$，从而提高 SM 活跃 Block 占用率与异步流水线级数。</li>
+<li><strong>中等批次 / Prefill 过渡区 ($M = 32\text{–}128$)</strong>：同一权重 Tile 会沿 $M$ 维被多个 Warp 或循环迭代反复复用。若每次复用都在 REG 重复反量化，总反量化指令数会随复用次数成倍膨胀；此时将反量化前移至 <strong>GMEM $\to$ SMEM 阶段（Dequant in SMEM）</strong>，解包一次供多次 MMA 复用，反而是总延迟最低的最优解。Ladder 的<strong>延迟导向搜索策略</strong>正是自动在 REG / SMEM / GMEM 三层之间求解总延迟极小值。</li>
+</ul>
+</div>
+<h3 id="34-动态维度-m-的工程解法与向-tilelang-的演进">3.4 动态维度 $M$ 的工程解法与向 TileLang 的演进</h3>
+<p>在真实推理引擎（如 vLLM Continuous Batching）中，同一线性层的权重尺寸 $(N, K)$ 恒定，但每一步迭代的活跃 Token 数 $M$ 在 $1 \sim 4096$ 间剧烈跳变：</p>
+<ul>
+<li>$M=1$ 需要极致切分 $K$ 维（Split-K / SIMT 细粒度规约，避免 SM 饥饿，如 Slide 23 中 <code>m&lt;=1</code> 启动 <code>dim3(80, 1, m)</code> 个 Block）；</li>
+<li>$M=512$ 则需要大尺寸 Tensor Core Tile（如 <code>128×128×32</code>）以最大化数据复用。</li>
+</ul>
+<p>BitBLAS 通过 <code>M=[1, 16, 32, 64, 128, 256, 512]</code> 分桶配置并行生成并评测各档位最优核，编译为单一 C 分发入口函数。但正如 Slide 27 坦诚反思的：随着模型算子向 <strong>Stream-K、FlashAttention、混合精度 MoE</strong> 演进，基于 TVM Schedule 变换树的写法愈发冗长难维护，而 Triton 又缺乏对低比特位解包与显式寄存器布局的控制力——这正是团队打造下一代显式分块编程框架 <strong>TileLang</strong> 的直接动因。</p>
+<hr>
+<h2 id="4-深度推导与工程自测题">4. 深度推导与工程自测题</h2>
+<details class="problem-details"><summary>思考题 1：计算 $W_4 A_{16}$ 与 $W_2 A_{16}$ 在 H100 SXM5 上的“反量化指令预算”，并判断标量反量化是否会成为瓶颈</summary><div class="details-body"><p><strong>题目</strong>：已知 NVIDIA H100 SXM5 具备 HBM3 带宽 $B_{\text{HBM}} = 3.35\text{ TB/s}$，132 个 SM，频率约 $1.83\text{ GHz}$，每 SM 每周期最多发射 64 条 INT32/位逻辑指令（以及 128 条 FP32 指令）。若我们希望 $W_4 A_{16}$ 和 $W_2 A_{16}$ 在 $M=1$ 解码时跑满 100% HBM3 带宽，请计算：</p>
+<ol>
+<li>两种精度下每秒流式读入片上的权重吞吐率 $R_W$；</li>
+<li>仅统计 INT32/位逻辑管线（如 <code>SHR</code>/<code>AND</code>/<code>LOP3</code>/<code>PRMT</code>）时，每个权重允许消耗的最大指令数上限；</li>
+<li>对比朴素标量反量化（约 4 条 INT32 位指令/权重）与 BitBLAS <code>LOP3</code> 交错反量化（$5/8 = 0.625$ 条 INT32 指令/权重），得出工程结论。</li>
+</ol>
+<p><strong>解答</strong>：</p>
+<ol>
+<li>
+<p><strong>权重流式吞吐率</strong>：</p>
+<ul>
+<li>$W_4 A_{16}$（$0.5\text{ B/weight}$）：
+\[R_W(4\text{-bit}) = \frac{3.35\text{ TB/s}}{0.5\text{ B}} = 6.70\text{ T weights/s}\]</li>
+<li>$W_2 A_{16}$（$0.25\text{ B/weight}$）：
+\[R_W(2\text{-bit}) = \frac{3.35\text{ TB/s}}{0.25\text{ B}} = 13.40\text{ T weights/s}\]</li>
+</ul>
+</li>
+<li>
+<p><strong>H100 全卡 INT32/位逻辑指令发射峰值与单权重预算</strong>：
+\[R_{\text{INT32}} = 132 \times 64 \times 1.83\text{ GHz} \approx 15.46\text{ T inst/s}\]</p>
+<ul>
+<li>$W_4 A_{16}$ 单权重 INT32 预算：$15.46 / 6.70 \approx \mathbf{2.31\text{ inst/weight}}$；</li>
+<li>$W_2 A_{16}$ 单权重 INT32 预算：$15.46 / 13.40 \approx \mathbf{1.15\text{ inst/weight}}$。</li>
+</ul>
+</li>
+<li>
+<p><strong>结论对比</strong>：</p>
+<ul>
+<li><strong>朴素标量反量化</strong>消耗 $\sim 4$ 条 INT32 指令/权重，在 $W_4 A_{16}$ 上即超过 $2.31$ 预算（HBM 利用率上限被压至 $2.31/4 \approx 57.8\%$），在 $W_2 A_{16}$ 上更是直接腰斩至 $28.8\%$，导致 $W_2$ 甚至跑不过优化良好的 $W_4$！</li>
+<li><strong>BitBLAS <code>LOP3</code> 交错反量化</strong>每 8 个 4-bit 权重仅消耗 1 条 <code>SHR</code> + 4 条 <code>LOP3</code> = <strong>0.625 条 INT32 指令/权重</strong>（另有 0.5 条 <code>HFMA2</code> 走独立 FP16 管线），远低于 $2.31$ 与 $1.15$ 阈值，确保内核始终稳居 HBM3 带宽屋顶线上。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>思考题 2：手动验证 <code>LOP3</code> + <code>0x5400</code> 魔数技巧对有符号 INT4 权重（偏移编码）的逐位还原正确性</summary><div class="details-body"><p><strong>题目</strong>：某 INT4 量化方案将有符号权重 $w_q \in [-8, 7]$ 以无符号偏移形式 $q = w_q + 8 \in [0, 15]$ 存储在 32-bit 交错寄存器的 nibble 1（bits <code>[7:4]</code>）和 nibble 5（bits <code>[23:20]</code>）中。假设当前两个权重真实整数值分别为 $e_2 = -3$、$e_3 = +5$，缩放因子 $s = 0.25$。请逐步写出：</p>
+<ol>
+<li>对应的无符号存储码 $q_2, q_3$ 及其在 <code>q_pack</code> 中 bits <code>[7:4]</code> 与 <code>[23:20]</code> 的十六进制位串；</li>
+<li>执行 <code>lop3.b32 tmp, q_pack, 0x00F000F0, 0x54005400, 0xEA</code> 后 <code>tmp</code> 的 32-bit 十六进制值及对应的 <code>half2</code> 浮点值；</li>
+<li>为在单条 <code>HFMA2</code> 中同时完成去魔数偏置（$64.0$）、去零点（$8.0$）与乘以缩放因子 $s=0.25$，常数项 <code>b_hi</code> 应设为何值？验证最终输出是否为 <code>(-0.75, +1.25)</code>。</li>
+</ol>
+<p><strong>解答</strong>：</p>
+<ol>
+<li>
+<p><strong>无符号编码与位串定位</strong>：</p>
+<ul>
+<li>$q_2 = -3 + 8 = 5 = \texttt{0x5}$，放入 bits <code>[7:4]</code> 得低半字掩码后值 $\texttt{0x0050}$；</li>
+<li>$q_3 = +5 + 8 = 13 = \texttt{0xD}$，放入 bits <code>[23:20]</code> 得高半字掩码后值 $\texttt{0x00D0}$。</li>
+<li>因此 <code>q_pack &amp; 0x00F000F0 = 0x00D00050</code>。</li>
+</ul>
+</li>
+<li>
+<p><strong><code>LOP3</code>（<code>0xEA</code> 实现 <code>(a &amp; b) | c</code>）输出</strong>：
+\[\texttt{tmp} = \texttt{0x00D00050} \mid \texttt{0x54005400} = \texttt{0x54D05450}\]
+逐半字按 IEEE 754 FP16 解析：</p>
+<ul>
+<li>低半字 $\texttt{0x5450} = \texttt{0\_10101\_0001010000}_2$：$S=0, E=21, M=80$。
+\[\text{val}_{\text{lo}} = 2^{21-15} \cdot \left(1 + \frac{80}{1024}\right) = 64 + \frac{64 \times 80}{1024} = 64 + 5 = \mathbf{69.0}\]</li>
+<li>高半字 $\texttt{0x54D0} = \texttt{0\_10101\_0011010000}_2$：$S=0, E=21, M=208$。
+\[\text{val}_{\text{hi}} = 2^{21-15} \cdot \left(1 + \frac{208}{1024}\right) = 64 + \frac{64 \times 208}{1024} = 64 + 13 = \mathbf{77.0}\]
+即 <code>tmp</code> 直接表示精确的 <code>half2(69.0, 77.0)</code>，全程零移位、零 <code>I2F</code>！</li>
+</ul>
+</li>
+<li>
+<p><strong>融合 <code>HFMA2</code> 常数与最终验证</strong>：
+偏置补偿项为 $b_{\text{hi}} = -s \cdot (64.0 + z) = -0.25 \times (64.0 + 8.0) = -18.0$。执行 <code>HFMA2</code>：</p>
+<ul>
+<li>低通道：$69.0 \times 0.25 + (-18.0) = 17.25 - 18.0 = \mathbf{-0.75} = (-3) \times 0.25$；</li>
+<li>高通道：$77.0 \times 0.25 + (-18.0) = 19.25 - 18.0 = \mathbf{+1.25} = (+5) \times 0.25$。
+数值零误差精确还原！</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>思考题 3：为什么在 Prefill 阶段（BS1 SEQ4096）采用 Weight-Only 量化 $W_4 A_{16}$ 几乎没有加速，而 $W_4 A_4$ 能取得最高 3.7× 单核加速？</summary><div class="details-body"><p><strong>题目</strong>：结合 Slide 26 的实验数据与 Roofline 模型，定量解释为何在 <code>BS1 SEQ4096</code> 下 <code>Ladder-W_INT4 A_FP16</code> 相对 <code>Ladder-W_FP16 A_FP16</code> 加速比接近 $1.0\times$，而切换到 <code>Ladder-W_INT4 A_INT4</code> / <code>W_INT2 A_INT4</code> 后单核加速跃升至 $3.7\times$、端到端达到 $2.4\times$？</p>
+<p><strong>解答</strong>：</p>
+<ol>
+<li>
+<p><strong>Prefill 阶段的算术强度已远超拐点</strong>：
+在 <code>BS1 SEQ4096</code> 下，$M = 4096$，代入典型线性层（$N = K = 4096$）的精确算术强度公式：</p>
+<ul>
+<li>对 $W_{16} A_{16}$：
+\[\text{AI} = \frac{2 \times 4096^3}{3 \times 2 \times 4096^2} = \frac{4096}{3} \approx 1365\text{ FLOPs/Byte} \gg \text{AI}_{\text{ridge}}^{\text{A100}} = 156\text{ FLOPs/Byte}\]
+系统早已深度处于 <strong>Tensor Core 算力受限区（Compute-Bound）</strong>，HBM 访存延迟完全被 Tensor Core 计算流水线掩盖。</li>
+</ul>
+</li>
+<li>
+<p><strong>Weight-Only 量化无法提升 Compute-Bound 屋顶线</strong>：
+对于 $W_4 A_{16}$，权重读入片上后仍需反量化为 <strong>FP16</strong>，并送入与 $W_{16} A_{16}$ 完全相同的 <strong><code>HMMA.f16</code> 指令单元</strong>（A100 峰值 312 TFLOPS）。由于计算吞吐屋顶线未变，且额外引入了少量寄存器级反量化开销，因此 Prefill 速度维持在 $\sim 1.0\times$ 附近（甚至若反量化调度不佳还可能略低于 $1.0\times$）。</p>
+</li>
+<li>
+<p><strong>同步量化激活以切换更高吞吐硬件指令</strong>：
+当激活也同步量化为 INT8 或 INT4（如 $W_4 A_8$、$W_4 A_4$、$W_2 A_4$）时，Ladder 的<strong>比特最近邻指令匹配</strong>将核心计算指令自动升级为：</p>
+<ul>
+<li><strong>INT8 Tensor Core（<code>IMMA.m16n8k32.s8</code>）</strong>：A100 峰值 624 TOPS（FP16 的 $2\times$）；</li>
+<li><strong>INT4 Tensor Core（<code>IMMA.m16n8k64.s4</code>）</strong>：A100 峰值 <strong>1248 TOPS</strong>（FP16 的 <strong>$4\times$</strong>）！
+这就直接把 Compute-Bound 屋顶线抬高了 $4\times$，使单核 GEMM 达到 <strong>$3.7\times$</strong> 实测加速，并带动包含 Attention/LayerNorm 等非矩阵乘算子的整网端到端提速至 <strong>$2.4\times$</strong>。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-030/"><span class="pager-dir">← 上一讲 (L30)</span><span class="pager-title">L30 Quantized Training 量化训练</span></a>
+        <a class="pager-card next" href="../lecture-038/"><span class="pager-dir">下一讲 (L38) →</span><span class="pager-title">L38 ARM CPU 低比特内核</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-系统全局定位与核心瓶颈为什么-decode-量化常被反量化-alu反杀">1. 系统全局定位与核心瓶颈：为什么 Decode 量化常被“反量化 ALU”反杀？</a></li><li class="toc-h3"><a href="#11-roofline-算术强度推导与拐点迁移">1.1 Roofline 算术强度推导与拐点迁移</a></li><li class="toc-h3"><a href="#12-隐形悬崖标量反量化引发的反量化-alu-受限相变">1.2 隐形悬崖：标量反量化引发的“反量化 ALU 受限”相变</a></li><li class="toc-h2"><a href="#2-数值位布局与-lop3-hfma2-向量化反量化逐位推导">2. 数值位布局与 LOP3 + HFMA2 向量化反量化逐位推导</a></li><li class="toc-h3"><a href="#21-ieee-754-fp16-魔数构造的严格证明">2.1 IEEE 754 FP16 魔数构造的严格证明</a></li><li class="toc-h3"><a href="#22-离线权重交错interleaving-lop3b32-真值表推导">2.2 离线权重交错（Interleaving）+ LOP3.b32 真值表推导</a></li><li class="toc-h3"><a href="#23-融合-scale-与-zero-point-的完整-ptxcuda-指令账单">2.3 融合 Scale 与 Zero-Point 的完整 PTX/CUDA 指令账单</a></li><li class="toc-h3"><a href="#24-推广至-12-bit-与-fp8分块交错chunk-level-interleave与-prmt">2.4 推广至 1/2-bit 与 FP8：分块交错（Chunk-Level Interleave）与 PRMT</a></li><li class="toc-h2"><a href="#3-硬件对齐的全局布局传播与跨平台流水线">3. 硬件对齐的全局布局传播与跨平台流水线</a></li><li class="toc-h3"><a href="#31-离线权重重排-to-寄存器级反量化-to-tensor-core-mma-全链路架构图">3.1 离线权重重排 $\to$ 寄存器级反量化 $\to$ Tensor Core MMA 全链路架构图</a></li><li class="toc-h3"><a href="#32-布局传播三规则与布局自动微分layout-auto-differentiation">3.2 布局传播三规则与布局自动微分（Layout Auto Differentiation）</a></li><li class="toc-h3"><a href="#33-一套抽象统一调度-nvidia-tensor-core-与-amd-mfma">3.3 一套抽象统一调度 NVIDIA Tensor Core 与 AMD MFMA</a></li><li class="toc-h3"><a href="#34-动态维度-m-的工程解法与向-tilelang-的演进">3.4 动态维度 $M$ 的工程解法与向 TileLang 的演进</a></li><li class="toc-h2"><a href="#4-深度推导与工程自测题">4. 深度推导与工程自测题</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

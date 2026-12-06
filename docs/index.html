@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GPU MODE 开源课程体系（中文双版本） · 完整讲义版 · GPU MODE</title>
-  <meta name="description" content="覆盖 CUDA、Triton、FlashAttention、CuTe、量化、SASS 与多卡通信" />
+  <title>GPU MODE 开源课程体系（逐讲中文双版本） · 完整讲义版 · GPU MODE</title>
+  <meta name="description" content="完整覆盖 gpu-mode/lectures 全部 36 讲原始课件、代码与 Notebook（74 页双版本）" />
   <link rel="stylesheet" href="./assets/styles.css" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
   <script>
@@ -27,7 +27,7 @@
         <a href="./guide/" class="">交互精学版</a>
         <a href="./index.html" class="active">完整讲义版</a>
       </nav>
-      <a class="icon-btn" href="https://github.com/gpu-mode/lectures" target="_blank" rel="noopener">原仓库 ↗</a>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures" target="_blank" rel="noopener">原课件 ↗</a>
       <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
         <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
       </a>
@@ -36,675 +36,556 @@
   </header>
   <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
   <div class="page-shell">
-    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">总览与 CUDA 基础</div>
-<a class="nav-link active" href="./index.html"><span class="nav-part">P0</span><span>课程总览与 125 讲目录</span></a>
-<a class="nav-link" href="./cuda-basics-profiling/"><span class="nav-part">P1</span><span>CUDA 入门与 Profiling</span></a>
-<a class="nav-link" href="./cuda-perf-reductions/"><span class="nav-part">P2</span><span>性能优化清单与归约</span></a>
-<div class="sidebar-group-title">核心算子与编译器</div>
-<a class="nav-link" href="./attention-kernels/"><span class="nav-part">P3</span><span>FlashAttention 与长序列</span></a>
-<a class="nav-link" href="./triton-compiler-fused/"><span class="nav-part">P4</span><span>Triton、编译器与融合核</span></a>
-<div class="sidebar-group-title">量化与微架构</div>
-<a class="nav-link" href="./quantization-numerics/"><span class="nav-part">P5</span><span>量化、稀疏与数值学</span></a>
-<a class="nav-link" href="./uarch-cute-dsl/"><span class="nav-part">P6</span><span>SASS、CuTe 与形式化</span></a>
-<div class="sidebar-group-title">分布式与前沿框架</div>
-<a class="nav-link" href="./distributed-serving/"><span class="nav-part">P7</span><span>NCCL、Iris 与推理优化</span></a>
-<a class="nav-link" href="./nextgen-dsl-backends/"><span class="nav-part">P8</span><span>前沿框架与跨平台后端</span></a></aside>
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link active" href="./index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="./lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="./lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="./lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="./lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="./lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="./lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="./lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="./lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="./lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="./lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="./lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="./lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="./lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="./lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="./lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="./lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="./lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="./lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="./lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="./lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="./lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="./lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="./lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="./lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="./lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="./lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="./lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="./lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="./lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="./lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="./lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="./lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="./lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="./lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="./lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="./lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
     <main class="article-wrap">
       <header class="chapter-header">
-        <div class="chapter-kicker">Part 0 · 完整讲义版</div>
-        <h1 class="chapter-title">GPU MODE 开源课程体系（中文双版本）</h1>
-        <p class="chapter-subtitle">覆盖 CUDA、Triton、FlashAttention、CuTe、量化、SASS 与多卡通信</p>
+        <div class="chapter-kicker">Overview · 完整讲义版</div>
+        <h1 class="chapter-title">GPU MODE 开源课程体系（逐讲中文双版本）</h1>
+        <p class="chapter-subtitle">完整覆盖 gpu-mode/lectures 全部 36 讲原始课件、代码与 Notebook（74 页双版本）</p>
         <div class="chapter-meta">
-          <span>原仓库：<a href="https://github.com/gpu-mode/lectures" target="_blank" rel="noopener">gpu-mode/lectures ↗</a></span>
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures" target="_blank" rel="noopener">gpu-mode/lectures ↗</a></span>
           <span>·</span>
           <a href="./guide/">切换至交互精学版 →</a>
         </div>
       </header>
-      <article class="prose"><p><strong>GPU MODE</strong>（早期称 CUDA MODE）是由 PyTorch 核心团队成员与全球 GPU 系统工程师共同发起的开源 GPU 编程与底层优化技术社区<button type="button" class="fn-ref" id="fnref-1" data-fn="1">[1]</button><span class="fn-inline" id="fn-inline-1" hidden><strong>[注 1]</strong> 官方社区入口：<a href="https://discord.gg/gpumode" target="_blank" rel="noopener">GPU MODE Discord</a> · <a href="https://www.youtube.com/@GPUMODE" target="_blank" rel="noopener">YouTube 频道 @GPUMODE</a> · <a href="https://github.com/gpu-mode/lectures" target="_blank" rel="noopener">上游代码与讲义仓库 gpu-mode/lectures</a>。</span>。社区最初围绕经典教材 <em>Programming Massively Parallel Processors: A Hands-on Approach</em>（简称 PMPP）逐章研读并动手编写 CUDA 核函数，随后逐步演进为覆盖 <strong>CUDA/PTX/SASS 微架构、Triton/MLIR/Gluon 编译器、FlashAttention、CuTe 布局代数、低比特量化与 AI 数值学、NCCL/Iris 分布式通信、SGLang 推理系统，以及 AMD ROCm / Apple Metal / ThunderKittens / Mirage</strong> 等全栈 GPU 工程前沿的公开讲座系列。</p>
-<p>本站基于上游仓库 <code>gpu-mode/lectures</code> 构建<strong>中文双版本技术教材</strong>：</p>
+      <article class="prose"><p><strong>GPU MODE</strong> 是由全球一线 GPU 内核工程师、编译器作者与系统研究者共同发起的开源技术社区与系列公开课，聚焦从底层 GPU 微架构、CUDA/PTX/SASS、CuTe 布局代数、Triton 与现代 Tile DSL，到 FlashAttention、低比特量化、集合通信与大模型推理系统的全栈实践。</p>
+<p>本站基于上游官方仓库 <a href="https://github.com/gpu-mode/lectures">gpu-mode/lectures</a> 构建，完整覆盖仓库内包含原始课件、源码与 Notebook 的全部 <strong>36 讲</strong>，每一讲均提供独立成页的<strong>完整讲义版</strong>与<strong>交互精学版</strong>（共 74 页）；同时在文末附录完整保留上游 <code>README.md</code> 中的其余 <strong>25 讲</strong>外部幻灯片与公开课索引，确保零信息丢失。</p>
 <ul>
-<li><strong>完整讲义版（当前版本）</strong>：逐讲忠实整理仓库中全部 <strong>36 个专题代码与幻灯片目录（<code>lecture_001</code> – <code>lecture_125</code>）</strong> 及共享工具模块 <code>utils.py</code>，保留核心 CUDA / Triton / Python / PTX / SASS / CuTe 源码、实验基准数据、关键公式与原始架构图。</li>
-<li><strong>交互精学版（<a href="./guide/">点击切换</a>）</strong>：面向系统进阶的渐进式导学版本，提供微架构数学推导、A100/H100/B200 硬件规格与 Roofline 对照、交互式浏览器实验（SM 占用率计算器、Triton L2 Swizzling 可视化、CuTe Layout 映射器、浮点位宽解剖器）以及自测思考题。</li>
+<li><strong>社区交流</strong>：<a href="https://discord.gg/gpumode">GPU MODE Discord 频道</a></li>
+<li><strong>视频归档</strong>：<a href="https://www.youtube.com/@GPUMODE">GPU MODE YouTube 频道</a></li>
+<li><strong>核心配套教材</strong>：<em>Programming Massively Parallel Processors: A Hands-on Approach</em>（简称 PMPP，<a href="https://a.co/d/2S2fVzt">Amazon 链接</a>）</li>
+<li><strong>上游代码与课件仓库</strong>：<a href="https://github.com/gpu-mode/lectures">github.com/gpu-mode/lectures</a></li>
 </ul>
 <hr>
-<h2 id="八大核心技术模块架构part-1-part-8">八大核心技术模块架构（Part 1 – Part 8）</h2>
-<p>为便于按知识体系而非零散时间线系统学习，本站将上游仓库中的 <strong>36 个专题目录</strong> 重构为四大主题、八大核心模块（Part 1 至 Part 8）。点击下表中的模块链接即可直达对应章节：</p>
-<div class="table-wrap"><table>
-<thead>
-<tr>
-<th style="text-align:left">模块</th>
-<th style="text-align:left">章节链接</th>
-<th style="text-align:left">覆盖仓库目录（共 36 个）</th>
-<th style="text-align:left">核心技术栈与硬件主线</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td style="text-align:left"><strong>Part 1</strong></td>
-<td style="text-align:left"><a href="cuda-basics-profiling/">CUDA 入门、PyTorch 集成与 Profiling</a></td>
-<td style="text-align:left"><code>lecture_001</code>, <code>lecture_002</code>, <code>lecture_003</code>, <code>lecture_004</code>, <code>lecture_005</code></td>
-<td style="text-align:left">PyTorch Profiler、<code>nsys</code>/<code>ncu</code>、<code>load_inline</code>、PTX、PMPP Ch.1–3、SM 计算与显存架构、CUDA 矩阵乘</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>Part 2</strong></td>
-<td style="text-align:left"><a href="cuda-perf-reductions/">CUDA 性能优化清单与归约算子</a></td>
-<td style="text-align:left"><code>lecture_008</code>, <code>lecture_009</code></td>
-<td style="text-align:left">内存合并（Coalescing）、共享内存分块（Tiling）、线程粗化（Coarsening）、占用率（Occupancy）、控制发散、私有化、并行归约与浮点非确定性</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>Part 3</strong></td>
-<td style="text-align:left"><a href="attention-kernels/">注意力核函数：FA1/FA3、Ring Attention 与 StreamingLLM</a></td>
-<td style="text-align:left"><code>lecture_012</code>, <code>lecture_013</code>, <code>lecture_036</code>, <code>lecture_072</code></td>
-<td style="text-align:left">手写 CUDA FlashAttention、寄存器溢出（Register Spilling）、数值稳定 LogSumExp、Ring Attention、Hopper TMA/WGMMA 与 FlashAttention-3、StreamingLLM 与 Attention Sink</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>Part 4</strong></td>
-<td style="text-align:left"><a href="triton-compiler-fused/">Triton 实战、MLIR 编译器与融合算子</a></td>
-<td style="text-align:left"><code>lecture_014</code>, <code>lecture_018</code>, <code>lecture_029</code>, <code>lecture_104</code></td>
-<td style="text-align:left">Triton 编程模型、2D Offset 与 L2 Cache Swizzling、<code>torch.compile</code> 融合 LoRA/DLRM、Triton MLIR 编译器内部流水线（TTIR → TTGIR → LLVM IR → PTX）、Gluon 底层显式 Tile 编程</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>Part 5</strong></td>
-<td style="text-align:left"><a href="quantization-numerics/">稀疏、低比特算子、量化训练与 AI 数值学</a></td>
-<td style="text-align:left"><code>lecture_011</code>, <code>lecture_030</code>, <code>lecture_038</code>, <code>lecture_042</code>, <code>lecture_084</code></td>
-<td style="text-align:left">2:4 结构化稀疏、FP8/INT8 量化训练与 Scale 设计、ARM CPU 低比特核函数、Turing INT8 Tensor Core GEMM、AI 浮点格式（FP32/TF32/BF16/FP16/FP8/FP4）与数值稳定性</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>Part 6</strong></td>
-<td style="text-align:left"><a href="uarch-cute-dsl/">GPU 微架构（SASS）、CuTe 布局代数与 DSL</a></td>
-<td style="text-align:left"><code>lecture_037</code>, <code>lecture_057</code>, <code>lecture_086</code>, <code>lecture_103</code>, <code>lecture_114</code>, <code>lecture_125</code></td>
-<td style="text-align:left">NVIDIA SASS 指令级微架构与 Stall 分析、CuTe Layout/Tensor 抽象、CuTe Layout Algebra 与范畴论视角、CuTe DSL / PyCuTe 实践、基于 Lean 的 PTX 形式化验证</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>Part 7</strong></td>
-<td style="text-align:left"><a href="distributed-serving/">多卡通信（NCCL/Iris）与推理/系统优化</a></td>
-<td style="text-align:left"><code>lecture_017</code>, <code>lecture_035</code>, <code>lecture_071</code>, <code>lecture_078</code></td>
-<td style="text-align:left">PyTorch DDP 与 NCCL 集合通信（AllReduce/Ring/Tree）、SGLang RadixAttention 与推理极限优化、FlexOlmo 稀疏专家系统、Iris（基于 Triton 的多卡细粒度通信计算重叠）</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>Part 8</strong></td>
-<td style="text-align:left"><a href="nextgen-dsl-backends/">下一代 GPU DSL 与跨平台后端</a></td>
-<td style="text-align:left"><code>lecture_025</code>, <code>lecture_031</code>, <code>lecture_033</code>, <code>lecture_074</code>, <code>lecture_075</code>, <code>lecture_079</code></td>
-<td style="text-align:left">AMD ROCm Composable Kernel（CK）、Apple Metal 核函数与 GEMM 调优、BitBLAS 混合精度代码生成、PaTH Attention、GPU 编程基础与 ThunderKittens、Mirage（MPK）大模型 Mega-Kernel 超优化器</td>
-</tr>
-</tbody>
-</table></div>
-<h3 id="各模块内容导览">各模块内容导览</h3>
-<ol>
-<li><strong><a href="cuda-basics-profiling/">Part 1 · CUDA 入门、PyTorch 集成与 Profiling（L1–L5）</a></strong>：建立从 Python 视角切入 GPU 硬件的完整工作流。涵盖 PyTorch 内置 Profiler、<code>nsys</code>/<code>ncu</code> 性能剖析、<code>torch.utils.cpp_extension.load_inline</code> 编译 CUDA C++ 扩展、PTX 汇编解读、PMPP 前三章线程层次模型（Grid/Block/Thread）、计算与存储层次（SM/Warp/L1/L2/HBM），以及从朴素实现到分块优化的矩阵乘。</li>
-<li><strong><a href="cuda-perf-reductions/">Part 2 · CUDA 性能优化清单与归约算子（L8–L9）</a></strong>：系统梳理 CUDA 核函数调优的“性能检查清单”（Memory Coalescing、Shared Memory Tiling、Thread Coarsening、Occupancy、Control Divergence、Privatization），并以并行归约（Reduction）作为贯穿案例，对比全局内存归约、共享内存归约、消除分支发散、粗化与多流并发，同时用实验揭示 GPU 并行求和的精度敏感性与非确定性根源。</li>
-<li><strong><a href="attention-kernels/">Part 3 · 注意力核函数：FA1/FA3、Ring Attention 与 StreamingLLM（L12/L13/L36/L72）</a></strong>：聚焦 Transformer 时代最关键的内存受限算子。从手动推导 Online Softmax / LogSumExp 与手写 FlashAttention CUDA 核函数（含寄存器溢出灾难对比）出发，推进到分布式长序列 Ring Attention、面向 Hopper 架构的 FlashAttention-3（WGMMA + TMA 异步拷贝 + Warp Specialization + FP8 块量化），以及长上下文推理的 StreamingLLM 机制。</li>
-<li><strong><a href="triton-compiler-fused/">Part 4 · Triton 实战、MLIR 编译器与融合算子（L14/L18/L29/L104）</a></strong>：打通“写 Triton 核函数 → 理解 <code>torch.compile</code> 融合 → 深入 Triton 编译器后端 → 掌握新一代显式控制语言 Gluon”的完整编译器视角。覆盖 Triton 2D 指针算术与 L2 Cache Swizzling、DLRM 与 LoRA 场景下的融合核收益、TTIR/TTGIR/LLVM/PTX 逐层 Lowering，以及 Gluon 如何暴露 Shared Memory 布局与异步 Tensor Core 控制权。</li>
-<li><strong><a href="quantization-numerics/">Part 5 · 稀疏、低比特算子、量化训练与 AI 数值学（L11/L30/L38/L42/L84）</a></strong>：围绕“在低比特表示下榨干硬件吞吐且不破坏收敛性”展开。涵盖 2:4 半结构化稀疏硬件加速、量化训练（Quantized Training）中的前反向缩放因子与异常值处理、ARM CPU 低比特内积核函数、无需内联汇编在 Turing Tensor Core 上编写 INT8 矩阵乘（上游目录 <code>lecture_042</code>），以及 Paulius Micikevicius 对 AI 浮点数值学的权威剖析。</li>
-<li><strong><a href="uarch-cute-dsl/">Part 6 · GPU 微架构（SASS）、CuTe 布局代数与 DSL（L37/L57/L86/L103/L114/L125）</a></strong>：深入硅片执行细节与现代张量布局抽象。包含 SASS 机器码、指令发射、记分牌（Scoreboard）与 Stall 原因分析；从入门到范畴论视角系统阐述 CuTe Layout Algebra（Shape/Stride、Composition、Complement、Logical Division/Product 与 Swizzle）；介绍 CuTe DSL 与 PyCuTe 的工程接口；并展示使用 Lean 定理证明器形式化验证 PTX 语义的前沿工作。</li>
-<li><strong><a href="distributed-serving/">Part 7 · 多卡通信（NCCL/Iris）与推理/系统优化（L17/L35/L71/L78）</a></strong>：从单卡走向多卡集群与在线服务系统。涵盖 NCCL 集合通信原语与 PyTorch DDP 通信重叠机制、SGLang 在大语言模型推理中的系统级优化（RadixAttention、零开销 CPU 调度、CUDA Graph、FP8/投机解码与 DP Attention）、FlexOlmo 面向灵活数据隐私的开源 MoE 架构，以及 Iris 如何在 Triton 内部直接编程实现跨 GPU 细粒度 RDMA/NVLink 访存与计算融合。</li>
-<li><strong><a href="nextgen-dsl-backends/">Part 8 · 下一代 GPU DSL 与跨平台后端（L25/L31/L33/L74/L75/L79）</a></strong>：横跨 NVIDIA 生态之外的异构硬件与下一代内核抽象。包含 AMD ROCm Composable Kernel（CK）模板库设计、Apple Silicon Metal 核函数编写与 GEMM 性能剖析、BitBLAS 任意低比特混合精度代码生成、PaTH Attention 位置编码与高效实现、ThunderKittens 以 Warp/Tile 为中心的极简 CUDA C++ 原语，以及 Mirage（MPK）将整个 LLM 编译为单个 Persistent Mega-Kernel 的超优化技术。</li>
-</ol>
-<hr>
-<h2 id="上游共享工具模块utilspy-源码精解">上游共享工具模块：<code>utils.py</code> 源码精解</h2>
-<p>在仓库根目录的 <code>upstream/utils.py</code> 中，GPU MODE 为前几讲的 Jupyter Notebook 实验（特别是 Lecture 1、3、5 的内联 CUDA 开发）提供了一套轻量级的 PyTorch/CUDA 辅助工具，核心目标是<strong>消除每次写 CUDA 实验时的样板代码（Boilerplate）并统一编译优化标志与错误检查</strong>。</p>
-<h3 id="完整源码upstreamutilspy">完整源码（<code>upstream/utils.py</code>）</h3>
-<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
-<span class="hljs-keyword">import</span> matplotlib.pyplot <span class="hljs-keyword">as</span> plt
-<span class="hljs-keyword">from</span> torch.utils.cpp_extension <span class="hljs-keyword">import</span> load_inline
-<span class="hljs-keyword">import</span> re
-<span class="hljs-keyword">import</span> subprocess
-
-<span class="hljs-keyword">def</span> <span class="hljs-title function_">show_img</span>(<span class="hljs-params">x, figsize=(<span class="hljs-params"><span class="hljs-number">4</span>,<span class="hljs-number">3</span></span>), **kwargs</span>):
-    <span class="hljs-string">&quot;Display HW or CHW format image `x`&quot;</span>
-    plt.figure(figsize=figsize)
-    plt.axis(<span class="hljs-string">&#x27;off&#x27;</span>)
-    <span class="hljs-keyword">if</span> <span class="hljs-built_in">len</span>(x.shape)==<span class="hljs-number">3</span>: x = x.permute(<span class="hljs-number">1</span>,<span class="hljs-number">2</span>,<span class="hljs-number">0</span>)  <span class="hljs-comment"># CHW -&gt; HWC</span>
-    plt.imshow(x.cpu(), **kwargs)
-
-cuda_begin = <span class="hljs-string">r&#x27;&#x27;&#x27;
-#include &lt;torch/extension.h&gt;
-#include &lt;stdio.h&gt;
-#include &lt;c10/cuda/CUDAException.h&gt;
-
-#define CHECK_CUDA(x) TORCH_CHECK(x.device().is_cuda(), #x &quot; must be a CUDA tensor&quot;)
-#define CHECK_CONTIGUOUS(x) TORCH_CHECK(x.is_contiguous(), #x &quot; must be contiguous&quot;)
-#define CHECK_INPUT(x) CHECK_CUDA(x); CHECK_CONTIGUOUS(x)
-#define CUDA_ERR(ans) { gpuAssert((ans), __FILE__, __LINE__); }
-inline void gpuAssert(cudaError_t code, const char *file, int line, bool abort=true)
-{
-   if (code != cudaSuccess) 
-   {
-      fprintf(stderr,&quot;GPUassert: %s %s %d\n&quot;, cudaGetErrorString(code), file, line);
-      if (abort) exit(code);
-   }
-}
-__host__ __device__ inline unsigned int cdiv(unsigned int a, unsigned int b) { return (a+b-1)/b;}
-&#x27;&#x27;&#x27;</span>
-
-<span class="hljs-keyword">def</span> <span class="hljs-title function_">load_cuda</span>(<span class="hljs-params">cuda_src, cpp_src, funcs, opt=<span class="hljs-literal">True</span>, verbose=<span class="hljs-literal">False</span>, name=<span class="hljs-literal">None</span></span>):
-    <span class="hljs-string">&quot;Simple wrapper for torch.utils.cpp_extension.load_inline&quot;</span>
-    <span class="hljs-keyword">if</span> name <span class="hljs-keyword">is</span> <span class="hljs-literal">None</span>: name = funcs[<span class="hljs-number">0</span>]
-    flags = <span class="hljs-string">&quot;-O3 -Xptxas -O3 -Xcompiler -O3&quot;</span> <span class="hljs-keyword">if</span> opt <span class="hljs-keyword">else</span> <span class="hljs-string">&quot;-O0 -Xptxas -O0 -Xcompiler -O0&quot;</span>
-    <span class="hljs-keyword">return</span> load_inline(cuda_sources=[cuda_src], cpp_sources=[cpp_src], functions=funcs,
-                       extra_cuda_cflags=[flags], verbose=verbose, name=name)
-
-<span class="hljs-keyword">def</span> <span class="hljs-title function_">cdiv</span>(<span class="hljs-params">a,b</span>):
-    <span class="hljs-string">&quot;Int ceiling division of `a` over `b`&quot;</span>
-    <span class="hljs-keyword">return</span> (a+b-<span class="hljs-number">1</span>)//b
-
-<span class="hljs-keyword">def</span> <span class="hljs-title function_">get_sig</span>(<span class="hljs-params">fname, src</span>):
-    res = re.findall(<span class="hljs-string">rf&#x27;^(.+\s+<span class="hljs-subst">{fname}</span>\(.*?\))\s*{{?\s*$&#x27;</span>, src, re.MULTILINE)
-    <span class="hljs-keyword">return</span> res[<span class="hljs-number">0</span>]+<span class="hljs-string">&#x27;;&#x27;</span> <span class="hljs-keyword">if</span> res <span class="hljs-keyword">else</span> <span class="hljs-literal">None</span>
-    
-<span class="hljs-keyword">def</span> <span class="hljs-title function_">print_cuda_info</span>():
-    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;=== PyTorch CUDA Info ===&quot;</span>)
-    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;PyTorch version: <span class="hljs-subst">{torch.__version__}</span>&quot;</span>)
-    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;CUDA available: <span class="hljs-subst">{torch.cuda.is_available()}</span>&quot;</span>)
-    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;CUDA version: <span class="hljs-subst">{torch.version.cuda}</span>&quot;</span>)
-    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;cuDNN version: <span class="hljs-subst">{torch.backends.cudnn.version()}</span>&quot;</span>)
-    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Number of GPUs: <span class="hljs-subst">{torch.cuda.device_count()}</span>&quot;</span>)
-    
-    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(torch.cuda.device_count()):
-        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;  GPU <span class="hljs-subst">{i}</span>: <span class="hljs-subst">{torch.cuda.get_device_name(i)}</span>&quot;</span>)
-        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;    Current device: <span class="hljs-subst">{torch.cuda.current_device()}</span>&quot;</span>)
-        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;    Memory allocated: <span class="hljs-subst">{torch.cuda.memory_allocated(i)/<span class="hljs-number">1e6</span>:<span class="hljs-number">.2</span>f}</span> MB&quot;</span>)
-        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;    Memory cached   : <span class="hljs-subst">{torch.cuda.memory_reserved(i)/<span class="hljs-number">1e6</span>:<span class="hljs-number">.2</span>f}</span> MB&quot;</span>)
-    
-    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;\n=== nvidia-smi Info (if available) ===&quot;</span>)
-    <span class="hljs-keyword">try</span>:
-        subprocess.run([<span class="hljs-string">&quot;nvidia-smi&quot;</span>], check=<span class="hljs-literal">True</span>)
-    <span class="hljs-keyword">except</span> Exception <span class="hljs-keyword">as</span> e:
-        <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;nvidia-smi not available: <span class="hljs-subst">{e}</span>&quot;</span>)
-</code></pre>
-<h3 id="关键工程细节剖析">关键工程细节剖析</h3>
-<ol>
-<li><strong>安全边界检查宏（<code>cuda_begin</code>）</strong>：
-<ul>
-<li><code>CHECK_CUDA(x)</code> 与 <code>CHECK_CONTIGUOUS(x)</code> 封装了 PyTorch 的 <code>TORCH_CHECK</code>，确保传入 CUDA 核函数的 <code>torch::Tensor</code> 既位于 GPU 显存，又满足行主序连续存储（Contiguous）。若忽略连续性检查而直接读取 <code>x.data_ptr&lt;float&gt;()</code>，在遇到 <code>transpose()</code> 或切片产生的非连续张量时会发生静默越界或计算错位。</li>
-<li><code>CUDA_ERR(ans)</code> 配合 <code>gpuAssert</code> 将任意 CUDA Runtime API 返回的 <code>cudaError_t</code> 立即打印出错文件名与行号；由于核函数启动本身是异步的，实践中通常在 <code>kernel&lt;&lt;&lt;grid, block&gt;&gt;&gt;(...)</code> 之后调用 <code>C10_CUDA_KERNEL_LAUNCH_CHECK()</code> 或 <code>CUDA_ERR(cudaGetLastError())</code>。</li>
-<li><code>__host__ __device__ inline unsigned int cdiv(unsigned int a, unsigned int b)</code> 实现无分支整数向上取整除法 $\lceil a / b \rceil = \lfloor (a + b - 1) / b \rfloor$，用于计算 1D/2D Grid 尺寸（如 <code>dim3 blocks(cdiv(w, 16), cdiv(h, 16))</code>）。Python 侧亦提供同名 <code>cdiv(a, b)</code>。</li>
-</ul>
-</li>
-<li><strong>三段式编译优化开关（<code>load_cuda</code>）</strong>：
-<ul>
-<li><code>load_inline</code> 底层调用 <code>nvcc</code> 将 CUDA 源码即时编译（JIT）为 Python 可直接调用的 C++ 扩展模块（<code>.so</code>）。</li>
-<li><code>opt=True</code> 传入 <code>&quot;-O3 -Xptxas -O3 -Xcompiler -O3&quot;</code>，分别控制三层编译器：<strong>NVCC 高层优化</strong>、<strong>PTXAS（PTX 到 SASS 机器码汇编器与寄存器分配器）</strong>，以及 <strong>宿主机 C++ 编译器（GCC/Clang）</strong>。当需要对比编译器指令重排、循环展开效果，或调试寄存器溢出与 PTX 指令映射时，可将 <code>opt=False</code> 一键切换为全 <code>-O0</code>。</li>
-</ul>
-</li>
-<li><strong>自动函数签名提取（<code>get_sig</code>）</strong>：
-<ul>
-<li><code>torch.utils.cpp_extension.load_inline</code> 要求在 <code>cpp_sources</code> 中提供导出函数的 C++ 前向声明（以便 pybind11 生成绑定）。<code>get_sig(fname, src)</code> 用多行正则自动从 <code>cuda_src</code> 中抓取 <code>torch::Tensor my_kernel(...)</code> 的定义行并补全分号 <code>;</code>，避免手写重复声明导致参数类型不一致。</li>
-</ul>
-</li>
-<li><strong>运行时显存与设备环境诊断（<code>print_cuda_info</code> &amp; <code>show_img</code>）</strong>：
-<ul>
-<li><code>print_cuda_info()</code> 同时区分了 PyTorch 显存分配器的两个关键指标：<code>memory_allocated</code>（当前活跃张量实际占用的字节数）与 <code>memory_reserved</code>（PyTorch Caching Allocator 向 CUDA 驱动申请并保留在缓存池中的总显存），并在最后调用 <code>nvidia-smi</code> 对照硬件驱动侧的全局显存占用。</li>
-<li><code>show_img()</code> 自动将 PyTorch 默认的 <code>CHW</code> 图像张量转置为 <code>matplotlib</code> 所需的 <code>HWC</code> 并搬回 CPU 显示，服务于 Lecture 2、3、5 的图像处理核函数可视化验证。</li>
-</ul>
-</li>
-</ol>
-<hr>
-<h2 id="gpu-mode-完整课程大纲索引lecture-1-lecture-125">GPU MODE 完整课程大纲索引（Lecture 1 – Lecture 125）</h2>
-<p>下表完整收录 <code>upstream/README.md</code> 列出的<strong>全部 61 个课程条目</strong>（覆盖 Lecture 1 至 Lecture 125 及 1 节 Bonus Lecture）。其中带有仓库本地代码或幻灯片的 36 个目录均已在本站八大模块中完成深度中文整理，其余以 YouTube 视频或外链幻灯片/Colab 形式发布的讲座亦保留原始讲者与资源链接，便于一站式检索。</p>
+<h2 id="01-cuda-基础与性能调优7-讲">01 · CUDA 基础与性能调优（7 讲）</h2>
+<p>本专题以 PMPP 教材与 PyTorch 扩展开发为起点，建立 GPU 异构执行模型、访存层级、矩阵乘分块、性能剖析（Profiler / <code>ncu</code> / <code>nsys</code>）与并行归约的系统化工程能力。</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
 <th style="text-align:left">讲次</th>
-<th style="text-align:left">课程主题</th>
-<th style="text-align:left">讲者（Speaker）</th>
-<th style="text-align:left">上游资料与外链</th>
-<th style="text-align:left">本站对应模块</th>
+<th style="text-align:left">独立讲义页</th>
+<th style="text-align:left">主讲人</th>
+<th style="text-align:left">课件内容与上游配套链接</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td style="text-align:left"><strong>L1</strong></td>
-<td style="text-align:left">Profiling and Integrating CUDA kernels in PyTorch</td>
-<td style="text-align:left">Mark Saroufim</td>
-<td style="text-align:left">仓库 <code>lecture_001/</code>（Notebook、Slides、PTX、ncu/nsys）</td>
-<td style="text-align:left"><a href="cuda-basics-profiling/">Part 1 · CUDA 入门与 Profiling</a></td>
+<td style="text-align:left">L01</td>
+<td style="text-align:left"><a href="lecture-001/">Lecture 1: Profiling 与在 PyTorch 中集成 CUDA 内核</a></td>
+<td style="text-align:left"><a href="https://twitter.com/marksaroufim">Mark Saroufim</a></td>
+<td style="text-align:left"><code>load_inline</code>、PyTorch Profiler、<code>ncu</code>/<code>nsys</code>、Triton/Numba 与 PTX 对比（上游目录 <code>lecture_001</code>）</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>L2</strong></td>
-<td style="text-align:left">Recap Ch. 1–3 from the PMPP book</td>
-<td style="text-align:left">Andreas Koepf</td>
-<td style="text-align:left">仓库 <code>lecture_002/</code>（<code>cuda_mode_lecture2.pptx</code> + 3 个 CUDA 源码示例）</td>
-<td style="text-align:left"><a href="cuda-basics-profiling/">Part 1 · CUDA 入门与 Profiling</a></td>
+<td style="text-align:left">L02</td>
+<td style="text-align:left"><a href="lecture-002/">Lecture 2: PMPP 第 1–3 章核心回顾</a></td>
+<td style="text-align:left"><a href="https://twitter.com/neurosp1ke">Andreas Koepf</a></td>
+<td style="text-align:left">异构计算、网格/块/线程索引、向量加法、灰度图与均值滤波内核（<code>lecture_002/cuda_mode_lecture2.pptx</code> · <a href="https://docs.google.com/presentation/d/1deqvEHdqEC4LHUpStO6z3TT77Dt84fNAvTIAxBJgDck/edit#slide=id.g2b1444253e5_1_75">Google Slides</a>）</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>L3</strong></td>
-<td style="text-align:left">Getting Started With CUDA</td>
-<td style="text-align:left">Jeremy Howard</td>
-<td style="text-align:left">仓库 <code>lecture_003/</code>（<code>pmpp.ipynb</code> + <a href="https://colab.research.google.com/drive/180uk6frvMBeT4tywhhYXmz3PJaCIA_uk?usp=sharing">Colab</a>）</td>
-<td style="text-align:left"><a href="cuda-basics-profiling/">Part 1 · CUDA 入门与 Profiling</a></td>
+<td style="text-align:left">L03</td>
+<td style="text-align:left"><a href="lecture-003/">Lecture 3: 从 Python 入门 CUDA 编程</a></td>
+<td style="text-align:left"><a href="https://twitter.com/jeremyphoward">Jeremy Howard</a></td>
+<td style="text-align:left">从零构建矩阵乘法与图像核，Python/Numba/C++/CUDA 渐进式实现（<code>lecture_003</code> · <a href="https://colab.research.google.com/drive/180uk6frvMBeT4tywhhYXmz3PJaCIA_uk?usp=sharing">Colab 版本</a>）</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>L4</strong></td>
-<td style="text-align:left">Intro to Compute and Memory Architecture</td>
-<td style="text-align:left">Thomas Viehmann</td>
-<td style="text-align:left">仓库 <code>lecture_004/</code>（Slides PDF + Notebook）</td>
-<td style="text-align:left"><a href="cuda-basics-profiling/">Part 1 · CUDA 入门与 Profiling</a></td>
+<td style="text-align:left">L04</td>
+<td style="text-align:left"><a href="lecture-004/">Lecture 4: GPU 计算与内存架构导论</a></td>
+<td style="text-align:left"><a href="https://lernapparat.de/">Thomas Viehmann</a></td>
+<td style="text-align:left">PMPP Ch.4–5、SM 调度、Warp 执行、Global/Shared Memory 与 Roofline 分析（上游目录 <code>lecture_004</code>）</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>L5</strong></td>
-<td style="text-align:left">Going Further with CUDA for Python Programmers</td>
-<td style="text-align:left">Jeremy Howard</td>
-<td style="text-align:left">仓库 <code>lecture_005/</code>（<code>matmul_l5.ipynb</code>）</td>
-<td style="text-align:left"><a href="cuda-basics-profiling/">Part 1 · CUDA 入门与 Profiling</a></td>
+<td style="text-align:left">L05</td>
+<td style="text-align:left"><a href="lecture-005/">Lecture 5: Python 程序员的 CUDA 进阶实战（Matmul）</a></td>
+<td style="text-align:left"><a href="https://twitter.com/jeremyphoward">Jeremy Howard</a></td>
+<td style="text-align:left">从 Naive GEMM 到 Shared Memory 分块、Bank 冲突规避与内核调优（上游目录 <code>lecture_005</code>）</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>L6</strong></td>
-<td style="text-align:left">Optimizing PyTorch Optimizers</td>
-<td style="text-align:left">Jane Xu</td>
-<td style="text-align:left"><a href="https://docs.google.com/presentation/d/13WLCuxXzwu5JRZo0tAfW0hbKHQMvFw4O/edit#slide=id.p1">Google Slides ↗</a> · YouTube</td>
-<td style="text-align:left">外链讲座（建议结合 Part 2 / Part 4 融合优化阅读）</td>
+<td style="text-align:left">L08</td>
+<td style="text-align:left"><a href="lecture-008/">Lecture 8: CUDA 性能优化清单（Performance Checklist）</a></td>
+<td style="text-align:left"><a href="https://github.com/msaroufim">Mark Saroufim</a></td>
+<td style="text-align:left">Coalescing、Tiling、Thread Coarsening、Occupancy、Warp Divergence 与 Privatization（<code>lecture_008</code> · <a href="https://docs.google.com/presentation/d/1cvVpf3ChFFiY4Kf25S4e4sPY6Y5uRUO-X-A4nJ7IhFE/edit?usp=sharing">Google Slides</a>）</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>L7</strong></td>
-<td style="text-align:left">Advanced Quantization</td>
-<td style="text-align:left">Charles Hernandez</td>
-<td style="text-align:left"><a href="https://www.dropbox.com/scl/fi/hzfx1l267m8gwyhcjvfk4/Quantization-Cuda-vs-Triton.pdf?rlkey=s4j64ivi2kpp2l0uq8xjdwbab&amp;dl=0">Slides PDF ↗</a>（CUDA vs Triton）</td>
-<td style="text-align:left">外链讲座（相关专题见 <a href="quantization-numerics/">Part 5</a>）</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L8</strong></td>
-<td style="text-align:left">CUDA Performance Checklist</td>
-<td style="text-align:left">Mark Saroufim</td>
-<td style="text-align:left">仓库 <code>lecture_008/</code>（6 项清单 <code>.cu</code> 源码）+ <a href="https://docs.google.com/presentation/d/1cvVpf3ChFFiY4Kf25S4e4sPY6Y5uRUO-X-A4nJ7IhFE/edit?usp=sharing">Slides ↗</a></td>
-<td style="text-align:left"><a href="cuda-perf-reductions/">Part 2 · 性能优化清单与归约</a></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L9</strong></td>
-<td style="text-align:left">Reductions</td>
-<td style="text-align:left">Mark Saroufim</td>
-<td style="text-align:left">仓库 <code>lecture_009/</code>（归约 <code>.cu</code> + 精度/非确定性 <code>.py</code>）+ <a href="https://docs.google.com/presentation/d/1s8lRU8xuDn-R05p1aSP6P7T5kk9VYnDOCyN5bWKeg3U/edit?usp=drive_link">Slides ↗</a></td>
-<td style="text-align:left"><a href="cuda-perf-reductions/">Part 2 · 性能优化清单与归约</a></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L10</strong></td>
-<td style="text-align:left">Build a Prod Ready CUDA Library</td>
-<td style="text-align:left">Oscar Amoros Huguet</td>
-<td style="text-align:left"><a href="https://drive.google.com/drive/folders/158V8BzGj-IkdXXDAdHPNwUzDLNmr971_?usp=drive_link">Slides ↗</a> · YouTube</td>
-<td style="text-align:left">外链讲座（生产级 CUDA 库工程实践）</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L11</strong></td>
-<td style="text-align:left">Sparsity</td>
-<td style="text-align:left">Jesse Cai</td>
-<td style="text-align:left">仓库 <code>lecture_011/</code>（<code>sparsity.pptx</code>）</td>
-<td style="text-align:left"><a href="quantization-numerics/">Part 5 · 量化、稀疏与数值学</a></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L12</strong></td>
-<td style="text-align:left">Flash Attention</td>
-<td style="text-align:left">Thomas Viehmann</td>
-<td style="text-align:left">仓库 <code>lecture_012/</code>（<code>flash_attention.cu</code>、寄存器溢出对比与 Notebook）</td>
-<td style="text-align:left"><a href="attention-kernels/">Part 3 · 注意力核函数</a></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L13</strong></td>
-<td style="text-align:left">Ring Attention</td>
-<td style="text-align:left">Andreas Koepf</td>
-<td style="text-align:left">仓库 <code>lecture_013/</code>（<code>ring_attention.pptx</code>、<code>howto_log_sum_exp.ipynb</code>）</td>
-<td style="text-align:left"><a href="attention-kernels/">Part 3 · 注意力核函数</a></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L14</strong></td>
-<td style="text-align:left">Practitioner's Guide to Triton（2024-04-13）</td>
-<td style="text-align:left">Umer Adil</td>
-<td style="text-align:left">仓库 <code>lecture_014/</code>（<code>A_Practitioners_Guide_to_Triton.ipynb</code>、<code>Qs.md</code>）</td>
-<td style="text-align:left"><a href="triton-compiler-fused/">Part 4 · Triton、编译器与融合核</a></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L15</strong></td>
-<td style="text-align:left">CUTLASS</td>
-<td style="text-align:left">Eric Auld</td>
-<td style="text-align:left"><a href="https://www.youtube.com/@GPUMODE">YouTube 频道 ↗</a></td>
-<td style="text-align:left">视频讲座（CUTLASS/CuTe 深入见 <a href="attention-kernels/">Part 3</a> / <a href="uarch-cute-dsl/">Part 6</a>）</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L16</strong></td>
-<td style="text-align:left">On Hands Profiling</td>
-<td style="text-align:left">Taylor Robbie</td>
-<td style="text-align:left"><a href="https://www.youtube.com/@GPUMODE">YouTube 频道 ↗</a></td>
-<td style="text-align:left">视频讲座（Profiling 基础见 <a href="cuda-basics-profiling/">Part 1</a>）</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>Bonus</strong></td>
-<td style="text-align:left">CUDA C++ <code>llm.cpp</code></td>
-<td style="text-align:left">Jake Hemstad &amp; Georgii Evtushenko</td>
-<td style="text-align:left"><a href="https://drive.google.com/drive/folders/1T-t0d_u0Xu8w_-1E5kAwmXNfF72x-HTA">Slides ↗</a> · YouTube</td>
-<td style="text-align:left">外链加餐讲座（现代 CUDA C++ / CCCL 工程）</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L17</strong></td>
-<td style="text-align:left">GPU Collective Communication (NCCL)</td>
-<td style="text-align:left">Dan Johnson</td>
-<td style="text-align:left">仓库 <code>lecture_017/</code>（<code>slides.pdf</code>、<code>ddp_simple.py</code>、<code>ddp_example.py</code>）</td>
-<td style="text-align:left"><a href="distributed-serving/">Part 7 · 多卡通信与推理优化</a></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L18</strong></td>
-<td style="text-align:left">Fused Kernels</td>
-<td style="text-align:left">Kapil Sharma</td>
-<td style="text-align:left">仓库 <code>lecture_018/</code>（<code>FusedKernels.ipynb</code>、DLRM/LoRA 与 <code>torch.compile</code> 生成码）</td>
-<td style="text-align:left"><a href="triton-compiler-fused/">Part 4 · Triton、编译器与融合核</a></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L19</strong></td>
-<td style="text-align:left">Data Processing on GPUs</td>
-<td style="text-align:left">Devavret Makkar</td>
-<td style="text-align:left"><a href="https://www.youtube.com/@GPUMODE">YouTube 频道 ↗</a></td>
-<td style="text-align:left">视频讲座（RAPIDS / GPU 数据处理）</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L20</strong></td>
-<td style="text-align:left">Scan Algorithm</td>
-<td style="text-align:left">Izzat El Haj</td>
-<td style="text-align:left"><a href="https://docs.google.com/presentation/d/1MEMsE5LKi6ush_60hlYu3-cz4DUCFzSL/edit?usp=sharing&amp;ouid=106222972308395582904&amp;rtpof=true&amp;sd=true">Slides ↗</a></td>
-<td style="text-align:left">外链讲座（并行前缀和 Kogge-Stone / Brent-Kung）</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L21</strong></td>
-<td style="text-align:left">Scan Algorithm Part 2</td>
-<td style="text-align:left">Izzat El Haj</td>
-<td style="text-align:left"><a href="https://docs.google.com/presentation/d/1MEMsE5LKi6ush_60hlYu3-cz4DUCFzSL/edit?usp=sharing&amp;ouid=106222972308395582904&amp;rtpof=true&amp;sd=true">Slides ↗</a></td>
-<td style="text-align:left">外链讲座（单遍 Decoupled Look-back Scan）</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L22</strong></td>
-<td style="text-align:left">Hacker's Guide to Speculative Decoding in vLLM</td>
-<td style="text-align:left">Cade Daniel</td>
-<td style="text-align:left"><a href="https://docs.google.com/presentation/d/1p1xE-EbSAnXpTSiSI0gmy_wdwxN5XaULO3AnCWWoRe4/edit#slide=id.p">Slides ↗</a></td>
-<td style="text-align:left">外链讲座（投机解码与推理系统见 <a href="distributed-serving/">Part 7</a>）</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L23</strong></td>
-<td style="text-align:left">Tensor Cores</td>
-<td style="text-align:left">Vijay Thakkar &amp; Pradeep Ramani</td>
-<td style="text-align:left"><a href="https://drive.google.com/file/d/18sthk6IUOKbdtFphpm_jZNXoJenbWR8m/view">Slides ↗</a></td>
-<td style="text-align:left">外链讲座（Tensor Core 架构延伸见 <a href="attention-kernels/">Part 3</a> / <a href="uarch-cute-dsl/">Part 6</a>）</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L24</strong></td>
-<td style="text-align:left">Scan at the Speed of Light</td>
-<td style="text-align:left">Jake Hemstad &amp; Georgii Evtushenko</td>
-<td style="text-align:left"><a href="https://www.youtube.com/@GPUMODE">YouTube 频道 ↗</a></td>
-<td style="text-align:left">视频讲座（CUB / CCCL 极限带宽 Scan）</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L25</strong></td>
-<td style="text-align:left">Speaking Composable Kernel</td>
-<td style="text-align:left">Haocong Wang</td>
-<td style="text-align:left">仓库 <code>lecture_025/</code>（AMD ROCm CK PDF）</td>
-<td style="text-align:left"><a href="nextgen-dsl-backends/">Part 8 · 前沿框架与跨平台后端</a></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L26</strong></td>
-<td style="text-align:left">SYCL MODE (Intel GPU)</td>
-<td style="text-align:left">Patric Zhao</td>
-<td style="text-align:left"><a href="https://docs.google.com/presentation/d/1SW4XKomAJhhJSH5-jpZI9Qlwp7TEunbV/edit?usp=sharing&amp;ouid=106222972308395582904&amp;rtpof=true&amp;sd=true">Slides ↗</a></td>
-<td style="text-align:left">外链讲座（Intel GPU / SYCL 编程）</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L27</strong></td>
-<td style="text-align:left"><code>gpu.cpp</code></td>
-<td style="text-align:left">Austin Huang</td>
-<td style="text-align:left"><a href="https://gpucpp-presentation.answer.ai/">Web Slides ↗</a></td>
-<td style="text-align:left">外链讲座（WebGPU 跨平台轻量 C++ 推理库）</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L28</strong></td>
-<td style="text-align:left">Liger Kernel</td>
-<td style="text-align:left">Byron Hsu</td>
-<td style="text-align:left"><a href="https://docs.google.com/presentation/d/1CGTV-uKw9crrBo13q1jAzAFCFzlpZFjeL4bnK67pTd8/edit?usp=sharing">Slides ↗</a> + 5 个 Colab Notebooks（见下方详注）</td>
-<td style="text-align:left">外链讲座（Triton 融合训练核专题见 <a href="triton-compiler-fused/">Part 4</a>）</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L29</strong></td>
-<td style="text-align:left">Triton Internals</td>
-<td style="text-align:left">Kapil Sharma</td>
-<td style="text-align:left">仓库 <code>lecture_029/</code>（<code>presentation.pdf</code>、<code>vector_add.py</code>、生成代码）</td>
-<td style="text-align:left"><a href="triton-compiler-fused/">Part 4 · Triton、编译器与融合核</a></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L30</strong></td>
-<td style="text-align:left">Quantized Training</td>
-<td style="text-align:left">Thien Tran</td>
-<td style="text-align:left">仓库 <code>lecture_030/</code>（Slides PDF + 量化训练 Notebook）</td>
-<td style="text-align:left"><a href="quantization-numerics/">Part 5 · 量化、稀疏与数值学</a></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L31</strong></td>
-<td style="text-align:left">Beginners Guide to Metal Kernels</td>
-<td style="text-align:left">Nikita Shulga</td>
-<td style="text-align:left">仓库 <code>lecture_031/</code>（Metal Slides PDF + <code>gemm_perf_studies.mm</code>）</td>
-<td style="text-align:left"><a href="nextgen-dsl-backends/">Part 8 · 前沿框架与跨平台后端</a></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L32</strong></td>
-<td style="text-align:left">Unsloth - LLM Systems Engineering</td>
-<td style="text-align:left">Daniel Han</td>
-<td style="text-align:left"><a href="https://docs.google.com/presentation/d/1BvgbDwvOY6Uy6jMuNXrmrz_6Km_CBW0f2espqeQaWfc/edit?usp=sharing">Slides ↗</a></td>
-<td style="text-align:left">外链讲座（LLM 微调 Triton 手写反向与显存优化）</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L33</strong></td>
-<td style="text-align:left">BitBLAS</td>
-<td style="text-align:left">Wang Lei</td>
-<td style="text-align:left">仓库 <code>lecture_033/</code>（<code>GPUMODE_TALK_20241026.pdf</code>）</td>
-<td style="text-align:left"><a href="nextgen-dsl-backends/">Part 8 · 前沿框架与跨平台后端</a></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L34</strong></td>
-<td style="text-align:left">Low Bit Triton Kernels</td>
-<td style="text-align:left">Hicham Badri</td>
-<td style="text-align:left"><a href="https://docs.google.com/presentation/d/1R9B6RLOlAblyVVFPk9FtAq6MXR1ufj1NaT0bjjib7Vc/edit">Slides ↗</a></td>
-<td style="text-align:left">外链讲座（HQQ / Triton 低比特量化反量化核）</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L35</strong></td>
-<td style="text-align:left">SGLang Performance Optimization</td>
-<td style="text-align:left">Yineng Zhang</td>
-<td style="text-align:left">仓库 <code>lecture_035/</code>（<code>SGLang-Performance-Optimization-YinengZhang.pdf</code>）</td>
-<td style="text-align:left"><a href="distributed-serving/">Part 7 · 多卡通信与推理优化</a></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L36</strong></td>
-<td style="text-align:left">CUTLASS and Flash Attention 3</td>
-<td style="text-align:left">Jay Shah</td>
-<td style="text-align:left">仓库 <code>lecture_036/</code>（<code>flash_attn_3_gpu_mode_talk.pdf</code>）</td>
-<td style="text-align:left"><a href="attention-kernels/">Part 3 · 注意力核函数</a></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L37</strong></td>
-<td style="text-align:left">Introduction to SASS &amp; GPU Microarchitecture</td>
-<td style="text-align:left">Arun Demeure</td>
-<td style="text-align:left">仓库 <code>lecture_037/</code>（<code>sass_and_gpu_uarch.pdf</code>）</td>
-<td style="text-align:left"><a href="uarch-cute-dsl/">Part 6 · SASS、CuTe 与形式化</a></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L38</strong></td>
-<td style="text-align:left">Lowbit Kernels for ARM CPU</td>
-<td style="text-align:left">Scott Roy</td>
-<td style="text-align:left">仓库 <code>lecture_038/</code>（<code>lowbit_kernels.pdf</code>）</td>
-<td style="text-align:left"><a href="quantization-numerics/">Part 5 · 量化、稀疏与数值学</a></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L39</strong></td>
-<td style="text-align:left">TorchTitan</td>
-<td style="text-align:left">Mark Saroufim &amp; Tianyu Liu</td>
-<td style="text-align:left"><a href="https://www.youtube.com/@GPUMODE">YouTube 频道 ↗</a></td>
-<td style="text-align:left">视频讲座（PyTorch 原生大规模 3D 并行训练框架）</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L40</strong></td>
-<td style="text-align:left">FlashInfer</td>
-<td style="text-align:left">Zihao Ye</td>
-<td style="text-align:left"><a href="https://www.youtube.com/@GPUMODE">YouTube 频道 ↗</a></td>
-<td style="text-align:left">视频讲座（面向 LLM 服务的高性能注意力引擎）</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L41</strong></td>
-<td style="text-align:left">CUDA Docs for Humans</td>
-<td style="text-align:left">Charles Frye</td>
-<td style="text-align:left"><a href="https://docs.google.com/presentation/d/15lTG6aqf72Hyk5_lqH7iSrc8aP1ElEYxCxch-tD37PE/edit#slide=id.g326210b960f_0_42">Slides ↗</a></td>
-<td style="text-align:left">外链讲座（GPU Glossary 与 CUDA 文档结构化解读）</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L42</strong></td>
-<td style="text-align:left">Mosaic GPU</td>
-<td style="text-align:left">Adam Paszke</td>
-<td style="text-align:left"><a href="https://www.youtube.com/@GPUMODE">YouTube 频道 ↗</a></td>
-<td style="text-align:left">视频讲座（JAX / Pallas 底层 Hopper GPU 编译器）</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L43</strong></td>
-<td style="text-align:left">8-Bit Integer Matmul on Turing GPUs（注：README 标题留空，链接至 <code>lecture_042/</code>）</td>
-<td style="text-align:left">Erik Schultheis</td>
-<td style="text-align:left">仓库 <code>lecture_042/</code>（<code>int8_mm_turing.pdf</code>）</td>
-<td style="text-align:left"><a href="quantization-numerics/">Part 5 · 量化、稀疏与数值学</a></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L57</strong></td>
-<td style="text-align:left">CuTE</td>
-<td style="text-align:left">Cris Cecka</td>
-<td style="text-align:left">仓库 <code>lecture_057/</code>（<code>CuTe - Copy for GPUMode.pdf</code>）</td>
-<td style="text-align:left"><a href="uarch-cute-dsl/">Part 6 · SASS、CuTe 与形式化</a></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L67</strong></td>
-<td style="text-align:left">NCCL &amp; NVSHMEM</td>
-<td style="text-align:left">Jeff Hammond</td>
-<td style="text-align:left"><a href="https://drive.google.com/file/d/1T8uHhFIeVa_g1oYb_O4d2Ltb8YQly1zK/view?usp=sharing">Slides ↗</a> · <a href="https://github.com/ParRes/Kernels/tree/main/Cxx11">ParRes/Kernels ↗</a></td>
-<td style="text-align:left">外链讲座（集合通信与单边通信延伸见 <a href="distributed-serving/">Part 7</a>）</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L69</strong></td>
-<td style="text-align:left">Quartet: 4-bit Training</td>
-<td style="text-align:left">Roberto Castro &amp; Andrei Panferov</td>
-<td style="text-align:left"><a href="https://arxiv.org/abs/2505.14669">Paper arXiv:2505.14669 ↗</a> · <a href="https://github.com/IST-DASLab/Quartet">Quartet ↗</a> · <a href="https://github.com/IST-DASLab/qutlass">qutlass ↗</a></td>
-<td style="text-align:left">外链讲座（FP4/4-bit 量化训练，延伸见 <a href="quantization-numerics/">Part 5</a>）</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L70</strong></td>
-<td style="text-align:left">Fault Tolerant Communication Collectives</td>
-<td style="text-align:left">mike64_t</td>
-<td style="text-align:left"><a href="https://docs.google.com/presentation/d/1MKB51lhNOsV-Y_hscSaJk7wZskzxft2pFJQZKyvcMyo/edit?usp=sharing">Slides ↗</a></td>
-<td style="text-align:left">外链讲座（大规模集群容错集合通信）</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L71</strong></td>
-<td style="text-align:left">[ScaleML Series] FlexOlmo: Open Language Models for Flexible Data Use</td>
-<td style="text-align:left">Sewon Min</td>
-<td style="text-align:left">仓库 <code>lecture_071/</code>（<code>ScaleML_FlexOlmo.pdf</code>）</td>
-<td style="text-align:left"><a href="distributed-serving/">Part 7 · 多卡通信与推理优化</a></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L72</strong></td>
-<td style="text-align:left">[ScaleML Series] Efficient &amp; Effective Long-Context Modeling for LLMs（StreamingLLM）</td>
-<td style="text-align:left">Guangxuan Xiao</td>
-<td style="text-align:left">仓库 <code>lecture_072/</code>（<code>StreamingLLM.pdf</code>）</td>
-<td style="text-align:left"><a href="attention-kernels/">Part 3 · 注意力核函数</a></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L74</strong></td>
-<td style="text-align:left">[ScaleML Series] Positional Encodings and PaTH Attention</td>
-<td style="text-align:left">Songlin Yang</td>
-<td style="text-align:left">仓库 <code>lecture_074/</code>（<code>path_talk.pdf</code>）</td>
-<td style="text-align:left"><a href="nextgen-dsl-backends/">Part 8 · 前沿框架与跨平台后端</a></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L75</strong></td>
-<td style="text-align:left">[ScaleML Series] GPU Programming Fundamentals + ThunderKittens</td>
-<td style="text-align:left">William Brandon &amp; Simran Arora</td>
-<td style="text-align:left">仓库 <code>lecture_075/</code>（<code>ThunderKittens.pdf</code>、<code>GPU Programming Fundamentals.pdf</code>）+ <a href="https://docs.google.com/presentation/d/1ypi4IjEF36PUZGOJSaFxjNzk7BpO61TicdTBBf77oqc/">Slides 1 ↗</a></td>
-<td style="text-align:left"><a href="nextgen-dsl-backends/">Part 8 · 前沿框架与跨平台后端</a></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L78</strong></td>
-<td style="text-align:left">Iris: Multi-GPU Programming in Triton</td>
-<td style="text-align:left">Muhammad Awad, Muhammad Osama &amp; Brandon Potter</td>
-<td style="text-align:left">仓库 <code>lecture_078/</code>（Iris Multi-GPU Slides PDF）</td>
-<td style="text-align:left"><a href="distributed-serving/">Part 7 · 多卡通信与推理优化</a></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L79</strong></td>
-<td style="text-align:left">Mirage (MPK): Compiling LLMs into Mega Kernels</td>
-<td style="text-align:left">Mengdi Wu, Xinhao Cheng</td>
-<td style="text-align:left">仓库 <code>lecture_079/</code>（<code>Mirage-2025-09-13.pdf</code>）</td>
-<td style="text-align:left"><a href="nextgen-dsl-backends/">Part 8 · 前沿框架与跨平台后端</a></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L84</strong></td>
-<td style="text-align:left">Numerics and AI</td>
-<td style="text-align:left">Paulius Micikevicius</td>
-<td style="text-align:left">仓库 <code>lecture_084/</code>（<code>numerics-and-ai.pdf</code>）</td>
-<td style="text-align:left"><a href="quantization-numerics/">Part 5 · 量化、稀疏与数值学</a></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L86</strong></td>
-<td style="text-align:left">Introduction to CuTeDSL (for NVIDIA competition)</td>
-<td style="text-align:left">Vicki Wang</td>
-<td style="text-align:left">仓库 <code>lecture_086/</code>（<code>cute_dsl_introduce.pdf</code>）</td>
-<td style="text-align:left"><a href="uarch-cute-dsl/">Part 6 · SASS、CuTe 与形式化</a></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L103</strong></td>
-<td style="text-align:left">Fundamentals of CuTe Layout Algebra and Category-theoretic Interpretation</td>
-<td style="text-align:left">Jack Carlisle &amp; Jay Shah</td>
-<td style="text-align:left">仓库 <code>lecture_103/</code>（<code>layout_algebra.pdf</code>）</td>
-<td style="text-align:left"><a href="uarch-cute-dsl/">Part 6 · SASS、CuTe 与形式化</a></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L104</strong></td>
-<td style="text-align:left">Gluon: Tile-Based GPU Programming with Low-Level Control</td>
-<td style="text-align:left">Peter Bell, Mario Lezcano, Keren Zhou</td>
-<td style="text-align:left">仓库 <code>lecture_104/</code>（<code>gluon.pdf</code>）</td>
-<td style="text-align:left"><a href="triton-compiler-fused/">Part 4 · Triton、编译器与融合核</a></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L106</strong></td>
-<td style="text-align:left">HF Kernels</td>
-<td style="text-align:left">Hugging Face 团队</td>
-<td style="text-align:left"><a href="https://docs.google.com/presentation/d/1RibAIrOJv0BcAx2QjNYHDZCrMfGYifTggtKT6uwv7CY/edit">Slides ↗</a></td>
-<td style="text-align:left">外链讲座（Hugging Face 跨平台预编译核函数分发体系）</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L114</strong></td>
-<td style="text-align:left">PyCuTe</td>
-<td style="text-align:left">Cris Cecka</td>
-<td style="text-align:left">仓库 <code>lecture_114/</code>（<code>GPUMODE_114_PyCuTe.pdf</code>）· <a href="https://github.com/NVlabs/CuTe">NVlabs/CuTe ↗</a></td>
-<td style="text-align:left"><a href="uarch-cute-dsl/">Part 6 · SASS、CuTe 与形式化</a></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L125</strong></td>
-<td style="text-align:left">Formalizing PTX in Lean</td>
-<td style="text-align:left">Ben &amp; Tom Koska</td>
-<td style="text-align:left">仓库 <code>lecture_125/</code>（<code>Formalizing_PTX_in_Lean.pdf</code>）</td>
-<td style="text-align:left"><a href="uarch-cute-dsl/">Part 6 · SASS、CuTe 与形式化</a></td>
+<td style="text-align:left">L09</td>
+<td style="text-align:left"><a href="lecture-009/">Lecture 9: GPU 并行归约（Reductions）与数值非确定性</a></td>
+<td style="text-align:left"><a href="https://github.com/msaroufim">Mark Saroufim</a></td>
+<td style="text-align:left">树形归约、分支分歧消除、分段/多流归约、浮点精度敏感性与非确定性（<code>lecture_009</code> · <a href="https://docs.google.com/presentation/d/1s8lRU8xuDn-R05p1aSP6P7T5kk9VYnDOCyN5bWKeg3U/edit?usp=drive_link">Google Slides</a>）</td>
 </tr>
 </tbody>
 </table></div>
-<h3 id="上游-readme-补充说明">上游 README 补充说明</h3>
+<hr>
+<h2 id="02-注意力与长序列核函数5-讲">02 · 注意力与长序列核函数（5 讲）</h2>
+<p>本专题围绕 Transformer 的核心算子瓶颈，从手写 FlashAttention CUDA 源码推进至 Ring Attention 分布式长上下文、Hopper 架构 FlashAttention-3、StreamingLLM 滚动 KV Cache 及 PaTH Attention。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">讲次</th>
+<th style="text-align:left">独立讲义页</th>
+<th style="text-align:left">主讲人</th>
+<th style="text-align:left">课件内容与上游配套链接</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">L12</td>
+<td style="text-align:left"><a href="lecture-012/">Lecture 12: FlashAttention 原理与手写 CUDA 实现</a></td>
+<td style="text-align:left"><a href="https://lernapparat.de/">Thomas Viehmann</a></td>
+<td style="text-align:left">Online Softmax 分块推导、完整 CUDA 实现源码与寄存器溢出（Spilling）诊断（上游目录 <code>lecture_012</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left">L13</td>
+<td style="text-align:left"><a href="lecture-013/">Lecture 13: Ring Attention 与超长序列分布式注意力</a></td>
+<td style="text-align:left"><a href="https://twitter.com/neurosp1ke">Andreas Koepf</a></td>
+<td style="text-align:left">环形 KV 通信隐藏、数值稳定 LogSumExp 合并与超长序列 FLOPS 缩放（<code>lecture_013/ring_attention.pptx</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left">L36</td>
+<td style="text-align:left"><a href="lecture-036/">Lecture 36: CUTLASS 与 FlashAttention-3（Hopper 架构）</a></td>
+<td style="text-align:left"><a href="https://research.colfax-intl.com/blog/">Jay Shah</a></td>
+<td style="text-align:left">Hopper TMA 异步搬运、WGMMA 流水线、Warp Specialization、Ping-Pong 调度与 FP8 块量化（上游目录 <code>lecture_036</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left">L72</td>
+<td style="text-align:left"><a href="lecture-072/">Lecture 72: StreamingLLM 与高效长上下文大模型建模</a></td>
+<td style="text-align:left"><a href="https://guangxuanx.com">Guangxuan Xiao</a></td>
+<td style="text-align:left"><em>[ScaleML Series]</em> Attention Sink 机制、滚动 KV Cache、DuoAttention 与无限流式推理（上游目录 <code>lecture_072</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left">L74</td>
+<td style="text-align:left"><a href="lecture-074/">Lecture 74: 位置编码演进与 PaTH Attention</a></td>
+<td style="text-align:left"><a href="https://sustcsonglin.github.io">Songlin Yang</a></td>
+<td style="text-align:left"><em>[ScaleML Series]</em> RoPE 局限、状态转移视角、Householder 反射变换、PaTH 块并行算法（上游目录 <code>lecture_074</code>）</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="03-triton融合算子与现代-dsl6-讲">03 · Triton、融合算子与现代 DSL（6 讲）</h2>
+<p>本专题深入块级（Tile-based）GPU 编程范式与编译器栈：从 Triton 工程实战、TorchInductor 融合算子与 MLIR 编译内部机制，延伸至 ThunderKittens、Mirage 超大核（Mega Kernel）与具备显式硬件控制力的 Gluon。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">讲次</th>
+<th style="text-align:left">独立讲义页</th>
+<th style="text-align:left">主讲人</th>
+<th style="text-align:left">课件内容与上游配套链接</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">L14</td>
+<td style="text-align:left"><a href="lecture-014/">Lecture 14: A Practitioner's Guide to Triton</a></td>
+<td style="text-align:left"><a href="https://twitter.com/UmerHAdil">Umer Adil</a></td>
+<td style="text-align:left">2024-04-13 · CUDA 与 Triton 编程心智、2D Offset、L2 Cache Swizzling、调试器与 Matmul/Softmax（<code>lecture_014/A_Practitioners_Guide_to_Triton.ipynb</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left">L18</td>
+<td style="text-align:left"><a href="lecture-018/">Lecture 18: 融合算子（Fused Kernels）与 torch.compile 实战</a></td>
+<td style="text-align:left"><a href="https://www.kapilsharma.dev/">Kapil Sharma</a></td>
+<td style="text-align:left">DLRM Index Hash 优化、LoRA on MLP 融合、TorchInductor Triton 代码生成与 Profiler 对比（上游目录 <code>lecture_018</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left">L29</td>
+<td style="text-align:left"><a href="lecture-029/">Lecture 29: Triton Internals — 从 Python AST 到 MLIR 与 PTX</a></td>
+<td style="text-align:left"><a href="https://www.kapilsharma.dev/">Kapil Sharma</a></td>
+<td style="text-align:left">Python AST → TTIR → TTGIR → LLVM IR → PTX/CUBIN 全链路编译 Pass、布局推导与后端架构（上游目录 <code>lecture_029</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left">L75</td>
+<td style="text-align:left"><a href="lecture-075/">Lecture 75: GPU 编程基石与 ThunderKittens</a></td>
+<td style="text-align:left">William Brandon &amp; <a href="https://arorasimran.com">Simran Arora</a></td>
+<td style="text-align:left"><em>[ScaleML Series]</em> 现代 GPU 吞吐瓶颈与 Tile-based CUDA C++ DSL（<a href="https://docs.google.com/presentation/d/1ypi4IjEF36PUZGOJSaFxjNzk7BpO61TicdTBBf77oqc/">Slides 1</a> · 上游目录 <code>lecture_075</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left">L79</td>
+<td style="text-align:left"><a href="lecture-079/">Lecture 79: Mirage (MPK) — 将整张 LLM 编译为 Mega Kernel</a></td>
+<td style="text-align:left">Mengdi Wu, Xinhao Cheng</td>
+<td style="text-align:left">持久化单核执行图、消除核间启动与访存屏障、多级张量代数超优化（上游目录 <code>lecture_079</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left">L104</td>
+<td style="text-align:left"><a href="lecture-104/">Lecture 104: Gluon — 具备底层硬件控制力的 Tile GPU 编程</a></td>
+<td style="text-align:left">Peter Bell, Mario Lezcano, Keren Zhou</td>
+<td style="text-align:left">显式布局控制、TMA、WGMMA/<code>tcgen05</code>、TMEM 与 Warp Specialization（上游目录 <code>lecture_104</code>）</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="04-稀疏量化与数值学6-讲">04 · 稀疏、量化与数值学（6 讲）</h2>
+<p>本专题覆盖低比特数据格式、硬件稀疏与数值精度分析，包括 2:4 半结构化稀疏、INT8/FP8 量化训练、BitBLAS 异构位宽 GEMM、ARM CPU 低比特内核、Turing INT8 Tensor Core 编程与 AI 数值学体系。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">讲次</th>
+<th style="text-align:left">独立讲义页</th>
+<th style="text-align:left">主讲人</th>
+<th style="text-align:left">课件内容与上游配套链接</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">L11</td>
+<td style="text-align:left"><a href="lecture-011/">Lecture 11: 深度学习中的稀疏性（Sparsity）与 2:4 硬件加速</a></td>
+<td style="text-align:left"><a href="https://github.com/jcaip">Jesse Cai</a></td>
+<td style="text-align:left">2:4 半结构化稀疏 Tensor Core 编码、PyTorch <code>SemiStructuredSparseTensor</code> 与端到端压缩加速（<code>lecture_011/sparsity.pptx</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left">L30</td>
+<td style="text-align:left"><a href="lecture-030/">Lecture 30: 低比特量化训练（Quantized Training）</a></td>
+<td style="text-align:left"><a href="https://github.com/gau-nernst">Thien Tran</a></td>
+<td style="text-align:left">INT8/FP8 前反向量化矩阵乘、动态缩放因子、梯度数值稳定性与 PyTorch Notebook（上游目录 <code>lecture_030</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left">L33</td>
+<td style="text-align:left"><a href="lecture-033/">Lecture 33: BitBLAS / Ladder — 高效混合精度低比特深度学习计算</a></td>
+<td style="text-align:left"><a href="https://github.com/LeiWang1999">Wang Lei</a></td>
+<td style="text-align:left">$W_A A_B$ 异构位宽 GEMM、<code>LOP3</code> 快速反量化、布局变换与 NVIDIA/AMD 代码生成（上游目录 <code>lecture_033</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left">L38</td>
+<td style="text-align:left"><a href="lecture-038/">Lecture 38: ARM CPU 低比特量化核函数设计</a></td>
+<td style="text-align:left"><a href="https://github.com/metascroy">Scott Roy</a></td>
+<td style="text-align:left">ARM NEON / SDOT / I8MM 指令集、KleidiAI / TorchAO 4-bit 权重量化打包与缓存分块（上游目录 <code>lecture_038</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left">L42</td>
+<td style="text-align:left"><a href="lecture-042/">Lecture 42/43: Turing GPU 上的 8-Bit 整数矩阵乘法</a></td>
+<td style="text-align:left">Erik Schultheis</td>
+<td style="text-align:left">不写内联汇编驱动 Tensor Core（WMMA vs <code>dp4a</code>）、确定性测试与指令吞吐剖析（注：上游 README 编号为 Lecture 43，课件位于 <code>lecture_042</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left">L84</td>
+<td style="text-align:left"><a href="lecture-084/">Lecture 84: AI 数值学（Numerics and AI）</a></td>
+<td style="text-align:left">Paulius Micikevicius</td>
+<td style="text-align:left">FP32/TF32/BF16/FP16/FP8（E4M3/E5M2）/MXFP4 编码、舍入误差、累加精度与缩放法则（上游目录 <code>lecture_084</code>）</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="05-sasscute-布局代数与形式化6-讲">05 · SASS、CuTe 布局代数与形式化（6 讲）</h2>
+<p>本专题下探至 GPU 机器码微架构、张量布局的严格数学代数以及定理证明器验证：覆盖 SASS 指令调度、CuTe 核心抽象、CuTeDSL、Layout 代数与范畴论证明、PyCuTe 及基于 Lean 4 的 PTX 形式化语义。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">讲次</th>
+<th style="text-align:left">独立讲义页</th>
+<th style="text-align:left">主讲人</th>
+<th style="text-align:left">课件内容与上游配套链接</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">L37</td>
+<td style="text-align:left"><a href="lecture-037/">Lecture 37: SASS 汇编与 GPU 微架构入门</a></td>
+<td style="text-align:left"><a href="https://github.com/ademeure">Arun Demeure</a></td>
+<td style="text-align:left">指令编码、控制码（Stall/Yield/Barrier）、寄存器 Bank 冲突、双发射与 SASS 诊断（上游目录 <code>lecture_037</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left">L57</td>
+<td style="text-align:left"><a href="lecture-057/">Lecture 57: CuTe — Layout、Tensor、Copy/MMA Atoms 体系</a></td>
+<td style="text-align:left">Cris Cecka</td>
+<td style="text-align:left">层次化 Shape/Stride、Tensor 分区（<code>local_tile</code>/<code>local_partition</code>）与 <code>TiledCopy</code>/<code>TiledMMA</code>（上游目录 <code>lecture_057</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left">L86</td>
+<td style="text-align:left"><a href="lecture-086/">Lecture 86: Introduction to CuTeDSL（Python 编写高性能 CUTLASS 内核）</a></td>
+<td style="text-align:left">Vicki Wang</td>
+<td style="text-align:left">CuTeDSL 编译流程、Layout/TV-Layout 编写、Async Copy/TMA 与 Blackwell 竞赛内核实践（上游目录 <code>lecture_086</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left">L103</td>
+<td style="text-align:left"><a href="lecture-103/">Lecture 103: CuTe Layout 代数基础与范畴论解释</a></td>
+<td style="text-align:left">Jack Carlisle &amp; Jay Shah</td>
+<td style="text-align:left">Coalesce、Complement、Composition、Logical Product/Divide 的严格数学证明与范畴论解释（上游目录 <code>lecture_103</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left">L114</td>
+<td style="text-align:left"><a href="lecture-114/">Lecture 114: PyCuTe — Python 中的 CuTe 代数与原语</a></td>
+<td style="text-align:left">Cris Cecka</td>
+<td style="text-align:left">PyCuTe 语义模型、布局可视化推导、零开销元编程与动态/静态混合表达（上游目录 <code>lecture_114</code> · <a href="https://github.com/NVlabs/CuTe">NVlabs/CuTe</a>）</td>
+</tr>
+<tr>
+<td style="text-align:left">L125</td>
+<td style="text-align:left"><a href="lecture-125/">Lecture 125: Formalizing PTX in Lean — GPU 汇编的形式化验证</a></td>
+<td style="text-align:left">Ben &amp; Tom Koska</td>
+<td style="text-align:left">在 Lean 4 中建模 PTX 语义、位向量与内存模型，证明内核等价性与正确性（上游目录 <code>lecture_125</code>）</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="06-分布式通信推理与跨平台6-讲">06 · 分布式通信、推理与跨平台（6 讲）</h2>
+<p>本专题面向多卡集群与异构加速生态，涵盖 NCCL 集合通信、AMD ROCm Composable Kernel、Apple Metal 统一内存内核、SGLang 推理引擎、FlexOlmo 模块化 MoE 与 Iris 多 GPU 原生 Triton 编程。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">讲次</th>
+<th style="text-align:left">独立讲义页</th>
+<th style="text-align:left">主讲人</th>
+<th style="text-align:left">课件内容与上游配套链接</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">L17</td>
+<td style="text-align:left"><a href="lecture-017/">Lecture 17: GPU 集合通信与 NCCL 底层原理</a></td>
+<td style="text-align:left"><a href="https://physbam.stanford.edu/~dansj/">Dan Johnson</a></td>
+<td style="text-align:left">Ring/Tree AllReduce 带宽延迟模型、NVLink/PCIe 拓扑、PyTorch DDP 桶化重叠与源码（上游目录 <code>lecture_017</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left">L25</td>
+<td style="text-align:left"><a href="lecture-025/">Lecture 25: AMD ROCm Composable Kernel (CK) 架构解析</a></td>
+<td style="text-align:left">Haocong Wang</td>
+<td style="text-align:left">CDNA/MI300 MFMA 矩阵核心、CK 张量坐标变换（Tensor Descriptor）与融合算子设计（<code>lecture_025/AMD_ROCm_Speaking_Composable_Kernel_July_20_2024.pdf</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left">L31</td>
+<td style="text-align:left"><a href="lecture-031/">Lecture 31: Beginner's Guide to Apple Metal Kernels</a></td>
+<td style="text-align:left">Nikita Shulga</td>
+<td style="text-align:left">Apple Silicon 统一内存、Threadgroup/Simdgroup 矩阵原语与 Metal GEMM 调优源码（上游目录 <code>lecture_031</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left">L35</td>
+<td style="text-align:left"><a href="lecture-035/">Lecture 35: SGLang 高性能 LLM 推理系统优化实践</a></td>
+<td style="text-align:left"><a href="https://linkedin.com/in/zhyncs">Yineng Zhang</a></td>
+<td style="text-align:left">RadixAttention 前缀复用、零开销 CPU 调度器、CUDA Graphs、压缩 FSM 与多卡优化（上游目录 <code>lecture_035</code> · <a href="https://github.com/zhyncs/lectures/blob/main/lecture_035/SGLang-Performance-Optimization-YinengZhang.pdf">外部 PDF</a>）</td>
+</tr>
+<tr>
+<td style="text-align:left">L71</td>
+<td style="text-align:left"><a href="lecture-071/">Lecture 71: FlexOlmo — 面向灵活数据授权的开放混合专家模型</a></td>
+<td style="text-align:left"><a href="https://www.sewonmin.com">Sewon Min</a></td>
+<td style="text-align:left"><em>[ScaleML Series]</em> 独立专家训练、免重训专家拼装与移除、路由协调与数据合规缩放（上游目录 <code>lecture_071</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left">L78</td>
+<td style="text-align:left"><a href="lecture-078/">Lecture 78: Iris — 用 Triton 实现原生多 GPU 对称内存编程</a></td>
+<td style="text-align:left">Muhammad Awad, Muhammad Osama &amp; Brandon Potter</td>
+<td style="text-align:left">单核计算通信融合、对称内存堆与细粒度多卡 GEMM + AllReduce（上游目录 <code>lecture_078</code>）</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="附录gpu-mode-其余公开讲座与外部资料索引25-讲">附录：GPU MODE 其余公开讲座与外部资料索引（25 讲）</h2>
+<p>以下讲次在上游仓库 <code>gpu-mode/lectures</code> 中无本地课件目录，仅包含视频报告或指向 Google Slides / Dropbox / GitHub / arXiv 的外部资料。本站完整保留所有讲次标题、主讲人与官方链接，便于按需直达：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">讲次</th>
+<th style="text-align:left">主题（原题与中文释义）</th>
+<th style="text-align:left">主讲人</th>
+<th style="text-align:left">外部幻灯片 / 代码 / 论文链接</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">Lecture 6</td>
+<td style="text-align:left">Optimizing PyTorch Optimizers（PyTorch 优化器内核优化）</td>
+<td style="text-align:left"><a href="https://github.com/janeyx99">Jane Xu</a></td>
+<td style="text-align:left"><a href="https://docs.google.com/presentation/d/13WLCuxXzwu5JRZo0tAfW0hbKHQMvFw4O/edit#slide=id.p1">Google Slides</a></td>
+</tr>
+<tr>
+<td style="text-align:left">Lecture 7</td>
+<td style="text-align:left">Advanced Quantization（进阶量化：CUDA vs Triton）</td>
+<td style="text-align:left"><a href="https://github.com/HDCharles">Charles Hernandez</a></td>
+<td style="text-align:left"><a href="https://www.dropbox.com/scl/fi/hzfx1l267m8gwyhcjvfk4/Quantization-Cuda-vs-Triton.pdf?rlkey=s4j64ivi2kpp2l0uq8xjdwbab&amp;dl=0">Slides PDF (Dropbox)</a></td>
+</tr>
+<tr>
+<td style="text-align:left">Lecture 10</td>
+<td style="text-align:left">Build a Prod Ready CUDA Library（构建生产级 CUDA 库）</td>
+<td style="text-align:left"><a href="https://github.com/morousg">Oscar Amoros Huguet</a></td>
+<td style="text-align:left"><a href="https://drive.google.com/drive/folders/158V8BzGj-IkdXXDAdHPNwUzDLNmr971_?usp=drive_link">Slides (Google Drive)</a></td>
+</tr>
+<tr>
+<td style="text-align:left">Lecture 15</td>
+<td style="text-align:left">CUTLASS（NVIDIA CUTLASS 模板库导论）</td>
+<td style="text-align:left"><a href="https://github.com/ericauld">Eric Auld</a></td>
+<td style="text-align:left"><a href="https://www.youtube.com/@GPUMODE">YouTube 频道录像</a></td>
+</tr>
+<tr>
+<td style="text-align:left">Lecture 16</td>
+<td style="text-align:left">On Hands Profiling（实战性能剖析）</td>
+<td style="text-align:left"><a href="https://www.linkedin.com/in/taylor-robie/">Taylor Robbie</a></td>
+<td style="text-align:left"><a href="https://www.youtube.com/@GPUMODE">YouTube 频道录像</a></td>
+</tr>
+<tr>
+<td style="text-align:left">Bonus Lecture</td>
+<td style="text-align:left">CUDA C++ <code>llm.cpp</code>（CUDA C++ 大模型引擎实战）</td>
+<td style="text-align:left">Jake Hemstad &amp; Georgii Evtushenko</td>
+<td style="text-align:left"><a href="https://drive.google.com/drive/folders/1T-t0d_u0Xu8w_-1E5kAwmXNfF72x-HTA">Slides (Google Drive)</a></td>
+</tr>
+<tr>
+<td style="text-align:left">Lecture 19</td>
+<td style="text-align:left">Data Processing on GPUs（GPU 数据处理管线）</td>
+<td style="text-align:left"><a href="https://github.com/devavret">Devavret Makkar</a></td>
+<td style="text-align:left"><a href="https://www.youtube.com/@GPUMODE">YouTube 频道录像</a></td>
+</tr>
+<tr>
+<td style="text-align:left">Lecture 20</td>
+<td style="text-align:left">Scan Algorithm（并行前缀和 Scan 算法上篇）</td>
+<td style="text-align:left"><a href="https://ielhajj.github.io/">Izzat El Haj</a></td>
+<td style="text-align:left"><a href="https://docs.google.com/presentation/d/1MEMsE5LKi6ush_60hlYu3-cz4DUCFzSL/edit?usp=sharing&amp;ouid=106222972308395582904&amp;rtpof=true&amp;sd=true">Google Slides</a></td>
+</tr>
+<tr>
+<td style="text-align:left">Lecture 21</td>
+<td style="text-align:left">Scan Algorithm Part 2（并行前缀和 Scan 算法下篇）</td>
+<td style="text-align:left"><a href="https://ielhajj.github.io/">Izzat El Haj</a></td>
+<td style="text-align:left"><a href="https://docs.google.com/presentation/d/1MEMsE5LKi6ush_60hlYu3-cz4DUCFzSL/edit?usp=sharing&amp;ouid=106222972308395582904&amp;rtpof=true&amp;sd=true">Google Slides</a></td>
+</tr>
+<tr>
+<td style="text-align:left">Lecture 22</td>
+<td style="text-align:left">Hacker's Guide to Speculative Decoding in vLLM（vLLM 投机采样指南）</td>
+<td style="text-align:left"><a href="https://x.com/cdnamz">Cade Daniel</a></td>
+<td style="text-align:left"><a href="https://docs.google.com/presentation/d/1p1xE-EbSAnXpTSiSI0gmy_wdwxN5XaULO3AnCWWoRe4/edit#slide=id.p">Google Slides</a></td>
+</tr>
+<tr>
+<td style="text-align:left">Lecture 23</td>
+<td style="text-align:left">Tensor Cores（张量核心硬件与指令体系）</td>
+<td style="text-align:left">Vijay Thakkar &amp; Pradeep Ramani</td>
+<td style="text-align:left"><a href="https://drive.google.com/file/d/18sthk6IUOKbdtFphpm_jZNXoJenbWR8m/view">Slides (Google Drive)</a></td>
+</tr>
+<tr>
+<td style="text-align:left">Lecture 24</td>
+<td style="text-align:left">Scan at the Speed of Light（逼近带宽极限的 Scan 算法）</td>
+<td style="text-align:left">Jake Hemstad &amp; Georgii Evtushenko</td>
+<td style="text-align:left"><a href="https://www.youtube.com/@GPUMODE">YouTube 频道录像</a></td>
+</tr>
+<tr>
+<td style="text-align:left">Lecture 26</td>
+<td style="text-align:left">SYCL MODE (Intel GPU)（Intel GPU 与 SYCL 编程）</td>
+<td style="text-align:left">Patric Zhao</td>
+<td style="text-align:left"><a href="https://docs.google.com/presentation/d/1SW4XKomAJhhJSH5-jpZI9Qlwp7TEunbV/edit?usp=sharing&amp;ouid=106222972308395582904&amp;rtpof=true&amp;sd=true">Google Slides</a></td>
+</tr>
+<tr>
+<td style="text-align:left">Lecture 27</td>
+<td style="text-align:left"><code>gpu.cpp</code>（基于 WebGPU 的轻量级 C++ GPU 计算库）</td>
+<td style="text-align:left"><a href="https://x.com/austinvhuang">Austin Huang</a></td>
+<td style="text-align:left"><a href="https://gpucpp-presentation.answer.ai/">在线幻灯片</a></td>
+</tr>
+<tr>
+<td style="text-align:left">Lecture 28</td>
+<td style="text-align:left">Liger Kernel（LLM 训练高效 Triton 内核库）</td>
+<td style="text-align:left"><a href="https://x.com/hsu_byron">Byron Hsu</a></td>
+<td style="text-align:left"><a href="https://docs.google.com/presentation/d/1CGTV-uKw9crrBo13q1jAzAFCFzlpZFjeL4bnK67pTd8/edit?usp=sharing">Google Slides</a> · 另附 5 个 Colab 实战 Notebook（见下方列表）</td>
+</tr>
+<tr>
+<td style="text-align:left">Lecture 32</td>
+<td style="text-align:left">Unsloth - LLM Systems Engineering（Unsloth 微调系统工程）</td>
+<td style="text-align:left"><a href="https://x.com/danielhanchen">Daniel Han</a></td>
+<td style="text-align:left"><a href="https://docs.google.com/presentation/d/1BvgbDwvOY6Uy6jMuNXrmrz_6Km_CBW0f2espqeQaWfc/edit?usp=sharing">Google Slides</a></td>
+</tr>
+<tr>
+<td style="text-align:left">Lecture 34</td>
+<td style="text-align:left">Low Bit Triton Kernels（低比特 Triton 核函数）</td>
+<td style="text-align:left"><a href="https://github.com/mobicham">Hicham Badri</a></td>
+<td style="text-align:left"><a href="https://docs.google.com/presentation/d/1R9B6RLOlAblyVVFPk9FtAq6MXR1ufj1NaT0bjjib7Vc/edit">Google Slides</a></td>
+</tr>
+<tr>
+<td style="text-align:left">Lecture 39</td>
+<td style="text-align:left">TorchTitan（PyTorch 原生大规模分布式训练框架）</td>
+<td style="text-align:left">Mark Saroufim &amp; Tianyu Liu</td>
+<td style="text-align:left"><a href="https://www.youtube.com/@GPUMODE">YouTube 频道录像</a></td>
+</tr>
+<tr>
+<td style="text-align:left">Lecture 40</td>
+<td style="text-align:left">FlashInfer（高性能 LLM 推理注意力内核库）</td>
+<td style="text-align:left"><a href="https://homes.cs.washington.edu/~zhye/">Zihao Ye</a></td>
+<td style="text-align:left"><a href="https://www.youtube.com/@GPUMODE">YouTube 频道录像</a></td>
+</tr>
+<tr>
+<td style="text-align:left">Lecture 41</td>
+<td style="text-align:left">CUDA Docs for Humans（面向工程师的 CUDA 文档导读）</td>
+<td style="text-align:left"><a href="https://x.com/charles_irl/status/1867306225706447023">Charles Frye</a></td>
+<td style="text-align:left"><a href="https://docs.google.com/presentation/d/15lTG6aqf72Hyk5_lqH7iSrc8aP1ElEYxCxch-tD37PE/edit#slide=id.g326210b960f_0_42">Google Slides</a></td>
+</tr>
+<tr>
+<td style="text-align:left">Lecture 42</td>
+<td style="text-align:left">Mosaic GPU（JAX 底层 Hopper/GPU 内核 DSL）</td>
+<td style="text-align:left"><a href="https://x.com/apaszke">Adam Paszke</a></td>
+<td style="text-align:left"><a href="https://www.youtube.com/@GPUMODE">YouTube 频道录像</a></td>
+</tr>
+<tr>
+<td style="text-align:left">Lecture 67</td>
+<td style="text-align:left">NCCL &amp; NVSHMEM（集合通信与单边对称内存）</td>
+<td style="text-align:left">Jeff Hammond</td>
+<td style="text-align:left"><a href="https://drive.google.com/file/d/1T8uHhFIeVa_g1oYb_O4d2Ltb8YQly1zK/view?usp=sharing">Slides (Google Drive)</a> · <a href="https://github.com/ParRes/Kernels/tree/main/Cxx11">ParRes/Kernels Code</a></td>
+</tr>
+<tr>
+<td style="text-align:left">Lecture 69</td>
+<td style="text-align:left">Quartet 4 bit Training（原生 4-bit 量化训练）</td>
+<td style="text-align:left">Roberto Castro &amp; Andrei Panferov</td>
+<td style="text-align:left"><a href="https://arxiv.org/abs/2505.14669">Paper (arXiv:2505.14669)</a> · <a href="https://github.com/IST-DASLab/Quartet">Quartet</a> · <a href="https://github.com/isT-DASLab/qutlass">qutlass</a></td>
+</tr>
+<tr>
+<td style="text-align:left">Lecture 70</td>
+<td style="text-align:left">Fault Tolerant Communication Collectives（容错集合通信）</td>
+<td style="text-align:left">mike64_t</td>
+<td style="text-align:left"><a href="https://docs.google.com/presentation/d/1MKB51lhNOsV-Y_hscSaJk7wZskzxft2pFJQZKyvcMyo/edit?usp=sharing">Google Slides</a></td>
+</tr>
+<tr>
+<td style="text-align:left">Lecture 106</td>
+<td style="text-align:left">HF Kernels（Hugging Face 动态内核加载生态）</td>
+<td style="text-align:left">Hugging Face 团队</td>
+<td style="text-align:left"><a href="https://docs.google.com/presentation/d/1RibAIrOJv0BcAx2QjNYHDZCrMfGYifTggtKT6uwv7CY/edit">Google Slides</a></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="附lecture-28liger-kernel官方-5-份-hands-on-colab-notebooks">附：Lecture 28（Liger Kernel）官方 5 份 Hands-on Colab Notebooks</h3>
 <ol>
-<li><strong>Lecture 28（Liger Kernel）配套的 5 个 Hands-on Colab Notebooks</strong>：
-<ul>
-<li><a href="https://colab.research.google.com/drive/1CQYhul7MVG5F0gmqTBbx1O1HgolPgF0M?usp=sharing">1. RMSNorm: Verifying Correctness and Performance ↗</a></li>
-<li><a href="https://colab.research.google.com/drive/1Z2QtvaIiLm5MWOs7X6ZPS1MN3hcIJFbj?usp=sharing">2. FusedLinearCrossEntropy: Verifying Memory Reduction ↗</a></li>
-<li><a href="https://colab.research.google.com/drive/1e52FH0BcE739GZaVp-3_Dv7mc4jF1aif?usp=sharing">3. Convergence Comparison: Triton Kernel Patched vs. Original Model Layer-by-Layer ↗</a></li>
-<li><a href="https://colab.research.google.com/drive/1llnAdo0hc9FpxYRRnjih0l066NCp7Ylu?usp=sharing">4. Contiguity is the hidden killer ↗</a></li>
-<li><a href="https://colab.research.google.com/drive/1WgaU_cmaxVzx8PcdKB5P9yHB6_WyGd4T?usp=sharing">5. Address int32 overflow ↗</a></li>
-</ul>
-</li>
-<li><strong>上游目录编号勘误（Lecture 42 与 Lecture 43）</strong>：在 <code>upstream/README.md</code> 中，Lecture 42 标注为 Adam Paszke 的 <em>Mosaic GPU<em>（无本地幻灯片），而 Lecture 43（Erik Schultheis）标题留空并将 Slides 链接指向了目录 <code>lecture_042/</code>。该目录下的实际文件为 <code>int8_mm_turing.pdf</code>（</em>8-Bit Integer Matmul on Turing GPUs (Part I): Using Tensorcores without Inline Assembly</em>）。本站已将该讲完整收录于 <a href="quantization-numerics/">Part 5 · 量化、稀疏与数值学</a>。</li>
-<li><strong>关于未在 README 列出的中间讲次</strong>：GPU MODE 社区在 YouTube 持续更新每周直播讲座，但并非每场讲座都向 <code>gpu-mode/lectures</code> 仓库提交了 PR，因此上游编号在 L43 之后呈稀疏跳跃（如 L57、L67、L69–L75、L78–L79、L84、L86、L103–L106、L114、L125）。完整视频归档可直接检索 <a href="https://www.youtube.com/@GPUMODE">@GPUMODE YouTube 频道</a>。</li>
+<li><a href="https://colab.research.google.com/drive/1CQYhul7MVG5F0gmqTBbx1O1HgolPgF0M?usp=sharing">RMSNorm: Verifying Correctness and Performance（RMSNorm 正确性与性能验证）</a></li>
+<li><a href="https://colab.research.google.com/drive/1Z2QtvaIiLm5MWOs7X6ZPS1MN3hcIJFbj?usp=sharing">FusedLinearCrossEntropy: Verifying Memory Reduction（融合线性交叉熵显存削减验证）</a></li>
+<li><a href="https://colab.research.google.com/drive/1e52FH0BcE739GZaVp-3_Dv7mc4jF1aif?usp=sharing">Convergence Comparison: Triton Kernel Patched vs. Original Model Layer-by-Layer（逐层收敛精度对比）</a></li>
+<li><a href="https://colab.research.google.com/drive/1llnAdo0hc9FpxYRRnjih0l066NCp7Ylu?usp=sharing">Contiguity is the hidden killer（张量连续性对带宽的隐形杀伤）</a></li>
+<li><a href="https://colab.research.google.com/drive/1WgaU_cmaxVzx8PcdKB5P9yHB6_WyGd4T?usp=sharing">Address int32 overflow（大张量索引下的 <code>int32</code> 溢出定位与修复）</a></li>
 </ol>
-<div class="next-section">准备开始动手写第一个 CUDA 核函数？直接进入 <a href="cuda-basics-profiling/">Part 1：CUDA 入门、PyTorch 集成与 Profiling（L1–L5） →</a></div>
 </article>
-      <section class="endnotes-section" id="footnotes"><h2>本节注释</h2><ol><li id="fn-1">官方社区入口：<a href="https://discord.gg/gpumode" target="_blank" rel="noopener">GPU MODE Discord</a> · <a href="https://www.youtube.com/@GPUMODE" target="_blank" rel="noopener">YouTube 频道 @GPUMODE</a> · <a href="https://github.com/gpu-mode/lectures" target="_blank" rel="noopener">上游代码与讲义仓库 gpu-mode/lectures</a>。 <a class="fn-back" href="#fnref-1">↩ 返回正文</a></li></ol></section>
+      
       <nav class="chapter-pager" aria-label="章节导航">
         <div></div>
-        <a class="pager-card next" href="./cuda-basics-profiling/"><span class="pager-dir">下一章 (Part 1) →</span><span class="pager-title">CUDA 入门与 Profiling</span></a>
+        <a class="pager-card next" href="./lecture-001/"><span class="pager-dir">下一讲 (L01) →</span><span class="pager-title">L01 Profiling & PyTorch CUDA</span></a>
       </nav>
     </main>
-    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#八大核心技术模块架构part-1-part-8">八大核心技术模块架构（Part 1 – Part 8）</a></li><li class="toc-h3"><a href="#各模块内容导览">各模块内容导览</a></li><li class="toc-h2"><a href="#上游共享工具模块utilspy-源码精解">上游共享工具模块：utils.py 源码精解</a></li><li class="toc-h3"><a href="#完整源码upstreamutilspy">完整源码（upstream/utils.py）</a></li><li class="toc-h3"><a href="#关键工程细节剖析">关键工程细节剖析</a></li><li class="toc-h2"><a href="#gpu-mode-完整课程大纲索引lecture-1-lecture-125">GPU MODE 完整课程大纲索引（Lecture 1 – Lecture 125）</a></li><li class="toc-h3"><a href="#上游-readme-补充说明">上游 README 补充说明</a></li></ul></aside>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#01-cuda-基础与性能调优7-讲">01 · CUDA 基础与性能调优（7 讲）</a></li><li class="toc-h2"><a href="#02-注意力与长序列核函数5-讲">02 · 注意力与长序列核函数（5 讲）</a></li><li class="toc-h2"><a href="#03-triton融合算子与现代-dsl6-讲">03 · Triton、融合算子与现代 DSL（6 讲）</a></li><li class="toc-h2"><a href="#04-稀疏量化与数值学6-讲">04 · 稀疏、量化与数值学（6 讲）</a></li><li class="toc-h2"><a href="#05-sasscute-布局代数与形式化6-讲">05 · SASS、CuTe 布局代数与形式化（6 讲）</a></li><li class="toc-h2"><a href="#06-分布式通信推理与跨平台6-讲">06 · 分布式通信、推理与跨平台（6 讲）</a></li><li class="toc-h2"><a href="#附录gpu-mode-其余公开讲座与外部资料索引25-讲">附录：GPU MODE 其余公开讲座与外部资料索引（25 讲）</a></li><li class="toc-h3"><a href="#附lecture-28liger-kernel官方-5-份-hands-on-colab-notebooks">附：Lecture 28（Liger Kernel）官方 5 份 Hands-on Colab Notebooks</a></li></ul></aside>
   </div>
   <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
   <script src="./assets/app.js"></script>

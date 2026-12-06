@@ -1,0 +1,1103 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 33: BitBLAS / Ladder — 高效混合精度低比特深度学习计算 · 完整讲义版 · GPU MODE</title>
+  <meta name="description" content="Lei Wang · $W_{A}A_{B}$ 异构位宽 GEMM、LOP3 快速反量化、数据布局变换与 NVIDIA/AMD 跨平台代码生成" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>完整讲义版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lecture-033/" class="">交互精学版</a>
+        <a href="./" class="active">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_033" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link active" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L33 · 完整讲义版</div>
+        <h1 class="chapter-title">Lecture 33: BitBLAS / Ladder — 高效混合精度低比特深度学习计算</h1>
+        <p class="chapter-subtitle">Lei Wang · $W_{A}A_{B}$ 异构位宽 GEMM、LOP3 快速反量化、数据布局变换与 NVIDIA/AMD 跨平台代码生成</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_033" target="_blank" rel="noopener">gpu-mode/lectures/lecture_033 ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lecture-033/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲由微软亚洲研究院（MSRA）<strong>Lei Wang</strong> 于 2024 年 10 月 26 日在 GPU MODE 社区主讲，系统阐述了混合精度低比特深度学习计算系统 <strong>Ladder（OSDI 2024）</strong> 与运行时内核库 <strong>BitBLAS</strong> 的核心架构、编译优化算法、硬件基准测试结果以及向 <strong>TileLang</strong> 演进的实践路径。原始资料包含 28 页完整幻灯片（<code>GPUMODE_TALK_20241026.pdf</code>）与官方 <a href="https://github.com/microsoft/BitBLAS/tree/main/tutorials">BitBLAS Jupyter Tutorials</a>。</p>
+<hr>
+<h2 id="1-课程大纲与核心定位slides-12">1. 课程大纲与核心定位（Slides 1–2）</h2>
+<p>本讲围绕以下四个核心模块展开：</p>
+<ol>
+<li><strong>背景：混合精度与低比特计算（Background: Mixed-Precision Computing）</strong>——大模型规模增长与低比特量化趋势、软件/硬件/组合爆炸三大核心挑战以及内存与计算指令兼容性洞察。</li>
+<li><strong>设计：BitBLAS 与 Ladder 编译架构（Design of BitBLAS/Ladder）</strong>——以张量为中心的 <code>tType</code> / <code>tTile</code> 抽象、面向硬件指令的自动归一化与张量化、硬件对齐的数据布局推导与传播（含冲突消解与布局自动微分）、面向延迟的搜索策略、基于 <code>LOP3</code> 与分块交错（Chunk-Level Interleave）的向量化快速反量化，以及动态维度 $M$ 的并行内核调优与分发机制。</li>
+<li><strong>实验评估（Experiments: End2End / Operator on NVIDIA &amp; AMD）</strong>——在 NVIDIA A100、RTX 3090 与 AMD MI250 上的端到端模型性能、单算子 GEMV/GEMM 对比（涵盖 cuBLAS、CUTLASS、TensorRT-LLM、Marlin、vLLM、FasterTransformer、rocBLAS、AMOS、TensorIR）以及 Decode 与 Prefill 阶段的系统缩放特性。</li>
+<li><strong>Jupyter 实战教程与演进（Tutorials: BitBLAS / Ladder / Tile Language）</strong>——Auto Tensorize、Fast Dequantize、Fast/Dynamic Codegen 实战接口，以及社区反馈推动的向 <strong>TileLang</strong> 演进方向。</li>
+</ol>
+<hr>
+<h2 id="2-背景混合精度低比特计算的趋势与挑战slides-36">2. 背景：混合精度低比特计算的趋势与挑战（Slides 3–6）</h2>
+<h3 id="21-更大模型规模与更低位宽slide-3">2.1 更大模型规模与更低位宽（Slide 3）</h3>
+<p>深度学习模型参数规模持续攀升（Stable Diffusion、LLaMA-65B、LLaMA-2-70B、LLaMA-3-400B），推动数值表示沿以下路径持续下探：</p>
+<p>\[\text{FP32} \longrightarrow \text{FP16} \longrightarrow \text{FP8} \longrightarrow \text{MXFP} \longrightarrow \text{INT4} \longrightarrow \text{FP4} \longrightarrow \text{INT1} \longrightarrow \cdots\]</p>
+<p>仅从模型权重静态显存占用看，FP16 精度已对单卡部署构成严峻瓶颈（LLaMA-2-7B 在 FP16 下至少需要 14 GB 显存承载权重）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模型（FP16 Checkpoint）</th>
+<th style="text-align:left">权重文件体积</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">LLaMA-7B</td>
+<td style="text-align:left">13 GB</td>
+</tr>
+<tr>
+<td style="text-align:left">LLaMA-13B</td>
+<td style="text-align:left">37 GB</td>
+</tr>
+<tr>
+<td style="text-align:left">LLaMA-30B</td>
+<td style="text-align:left">76 GB</td>
+</tr>
+<tr>
+<td style="text-align:left">LLaMA-65B</td>
+<td style="text-align:left">122 GB</td>
+</tr>
+</tbody>
+</table></div>
+<p>开源社区的低比特模型爆发速度极快：Hugging Face 快照显示，4-bit 量化模型数量在 2024 年 6 月 28 日至 7 月 4 日仅一周内便从 5,017 个增长至 5,244 个（单周新增超过 200 个，例如 <code>unsloth/llama-3-8b-Instruct-bnb-4bit</code>）。</p>
+<p>同时，量化范式已发生根本性转移：</p>
+<ul>
+<li><strong>传统 DNN 量化</strong>：目标是使用高效低精度硬件指令（例如 <code>INT8 × INT8</code> Tensor Core）提升计算吞吐。</li>
+<li><strong>LLM 时代量化</strong>：核心目标转向<strong>高效显存与带宽利用</strong>，采用异构混合精度（Weight-Only / Low-Bit Weight + High-Precision Activation），例如 <code>FP16 × INT4</code>、<code>FP16 × INT2</code> 等。</li>
+<li><strong>前沿低比特算法演进</strong>（带 <code>*</code> 为 MSRA 研究工作）：
+<ul>
+<li><strong>8-bit</strong>：SmoothQuant；</li>
+<li><strong>4-bit</strong>：AutoGPTQ；</li>
+<li><strong>3-bit / 2-bit</strong>：BitDistiller*（在 HumanEval Pass@1 与总模型比特数 $10^{10}\text{–}10^{11}$ 帕累托曲线上，2-bit/3-bit BitDistiller 显著领先 OmniQuant 与 LLM-QAT，逼近 16-bit 基线）；</li>
+<li><strong>1.58-bit</strong>：BitNet-1.58bits*（三值权重 $\{-1, 0, +1\}$）；</li>
+<li><strong>1-bit</strong>：BitNet*、OneBit。</li>
+</ul>
+</li>
+</ul>
+<h3 id="22-硬件低精度演进与三大工程挑战slide-4">2.2 硬件低精度演进与三大工程挑战（Slide 4）</h3>
+<p>近十年 GPU 硬件的低精度算力演进实现了从 M60 的 FP32 到 B200 的 FP4 约 <strong>1000× 峰值算力跃升</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">年份</th>
+<th style="text-align:left">NVIDIA 架构</th>
+<th style="text-align:left">新增低精度计算指令</th>
+<th style="text-align:left">峰值算力锚点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">2014</td>
+<td style="text-align:left">Maxwell</td>
+<td style="text-align:left"><code>FP32 FMA</code></td>
+<td style="text-align:left">FP32: 9 TFLOPS</td>
+</tr>
+<tr>
+<td style="text-align:left">2016</td>
+<td style="text-align:left">Pascal</td>
+<td style="text-align:left"><code>+FP16 HFMA2</code>, <code>+INT8 DP4A</code></td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left">2017</td>
+<td style="text-align:left">Volta</td>
+<td style="text-align:left"><code>+FP16 HMMA</code></td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left">2020</td>
+<td style="text-align:left">Ampere</td>
+<td style="text-align:left"><code>+TF32 HMMA</code>, <code>+BF16 HMMA</code>, <code>+INT8/4/2 IMMA</code>, <code>+INT1 BMMA</code></td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left">2022</td>
+<td style="text-align:left">Hopper</td>
+<td style="text-align:left"><code>+FP8 QMMA</code></td>
+<td style="text-align:left">—</td>
+</tr>
+<tr>
+<td style="text-align:left">2024</td>
+<td style="text-align:left">Blackwell</td>
+<td style="text-align:left"><code>+FP6 MMA</code>, <code>+FP4 MMA</code></td>
+<td style="text-align:left">FP32: 80 TFLOPS / FP4: 9000 TFLOPS</td>
+</tr>
+</tbody>
+</table></div>
+<p>然而，将新型混合精度量化算子（Quant MatMul、Quant FlashAttention 等）高效部署到多代 GPU 上面临<strong>三大挑战</strong>：</p>
+<ol>
+<li><strong>软件层缺乏对新型数值精度的原生支持</strong>：NF4、AF4、MXFP、1.58-bit 等自定义格式层出不穷，现有编译器类型系统无法原生表达。</li>
+<li><strong>硬件层缺乏异构混合精度计算指令</strong>：绝大多数 GPU 硬件并不存在原生的 <code>FP16 × INT4</code> 或 <code>FP16 × NF4</code> 矩阵乘指令单元。</li>
+<li><strong>组合爆炸与极端优化难度</strong>：激活类型（<code>FP32</code>/<code>FP16</code>/<code>INT8</code>/...）× 权重类型（<code>FP16</code>/<code>FP8</code>/<code>INT4</code>/<code>NF4</code>/...）× 硬件后端（<code>Ampere</code>/<code>Volta</code>/<code>RDNA</code>/<code>CDNA</code>/...）构成庞大的笛卡尔积，手工维护内核库成本极高。</li>
+</ol>
+<p>下表统计了主流厂商库与机器学习编译器（MLC）在不同精度组合和 GPU 平台上的硬件峰值利用率与支持覆盖情况（<code>X</code> 表示不支持）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">库 / 编译器</th>
+<th style="text-align:center">$W_{\text{FP16}}A_{\text{FP16}}$ (V100)</th>
+<th style="text-align:center">$W_{\text{FP16}}A_{\text{FP16}}$ (A100)</th>
+<th style="text-align:center">$W_{\text{FP16}}A_{\text{FP16}}$ (MI250)</th>
+<th style="text-align:center">$W_{\text{INT8}}A_{\text{INT8}}$ (V100)</th>
+<th style="text-align:center">$W_{\text{INT8}}A_{\text{INT8}}$ (A100)</th>
+<th style="text-align:center">$W_{\text{INT8}}A_{\text{INT8}}$ (MI250)</th>
+<th style="text-align:center">$W_{\text{FP8}}A_{\text{FP8}}$ (V100/A100/MI250)</th>
+<th style="text-align:center">$W_{\text{NF4}}A_{\text{FP16}}$ (V100/A100/MI250)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>cuBLAS</strong></td>
+<td style="text-align:center">78%</td>
+<td style="text-align:center">87%</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">68%</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>rocBLAS</strong></td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">46%</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">75%</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>AMOS</strong></td>
+<td style="text-align:center">64%</td>
+<td style="text-align:center">38%</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">45%</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>TensorIR</strong></td>
+<td style="text-align:center">67%</td>
+<td style="text-align:center">56%</td>
+<td style="text-align:center">22%</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Roller</strong></td>
+<td style="text-align:center">50%</td>
+<td style="text-align:center">70%</td>
+<td style="text-align:center">29%</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+<td style="text-align:center">X</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="23-两个核心硬件洞察与兼容性利用slide-5">2.3 两个核心硬件洞察与兼容性利用（Slide 5）</h3>
+<p>Ladder/BitBLAS 的设计建立在两个关键观察之上：</p>
+<ul>
+<li><strong>洞察一：内存系统具有兼容性（Memory System Compatibility）</strong>——内存子系统（HBM/L2/SMEM）本质上只操作定宽不透明数据块（Opaque Fixed-Width Data Block）。任意自定义位宽的数据类型都可以按位打包进定宽存储块（例如 8-bit 存储块可以被 <code>reinterpret</code> 为 <code>2×int4</code>、<code>2×nf4</code> 或 <code>1×int8</code>）。</li>
+<li><strong>洞察二：计算指令具有兼容性（Compute Instruction Compatibility）</strong>——绝大多数自定义低比特格式都可以<strong>无损转换</strong>为现有硬件计算单元原生支持的更宽标准格式进行运算（例如 <code>INT4</code> 可无损升维至 <code>FP16</code> 或 <code>FP32</code> 后进入 <code>HMMA</code>/<code>FMA</code> 计算单元）。</li>
+</ul>
+<p>以混合精度矩阵乘 $C[M,N]@\text{FP16} = A[M,K]@\text{FP16} \times B[N,K]@\text{FP8}$（设 $M=2, N=2, K=4$）为例：</p>
+<ul>
+<li><strong>朴素执行流的问题</strong>：数据从 L2（8-byte）搬运至 L1（8-byte）再经 L0（<code>ldm.m2n2.f16</code>）送入核心 <code>mma.m2n2k2.f16</code> 时，存在双重不匹配：
+<ol>
+<li><strong>数据布局不匹配（Data Layout Mismatch）</strong>：$A$ 在 L1 中按行排布，<code>ldm.m2n2.f16</code> 读取子块 <code>(A00, A01; A10, A11)</code> 时跨越两行，导致加载带宽利用率降至 <strong>50%</strong>；</li>
+<li><strong>数据类型不匹配（Data Type Mismatch）</strong>：<code>ldm.m2n2.f16</code> 不支持直接加载 FP8，且 <code>mma.m2n2k2.f16</code> 不支持 <code>FP16 × FP8</code> 运算。</li>
+</ol>
+</li>
+<li><strong>利用兼容性的执行流</strong>：
+<ul>
+<li>在搬运 $A$ 时融合<strong>布局变换（Transform Layout in Load）</strong>，使 L1 中连续存放 <code>A00, A01, A10, A11</code>；</li>
+<li>在搬运 $B$ 时同时融合<strong>布局变换与类型转换（Transform Layout and Data Type in Load）</strong>，将 FP8 转为 FP16 并按 MMA 需求重排；</li>
+<li>最终两侧均以满带宽无缝对接 L0 <code>ldm.m2n2.f16</code> 与 Core <code>mma.m2n2k2.f16</code>。</li>
+</ul>
+</li>
+</ul>
+<h3 id="24-用机器学习编译解耦数据类型与硬件计算slide-6">2.4 用机器学习编译解耦“数据类型”与“硬件计算”（Slide 6）</h3>
+<p>传统机器学习编译器（如 TVM TensorIR、MLIR）通过“Python-like DSL $\rightarrow$ 中间表示（IR）$\rightarrow$ 循环变换（Unroll、Vectorize）$\rightarrow$ 多硬件后端代码生成”实现了<strong>计算与调度分离（Separate Compute from Schedule）</strong>。</p>
+<p>类比这一思想，面对激活类型 × 权重类型 × 硬件后端的组合爆炸，我们需要一套<strong>通用类型表示（Universal Type Representation）</strong>来隐藏类型转换并自动化高效代码生成。然而，Slide 6 同时指出一个严峻现实：<strong>即便在硬件原生支持的精度下，现有 MLC 系统生成的算子性能依然远未令人满意。</strong></p>
+<hr>
+<h2 id="3-ladder-与-bitblas-核心编译架构设计slides-723">3. Ladder 与 BitBLAS 核心编译架构设计（Slides 7–23）</h2>
+<h3 id="31-现有-mlc-性能瓶颈缺失数据布局感知抽象slide-7">3.1 现有 MLC 性能瓶颈：缺失数据布局感知抽象（Slide 7）</h3>
+<p>在 RTX 3090 Tensor Core 矩阵乘评测（形状 M1–M5）中，CUTLASS 性能可达 cuBLAS 的 1.0–1.08×，而 <strong>AMOS 与 TensorIR 仅能达到 cuBLAS 的 60%–80%</strong>。影响 GEMM 性能的两大因素中：</p>
+<ol>
+<li><strong>高效分块（Efficient Tiling）</strong>——控制计算访存比、缓存占用与寄存器占用：现有 MLC 调度原语<strong>能够处理</strong>。</li>
+<li><strong>带宽充分利用（Utilize Bandwidth / Better Memory Access Pattern）</strong>——现有 MLC 调度原语<strong>无法处理</strong>。</li>
+</ol>
+<p>根本原因在于 GPU 不同存储层级对访问模式提出彼此冲突的要求：</p>
+<ul>
+<li><strong>GMEM（全局显存）</strong>：要求线程束合并访问（Coalesced Access）；</li>
+<li><strong>SMEM（共享内存）</strong>：要求消除 Bank 冲突（Bank-Conflict-Free），同时满足 <code>ldmatrix</code> 每线程读取 8 个 FP16 元素的矩阵访存模式；</li>
+<li><strong>REG（寄存器）</strong>：要求元素排布严格对齐 Tensor Core <code>mma</code> 指令的线程片段布局（Fragment Layout）。</li>
+</ul>
+<p>以 NVIDIA GTC 2020 公布的 <em>8-Bit Tensor Cores Shared Memory Swizzling 规则</em>为例，手工构造无冲突映射极为晦涩（后续亦有 Swizzle Inventor [ASPLOS 2021]、Graphene [ASPLOS 2023] 等专门工作）：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-type">int</span> lane = threadIdx.x % <span class="hljs-number">32</span>;
+<span class="hljs-type">int</span> c = lane % <span class="hljs-number">8</span>;
+<span class="hljs-type">int</span> s = lane / <span class="hljs-number">8</span>;
+
+<span class="hljs-type">int</span> smem_row = (c &amp; <span class="hljs-number">1</span>) | ((c &gt;&gt; <span class="hljs-number">1</span>) &amp; <span class="hljs-number">2</span>);
+<span class="hljs-type">int</span> bank = ((c &lt;&lt; <span class="hljs-number">1</span>) &amp; <span class="hljs-number">4</span>) | s ^ smem_row;
+<span class="hljs-type">int</span> smem_offset = smem_row * ldm_smem + bank;
+</code></pre>
+<p><strong>核心洞见</strong>：编译器抽象层必须原生感知并直接操纵张量的<strong>数据布局（Data Layout）</strong>。</p>
+<h3 id="32-以张量为中心的系统抽象ttypettile-与四大调度原语slide-8">3.2 以张量为中心的系统抽象：<code>tType</code>、<code>tTile</code> 与四大调度原语（Slide 8）</h3>
+<p>Ladder 提出了一套以张量为中心的通用类型与分块抽象，核心包含三个数据结构：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-keyword">class</span> <span class="hljs-title class_">tType</span> {
+    TileShape shape;
+    <span class="hljs-type">size_t</span> nElemBits;
+    <span class="hljs-keyword">struct</span> <span class="hljs-title class_">metaData</span>;
+    map&lt;tType, prim_func&gt; ctypes;  <span class="hljs-comment">// 定义向目标标准类型的转换原语函数</span>
+};
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">tTile</span> {
+    TileShape shape;
+    tType type;
+    <span class="hljs-keyword">struct</span> <span class="hljs-title class_">metadata</span>;
+};
+
+<span class="hljs-keyword">struct</span> <span class="hljs-title class_">IndexMap</span> {
+    Array initial_indices;
+    Array final_indices;
+};
+</code></pre>
+<p>围绕 <code>tTile</code> 定义了<strong>四个基础调度原语（Four <code>tTile</code> Schedule Primitives）</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">原语签名</th>
+<th style="text-align:left">语义功能</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>tTile slice(tTile, index, shape, output_shape);</code></td>
+<td style="text-align:left">从父 <code>tTile</code> 中切分子块（对应不同内存层级的分块加载）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>tTile Pad(tTile, pad_shape, pad_value);</code></td>
+<td style="text-align:left">对非对齐维度进行边界填充（例如将 $K=63$ 填充至 64 以对齐 MMA 指令）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>tTile Convert(tTile, scope, c_func);</code></td>
+<td style="text-align:left">在指定内存层级（<code>scope</code>）执行类型转换（如 <code>INT4Bit -&gt; FLOAT16</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>tTile TransformLayout(tTile, scope, index_map);</code></td>
+<td style="text-align:left">在指定内存层级按 <code>IndexMap</code> 执行张量布局变换</td>
+</tr>
+</tbody>
+</table></div>
+<p>借助上述抽象，混合精度矩阵乘（如 $M=32, N=32, K=63$ 的 <code>FP16 × NF4</code> 计算，FP32 累加、FP16 输出）可声明为：</p>
+<pre><code class="hljs language-python">C = compute(
+    (M, N),
+    <span class="hljs-keyword">lambda</span> i, j: (<span class="hljs-built_in">sum</span>(A[i, k]@FP16 * B[j, k]@NF4)@FP32)@FP32@FP16
+)
+<span class="hljs-comment"># where M=32, N=32, K=63</span>
+</code></pre>
+<p>在 NVIDIA GPU 上，编译器据此生成跨越四级存储金字塔（<strong>L2 <code>[32]@1B</code> $\rightarrow$ L1 <code>[32]@4B</code> $\rightarrow$ L0 <code>[16,2]@16B</code> $\rightarrow$ Core <code>[16,16]@FP16</code></strong>）的完整调度执行计划：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-keyword">for</span> L1_iter in L2_tTile.<span class="hljs-built_in">split</span>(L1_tTile):
+    <span class="hljs-comment">// Load A and B from L2 to L1</span>
+    L1_A = <span class="hljs-built_in">TransformLoad_L1A</span>(L1_iter.L2_A);
+    L1_B = <span class="hljs-built_in">TransformLoad_L1B</span>(L1_iter.L2_B);
+    <span class="hljs-keyword">for</span> L0_iter in L1_tTile.<span class="hljs-built_in">split</span>(L0_tTile):
+        <span class="hljs-comment">// Load A and B from L1 to L0 with ldmatrix</span>
+        L0_A = <span class="hljs-built_in">TransformLoad_L0A</span>(L0_iter.L1_A);
+        L0_B = <span class="hljs-built_in">TransformLoad_L0B</span>(L0_iter.L1_B);
+        <span class="hljs-comment">// Compute with mma instruction</span>
+        L0_C = <span class="hljs-built_in">Compute</span>(L0_A, L0_B);
+    <span class="hljs-comment">// Store C to L2</span>
+    <span class="hljs-built_in">TransformStore_L0C</span>(L0_C, L2_C);
+
+<span class="hljs-function">tTile <span class="hljs-title">Compute</span><span class="hljs-params">(tTile_A, tTile_B)</span>:
+    ret =</span> mma.f16.<span class="hljs-built_in">f32</span>(tTile_A, tTile_B);
+    <span class="hljs-keyword">return</span> ret;
+
+<span class="hljs-function">tTile <span class="hljs-title">TransformLoad_L0B</span><span class="hljs-params">(tTile)</span>:
+    // slice with ldmatrix, m8n8x4
+    ret =</span> <span class="hljs-built_in">slice</span>(tTile, <span class="hljs-number">0</span>, [<span class="hljs-number">4</span>, <span class="hljs-number">64</span>], [<span class="hljs-number">16</span>, <span class="hljs-number">16</span>]);
+    <span class="hljs-keyword">return</span> ret;
+
+<span class="hljs-function">tTile <span class="hljs-title">TransformLoad_L1B</span><span class="hljs-params">(tTile)</span>:
+    t0 =</span> <span class="hljs-built_in">slice</span>(tTile, <span class="hljs-number">0</span>, [<span class="hljs-number">16</span>, <span class="hljs-number">63</span>], [<span class="hljs-number">16</span>, <span class="hljs-number">63</span>]);
+    t1 = <span class="hljs-built_in">pad</span>(t0, [<span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>]);
+    t2 = <span class="hljs-built_in">convert</span>(t1, FP16);
+    ret = <span class="hljs-built_in">transform_layout</span>(t2, map_func);
+    <span class="hljs-keyword">return</span> ret;
+</code></pre>
+<h3 id="33-ttile-graph-与扩展后的三大设计空间slide-9">3.3 <code>tTile-Graph</code> 与扩展后的三大设计空间（Slide 9）</h3>
+<p>面向端到端模型优化（如 LLaMA 中的 <code>Element-wise Mul -&gt; MatMul</code> 子图），Ladder 将算子计算图下沉为 <strong><code>tTile-Graph</code></strong>，把每个算子细化至 <code>GMEM -&gt; SMEM -&gt; Reg -&gt; Hardware Inst (HFMA2 / MMA.M16N8K16)</code> 的张量流图，从而开启三个全新的联合优化设计空间：</p>
+<ol>
+<li><strong>设计空间 1（布局选择）</strong>：每个 <code>tTile</code> 在各存储层级应当采用何种数据布局？</li>
+<li><strong>设计空间 2（指令选择）</strong>：每个计算节点应当映射到哪条底层硬件指令？</li>
+<li><strong>设计空间 3（转换时机）</strong>：低比特到高精度的类型转换（<code>dequant</code>）应当在哪个存储层级发生？</li>
+</ol>
+<h3 id="34-自动归一化与硬件指令匹配slide-10">3.4 自动归一化与硬件指令匹配（Slide 10）</h3>
+<p>为解决设计空间 2，Ladder 引入两项核心机制：</p>
+<h4>（1）比特最近邻指令匹配（Bit-Nearest Instruction Matching）</h4>
+<p>根据计算模式与指令吞吐，将低精度输入匹配至最接近且高吞吐的目标硬件指令（例如 <code>INT4</code> 可转换为 <code>FP32 FMA</code>、<code>FP16 HFMA2</code> 或 <code>FP16 HMMA</code>）。以 RTX 3090 硬件指令库为例：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">设备</th>
+<th style="text-align:left">硬件指令</th>
+<th style="text-align:left">数据类型</th>
+<th style="text-align:left">峰值吞吐</th>
+<th style="text-align:left">计算表达式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">RTX 3090</td>
+<td style="text-align:left"><code>DFMA</code></td>
+<td style="text-align:left"><code>FLOAT64</code></td>
+<td style="text-align:left">8.9 TFLOPS</td>
+<td style="text-align:left"><code>D[0] = A[0] * B[0] + C[0]</code></td>
+</tr>
+<tr>
+<td style="text-align:left">RTX 3090</td>
+<td style="text-align:left"><code>FMA</code></td>
+<td style="text-align:left"><code>FLOAT32</code></td>
+<td style="text-align:left">35.6 TFLOPS</td>
+<td style="text-align:left"><code>D[0] = A[0] * B[0] + C[0]</code></td>
+</tr>
+<tr>
+<td style="text-align:left">RTX 3090</td>
+<td style="text-align:left"><code>IMAD</code></td>
+<td style="text-align:left"><code>INT32</code></td>
+<td style="text-align:left">17.8 TOPS</td>
+<td style="text-align:left"><code>D[0] = A[0] * B[0] + C[0]</code></td>
+</tr>
+<tr>
+<td style="text-align:left">RTX 3090</td>
+<td style="text-align:left"><code>HFMA2</code></td>
+<td style="text-align:left"><code>FLOAT16</code></td>
+<td style="text-align:left">35.6 TFLOPS</td>
+<td style="text-align:left"><code>D[0:2] = A[0:2] * B[0:2] + C[0:2]</code></td>
+</tr>
+<tr>
+<td style="text-align:left">RTX 3090</td>
+<td style="text-align:left"><code>DP4A</code></td>
+<td style="text-align:left"><code>INT8</code></td>
+<td style="text-align:left">71.2 TOPS</td>
+<td style="text-align:left"><code>D[0] = dot(A[0:4], B[0:4]) + C[0]</code></td>
+</tr>
+<tr>
+<td style="text-align:left">RTX 3090</td>
+<td style="text-align:left"><code>HMMA.m16n8k16.f16</code></td>
+<td style="text-align:left"><code>FLOAT16</code></td>
+<td style="text-align:left">142 TFLOPS</td>
+<td style="text-align:left"><code>D[0:16, 0:16] = dot(A[0:4], B[0:4]) + C[0]</code></td>
+</tr>
+<tr>
+<td style="text-align:left">RTX 3090</td>
+<td style="text-align:left"><code>IMMA.m16n8k32.s8</code></td>
+<td style="text-align:left"><code>INT8</code></td>
+<td style="text-align:left">284 TOPS</td>
+<td style="text-align:left"><code>D[0:16, 0:16] = dot(A[0:4], B[0:4]) + C[0]</code></td>
+</tr>
+</tbody>
+</table></div>
+<h4>（2）基于迭代器的表达式自动归一化（Iterator-Based Auto Expr Normalization）</h4>
+<p>为使任意自定义算子（如 <code>conv2d</code>、stencil）自动探索能否映射到目标 Tensor Core / MFMA 指令，编译器分析所有循环迭代器的读写依赖并将其归类融合为三组矩阵乘标准轴：</p>
+<ul>
+<li>仅出现在输出与左操作数（Input）中的轴 $(n, p, q)$ $\rightarrow$ 融合为 <strong><code>iter.I</code></strong>；</li>
+<li>仅出现在输出与右操作数（Weight）中的轴 $(k)$ $\rightarrow$ 映射为 <strong><code>iter.J</code></strong>；</li>
+<li>仅出现在左右操作数中的归约轴 $(c, r, s)$ $\rightarrow$ 融合为 <strong><code>iter.K</code></strong>。</li>
+</ul>
+<p>原始 <code>conv2d</code> 表达式：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">for</span> {n, k, p, q} <span class="hljs-keyword">in</span> domain{<span class="hljs-number">128</span>, <span class="hljs-number">64</span>, <span class="hljs-number">112</span>, <span class="hljs-number">112</span>}:
+    <span class="hljs-keyword">for</span> {c, r, s} <span class="hljs-keyword">in</span> domain{<span class="hljs-number">3</span>, <span class="hljs-number">7</span>, <span class="hljs-number">7</span>}:
+        out[n, k, p, q] += <span class="hljs-built_in">input</span>[n, c, p + r, q + s] * weight[k, c, r, s]
+</code></pre>
+<p>自动归一化为标准张量化程序：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">for</span> {n, p, q, r, s, c} <span class="hljs-keyword">in</span> domain{<span class="hljs-number">128</span>, <span class="hljs-number">112</span>, <span class="hljs-number">112</span>, <span class="hljs-number">7</span>, <span class="hljs-number">7</span>, <span class="hljs-number">3</span>}:
+    input1[n * <span class="hljs-number">12544</span> + p * <span class="hljs-number">112</span> + q, r * <span class="hljs-number">21</span> + s * <span class="hljs-number">3</span> + c] = <span class="hljs-built_in">input</span>[v0, v1 * <span class="hljs-number">2</span> + v3, v2 * <span class="hljs-number">2</span> + v4, v5]
+
+<span class="hljs-keyword">for</span> {k, r, s, c} <span class="hljs-keyword">in</span> domain{<span class="hljs-number">64</span>, <span class="hljs-number">7</span>, <span class="hljs-number">7</span>, <span class="hljs-number">3</span>}:
+    weight1[k, r * <span class="hljs-number">21</span> + s * <span class="hljs-number">3</span> + c] = weight[k, r, s, c]
+
+<span class="hljs-keyword">for</span> {i, j, k} <span class="hljs-keyword">in</span> domain{<span class="hljs-number">1605632</span>, <span class="hljs-number">64</span>, <span class="hljs-number">147</span>}:
+    out[i, j] += input1[i, k] * weight1[k, j]
+</code></pre>
+<p>下表展示了 Slide 10 中 ResNet 各卷积层在 AMD MFMA 后端上的自动张量化映射表（<code>C0</code>–<code>C6</code>）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">层</th>
+<th style="text-align:center">$n$</th>
+<th style="text-align:center">$k$</th>
+<th style="text-align:center">$p$</th>
+<th style="text-align:center">$q$</th>
+<th style="text-align:center">$c$</th>
+<th style="text-align:center">$r$</th>
+<th style="text-align:center">$s$</th>
+<th style="text-align:center">stride</th>
+<th style="text-align:center">Input 布局</th>
+<th style="text-align:center">Weight 布局</th>
+<th style="text-align:left">目标指令</th>
+<th style="text-align:left">Auto Tensorize 映射</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">C0</td>
+<td style="text-align:center">128</td>
+<td style="text-align:center">64</td>
+<td style="text-align:center">224</td>
+<td style="text-align:center">224</td>
+<td style="text-align:center">3</td>
+<td style="text-align:center">7</td>
+<td style="text-align:center">7</td>
+<td style="text-align:center">2</td>
+<td style="text-align:center">NHWC</td>
+<td style="text-align:center">HWIO</td>
+<td style="text-align:left"><code>mfma.m16n8k16</code></td>
+<td style="text-align:left"><code>[n*12544+h*112+w, f, r*21+s*3+c] -&gt; [I, J, K]</code></td>
+</tr>
+<tr>
+<td style="text-align:left">C1</td>
+<td style="text-align:center">128</td>
+<td style="text-align:center">64</td>
+<td style="text-align:center">56</td>
+<td style="text-align:center">56</td>
+<td style="text-align:center">64</td>
+<td style="text-align:center">3</td>
+<td style="text-align:center">3</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">NHWC</td>
+<td style="text-align:center">OHWI</td>
+<td style="text-align:left"><code>mfma.m16n8k16.trans</code></td>
+<td style="text-align:left"><code>[n*3136+h*56+w, f, r*192+s*64+c] -&gt; [I, J, K]</code></td>
+</tr>
+<tr>
+<td style="text-align:left">C2</td>
+<td style="text-align:center">128</td>
+<td style="text-align:center">64</td>
+<td style="text-align:center">56</td>
+<td style="text-align:center">56</td>
+<td style="text-align:center">64</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">NHWC</td>
+<td style="text-align:center">HWIO</td>
+<td style="text-align:left"><code>mfma.m16n8k16</code></td>
+<td style="text-align:left"><code>[n*3364+h*58+w, f, c] -&gt; [I, J, K]</code></td>
+</tr>
+<tr>
+<td style="text-align:left">C3</td>
+<td style="text-align:center">128</td>
+<td style="text-align:center">64</td>
+<td style="text-align:center">56</td>
+<td style="text-align:center">56</td>
+<td style="text-align:center">64</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">NHWC</td>
+<td style="text-align:center">OHWI</td>
+<td style="text-align:left"><code>mfma.m16n8k16.trans</code></td>
+<td style="text-align:left"><code>[n*3364+h*58+w, f, c] -&gt; [I, J, K]</code></td>
+</tr>
+<tr>
+<td style="text-align:left">C4</td>
+<td style="text-align:center">128</td>
+<td style="text-align:center">128</td>
+<td style="text-align:center">28</td>
+<td style="text-align:center">28</td>
+<td style="text-align:center">128</td>
+<td style="text-align:center">3</td>
+<td style="text-align:center">3</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">NHWC</td>
+<td style="text-align:center">OHWI</td>
+<td style="text-align:left"><code>mfma.m16n8k16.trans</code></td>
+<td style="text-align:left"><code>[n*784+h*28+w, f, r*384+s*128+c] -&gt; [I, J, K]</code></td>
+</tr>
+<tr>
+<td style="text-align:left">C5</td>
+<td style="text-align:center">128</td>
+<td style="text-align:center">256</td>
+<td style="text-align:center">14</td>
+<td style="text-align:center">14</td>
+<td style="text-align:center">128</td>
+<td style="text-align:center">3</td>
+<td style="text-align:center">3</td>
+<td style="text-align:center">2</td>
+<td style="text-align:center">NHWC</td>
+<td style="text-align:center">HWIO</td>
+<td style="text-align:left"><code>mfma.m16n8k16</code></td>
+<td style="text-align:left"><code>[n*49+h*7+w, f, r*384+s*128+c] -&gt; [I, J, K]</code></td>
+</tr>
+<tr>
+<td style="text-align:left">C6</td>
+<td style="text-align:center">128</td>
+<td style="text-align:center">256</td>
+<td style="text-align:center">14</td>
+<td style="text-align:center">14</td>
+<td style="text-align:center">128</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">2</td>
+<td style="text-align:center">NHWC</td>
+<td style="text-align:center">OHWI</td>
+<td style="text-align:left"><code>mfma.m16n8k16.trans</code></td>
+<td style="text-align:left"><code>[n*64+h*8+w, f, c] -&gt; [I, J, K]</code></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="35-硬件对齐的布局推导与传播slides-1117">3.5 硬件对齐的布局推导与传播（Slides 11–17）</h3>
+<h4>（1）用解析推导取代 $O(N!)$ 布局搜索（Slides 11–12）</h4>
+<p>任意张量元素的排列组合空间高达 $O(N!)$，暴力搜索完全不可行。Ladder 引入硬件抽象 <strong><code>tDevice</code></strong>：</p>
+<ul>
+<li>显式声明各存储层级（GMEM/SMEM/REG）偏好的访存模式；</li>
+<li>显式声明 Warp 级硬件指令（如 <code>ldmatrix</code> 每线程从共享内存读取 8 个 FP16 元素并落入寄存器的对应位置）的线程-数据映射规则。</li>
+</ul>
+<p>通过<strong>自底向上的硬件指令选择（Bottom-Up Hardware Instruction Selection）</strong>，直接<strong>解析推导出（Deduce）</strong>完美对齐硬件访问模式的内存布局。以 RTX 3090 上的 FP16 矩阵乘 TVM TIR 程序为例：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@tvm.script.ir_module</span>
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">MyModule</span>:
+<span class="hljs-meta">    @T.prim_func</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">main</span>(<span class="hljs-params">a: T.handle, b: T.handle, c: T.handle</span>):
+        T.func_attr({<span class="hljs-string">&quot;global_symbol&quot;</span>: <span class="hljs-string">&quot;main&quot;</span>, <span class="hljs-string">&quot;tir.noalias&quot;</span>: <span class="hljs-literal">True</span>})
+        A = T.match_buffer(a, [M, K], dtype=<span class="hljs-string">&quot;float16&quot;</span>)
+        B = T.match_buffer(b, [N, K], dtype=<span class="hljs-string">&quot;float16&quot;</span>)
+        C = T.match_buffer(c, [M, N], dtype=<span class="hljs-string">&quot;float16&quot;</span>)
+
+        <span class="hljs-keyword">for</span> i, j, k <span class="hljs-keyword">in</span> T.grid(M, N, K):
+            <span class="hljs-keyword">with</span> T.block(<span class="hljs-string">&quot;B&quot;</span>):
+                vi, vj, vk = T.axis.remap(<span class="hljs-string">&quot;SSR&quot;</span>, [i, j, k])
+                <span class="hljs-keyword">with</span> T.init():
+                    C[vi, vj] = T.float16(<span class="hljs-number">0</span>)
+                C[vi, vj] = C[vi, vj] + \
+                    A[vi, vk].astype(<span class="hljs-string">&quot;float16&quot;</span>) * B[vj, vk].astype(<span class="hljs-string">&quot;float16&quot;</span>)
+</code></pre>
+<p>指定目标硬件 <code>&quot;rtx-3090&quot;</code> 后，自底向上选定四级指令链：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">深度（Depth）</th>
+<th style="text-align:left">层级类型</th>
+<th style="text-align:left">选定硬件指令</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center">0</td>
+<td style="text-align:left">Compute</td>
+<td style="text-align:left"><code>2xmma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16</code></td>
+</tr>
+<tr>
+<td style="text-align:center">1</td>
+<td style="text-align:left">Shared Load</td>
+<td style="text-align:left"><code>ldmatrix.sync.aligned.m8n8.x4.trans.shared.b16</code></td>
+</tr>
+<tr>
+<td style="text-align:center">2</td>
+<td style="text-align:left">Shared Store</td>
+<td style="text-align:left"><code>st.shared.v4.u32</code></td>
+</tr>
+<tr>
+<td style="text-align:center">3</td>
+<td style="text-align:left">Global Load</td>
+<td style="text-align:left"><code>ld.global.v4.u32</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>布局推导引擎将原计算自动拆分为两部分：</p>
+<ol>
+<li><strong>输入重排的访存密集型算子（Re-layout Op）</strong>：<pre><code class="hljs language-python">B[vi // <span class="hljs-number">16</span>, vj // <span class="hljs-number">16</span>, vi % <span class="hljs-number">16</span>, vj % <span class="hljs-number">16</span>] = \
+    A[vi // <span class="hljs-number">8</span> * <span class="hljs-number">8</span> + vi % <span class="hljs-number">4</span> * <span class="hljs-number">2</span> + vj % <span class="hljs-number">16</span> // <span class="hljs-number">8</span>,
+      vj // <span class="hljs-number">16</span> * <span class="hljs-number">16</span> + vi % <span class="hljs-number">8</span> // <span class="hljs-number">4</span> * <span class="hljs-number">8</span> + vj % <span class="hljs-number">8</span>]
+</code></pre>
+</li>
+<li><strong>具备完美访存布局的计算密集型算子（TIR Module）</strong>：<pre><code class="hljs language-python"><span class="hljs-meta">@I.ir_module</span>
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">Module</span>:
+<span class="hljs-meta">    @T.prim_func</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">main</span>(<span class="hljs-params">A: T.Buffer(<span class="hljs-params"></span>), B: T.Buffer(<span class="hljs-params"></span>), C: T.Buffer(<span class="hljs-params"></span>)</span>):
+        __fetch2shared()
+        <span class="hljs-keyword">for</span> ax0, ax1, ax2, ax3 <span class="hljs-keyword">in</span> T.grid(<span class="hljs-number">1024</span>, <span class="hljs-number">1024</span>, <span class="hljs-number">16</span>, <span class="hljs-number">16</span>):
+            <span class="hljs-keyword">with</span> T.block(<span class="hljs-string">&quot;A_shared_warp&quot;</span>):
+                v0, v1, v2, v3 = T.axis.remap(<span class="hljs-string">&quot;SSSS&quot;</span>, [ax0, ax1, ax2, ax3])
+                A_shared_warp[v0, v1, v2 * <span class="hljs-number">2</span> + v3 // <span class="hljs-number">8</span>, v3 % <span class="hljs-number">8</span>] = A_shared[v0, v1, v2, v3]
+        <span class="hljs-keyword">for</span> ax0, ax1, ax2, ax3 <span class="hljs-keyword">in</span> T.grid(<span class="hljs-number">1024</span>, <span class="hljs-number">1024</span>, <span class="hljs-number">16</span>, <span class="hljs-number">16</span>):
+            <span class="hljs-keyword">with</span> T.block(<span class="hljs-string">&quot;B_shared_warp&quot;</span>):
+                v0, v1, v2, v3 = T.axis.remap(<span class="hljs-string">&quot;SSSS&quot;</span>, [ax0, ax1, ax2, ax3])
+                B_shared_warp[v0, v1, v2 * <span class="hljs-number">2</span> + v3 // <span class="hljs-number">8</span>, v3 % <span class="hljs-number">8</span>] = B_shared[v0, v1, v2, v3]
+        <span class="hljs-keyword">for</span> ii, jj, kk, i, j, k <span class="hljs-keyword">in</span> T.grid(<span class="hljs-number">1024</span>, <span class="hljs-number">1024</span>, <span class="hljs-number">1024</span>, <span class="hljs-number">16</span>, <span class="hljs-number">16</span>, <span class="hljs-number">16</span>):
+            <span class="hljs-keyword">with</span> T.block(<span class="hljs-string">&quot;B&quot;</span>):
+                vii, vjj, vkk, vi, vj, vk = T.axis.remap(<span class="hljs-string">&quot;SSRSSR&quot;</span>, [ii, jj, kk, i, j, k])
+                <span class="hljs-keyword">with</span> T.init():
+                    C_warp[vii, vjj, vi % <span class="hljs-number">8</span> * <span class="hljs-number">4</span> + vj % <span class="hljs-number">8</span> // <span class="hljs-number">2</span>, vj // <span class="hljs-number">8</span> * <span class="hljs-number">4</span> + vi // <span class="hljs-number">8</span> * <span class="hljs-number">2</span> + vj % <span class="hljs-number">2</span>] = T.float16(<span class="hljs-number">0</span>)
+                C_warp[vii, vjj, vi % <span class="hljs-number">8</span> * <span class="hljs-number">4</span> + vj % <span class="hljs-number">8</span> // <span class="hljs-number">2</span>, vj // <span class="hljs-number">8</span> * <span class="hljs-number">4</span> + vi // <span class="hljs-number">8</span> * <span class="hljs-number">2</span> + vj % <span class="hljs-number">2</span>] += \
+                    A_shared_warp[vii, vkk, vi * <span class="hljs-number">2</span> + vk // <span class="hljs-number">8</span>, vk % <span class="hljs-number">8</span>] * \
+                    B_shared_warp[vjj, vkk, vj * <span class="hljs-number">2</span> + vk // <span class="hljs-number">8</span>, vk % <span class="hljs-number">8</span>]
+        <span class="hljs-keyword">for</span> ax0, ax1 <span class="hljs-keyword">in</span> T.grid(<span class="hljs-number">16384</span>, <span class="hljs-number">16384</span>):
+            <span class="hljs-keyword">with</span> T.block(<span class="hljs-string">&quot;C_warp&quot;</span>):
+                v0, v1 = T.axis.remap(<span class="hljs-string">&quot;SS&quot;</span>, [ax0, ax1])
+                C[v0, v1] = C_warp[v0 // <span class="hljs-number">16</span>, v1 // <span class="hljs-number">16</span>, ...]
+</code></pre>
+</li>
+</ol>
+<p><strong>优劣势权衡</strong>：解析推导彻底消除了布局搜索空间，但若直接执行，前置数据布局重排算子会引入额外的运行时转换开销。</p>
+<h4>（2）基于 Tile-Graph 隐藏重排延迟（Slide 13）</h4>
+<p>借鉴 <strong>Welder（OSDI 2023）</strong> 的 Tile-Graph 算子融合思想（计算密集型与访存密集型算子通过<strong>寄存器 L0</strong> 互联，计算密集型算子之间通过<strong>共享内存 L1</strong> 互联），Ladder 提出两种零开销延迟隐藏策略：</p>
+<ol>
+<li><strong>静态权重常量折叠（Constant Folding for Static Weights）</strong>：推理期间模型权重是静态常量，直接将推导出的最优重排布局在编译/加载期离线重排完成，运行时重排开销降为零。</li>
+<li><strong>算子间布局前向/反向传播（Layout Propagation Between Operators）</strong>：将后续 <code>mma</code> 算子推导出的目标布局传播至前驱算子（例如 <code>HFMA2</code> 逐元素乘），令前驱算子写回数据时直接按目标布局落盘，从而消除两个算子之间的独立布局转换核函数。</li>
+</ol>
+<h4>（3）跨算子块布局传播的三种模式（Slides 14–16）</h4>
+<p>在实际计算流中，核心 <code>MMA</code> 周围常包裹着 <code>im2col</code>、<code>dequant</code>、<code>group-scale</code>、<code>Copy A/B</code> 等外围计算块，且存在指令维度不对齐与非线性映射关系。BitBLAS 将布局传播归纳为<strong>三种模式</strong>：</p>
+<ul>
+<li><strong>模式 1：线性变换（Linear Transformation）</strong>——以转置（Transpose）为例，直接交换索引映射中的变量：<pre><code class="hljs language-python"><span class="hljs-comment"># 传播前（MMA 推导布局）</span>
+<span class="hljs-keyword">lambda</span> i, j: (i // <span class="hljs-number">8</span> * <span class="hljs-number">8</span> + j // <span class="hljs-number">8</span> * <span class="hljs-number">4</span> + i % <span class="hljs-number">8</span> // <span class="hljs-number">2</span>, i % <span class="hljs-number">2</span> * <span class="hljs-number">8</span> + j % <span class="hljs-number">8</span>)
+<span class="hljs-comment"># 经 Transpose 传播后</span>
+<span class="hljs-keyword">lambda</span> i, j: (j // <span class="hljs-number">8</span> * <span class="hljs-number">8</span> + i // <span class="hljs-number">8</span> * <span class="hljs-number">4</span> + j % <span class="hljs-number">8</span> // <span class="hljs-number">2</span>, j % <span class="hljs-number">2</span> * <span class="hljs-number">8</span> + i % <span class="hljs-number">8</span>)
+</code></pre>
+</li>
+<li><strong>模式 2：压缩变换（Compressed Transformation）</strong>——以反量化（<code>qweight [INT4]</code> $\rightarrow$ <code>weight [FLOAT16]</code>）为例，多个低比特权重压缩存储在同一个定宽单元中（沿压缩轴按位宽比折叠）：<pre><code class="hljs language-python"><span class="hljs-comment"># 传播前（weight: FLOAT16 布局）</span>
+<span class="hljs-keyword">lambda</span> i, j: (i // <span class="hljs-number">8</span> * <span class="hljs-number">8</span> + j // <span class="hljs-number">8</span> * <span class="hljs-number">4</span> + i % <span class="hljs-number">8</span> // <span class="hljs-number">2</span>, i % <span class="hljs-number">2</span> * <span class="hljs-number">8</span> + j % <span class="hljs-number">8</span>)
+<span class="hljs-comment"># 传播至 qweight（INT4 打包存储，每 8 个 4-bit 打包为 1 个 32-bit 单元）</span>
+<span class="hljs-keyword">lambda</span> i, j: (i // <span class="hljs-number">8</span> * <span class="hljs-number">8</span> + j * <span class="hljs-number">4</span> + i % <span class="hljs-number">8</span> // <span class="hljs-number">2</span>, i % <span class="hljs-number">2</span>)
+</code></pre>
+</li>
+<li><strong>模式 3：非单射变换（Non-Injective Transformation）</strong>——以分组缩放反量化（Group-Wise Scaling，多个 <code>INT4</code> 权重共享同一个 <code>FP16</code> 缩放因子 <code>scale</code>）为例，呈现多对一映射，<strong>无法直接传播布局</strong>。</li>
+</ul>
+<h4>（4）冲突消解：布局自动微分与公共子表达式消除（Slide 17）</h4>
+<p>当出现两类典型布局冲突时，Ladder 采用解析逆变换与图优化消解：</p>
+<ol>
+<li><strong>关联缓冲区布局冲突（Layout Conflict with Correlative Buffers）</strong>：当权重 $B$ 接收传播布局 $B[j,k] = B(f(j,k))$，而分组缩放张量 $S$ 因非单射无法接收 $f$ 时，编译器对索引映射 $f$ 执行<strong>布局自动微分（Layout Auto Differentiation）</strong>自动求取其逆映射 $f'$（例如将前向拆维 <code>lambda i: (i // 16, i % 16)</code> 沿计算图自动反转为 <code>lambda i, j: i * 16 + j</code>），从而在访问缩放因子时用 $S[f'(j,k)] = S[j,k]$ 精准对齐反量化索引。</li>
+<li><strong>多消费者分支布局冲突（如残差连接 <code>Add -&gt; Conv -&gt; Add</code>）</strong>：当同一个上游 <code>Add</code> 输出既要作为 <code>Conv</code> 的输入（需求布局 <code>tTile A</code>），又要经残差边直连下游 <code>Add</code>（需求布局 <code>tTile B</code>）时，利用 <strong>CSE（公共子表达式消除）</strong> 统一上游输出为 <code>tTile A</code>，仅在残差边上施加复合差分变换 <code>tTile A' + tTile B</code>。该优化带来约 <strong>10% 额外性能提升</strong>，使端到端性能达到与 TensorRT 相当的水平。</li>
+</ol>
+<h3 id="36-面向延迟的优化搜索策略slide-18">3.6 面向延迟的优化搜索策略（Slide 18）</h3>
+<p>扩大后的设计空间揭示了<strong>显存占用效率与执行延迟效率之间的权衡</strong>，核心体现在设计空间 3——<strong>在哪个存储层级执行反量化（Dequantize）</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">反量化执行层级</th>
+<th style="text-align:left">计算开销</th>
+<th style="text-align:left">访存带宽节省</th>
+<th style="text-align:left">适用场景特征</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>REG（寄存器级）</strong></td>
+<td style="text-align:left">较高（每次复用需在线程寄存器中解包）</td>
+<td style="text-align:left"><strong>最大化节省</strong>（GMEM 与 SMEM 均存压缩低比特）</td>
+<td style="text-align:left">严格访存受限、SMEM 容量吃紧的场景</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>SMEM（共享内存级）</strong></td>
+<td style="text-align:left">中等（每搬运一次 Tile 解包一次，供多次 MMA 复用）</td>
+<td style="text-align:left">显著节省 GMEM 带宽</td>
+<td style="text-align:left">中等复用比、寄存器压力大的场景</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>GMEM（全局显存级）</strong></td>
+<td style="text-align:left">极低（提前展开）</td>
+<td style="text-align:left">访存开销极大</td>
+<td style="text-align:left">仅适用于高算术强度且显存充裕的极端场景</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>搜索策略</strong>：当系统存储资源充足时，编译调度器额外搜索在不同存储层级执行类型转换的端到端延迟开销，并自动选择<strong>总延迟最短</strong>的配置。</p>
+<h3 id="37-ladder-与-bitblas-系统总览slide-19">3.7 Ladder 与 BitBLAS 系统总览（Slide 19）</h3>
+<p>两者构成互补的两层软件栈：</p>
+<ul>
+<li><strong>Ladder（端到端编译优化系统）</strong>：前端接入 PyTorch / ONNX $\rightarrow$ 构建基于 <code>tType &amp; tTile</code> 的 <code>tTile-Operator</code> 数据流图（DFG）$\rightarrow$ 基于 <strong>Welder（OSDI'23）</strong> 与 <strong>Roller（OSDI'22）</strong> 执行图级与算子级调度变换 $\rightarrow$ 基于 <strong>TVM</strong> 完成 PTX/ISA 级底层代码生成 $\rightarrow$ 输出 CUDA（NVIDIA GPU）、HIP（AMD GPU）等现代加速器可执行代码。已实际用于 1.58-bit 模型推理。</li>
+<li><strong>BitBLAS（运行时混合精度内核库）</strong>：将 Ladder 的核心能力（Auto Tensorization、Layout Propagation、Hardware-Aware Tuning）封装为开箱即用的 Python/CUDA 算子库，通过极简配置即可自动生成并编译目标内核：</li>
+</ul>
+<pre><code class="hljs language-python">matmul_config = bitblas.MatmulConfig(
+    A_dtype=<span class="hljs-string">&quot;float16&quot;</span>,
+    W_dtype=<span class="hljs-string">&quot;int4&quot;</span>,
+    accum_dtype=<span class="hljs-string">&quot;float16&quot;</span>,
+    out_dtype=<span class="hljs-string">&quot;float16&quot;</span>,
+    ...
+)
+Matmul = bitblas.matmul(matmul_config)
+</code></pre>
+<p>生产落地生态：BitBLAS 已集成至 <strong>vLLM、AutoGPTQ、EfficientQAT、HQQ</strong>，并已部署到微软 <strong>Ads 团队用于 BitNet 1.58-bit 线上服务</strong>。</p>
+<h3 id="38-基于-lop3-与分块交错的向量化快速反量化slides-2021">3.8 基于 <code>LOP3</code> 与分块交错的向量化快速反量化（Slides 20–21）</h3>
+<h4>（1）传统标量反量化的瓶颈</h4>
+<p>常规反量化路径为：<code>32-bit (= 8×int4b)</code> $\xrightarrow{\text{位逻辑指令}}$ <code>8×int32b / 8×int8b</code> $\xrightarrow{\text{类型转换指令 I2F}}$ <code>8×float16</code>。该路径引入大量标量位操作与整浮转换指令；在低比特且标量 CUDA Core 算力相对较弱的硬件（例如 NVIDIA A100）上，反量化计算会迅速成为内核瓶颈。</p>
+<h4>（2）IEEE 754 FP16 魔数技巧与 <code>LOP3</code> + <code>SUB2</code> 向量化反量化</h4>
+<p>借鉴 <em>Who Says Elephants Can't Run: Bringing Large Scale MoE Models into Cloud Scale Production</em> 的位级转换原理，IEEE 754 FP16 的数值定义为：</p>
+<p>\[(-1)^{\text{sign}} \times 2^{\text{exponent} - 15} \times \left(1 + \frac{\text{fraction}}{1024}\right)\]</p>
+<p>当固定 $\text{sign}=0$、$\text{exponent}=25$（即偏置指数 $2^{25-15}=2^{10}=1024$，对应 FP16 十六进制魔数 <code>0x6400</code>）时，尾数域的任意整数值 $\text{fraction} \in [0, 1023]$ 满足线性关系：</p>
+<p>\[1024 \times \left(1 + \frac{\text{fraction}}{1024}\right) = 1024 + \text{fraction}\]</p>
+<p>例如将整数 <code>3</code> 转换为 <code>3.0f16</code>：</p>
+<ol>
+<li>将魔数 <code>0x6400</code> 与 <code>0x0003</code> 按位或（<code>0x6400 | 0x0003</code>），直接构造出表示 $1024 + 3 = 1027.0$ 的 FP16 位串；</li>
+<li>减去 <code>1024.0</code> 即得精确的 FP16 浮点数 <code>3.0</code>：$(1024 + 3) - 1024 = 3.0$。</li>
+</ol>
+<p>结合 <strong>权重交错（Weight Interleave）</strong>，可在 32-bit 寄存器上并行转换一对 FP16（<code>half2</code>）：</p>
+<ul>
+<li>离线将 8 个 4-bit 权重 <code>[e0, e1, e2, e3, e4, e5, e6, e7]</code> 重排交错为 <code>[e0, e2, e4, e6, e1, e3, e5, e7]</code>；</li>
+<li>运行时用单条 <strong><code>LOP3</code></strong> 三元逻辑指令将两个 4-bit 槽位与魔数 <code>0x64006400</code> 一次性掩码拼装为两个 FP16 位串（<code>[Magic|4b, Magic|4b]</code>）；</li>
+<li>再用单条 <strong><code>SUB2</code>（<code>hsub2</code>）</strong> 指令并行减去 <code>(1024.0, 1024.0)</code>，直接产出 <code>2×FLOAT16</code>。</li>
+</ul>
+<h4>（3）BitBLAS 扩展：分块级交错（Chunk-Level Interleave）</h4>
+<p>传统逐元素交错难以直接推广到更低位宽（如 2-bit、1-bit），因为高密打包下直接掩码会产生大量无效空位（<code>e0, e4, e8, e12, N/A, N/A, N/A, N/A, e1, e5, e9, e13, ...</code>）。BitBLAS 提出<strong>分块级交错（Chunk-Level Interleave）</strong>：</p>
+<ul>
+<li><strong>离线常量折叠期（Constant Fold）</strong>：以 Chunk 为粒度调整权重块序（例如 <code>[CHUNK0, CHUNK2, CHUNK1, CHUNK3]</code> $\leftrightarrow$ <code>[CHUNK0, CHUNK1, CHUNK2, CHUNK3]</code>）；</li>
+<li><strong>内核运行期（Within Kernel）</strong>：单次向量掩码提取 <code>[CHUNK0, N/A, CHUNK2, N/A]</code> 后直接送入向量化快速反量化管线。</li>
+</ul>
+<p>该机制将快速反量化统一推广至 <strong>1-bit / 2-bit 到 8-bit / 16-bit 全位宽谱系</strong>，并同样支持 <strong><code>FP8 -&gt; FP16</code></strong> 快速反量化。</p>
+<h4>（4）A100 快速解码性能收益（Slide 21）</h4>
+<p>在 A100 GPU 上以 <code>cuBLAS-W_FP16 A_FP16</code>（1.0×）为基准，对比 <code>bitblas_W_FP16 A_FP16</code>、<code>BitBLAS-Naive</code>（未启用快速反量化）与 <code>BitBLAS-Fast</code>（启用向量化交错反量化）在四个 LLM 解码形状 <code>M0–M3</code> 上的归一化加速比（注：原幻灯片子图标题写作 <code>W_FP16 A_INT4</code>、<code>W_FP16 A_INT2</code>、<code>W_INT8 A_INT2</code>，实际对应 4-bit/2-bit 权重搭配 FP16/INT8 激活的解码 GEMV）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">精度配置（原片标注）</th>
+<th style="text-align:center">形状 M0 (Naive / Fast)</th>
+<th style="text-align:center">形状 M1 (Naive / Fast)</th>
+<th style="text-align:center">形状 M2 (Naive / Fast)</th>
+<th style="text-align:center">形状 M3 (Naive / Fast)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">FP16×INT4 (<code>W_FP16 A_INT4</code>)</td>
+<td style="text-align:center">~3.0× / <strong>~4.3×</strong></td>
+<td style="text-align:center">~1.7× / <strong>~2.4×</strong></td>
+<td style="text-align:center">~2.7× / <strong>~4.2×</strong></td>
+<td style="text-align:center">~2.7× / <strong>~4.0×</strong></td>
+</tr>
+<tr>
+<td style="text-align:left">FP16×INT2 (<code>W_FP16 A_INT2</code>)</td>
+<td style="text-align:center">~3.0× / <strong>~5.1×</strong></td>
+<td style="text-align:center">~1.9× / <strong>~2.4×</strong></td>
+<td style="text-align:center">~2.7× / <strong>~4.2×</strong></td>
+<td style="text-align:center">~2.7× / <strong>~4.0×</strong></td>
+</tr>
+<tr>
+<td style="text-align:left">INT8×INT2 (<code>W_INT8 A_INT2</code>)</td>
+<td style="text-align:center">~6.2× / <strong>~8.0×</strong></td>
+<td style="text-align:center">~2.8× / <strong>~3.4×</strong></td>
+<td style="text-align:center">~4.6× / <strong>~7.7×</strong></td>
+<td style="text-align:center">~4.8× / <strong>~6.9×</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>可见在低比特（尤其是 2-bit 与 INT8 激活组合）场景下，仅消除反量化计算瓶颈即可将算子吞吐额外提升 <strong>1.3×–1.7×</strong>。</p>
+<h3 id="39-面向动态维度-m-的快速内核调优与分发slides-2223">3.9 面向动态维度 $M$ 的快速内核调优与分发（Slides 22–23）</h3>
+<p>构建通用高性能内核库面临不同矩阵形状偏好不同分块配置（如 <code>Kernel_256x256x32</code>、<code>Kernel_16x64x32</code>、<code>Kernel_32x128x32</code>）的难题。但 LLM 推理负载具有一个关键结构特征：<strong>仅有一个维度 $M$（即 <code>batch_size × seq_len</code>）是动态变化的，$N$ 与 $K$ 由模型权重形状静态固定。</strong></p>
+<p>BitBLAS 据此设计了<strong>动态范围配置 + 并行调度生成 + 串行硬件评测 + 自动分发代码生成</strong>流水线：</p>
+<pre><code class="hljs language-python">matmul_config = bitblas.MatmulConfig(
+    M=[<span class="hljs-number">1</span>, <span class="hljs-number">16</span>, <span class="hljs-number">32</span>, <span class="hljs-number">64</span>, <span class="hljs-number">128</span>, <span class="hljs-number">256</span>, <span class="hljs-number">512</span>],
+    K=<span class="hljs-number">3200</span>,
+    N=<span class="hljs-number">8640</span>,
+    A_dtype=<span class="hljs-string">&quot;float16&quot;</span>,
+    W_dtype=<span class="hljs-string">&quot;int4&quot;</span>,
+    accum_dtype=<span class="hljs-string">&quot;float16&quot;</span>,
+    out_dtype=<span class="hljs-string">&quot;float16&quot;</span>,
+    ...
+)
+Matmul = bitblas.matmul(matmul_config)
+</code></pre>
+<ol>
+<li><strong>并行调度生成（Parallel Schedule Generation）</strong>：针对每个锚点维度（<code>M=1, 16, 32, 64, ...</code>）并行启动多个 Roller Worker 生成候选配置；</li>
+<li><strong>串行真实硬件评估（Serial Hint Evaluation）</strong>：按序在目标 GPU 上执行计时评测，将最优配置写入 <strong>Kernel Database</strong>（例如运行时 $M=26, N=1024, K=1024$ 命中 <code>Kernel_32x128x32</code>）；</li>
+<li><strong>自动生成 C/CUDA 动态分发函数（Generate Dispatch Function）</strong>——Slide 23 展示的真实生成代码（<code>N=3200, K=2160, INT8×INT2</code>）：</li>
+</ol>
+<pre><code class="hljs language-cpp"><span class="hljs-keyword">extern</span> <span class="hljs-string">&quot;C&quot;</span> <span class="hljs-function"><span class="hljs-type">void</span> <span class="hljs-title">call</span><span class="hljs-params">(<span class="hljs-type">int8_t</span>* __restrict__ A, <span class="hljs-type">int8_t</span>* __restrict__ B, <span class="hljs-type">float</span>* __restrict__ D, <span class="hljs-type">int</span> m, cudaStream_t stream=cudaStreamDefault)</span> </span>{
+  <span class="hljs-keyword">if</span> (m == <span class="hljs-number">0</span>) <span class="hljs-keyword">return</span>;
+  <span class="hljs-keyword">if</span> (m &lt;= <span class="hljs-number">1</span>) {
+    matmul_n3200k2160_i8xi2_simt_opt_m_1&lt;&lt;&lt;<span class="hljs-built_in">dim3</span>(<span class="hljs-number">80</span>, <span class="hljs-number">1</span>, m), <span class="hljs-built_in">dim3</span>(<span class="hljs-number">3</span>, <span class="hljs-number">40</span>, <span class="hljs-number">1</span>), <span class="hljs-number">0</span>, stream&gt;&gt;&gt;(A, B, D, m);
+  }
+  <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (m &lt;= <span class="hljs-number">16</span>) {
+    matmul_n3200k2160_i8xi2_simt_opt_m_16&lt;&lt;&lt;<span class="hljs-built_in">dim3</span>(<span class="hljs-number">64</span>, (m + <span class="hljs-number">15</span>) / <span class="hljs-number">16</span>, <span class="hljs-number">1</span>), <span class="hljs-built_in">dim3</span>(<span class="hljs-number">2</span>, <span class="hljs-number">4</span>, <span class="hljs-number">1</span>), <span class="hljs-number">0</span>, stream&gt;&gt;&gt;(A, B, D, m);
+  }
+  <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (m &lt;= <span class="hljs-number">32</span>) {
+    matmul_n3200k2160_i8xi2_simt_opt_m_32&lt;&lt;&lt;<span class="hljs-built_in">dim3</span>(<span class="hljs-number">32</span>, (m + <span class="hljs-number">7</span>) / <span class="hljs-number">8</span>, <span class="hljs-number">1</span>), <span class="hljs-built_in">dim3</span>(<span class="hljs-number">4</span>, <span class="hljs-number">2</span>, <span class="hljs-number">1</span>), <span class="hljs-number">0</span>, stream&gt;&gt;&gt;(A, B, D, m);
+  }
+  <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (m &lt;= <span class="hljs-number">64</span>) {
+    matmul_n3200k2160_i8xi2_simt_opt_m_64&lt;&lt;&lt;<span class="hljs-built_in">dim3</span>(<span class="hljs-number">32</span>, (m + <span class="hljs-number">15</span>) / <span class="hljs-number">16</span>, <span class="hljs-number">1</span>), <span class="hljs-built_in">dim3</span>(<span class="hljs-number">4</span>, <span class="hljs-number">4</span>, <span class="hljs-number">1</span>), <span class="hljs-number">0</span>, stream&gt;&gt;&gt;(A, B, D, m);
+  }
+  <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (m &lt;= <span class="hljs-number">128</span>) {
+    matmul_n3200k2160_i8xi2_simt_opt_m_128&lt;&lt;&lt;<span class="hljs-built_in">dim3</span>(<span class="hljs-number">25</span>, (m + <span class="hljs-number">31</span>) / <span class="hljs-number">32</span>, <span class="hljs-number">1</span>), <span class="hljs-built_in">dim3</span>(<span class="hljs-number">8</span>, <span class="hljs-number">4</span>, <span class="hljs-number">1</span>), <span class="hljs-number">0</span>, stream&gt;&gt;&gt;(A, B, D, m);
+  }
+  <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (m &lt;= <span class="hljs-number">256</span>) {
+    matmul_n3200k2160_i8xi2_simt_opt_m_256&lt;&lt;&lt;<span class="hljs-built_in">dim3</span>(<span class="hljs-number">50</span>, (m + <span class="hljs-number">63</span>) / <span class="hljs-number">64</span>, <span class="hljs-number">1</span>), <span class="hljs-built_in">dim3</span>(<span class="hljs-number">8</span>, <span class="hljs-number">4</span>, <span class="hljs-number">1</span>), <span class="hljs-number">0</span>, stream&gt;&gt;&gt;(A, B, D, m);
+  }
+  <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (m &lt;= <span class="hljs-number">512</span>) {
+    matmul_n3200k2160_i8xi2_simt_opt_m_512&lt;&lt;&lt;<span class="hljs-built_in">dim3</span>(<span class="hljs-number">25</span>, (m + <span class="hljs-number">127</span>) / <span class="hljs-number">128</span>, <span class="hljs-number">1</span>), <span class="hljs-built_in">dim3</span>(<span class="hljs-number">16</span>, <span class="hljs-number">8</span>, <span class="hljs-number">1</span>), <span class="hljs-number">0</span>, stream&gt;&gt;&gt;(A, B, D, m);
+  }
+  <span class="hljs-keyword">else</span> {
+    matmul_n3200k2160_i8xi2_simt_opt_m_1024&lt;&lt;&lt;<span class="hljs-built_in">dim3</span>(<span class="hljs-number">25</span>, (m + <span class="hljs-number">127</span>) / <span class="hljs-number">128</span>, <span class="hljs-number">1</span>), <span class="hljs-built_in">dim3</span>(<span class="hljs-number">16</span>, <span class="hljs-number">8</span>, <span class="hljs-number">1</span>), <span class="hljs-number">0</span>, stream&gt;&gt;&gt;(A, B, D, m);
+  }
+}
+</code></pre>
+<hr>
+<h2 id="4-实验评估nvidia-与-amd-端到端及算子级基准slides-2426">4. 实验评估：NVIDIA 与 AMD 端到端及算子级基准（Slides 24–26）</h2>
+<h3 id="41-端到端模型推理性能a100-80gslide-24">4.1 端到端模型推理性能（A100 80G，Slide 24）</h3>
+<p>实验在 NVIDIA A100 80G 上覆盖六大典型架构：<strong>LLaMA</strong>、<strong>BLOOM</strong>（分别测试 <code>BS1 SEQ1</code>、<code>BS32 SEQ1</code>、<code>BS1 SEQ4096</code>）、<strong>ResNet</strong>、<strong>ShuffleNet</strong>、<strong>Conformer</strong>、<strong>ViT</strong>（分别测试 <code>BS1</code>、<code>BS128</code>），对比框架包括 Welder（1.0× 基线）、PyTorch-Inductor、ONNXRuntime、TensorRT、vLLM、vLLM-$W_{\text{INT4}}A_{\text{FP16}}$、AMOS、TensorIR 以及多精度配置的 Ladder（$W_{\text{FP16}}A_{\text{FP16}}$、$W_{\text{INT4}}A_{\text{FP16}}$、$W_{\text{NF4}}A_{\text{FP16}}$、$W_{\text{FP8}}A_{\text{FP8}}$、$W_{\text{MXFP8}}A_{\text{MXFP8}}$、$W_{\text{INT1}}A_{\text{INT8}}$、$W_{\text{INT4}}A_{\text{INT8}}$、$W_{\text{INT4}}A_{\text{INT4}}$、$W_{\text{INT1}}A_{\text{INT4}}$）。</p>
+<p>核心结论汇总：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">精度与对比场景</th>
+<th style="text-align:left">端到端性能结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>$W_{\text{FP16}}A_{\text{FP16}}$</strong></td>
+<td style="text-align:left">相比 Welder 与 TensorRT 平均取得 <strong>~1.1× / 1.1×</strong> 加速</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>$W_{\text{INT4}}A_{\text{FP16}}$（GPTQ）</strong></td>
+<td style="text-align:left">相比 <code>vLLM-W_INT4 A_FP16</code> 平均取得 <strong>~2.3×</strong> 加速</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>$W_{\text{INT1}}A_{\text{INT8}}$（BitNet）</strong></td>
+<td style="text-align:left">在 <code>BLOOM-176B-BS1SEQ1</code> 上相比 <code>Ladder-W_FP16 A_FP16</code> 取得最高 <strong>8.8×</strong> 加速</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>算子兼容性覆盖</strong></td>
+<td style="text-align:left">AMOS 与 TensorIR 均无法支持 Conformer，AMOS 无法支持 ViT；Ladder 在全部 6 类架构与多样混合精度上均实现无缝编译与显著加速</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="42-单算子性能gemv-与-gemm-跨平台对比slide-25">4.2 单算子性能：GEMV 与 GEMM 跨平台对比（Slide 25）</h3>
+<h4>（1）A100 权重量化 GEMV 性能（LLM 典型形状 <code>V0–V5</code>，基准为 <code>cuBLAS-W_FP16 A_FP16</code>）</h4>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">实现方案</th>
+<th style="text-align:center">加速比范围（V0–V5 相对 cuBLAS FP16）</th>
+<th style="text-align:left">工程特征分析</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>FasterTransformer-W_INT4 A_FP16</code></td>
+<td style="text-align:center">~2.0×–3.3×</td>
+<td style="text-align:left">传统手写 CUDA 核，低批次带宽与反量化优化受限</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>vLLM-W_INT4 A_FP16</code></td>
+<td style="text-align:center">~1.8×–2.5×</td>
+<td style="text-align:left">早期未融合交错布局的 GPTQ 核</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>TensorRT-LLM-W_INT4 A_FP16</code></td>
+<td style="text-align:center">~3.4×–4.4×</td>
+<td style="text-align:left">NVIDIA 深度手调内核</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>Marlin-W_INT4 A_FP16</code></td>
+<td style="text-align:center">~3.8×–4.3×</td>
+<td style="text-align:left">业内著名的手工汇编级最优 4-bit 内核</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong><code>Ladder-W_INT4 A_FP16</code></strong></td>
+<td style="text-align:center"><strong>~4.0×–4.3×</strong></td>
+<td style="text-align:left"><strong>全自动编译生成，全面追平甚至在 V0 等形状上超越 Marlin 与 TensorRT-LLM</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>Ladder-W_FP4 A_FP16</code></td>
+<td style="text-align:center">~2.2×–2.6×</td>
+<td style="text-align:left">非线性浮点 4-bit 格式自动反量化</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong><code>Ladder-W_INT1 A_INT8</code></strong></td>
+<td style="text-align:center"><strong>~9.8×–13.8×</strong></td>
+<td style="text-align:left">极致 1-bit 权重压缩叠加 INT8 计算路径</td>
+</tr>
+</tbody>
+</table></div>
+<h4>（2）AMD MI250 FP16 GEMM 性能（相对硬件峰值 FLOPS，形状 <code>M0–M5</code>）</h4>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">实现方案</th>
+<th style="text-align:center">硬件峰值利用率（M0–M5）</th>
+<th style="text-align:left">表现说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>TensorIR</code></td>
+<td style="text-align:center">~20%–31%</td>
+<td style="text-align:left">缺乏 MFMA 布局推导，利用率低</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>rocBLAS</code></td>
+<td style="text-align:center">~32%–62%</td>
+<td style="text-align:left">在非规整 LLM 形状（M1/M2/M4/M5）上跌落明显</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong><code>Ladder</code></strong></td>
+<td style="text-align:center"><strong>~73%–76%</strong></td>
+<td style="text-align:left"><strong>在所有形状上稳定达到 73%–76% 硬件峰值，全面领先 rocBLAS</strong></td>
+</tr>
+</tbody>
+</table></div>
+<h4>（3）NVIDIA A100 与 RTX 3090 FP16 GEMM 性能（相对 <code>cuBLAS</code>，形状 <code>M0–M5</code>）</h4>
+<ul>
+<li><strong>RTX 3090</strong>：<code>Ladder-RTX3090</code> 达到 cuBLAS 的 <strong>1.03×–1.15×</strong>，与 <code>CUTLASS-RTX3090</code>（~1.08×–1.18×）持平，显著超越 <code>TensorIR</code>（~0.68×–0.88×）与 <code>AMOS</code>（~0.54×–0.73×）。</li>
+<li><strong>A100</strong>：<code>Ladder-A100</code> 稳定达到 cuBLAS 的 <strong>~1.00×–1.02×</strong>，与 <code>CUTLASS-A100</code>（~1.06×–1.15×）处于同一量级，远超 <code>AMOS-A100</code>（~0.38×–0.75×）与 <code>TensorIR</code>（~0.58×–0.75×）。</li>
+</ul>
+<h3 id="43-系统缩放规律decode-与-prefill-的差异化收益slide-26">4.3 系统缩放规律：Decode 与 Prefill 的差异化收益（Slide 26）</h3>
+<p>在 10 种混合精度组合（$W_{\text{INT8/4/2/1}}A_{\text{FP16}}$、$W_{\text{INT8/4/2/1}}A_{\text{INT8}}$、$W_{\text{INT4/2/1}}A_{\text{INT4}}$）上对比 <code>Ladder-W_FP16 A_FP16</code>，揭示了 LLM 两阶段截然不同的硬件缩放机制：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">推理阶段</th>
+<th style="text-align:left">典型负载</th>
+<th style="text-align:left">核心硬件瓶颈</th>
+<th style="text-align:left">量化收益来源</th>
+<th style="text-align:center">端到端最高加速</th>
+<th style="text-align:center">单核最高加速</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Decode（解码）</strong></td>
+<td style="text-align:left"><code>BS1 SEQ1</code></td>
+<td style="text-align:left">显存带宽受限（Memory-Intensive）</td>
+<td style="text-align:left">更低权重位宽直接缩减 HBM 读取字节数</td>
+<td style="text-align:center"><strong>6.4×</strong></td>
+<td style="text-align:center"><strong>10.1×</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Prefill（预填充）</strong></td>
+<td style="text-align:left"><code>BS1 SEQ4096</code></td>
+<td style="text-align:left">计算吞吐受限（Compute-Intensive）</td>
+<td style="text-align:left">仅量化权重（$W_{\text{low}}A_{\text{FP16}}$）加速比约 1.0×；需同步量化激活以触发更高吞吐硬件指令（如 INT8/INT4 Tensor Core）</td>
+<td style="text-align:center"><strong>2.4×</strong></td>
+<td style="text-align:center"><strong>3.7×</strong></td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="5-jupyter-教程体系总结与向-tilelang-的演进slides-2-10-20-22-2728">5. Jupyter 教程体系、总结与向 TileLang 的演进（Slides 2, 10, 20, 22, 27–28）</h2>
+<h3 id="51-官方-jupyter-tutorials-模块导览">5.1 官方 Jupyter Tutorials 模块导览</h3>
+<p>配套开源仓库 <a href="https://github.com/microsoft/BitBLAS/tree/main/tutorials">microsoft/BitBLAS/tutorials</a> 与幻灯片中标注的实战教程相互对应，构成从原理验证到工程部署的完整路径：</p>
+<ol>
+<li><strong>Auto Tensorize（Slide 10）</strong>：演示如何在 TVM TensorIR 上利用迭代器分类与比特最近邻匹配，将自定义卷积与矩阵乘表达式自动张量化至 NVIDIA HMMA / IMMA 或 AMD MFMA 指令。</li>
+<li><strong>Fast Dequantize（Slide 20）</strong>：演示 <code>INT4 -&gt; FP16</code>、<code>INT2 -&gt; FP16</code>、<code>FP8 -&gt; FP16</code> 的 <code>LOP3</code> 魔数反量化指令序列与分块交错（Chunk-Level Interleave）权重预处理函数（<code>transform_weight</code>）。</li>
+<li><strong>Fast Codegen &amp; Dynamic Codegen（Slide 22）</strong>：演示如何配置 <code>bitblas.MatmulConfig(M=[1, 16, 32, 64, 128, 256, 512], ...)</code>，通过并行 Roller 调优构建 Kernel Database，并导出含动态 $M$ 分发逻辑的共享库。</li>
+<li><strong>TileLang 迁移教程（Slide 27）</strong>：展示如何以显式分块语言（Tile Language）编写混合精度反量化 GEMM、Stream-K 及 FlashAttention 内核。</li>
+</ol>
+<h3 id="52-核心贡献总结slide-27-左">5.2 核心贡献总结（Slide 27 左）</h3>
+<ol>
+<li>提出通用张量抽象（<code>tType</code>、<code>tTile</code>）与四大调度原语，赋予机器学习编译器端到端张量级调度能力；</li>
+<li>提出硬件对齐的内存布局传播策略，实现布局自动解析推导并借助常量折叠与算子传播消除转换开销；</li>
+<li>提出比特最近邻且指令对齐的自动张量化策略；</li>
+<li>引入面向延迟的搜索策略，在多级存储体系中自动权衡反量化落点；</li>
+<li>设计并开源了 <strong>Ladder</strong> 编译系统与 <strong>BitBLAS</strong> 混合精度算子库。</li>
+</ol>
+<h3 id="53-来自社区的三大现实挑战与-tilelang-演进slide-27-右-amp-slide-28">5.3 来自社区的三大现实挑战与 TileLang 演进（Slide 27 右 &amp; Slide 28）</h3>
+<p>尽管 BitBLAS 已深度集成进 vLLM、AutoGPTQ 与 HQQ，真实生产环境暴露出三项棘手挑战：</p>
+<ol>
+<li><strong>编译耗时过长</strong>：即便配备 Kernel Database，首次为新模型形状动态编译内核仍然耗时较长，运行时编译库（Runtime Kernel Library）容易影响终端用户体验。</li>
+<li><strong>基于调度的实现难以扩展（Schedule-Based Extensibility）</strong>：TVM Schedule 范式对外部开发者门槛高，难以快速扩展新的混合精度算子变体。</li>
+<li><strong>难以表达复杂前沿算子</strong>：基于传统 Schedule 原语很难自然描述 <strong>Stream-K</strong>、<strong>FlashAttention</strong> 等包含复杂异步流水线与非规则归约逻辑的算子。</li>
+</ol>
+<p><strong>演进方向</strong>：团队正在推进 <strong>TileLang（Tile Language）</strong> 来系统性解决第 2 与第 3 个问题——相较于 Triton 难以精细表达低比特位操作与寄存器级反量化逻辑，TileLang 在保留高层次 Tile 编程易用性的同时，暴露出对 Shared Memory、寄存器布局、异步拷贝与位级反量化原语的精细控制力。</p>
+<ul>
+<li>开源仓库：<a href="https://github.com/microsoft/BitBLAS">https://github.com/microsoft/BitBLAS</a></li>
+<li>论文出处：<em>Ladder: Enabling Efficient Low-Precision Deep Learning Computing through Hardware-aware Tensor Transformation</em>（OSDI 2024）</li>
+</ul>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-030/"><span class="pager-dir">← 上一讲 (L30)</span><span class="pager-title">L30 Quantized Training 量化训练</span></a>
+        <a class="pager-card next" href="../lecture-038/"><span class="pager-dir">下一讲 (L38) →</span><span class="pager-title">L38 ARM CPU 低比特内核</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-课程大纲与核心定位slides-12">1. 课程大纲与核心定位（Slides 1–2）</a></li><li class="toc-h2"><a href="#2-背景混合精度低比特计算的趋势与挑战slides-36">2. 背景：混合精度低比特计算的趋势与挑战（Slides 3–6）</a></li><li class="toc-h3"><a href="#21-更大模型规模与更低位宽slide-3">2.1 更大模型规模与更低位宽（Slide 3）</a></li><li class="toc-h3"><a href="#22-硬件低精度演进与三大工程挑战slide-4">2.2 硬件低精度演进与三大工程挑战（Slide 4）</a></li><li class="toc-h3"><a href="#23-两个核心硬件洞察与兼容性利用slide-5">2.3 两个核心硬件洞察与兼容性利用（Slide 5）</a></li><li class="toc-h3"><a href="#24-用机器学习编译解耦数据类型与硬件计算slide-6">2.4 用机器学习编译解耦“数据类型”与“硬件计算”（Slide 6）</a></li><li class="toc-h2"><a href="#3-ladder-与-bitblas-核心编译架构设计slides-723">3. Ladder 与 BitBLAS 核心编译架构设计（Slides 7–23）</a></li><li class="toc-h3"><a href="#31-现有-mlc-性能瓶颈缺失数据布局感知抽象slide-7">3.1 现有 MLC 性能瓶颈：缺失数据布局感知抽象（Slide 7）</a></li><li class="toc-h3"><a href="#32-以张量为中心的系统抽象ttypettile-与四大调度原语slide-8">3.2 以张量为中心的系统抽象：tType、tTile 与四大调度原语（Slide 8）</a></li><li class="toc-h3"><a href="#33-ttile-graph-与扩展后的三大设计空间slide-9">3.3 tTile-Graph 与扩展后的三大设计空间（Slide 9）</a></li><li class="toc-h3"><a href="#34-自动归一化与硬件指令匹配slide-10">3.4 自动归一化与硬件指令匹配（Slide 10）</a></li><li class="toc-h3"><a href="#35-硬件对齐的布局推导与传播slides-1117">3.5 硬件对齐的布局推导与传播（Slides 11–17）</a></li><li class="toc-h3"><a href="#36-面向延迟的优化搜索策略slide-18">3.6 面向延迟的优化搜索策略（Slide 18）</a></li><li class="toc-h3"><a href="#37-ladder-与-bitblas-系统总览slide-19">3.7 Ladder 与 BitBLAS 系统总览（Slide 19）</a></li><li class="toc-h3"><a href="#38-基于-lop3-与分块交错的向量化快速反量化slides-2021">3.8 基于 LOP3 与分块交错的向量化快速反量化（Slides 20–21）</a></li><li class="toc-h3"><a href="#39-面向动态维度-m-的快速内核调优与分发slides-2223">3.9 面向动态维度 $M$ 的快速内核调优与分发（Slides 22–23）</a></li><li class="toc-h2"><a href="#4-实验评估nvidia-与-amd-端到端及算子级基准slides-2426">4. 实验评估：NVIDIA 与 AMD 端到端及算子级基准（Slides 24–26）</a></li><li class="toc-h3"><a href="#41-端到端模型推理性能a100-80gslide-24">4.1 端到端模型推理性能（A100 80G，Slide 24）</a></li><li class="toc-h3"><a href="#42-单算子性能gemv-与-gemm-跨平台对比slide-25">4.2 单算子性能：GEMV 与 GEMM 跨平台对比（Slide 25）</a></li><li class="toc-h3"><a href="#43-系统缩放规律decode-与-prefill-的差异化收益slide-26">4.3 系统缩放规律：Decode 与 Prefill 的差异化收益（Slide 26）</a></li><li class="toc-h2"><a href="#5-jupyter-教程体系总结与向-tilelang-的演进slides-2-10-20-22-2728">5. Jupyter 教程体系、总结与向 TileLang 的演进（Slides 2, 10, 20, 22, 27–28）</a></li><li class="toc-h3"><a href="#51-官方-jupyter-tutorials-模块导览">5.1 官方 Jupyter Tutorials 模块导览</a></li><li class="toc-h3"><a href="#52-核心贡献总结slide-27-左">5.2 核心贡献总结（Slide 27 左）</a></li><li class="toc-h3"><a href="#53-来自社区的三大现实挑战与-tilelang-演进slide-27-右-amp-slide-28">5.3 来自社区的三大现实挑战与 TileLang 演进（Slide 27 右 &amp;amp; Slide 28）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/widgets.js"></script>
+</body>
+</html>

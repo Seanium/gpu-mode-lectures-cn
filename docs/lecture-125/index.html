@@ -1,0 +1,771 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 125: Formalizing PTX in Lean — GPU 汇编的形式化验证 · 完整讲义版 · GPU MODE</title>
+  <meta name="description" content="Ben &amp; Tom Koska · 在 Lean 4 中建模 PTX 语义、位向量与内存模型、证明内核等价性与正确性" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>完整讲义版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lecture-125/" class="">交互精学版</a>
+        <a href="./" class="active">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_125" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link active" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L125 · 完整讲义版</div>
+        <h1 class="chapter-title">Lecture 125: Formalizing PTX in Lean — GPU 汇编的形式化验证</h1>
+        <p class="chapter-subtitle">Ben &amp; Tom Koska · 在 Lean 4 中建模 PTX 语义、位向量与内存模型、证明内核等价性与正确性</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_125" target="_blank" rel="noopener">gpu-mode/lectures/lecture_125 ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lecture-125/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲由 <strong>The San Francisco Tensor Company</strong> 的 <strong>Ben Koska</strong> 与 <strong>Tom Koska</strong> 在 <strong>GPU MODE（第 125 讲）</strong> 主讲，主题为《<strong>在 Lean 中形式化 PTX：证明 GPU 核函数正确性</strong>》（<em>Formalizing PTX in Lean: Proving GPU Kernel Correctness</em>）。随着代码智能体（Agents）开始自动编写高性能 GPU 核函数，传统的有限用例测试已难以覆盖海量输入与弱内存调度组合。本讲系统展示了为何应当绕过对核函数结构的静态限制、直接在 <strong>PTX 虚拟指令集</strong> 层面用 <strong>Lean 4</strong> 形式化 GPU 机器语义（涵盖公理化弱内存模型、预言机单步解释、异步 TMA/WGMMA/Shuffle 建模），并深入剖析了未定义行为（UB）与凭空取值（No-Thin-Air）等前沿开放难题。</p>
+<p>全讲按以下六个部分及附录展开（Slide 2）：</p>
+<ol>
+<li><strong>为什么需要形式化证明，以及为什么选择 PTX（Why）</strong>：测试的根本局限、可信计算基边界与编译器层级选型；</li>
+<li><strong>结构化子集（Structured subsets）</strong>：过去十年 GPU 验证工具的通用套路及其能力边界；</li>
+<li><strong>Megakernel 与动态工作负载（Megakernels）</strong>：现代 GPU 核函数如何击穿“结构化”假设；</li>
+<li><strong>在 Lean 中建模 PTX（Modelling PTX）</strong>：从操作语义的失败走向公理化弱内存模型、预言机解耦与真实核函数验证结果；</li>
+<li><strong>未定义行为与凭空取值（Undefined behavior）</strong>：编译重排引发的前缀推理失效与 SASS 层的破局思路；</li>
+<li><strong>未来展望（Outlook）</strong> 与 <strong>附录（Appendix）</strong>：Proxy 围栏、TMA、WGMMA、Warp Shuffle 与多核函数流水线的形式化方法。</li>
+</ol>
+<hr>
+<h2 id="一为什么需要形式化验证以及为什么选择-ptxslides-15">一、为什么需要形式化验证，以及为什么选择 PTX？（Slides 1–5）</h2>
+<h3 id="11-智能体写核时代谁来检验它们slide-3">1.1 智能体写核时代：谁来检验它们？（Slide 3）</h3>
+<p>在 AI 辅助甚至 AI 主导编写 GPU 核函数的背景下，核心瓶颈已经从“能否写出更快的核函数”转向“<strong>Agents write kernels. Who checks them?</strong>（智能体负责写核，谁来确保它们正确？）”。</p>
+<p>考虑一个由横轴 <strong>输入空间（inputs）</strong> 与纵轴 <strong>并发调度空间（schedules）</strong> 张成的二维验证平面：</p>
+<pre><code class="hljs language-text">  schedules ▲
+            │   ·     ·            │████████████████████████│
+            │       ·       ·      │████████████████████████│
+            │  ·        ·          │████████████████████████│
+            │     ·   ·            │████████████████████████│
+            └──────────────────►   └────────────────────────►
+                  inputs                    inputs
+               测试（Tests）             证明（Proof）
+             仅覆盖有限个离散点      覆盖每一个输入与每一种调度
+</code></pre>
+<ul>
+<li><strong>测试（Tests）</strong>：本质上只是在二维平面中采样<strong>有限个离散点</strong>（finitely many cases）。对于 GPU 核函数而言，微小的竞态条件、特定 Warp 调度交错、弱内存重排或极端形状边界极易漏出测试网。</li>
+<li><strong>形式化证明（Proof）</strong>：通过数学定理覆盖<strong>所有满足前置条件的输入与所有硬件允许的并发调度</strong>（every input, every schedule）。</li>
+</ul>
+<h3 id="12-可信计算基tcb你真正需要信任什么slide-4">1.2 可信计算基（TCB）：你真正需要信任什么？（Slide 4）</h3>
+<p>采用交互式定理证明器（Lean 4）的一个核心工程优势在于：<strong>不需要信任生成证明的 LLM 或人类作者</strong>。整个验证体系的信任边界划分如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">信任层级</th>
+<th style="text-align:left">组成部件</th>
+<th style="text-align:left">角色说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>TRUSTED（必须信任）</strong></td>
+<td style="text-align:left"><strong>规约（Specification）</strong></td>
+<td style="text-align:left">数学上定义核函数应当计算的精确功能（如矩阵乘、FlashAttention、MoE 语义）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>TRUSTED（必须信任）</strong></td>
+<td style="text-align:left"><strong>PTX 模型 + Printer</strong></td>
+<td style="text-align:left">Lean 4 中对 PTX 指令集与内存模型的形式化定义，以及将其对应到实际 PTX 文本的打印/解析层</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>TRUSTED（必须信任）</strong></td>
+<td style="text-align:left"><strong>Lean 内核（Lean kernel）</strong></td>
+<td style="text-align:left">极小、高度可信的依赖类型检查内核</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>NOT TRUSTED（无需信任）</strong></td>
+<td style="text-align:left"><strong>LLM 编写的证明（LLM-written proof）</strong></td>
+<td style="text-align:left">无论证明是由人手写还是由 Agent 搜索生成，都必须经过 Lean 内核逐条机械校验；任何逻辑跳跃或漏洞都会被直接拒收</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="13-为什么选择在-ptx-层建模slide-5">1.3 为什么选择在 PTX 层建模？（Slide 5）</h3>
+<p>现代 GPU 编程生态呈现典型的“多前端、单中间层、专有后端”漏斗结构：</p>
+<pre><code class="hljs language-text">   CUDA C++       Triton       CuTe DSL       ...
+       \            |            /            /
+        \           |           /            /
+         ▼          ▼          ▼            ▼
+      ┌────────────────────────────────────────┐
+      │                 PTX                    │  ◀── 最低的公开文档化层级
+      │     （lowest documented level）        │      建模这一层，即可覆盖其上所有语言
+      └────────────────────────────────────────┘
+                         │
+                         ▼  ptxas（优化、寄存器分配、指令重排）
+      ┌────────────────────────────────────────┐
+      │                 SASS                   │  ◀── GPU 实际执行的机器码
+      │          （what the GPU runs）         │      （未完全公开文档化）
+      └────────────────────────────────────────┘
+</code></pre>
+<p><strong>核心原则</strong>：<em>Model one level, cover every language above it.</em>（只需形式化 PTX 这一层，就能同时覆盖 CUDA C++、Triton、CuTe DSL 以及任何其他编译到 PTX 的前端 DSL。）同时，PTX 也是 NVIDIA 官方提供完整 ISA 规范与正式内存一致性模型文档的最低层级。</p>
+<hr>
+<h2 id="二结构化子集与-gpu-验证的十年演进slides-69">二、结构化子集与 GPU 验证的十年演进（Slides 6–9）</h2>
+<h3 id="21-gpu-形式化验证十年路线图slide-6">2.1 GPU 形式化验证十年路线图（Slide 6）</h3>
+<p>GPU 验证技术大致经历了三个阶段：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">时期</th>
+<th style="text-align:left">验证目标</th>
+<th style="text-align:left">代表系统</th>
+<th style="text-align:left">作用层级与核心方法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>2012 起</strong></td>
+<td style="text-align:left"><strong>竞态自由（Race-freedom）</strong></td>
+<td style="text-align:left"><code>GPUVerify</code>、<code>Faial</code></td>
+<td style="text-align:left">CUDA / OpenCL 源码级静态分析，主要检查数据竞争与屏障分歧</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>2025–2026</strong></td>
+<td style="text-align:left"><strong>结构化等价（Structured equivalence）</strong></td>
+<td style="text-align:left"><code>Volta</code>、<code>SentryWard</code></td>
+<td style="text-align:left">PTX 层符号执行，针对受限的结构化核函数证明功能等价</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>如今（本讲）</strong></td>
+<td style="text-align:left"><strong>完整语义（Full semantics）</strong></td>
+<td style="text-align:left"><strong>PTX formalized in Lean</strong></td>
+<td style="text-align:left">在 Lean 4 中对 PTX 弱内存与执行模型做完整公理化建模，直接证明任意核函数的端到端正确性</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="22-传统与结构化验证器的三步配方slide-7">2.2 传统与结构化验证器的“三步配方”（Slide 7）</h3>
+<p>早期及结构化等价验证器（<code>GPUVerify</code> / <code>Faial</code> / <code>Volta</code> / <code>SentryWard</code>）普遍采用同一套三步法（Their recipe）：</p>
+<ol>
+<li><strong>步骤 1 — 限制为结构化核函数（Restrict to structured kernels）</strong>：要求核函数具备静态可分析的屏障分阶段结构、确定性控制流和规整访存模式；</li>
+<li><strong>步骤 2 — 证明无数据竞争（Prove race-free）</strong>：利用“<strong>无数据竞争 $\implies$ 每一种线程调度交错都产生完全相同的输出</strong>（<em>Race-free $\to$ every schedule gives the same output</em>）”这一经典归约定理，消除并发组合爆炸；</li>
+<li><strong>步骤 3 — 符号执行单一调度（Symbolically execute one schedule）</strong>：既然所有调度等价，只需任选一种最简单的顺序/锁步调度进行符号执行，即可验证输出与规约一致。</li>
+</ol>
+<h3 id="23-结构化假设排除了哪些关键特性slides-89">2.3 “结构化”假设排除了哪些关键特性？（Slides 8–9）</h3>
+<p>这一套“三步配方”在面对现代高性能 GPU 核函数时遭遇了根本性的覆盖盲区。幻灯片第 8 页对比了 <code>Volta</code> 与 <code>SentryWard</code> 对四类核心特性的支持边界（标示为 <code>✓ handled</code> 已处理、<code>✗ out of scope</code> 超出范围、<code>– not discussed</code> 未讨论）：</p>
+<ol>
+<li><strong>数据依赖控制流（Data-dependent control flow）</strong>：分支走向或循环次数取决于运行时从内存读取的数据；</li>
+<li><strong>异步操作（Asynchronous ops：TMA、<code>mbarrier</code>）</strong>：张量内存加速器（TMA）的异步块拷贝与分阶段异步屏障（<code>mbarrier</code>）；</li>
+<li><strong>通用原子操作（General atomics）</strong>：任意跨线程/跨 CTA 的原子读改写操作；</li>
+<li><strong>弱内存与围栏（Weak memory, fences）</strong>：非顺序一致的访存可见性、acquire/release 作用域同步与显式内存/代理围栏。</li>
+</ol>
+<p>正因如此，沿用“在结构化子集上不断打补丁”的路线必然陷入 <strong>“永远还差下一个模式”（Always one more pattern，Slide 9）</strong> 的泥潭：</p>
+<pre><code class="hljs language-text">structured model（结构化模型）
+   + warp barriers
+   + mma.sync
+   + cp.async
+   + mbarrier
+   + ...
+   + megakernels ?   ◀── 团队此前的探索路线（our previous approach）
+</code></pre>
+<p>每当硬件或算法社区引入一种新原语或新并行模式，结构化验证器就必须重新设计特化规则，永远疲于奔命。</p>
+<hr>
+<h2 id="三megakernel-与动态并行结构化假设在哪里崩溃slides-1012">三、Megakernel 与动态并行：结构化假设在哪里崩溃？（Slides 10–12）</h2>
+<h3 id="31-megakernel单核函数-动态任务队列slide-10">3.1 Megakernel：单核函数 + 动态任务队列（Slide 10）</h3>
+<p>现代大模型推理与算子融合中广泛采用 <strong>Megakernel（持久化超级核函数）</strong> 模式：整个计算图或多个阶段被融合成单一核函数，全局内存中维护一个任务队列（<code>WORK QUEUE</code>）与原子计数器（<code>counter</code>）：</p>
+<pre><code class="hljs language-text">                    WORK QUEUE（全局工作队列）
+  ┌────────┬────────┬────────┬────────┬────────┬────────┐
+  │ item 0 │ item 1 │ item 2 │ item 3 │ item 4 │ item 5 │
+  └────────┴────────┴────────┴────────┴────────┴────────┘
+       ▲               ▲        ▲
+       │   counter ──► atomic increment = pop（原子自增即出队）
+       │               │        │
+    [CTA 0]         [CTA 1]  [CTA 2]
+
+  核心特征：Who gets which item is decided at run time.
+           （哪个 CTA 领取哪一项任务，完全在运行时动态决定。）
+</code></pre>
+<p>在这个模型中，不同调度下 <code>CTA 0</code>、<code>CTA 1</code>、<code>CTA 2</code> 领取的任务编号完全不同，原子计数器本身就存在有意为之的跨 CTA 并发竞争——<strong>“单一调度代表所有调度”的锁步假设彻底崩塌</strong>。</p>
+<h3 id="32-同类问题无处不在slide-11">3.2 同类问题无处不在（Slide 11）</h3>
+<p>动态调度与非结构化同步绝非 Megakernel 的专利，而是现代 GPU 内核的常态：</p>
+<ul>
+<li><strong>Acquire-Release 跨线程标志同步</strong>：线程 <code>T0</code> 写完数据后以 release 语义置位 <code>flag</code>，线程 <code>T1</code> 以 acquire 语义自旋等待另一线程设置的 <code>flag</code>。这里既没有静态全 CTA 屏障，也直接依赖弱内存序与作用域。</li>
+<li><strong>混合专家模型（Mixture of Experts, MoE）</strong>：<pre><code class="hljs language-c"><span class="hljs-keyword">for</span> (i = <span class="hljs-number">0</span>; i &lt; n; i++)  <span class="hljs-comment">// n = tokens routed here</span>
+</code></pre>
+每个专家处理的循环边界 <code>n</code> 来自上游路由核函数在运行时动态计算的结果（数据依赖控制流）。</li>
+</ul>
+<h3 id="33-范式转向slide-12">3.3 范式转向（Slide 12）</h3>
+<p>面对上述现实，讲者给出了全讲最核心的设计宣言：</p>
+<blockquote>
+<p><strong>Don't restrict the kernels. Formalize the machine.</strong>
+（<strong>不要去限制核函数的写法，而要去形式化底层机器本身。</strong>）</p>
+</blockquote>
+<hr>
+<h2 id="四在-lean-中建模-ptx公理化内存模型与预言机语义slides-1344">四、在 Lean 中建模 PTX：公理化内存模型与预言机语义（Slides 13–44）</h2>
+<h3 id="41-先形式化再推理slide-13">4.1 先形式化，再推理（Slide 13）</h3>
+<p>整体形式化验证框架极为简洁：</p>
+<pre><code class="hljs language-text">  Kernel (PTX)          ┐
+  Launch configuration  ├──► [ Model of PTX ] ──► all allowed executions
+  Initial memory        ┘                                   │
+                                                            ▼
+                                               ∀ execution: output = spec
+</code></pre>
+<p>给定一段 PTX 核函数代码、启动配置（Grid/Block 维度等）以及初始内存状态，<strong>PTX 形式化模型</strong>唯一确定该程序<strong>所有被允许的执行（all allowed executions）</strong>集合；验证的目标则是用 Lean 4 证明：对于该集合中的<strong>任意</strong>一次执行，其输出结果都严格等于数学规约 <code>spec</code>。</p>
+<h3 id="42-ptx-虚拟汇编与-cuda-映射slides-1415">4.2 PTX 虚拟汇编与 CUDA 映射（Slides 14–15）</h3>
+<p>以简化版单线程单元素 AXPY 计算 $y = a x + \beta$ 为例（Slide 14），一段 PTX 虚拟汇编清晰地由 <strong>寄存器（Registers：<code>%r1</code>, <code>%rd4</code>, <code>%f3</code>）</strong>、<strong>访存（Memory：<code>ld</code>, <code>st</code>）</strong> 与 <strong>算术（Arithmetic：<code>add</code>, <code>mul</code>, <code>fma</code>）</strong> 构成：</p>
+<pre><code class="hljs">mov.u32       %r1, %tid.x;         // i   = threadIdx.x
+mul.wide.u32  %rd3, %r1, 4;        // off = 4 * i
+add.u64       %rd4, %rd1, %rd3;    // px  = x + off
+ld.global.f32 %f3, [%rd4];         // xi  = x[i]
+fma.rn.f32    %f4, %f1, %f3, %f2;  // yi  = a * xi + β
+add.u64       %rd5, %rd2, %rd3;    // py  = y + off
+st.global.f32 [%rd5], %f4;         // y[i] = yi
+ret;
+</code></pre>
+<p>高级语言 CUDA C++ 中的常见结构直接对应到少量规整的 PTX 指令（Slide 15）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">CUDA C++ 语义</th>
+<th style="text-align:left">对应 PTX 指令</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>a + b</code></td>
+<td style="text-align:left"><code>add</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>a * b + c</code></td>
+<td style="text-align:left"><code>fma</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>x[i]</code></td>
+<td style="text-align:left"><code>ld</code> / <code>st</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>if (...)</code></td>
+<td style="text-align:left"><code>setp</code>，随后 <code>@p bra</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>__syncthreads()</code></td>
+<td style="text-align:left"><code>bar.sync 0</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>atomicAdd(...)</code></td>
+<td style="text-align:left"><code>atom.add</code></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="43-尝试-1非确定性小步操作语义及其失败slides-1618">4.3 尝试 1：非确定性小步操作语义及其失败（Slides 16–18）</h3>
+<p>直觉上，建模多线程机器最自然的第一个尝试是 <strong>非确定性小步操作语义（Nondeterministic Small Step Semantics，Slides 16–17）</strong>：</p>
+<ul>
+<li>机器维护每个线程的局部状态（如 <code>T0: pc=4, add %r2, %r1</code>；<code>T1: pc=9, ld %r1, [y]</code>；<code>T2: pc=7, st [x], 1</code>；<code>T3: pc=2, setp.lt %p</code>；<code>T4: pc=5, bar.sync 0 [blocked]</code>；<code>T5: pc=11, ld %r3, [x]</code>）以及一块全局共享的扁平内存（<code>a[0]=3, a[1], a[2], flag=1, out=5</code>）；</li>
+<li>每一步由调度器（scheduler）非确定性地挑选任意一个就绪线程推进一条指令。</li>
+<li>在某一条具体交错调度（one schedule）中：
+<ol>
+<li><code>T1</code>: <code>st [x], 1</code></li>
+<li><code>T0</code>: <code>add %r2, %r2, 1</code></li>
+<li><code>T2</code>: <code>st [x], 2</code>（成为对 <code>x</code> 的最新写入）</li>
+<li><code>T0</code>: <code>ld %r1, [x] → 2</code>（直接读到最新写入的值）</li>
+</ol>
+</li>
+</ul>
+<p><strong>然而，小步交错语义对真实 GPU 来说是根本错误的（Slide 18：“Write, then read?”）</strong>。哪怕在某条调度里 <code>T0</code> 先执行了 <code>st [x], 1</code>，紧接着 <code>T1</code> 执行 <code>ld %r1, [x]</code>，也未必读到 <code>1</code>，原因有二：</p>
+<ol>
+<li><strong>写入可能尚未对其他线程可见（The write may not be visible yet）</strong>：由于 GPU 存在逐 SM 私有 L1 缓存、写缓冲与多级一致性域，<code>T0</code> 的 <code>st [x], 1</code> 之后，<code>T1</code> 的 <code>ld %r1, [x]</code> 依然可能读回旧值 <code>0</code>；</li>
+<li><strong>编译器（<code>ptxas</code>）可能重排指令（The compiler may reorder them）</strong>：源码顺序写的是先 <code>st</code> 后 <code>ld</code>（例如对无关地址的操作），经 <code>ptxas</code> 编译优化后完全可能被重排为先 <code>ld</code> 后 <code>st</code>。</li>
+</ol>
+<p>这意味着，单纯靠线程指令交错（即顺序一致性 SC）无法表达真实 GPU 与 PTX 的合法行为。</p>
+<h3 id="44-形式化-ptx-弱内存一致性模型slides-1931">4.4 形式化 PTX 弱内存一致性模型（Slides 19–31）</h3>
+<p>内存模型要回答的本质问题只有一个（Slide 20）：</p>
+<blockquote>
+<p>执行 <code>ld.global.u32 %r1, [x];</code> 时，<strong>这条加载指令究竟允许返回哪些值？</strong></p>
+</blockquote>
+<h4>1. 非确定性与弱内存（Slides 21–22）</h4>
+<ul>
+<li><strong>同一加载可能允许多个返回值（Slide 21）</strong>：初始 <code>x = 0</code>，线程 0 执行 <code>st.relaxed.gpu.global.u32 [x], 1;</code>，线程 1 执行 <code>ld.relaxed.gpu.global.u32 %r, [x];</code>。由于两线程之间没有任何同步排序关系，结果 $r \in \{0, 1\}$ 两者皆合法。</li>
+<li><strong>PTX 是弱内存模型（It's weak，Slide 22）</strong>：考虑经典的 <strong>Store Buffering（SB）</strong> 例子，初始 <code>x = y = 0</code>：
+<ul>
+<li>线程 0：<code>st [x], 1; ld r0, [y];</code></li>
+<li>线程 1：<code>st [y], 1; ld r1, [x];</code></li>
+</ul>
+</li>
+</ul>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">观测结果 <code>(r0, r1)</code></th>
+<th style="text-align:center">是否存在某种顺序交错能解释？</th>
+<th style="text-align:center">PTX 内存模型是否允许？</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><code>(1, 1)</code></td>
+<td style="text-align:center">是（yes）</td>
+<td style="text-align:center">允许</td>
+</tr>
+<tr>
+<td style="text-align:center"><code>(0, 1)</code></td>
+<td style="text-align:center">是（yes）</td>
+<td style="text-align:center">允许</td>
+</tr>
+<tr>
+<td style="text-align:center"><code>(1, 0)</code></td>
+<td style="text-align:center">是（yes）</td>
+<td style="text-align:center">允许</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong><code>(0, 0)</code></strong></td>
+<td style="text-align:center"><strong>否（no）</strong></td>
+<td style="text-align:center"><strong>允许（no, yet PTX allows it）</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>弱内存（Weak）的精确含义</strong>：允许出现<strong>任何线程顺序交错都无法解释</strong>的执行结果。</p>
+<h4>2. 公理化执行图推导全过程（Slides 23–29）</h4>
+<p>讲者用一段极简的屏障同步 PTX 程序，逐步构建出公理化内存模型的完整事件图与证明方法（初始 <code>x = 0</code>，谓词 <code>p0</code> 仅对线程 0 为真，<code>p1</code> 仅对线程 1 为真）：</p>
+<pre><code class="hljs">@p0 st.global.u32 [x], 1;
+bar.sync 0;
+@p1 ld.global.u32 r, [x];
+</code></pre>
+<ul>
+<li><strong>第 1 步 — 事件（Events，Slide 23）</strong>：
+<ul>
+<li>初始写事件 $W_0$：<code>x = 0</code>；</li>
+<li>线程 0 产生写事件 $W$（<code>st [x], 1</code>）与屏障事件 $A_0$（<code>bar.sync</code>）；</li>
+<li>线程 1 产生屏障事件 $A_1$（<code>bar.sync</code>）与读事件 $R$（<code>ld r, [x]</code>）。</li>
+</ul>
+</li>
+<li><strong>第 2 步 — 程序序（Program order, <code>po</code>，Slide 24）</strong>：同一线程内的先后顺序（<code>then (same thread)</code>）：
+\[W \xrightarrow{\text{po}} A_0, \qquad A_1 \xrightarrow{\text{po}} R\]</li>
+<li><strong>第 3 步 — 一致性写序（Coherence, <code>co</code>，Slide 25）</strong>：针对同一内存地址 <code>x</code> 的所有写操作构成全序（<code>overwritten by</code>），初始写排在最前：
+\[W_0 \xrightarrow{\text{co}} W\]</li>
+<li><strong>第 4 步 — 同步关系（Synchronizes-with, <code>sw</code>）导出因果性（Causality，Slide 26）</strong>：屏障对齐建立跨线程释放-获取同步 $A_0 \xrightarrow{\text{sw}} A_1$（<code>releases</code>）。沿着路径
+\[W \xrightarrow{\text{po}} A_0 \xrightarrow{\text{sw}} A_1 \xrightarrow{\text{po}} R\]
+便建立了<strong>因果序（causality）</strong>：<strong>$W$ 对 $R$ 可见（$W$ is visible to $R$）</strong>。</li>
+<li><strong>第 5 步 — 读自关系（Reads-from, <code>rf</code>，Slide 27）</strong>：读事件 $R$ 必须从同一地址的某个写事件读取值（<code>read by</code>），候选来源只有两个：$W_0 \xrightarrow{\text{rf}} R$（读到 <code>0</code>）或 $W \xrightarrow{\text{rf}} R$（读到 <code>1</code>）。</li>
+<li><strong>第 6 步 — 反证：假设 $R$ 读到了初始值 $W_0$（Slide 28）</strong>：
+如果假设 $W_0 \xrightarrow{\text{rf}} R$，再结合 $W_0 \xrightarrow{\text{co}} W$，就自动推导出 <strong>From-Reads（<code>fr</code>）</strong> 边：
+\[R \xrightarrow{\text{fr}} W \qquad (\text{含义：} R \text{ 看到了比 } W \text{ 更旧的写入})\]
+此时出现致命冲突：</li>
+</ul>
+<pre><code class="hljs language-text">          W0 (x = 0) ──────── co ────────► W (st [x], 1)
+              │                              │       ▲
+         rf (假设)                           po      │ fr
+              │                              ▼       │（R 看到了比 W 更旧的值）
+              │                           A0 (bar)   │
+              │                              │       │
+              │                             sw       │
+              │                              ▼       │
+              │                           A1 (bar)   │
+              │                              │       │
+              │                             po       │
+              ▼                              ▼       │
+              └─────────────────────────► R (ld r,[x])
+
+     矛盾：既有 W 对 R 可见（causality），又有 R 看到了比 W 更旧的值（fr）！
+</code></pre>
+<ul>
+<li><strong>第 7 步 — 推出矛盾 $\implies r = 1$（Slide 29）</strong>：由于因果性公理禁止“跳过一个已可见的写入去读更旧的值”（即 $\text{causality}$ 与 $\text{fr}$ 不可构成环），假设 $W_0 \xrightarrow{\text{rf}} R$ 不成立；唯一合法的读自边是 $W \xrightarrow{\text{rf}} R$，因此必然有 $r = 1$。</li>
+</ul>
+<h4>3. 其余核心公理（Slide 30）</h4>
+<p>除了上述推导用到的因果性之外，完整 PTX 公理体系还包含以下公理：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">公理名称</th>
+<th style="text-align:left">直观含义</th>
+<th style="text-align:center">是否纳入当前 Lean 模型</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Coherence（一致性写序）</strong></td>
+<td style="text-align:left">对同一内存地址的所有写操作具有一致的全序</td>
+<td style="text-align:center"><strong>包含</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Atomicity（原子性）</strong></td>
+<td style="text-align:left">没有任何写操作能插队进入一次读-改-写（RMW）原子操作的读与写之间</td>
+<td style="text-align:center"><strong>包含</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>SC-per-location（单地址顺序一致）</strong></td>
+<td style="text-align:left">单独观察任意一个内存地址时，其读写行为表现为顺序一致</td>
+<td style="text-align:center"><strong>包含</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Causality（因果性）</strong></td>
+<td style="text-align:left">不能越过一个已对当前读可见的写入去读取更旧的值</td>
+<td style="text-align:center"><strong>包含</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>No-thin-air（无凭空取值）</strong></td>
+<td style="text-align:left">每个被读出的值都必须有真实的因果起源，不能自举产生</td>
+<td style="text-align:center"><strong>暂略（后续详述）</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Fence-SC（顺序一致围栏）</strong></td>
+<td style="text-align:left">所有 <code>fence.sc</code> 指令构成全局全序</td>
+<td style="text-align:center"><strong>暂略（后续详述）</strong></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="45-用预言机oracles打破先有鸡还是先有蛋slides-3241">4.5 用预言机（Oracles）打破“先有鸡还是先有蛋”（Slides 32–41）</h3>
+<h4>1. 事后判定引发的循环依赖（Slides 32–33）</h4>
+<p>公理化内存模型本质上是<strong>事后判定（after-the-fact）</strong>：它接收“所有线程发射出来的完整事件集合”，再判定哪些加载返回值是合法的。这就构成了一个经典的“<strong>鸡生蛋、蛋生鸡（Chicken and egg）</strong>”循环：</p>
+<pre><code class="hljs language-text">    load values（加载得到的值） ──► control flow（分支与循环控制流）
+          ▲                                      │
+          │                                      ▼
+    memory model（内存模型）  ◄──  events emitted（线程发射的访存事件）
+</code></pre>
+<p>不知道 <code>ld</code> 返回什么值，就不知道条件分支 <code>@%p bra</code> 往哪边跳；不知道分支走向，就不知道线程会发射哪些访存事件；没有完整的事件集合，公理化内存模型就无法运转！</p>
+<h4>2. 线程 + 预言机 = 确定性顺序程序（Slides 34–37）</h4>
+<p>借鉴 <strong>Batty 等人（POPL 2011，《Mathematizing C++ concurrency》）</strong> 的经典构造，模型为每个线程引入一个 <strong>预言机（Oracle）</strong> $o : \mathbb{N} \to \text{Value}$，负责为该线程第 $k$ 次加载（或原子读）提前“猜测”一个返回值 $o(k)$。</p>
+<p>一旦固定了预言机 $o$，单个线程的解释器状态简化为三元组 $\text{state} = (\text{pc}, R, k)$（程序计数器 $\text{pc}$、寄存器堆 $R$、下一次查询预言机的索引 $k$），其执行变为<strong>完全确定性的顺序程序</strong>，并顺次吐出事件流（如 <code>R x = 0</code>、<code>W y = 1</code>、<code>R z = 7</code>）。</p>
+<p>每条指令对状态的影响与事件发射规则如下（Slides 35, 37）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">指令类别</th>
+<th style="text-align:left">示例 PTX 指令</th>
+<th style="text-align:left">寄存器 $R$ 变化</th>
+<th style="text-align:left">$\text{pc}$ 变化</th>
+<th style="text-align:left">预言机索引 $k$ / 是否询问</th>
+<th style="text-align:left">发射的事件</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>算术（Arithmetic）</strong></td>
+<td style="text-align:left"><code>add %r3, %r1, %r2</code></td>
+<td style="text-align:left">$R[r_3] \leftarrow R[r_1] + R[r_2]$</td>
+<td style="text-align:left">$\text{pc} + 1$</td>
+<td style="text-align:left">不变（否）</td>
+<td style="text-align:left">无（nothing）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>分支（Branch）</strong></td>
+<td style="text-align:left"><code>@%p bra L</code></td>
+<td style="text-align:left">不变</td>
+<td style="text-align:left">若 $R[p]$ 为真则 $L$，否则 $\text{pc} + 1$</td>
+<td style="text-align:left">不变（否）</td>
+<td style="text-align:left">无（仅移动 $\text{pc}$）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>存储（Store）</strong></td>
+<td style="text-align:left"><code>st [x], %r1</code></td>
+<td style="text-align:left">不变</td>
+<td style="text-align:left">$\text{pc} + 1$</td>
+<td style="text-align:left">不变（否）</td>
+<td style="text-align:left"><code>Write(x, R[r1])</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>加载（Load）</strong></td>
+<td style="text-align:left"><code>ld %r1, [x]</code></td>
+<td style="text-align:left">$R[r_1] \leftarrow o(k)$</td>
+<td style="text-align:left">$\text{pc} + 1$</td>
+<td style="text-align:left">$k + 1$（<strong>是</strong>）</td>
+<td style="text-align:left"><code>Read(x, o(k))</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>原子操作（Atomic）</strong></td>
+<td style="text-align:left"><code>atom.add %r0, [c], 1</code></td>
+<td style="text-align:left">$R[r_0] \leftarrow o(k)$</td>
+<td style="text-align:left">$\text{pc} + 1$</td>
+<td style="text-align:left">$k + 1$（<strong>是</strong>）</td>
+<td style="text-align:left"><code>Read + Write c (atomic)</code></td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p><strong>关键洞察（Slide 35）</strong>：在基础指令中，只有 <code>ld</code>（及带读语义的原子/外部指令）会询问预言机；其余全部退化为普通顺序执行。</p>
+</blockquote>
+<p><strong>事后一致性筛选（Slide 36）</strong>：所有线程 $T_0, T_1, T_2, \dots$ 各自在预言机驱动下独立跑完并汇总所有事件后，模型检验：
+\[\exists\, \text{rf},\, \text{co},\, \text{sw} \quad \text{使得所有内存模型公理成立，且每一次预言机猜测值都等于其 }\text{rf}\text{ 所指向写事件写入的值。}\]</p>
+<ul>
+<li>若存在这样的见证关系 $\implies$ <strong>保留：这是一次真实合法的执行（keep: a real execution）</strong>；</li>
+<li>若不存在 $\implies$ <strong>丢弃（discard）</strong>。</li>
+</ul>
+<h4>3. 核函数的输出如何定义？——合成观测读 $R_{\text{obs}}$（Slides 38–40）</h4>
+<p>给定 <code>st.global.u32 [x], 1;</code>（初始 <code>x = 0</code>），公理化事件图中并不存在“全局统一时刻的最终内存快照”，那么“核函数结束后 <code>x</code> 的值是多少”该如何精确定义？（Slide 38）</p>
+<p>讲者采用了极其优雅的构造（Slide 39）：<strong>在核函数结束之后人为添加一个合成观测读事件 $R_{\text{obs}}$（synthetic read of <code>x</code>, after everything）</strong>。</p>
+<ul>
+<li>每个线程的结束点（<code>thread end</code>）与全局核函数结束点（<code>kernel end</code>）之间存在 <code>sw</code> 同步边，而 <code>kernel end</code> 又位于 $R_{\text{obs}}$ 之前；</li>
+<li>由此直接导出 $W(x = 1)$ 对 $R_{\text{obs}}$ 因果可见；若反设 $R_{\text{obs}}$ 读到初始值 <code>0</code>（$W_0 \xrightarrow{\text{rf}} R_{\text{obs}}$），则形成 $R_{\text{obs}} \xrightarrow{\text{fr}} W$ 与因果序冲突；故 $R_{\text{obs}}$ 必然读到 <code>1</code>！</li>
+</ul>
+<p>最终，在 Lean 4 中证明的<strong>核函数正确性总定理（Slide 40）</strong> 表述为：
+\[\forall\,\text{满足前置条件的启动配置 (launch)},\quad \forall\,\text{一致且完整的执行 (consistent, complete execution)}:\quad \text{final memory} = \text{spec}\]</p>
+<h4>4. 过近似的可靠性（Sound by over-approximation，Slide 41）</h4>
+<p>前面提到当前 Lean 模型刻意省去了 <strong>No-thin-air</strong> 与 <strong>Fence-SC</strong> 两条公理。由于去掉约束只会<strong>扩大</strong>被允许的执行集合，因此有严格的集合包含关系：</p>
+<p>\[\text{what PTX allows} \;\subseteq\; \text{what our model allows}\]</p>
+<p>这意味着该模型是真实 PTX 语义的<strong>可靠过近似（Sound over-approximation）</strong>：只要 Lean 4 证明了“模型允许的所有执行都满足 $\text{output} = \text{spec}$”，该性质就<strong>无条件自动适用于真实 PTX 规范下的所有执行</strong>。</p>
+<h3 id="46-真实核函数验证结果与终止性slides-4244">4.6 真实核函数验证结果与终止性（Slides 42–44）</h3>
+<p>研究团队已在 Lean 4 中对 7 类具有代表性的真实 GPU 核函数完成了端到端正确性证明，各核函数的 Lean 证明代码规模如下（Slide 42）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">已验证 GPU 核函数</th>
+<th style="text-align:center">Lean 证明行数（proof lines）</th>
+<th style="text-align:left">技术亮点与涵盖特性</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Hopper Matmul（TMA + WGMMA）</strong></td>
+<td style="text-align:center"><strong>16,973</strong></td>
+<td style="text-align:left">Hopper 异步张量拷贝（TMA）、代理围栏、<code>mbarrier</code> 与异步矩阵乘指令 <code>wgmma.mma_async</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Mixture of Experts（3 kernels）</strong></td>
+<td style="text-align:center"><strong>5,722</strong></td>
+<td style="text-align:left">路由 + 专家计算 + 聚合三阶段多核函数流水线，含数据依赖循环边界</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Ampere Tiled Matmul</strong></td>
+<td style="text-align:center"><strong>5,418</strong></td>
+<td style="text-align:left">共享内存分块矩阵乘法与同步屏障</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FlashAttention</strong></td>
+<td style="text-align:center"><strong>2,045</strong></td>
+<td style="text-align:left">在线 Softmax 归约、分块注意力计算与 Warp Shuffle</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Scalar Matmul</strong></td>
+<td style="text-align:center"><strong>1,923</strong></td>
+<td style="text-align:left">标量级基础矩阵乘法</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Elementwise</strong></td>
+<td style="text-align:center"><strong>1,077</strong></td>
+<td style="text-align:left">逐元素向量运算</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Megakernel</strong></td>
+<td style="text-align:center"><strong>876</strong></td>
+<td style="text-align:left">全局动态任务队列 + 跨 CTA 原子计数器抢占任务</td>
+</tr>
+</tbody>
+</table></div>
+<h4>尚未完全覆盖的活性问题：终止性（Termination，Slide 43）</h4>
+<p>上述总定理针对的是“一致且 <strong>完整（complete）</strong> 的执行”（即部分正确性）。对于自旋等待循环：</p>
+<pre><code class="hljs">LOOP:
+  ld.acquire.gpu.global.u32 %r1, [flag];
+  setp.eq.u32 %p1, %r1, 0;
+  @%p1 bra LOOP;   // spin until set（自旋直到 flag 被置位）
+</code></pre>
+<p><strong>开放问题</strong>：<code>%r1 = 1</code> 究竟是否一定会在有限步内发生？这涉及 GPU 线程调度公平性（Forward Progress / 独立线程调度 ITS）等活性（Liveness）公理，与静态安全性质截然不同。</p>
+<hr>
+<h2 id="五仍未关闭的硬骨头凭空取值no-thin-air与未定义行为ubslides-4559">五、仍未关闭的硬骨头：凭空取值（No-Thin-Air）与未定义行为（UB）（Slides 45–59）</h2>
+<h3 id="51-凭空取值no-thin-airslides-4549">5.1 凭空取值（No-Thin-Air，Slides 45–49）</h3>
+<p>先看经典的 <strong>Out-of-Thin-Air（OOTA）</strong> 例子（Slide 46），初始 <code>x = y = 0</code>：</p>
+<pre><code class="hljs">// THREAD 0              // THREAD 1
+ld %r1, [x];             ld %r2, [y];
+st [y], %r1;             st [x], %r2;
+</code></pre>
+<p>如果没有 No-thin-air 公理，两个线程的预言机完全可以同时猜测 <code>42</code>：线程 0 读到 <code>42</code> 并写入 <code>y</code>，线程 1 从 <code>y</code> 读到 <code>42</code> 并写入 <code>x</code>，反过来满足线程 0 的读自边——于是 <code>r1 = r2 = 42</code> 竟凭空产生且满足 <code>rf</code>/<code>co</code>/<code>causality</code>！</p>
+<p>为了禁止这种荒谬执行，直观规则是引入依赖关系 <code>dep</code>（Slide 47）：
+\[\text{acyclic}(\text{dep} \cup \text{rf}) \qquad (\text{依赖边与读自边不得构成环})\]</p>
+<p><strong>但“究竟什么算依赖？”在编译器优化面前立刻陷入两难（Slides 48–49）</strong>：</p>
+<pre><code class="hljs">// THREAD 0（原始 PTX）                    // THREAD 1
+ld  %r1, [x];                             ld %r2, [y];
+mul %r2, %r1, 0;  // 结果恒为 0            st [x], %r2;
+st  [y], %r2;
+</code></pre>
+<ul>
+<li><strong>纸面上（On paper，Slide 48）</strong>：<code>st [y], %r2</code> 语法上依赖 <code>mul</code>，<code>mul</code> 又语法上依赖 <code>ld %r1, [x]</code>，似乎依然构成 <code>dep ∪ rf</code> 环；</li>
+<li><strong>实际经 <code>ptxas</code> 编译后（Slide 49）</strong>：<code>ptxas</code> 静态发现 <code>%r2</code> 恒等于 <code>0</code>，直接消除乘法并将写操作提前重排：<pre><code class="hljs">// THREAD 0, AS COMPILED
+st [y], 0;       // moved up（被提前！）
+ld %r1, [x];
+</code></pre>
+此时依赖荡然无存，环消失了。如何在 PTX 抽象层精确区分“真正的语义依赖”与“可被编译器消去的伪语法依赖”，至今仍是并发内存模型领域著名的开放难题。</li>
+</ul>
+<h3 id="52-未定义行为undefined-behavior-ubslides-5058">5.2 未定义行为（Undefined Behavior, UB，Slides 50–58）</h3>
+<p>在 PTX 规范中，一旦程序触发<strong>未定义行为（UB）</strong>，意味着<strong>任何事情都可能发生（Undefined = anything may happen，Slide 51）</strong>。例如，32 位加载指令要求 4 字节对齐（<code>0x100</code>, <code>0x104</code>, <code>0x108</code>），若对地址 <code>0x102</code> 执行 <code>ld.global.u32</code>，便直接触发 UB。</p>
+<p>我们的目标是：<strong>证明核函数永远不会触发 UB（Slide 52：“Let's prove UB can't occur”）</strong>。</p>
+<h4>尝试 1：基于执行前缀推理（Execution Prefixes，Slides 53–56）</h4>
+<p>在单线程情形下（Slide 53），考虑执行前缀非常自然：</p>
+<pre><code class="hljs">ld.global.u64 %rd1, [p];       // 已知 [p] 中存放地址 24
+st.global.u64 [%rd1], %rd2;    // 是否 8 字节对齐？
+</code></pre>
+<p>检查到达 <code>st</code> 之前的<strong>执行前缀（prefix: every execution up to here）</strong>：<code>%rd1</code> 必为 <code>24</code>，满足 $24 \bmod 8 = 0$，因此存储必然对齐、安全无 UB。</p>
+<p><strong>然而，放到双线程弱内存 + 编译器重排下，前缀推理彻底失效！（Slides 54–56）</strong> 观察如下双线程程序（初始 <code>x = y = 0</code>，均使用 <code>.relaxed.gpu</code> 访问）：</p>
+<pre><code class="hljs language-text">// THREAD 0                      // THREAD 1
+r1 = load x;                     r2 = load y;
+if r1 == 1: UB;  ◄── prefix      store x, r2;
+store y, 1;
+</code></pre>
+<ul>
+<li><strong>如果只看程序序前缀（Slide 54）</strong>：在到达 <code>if r1 == 1: UB</code> 之前，<code>store y, 1</code> 尚未执行，因此 <code>y</code> 只能是 <code>0</code>，<code>T1</code> 读到的 <code>r2</code> 也是 <code>0</code>，写回 <code>x</code> 的也是 <code>0</code>——看起来 <code>r1 == 1</code> 永远不可能发生，程序似乎“安全”？</li>
+<li><strong>现实：<code>ptxas</code> 重排使 UB 变为可达！（Slide 55）</strong> 因为 <code>store y, 1</code> 并不依赖于 <code>r1 = load x</code>，<code>ptxas</code> 完全合法地将其提前：<pre><code class="hljs language-text">// THREAD 0, AS COMPILED         // THREAD 1
+store y, 1;      // moved up!    r2 = load y;  // reads 1
+r1 = load x;     // reads 1      store x, r2;  // writes 1 to x
+if r1 == 1: UB;  // 触发 UB！
+</code></pre>
+</li>
+<li><strong>本质原因（Slide 56）</strong>：<strong>后面的指令可以在更早的时刻执行（Later instructions can run earlier）</strong>。程序序（Program Order）上的“前缀”与真实执行序并不一致，从而击穿了前缀推理的可靠性。</li>
+</ul>
+<h4>尝试 2：允许指令重排（Slides 57–58）</h4>
+<p>若为了修补前缀模型，允许模型把后面的“独立”指令提到潜在 UB 点之前执行：</p>
+<pre><code class="hljs">ld  %r1, [x];        // may be UB
+add %r2, %r1, 4;     // uses %r1: stays behind（依赖 %r1，留在后面）
+st  [y], %r2;        // uses %r1: stays behind（依赖 %r1，留在后面）
+st  [z], 1;          // independent: may run first（独立，可提前执行）
+</code></pre>
+<p>这一修补立刻撞上了同一堵墙（Slide 58）：<strong>Problem: No Thin Air</strong>！要精确刻画哪些后续指令“真正独立、可以提前到 UB 之前”，等价于解决 PTX 层的语义依赖问题——与 No-Thin-Air 完全同构。</p>
+<h3 id="53-破局曙光下沉至-sass-层slide-59">5.3 破局曙光：下沉至 SASS 层（Slide 59）</h3>
+<p>讲者指出了一个极具硬件洞见的出路——<strong>Hope: SASS</strong>：</p>
+<pre><code class="hljs language-text">  PTX  ──► [ ptxas：重排、优化 ] ──►  SASS  ──► [ GPU：按序发射、无推测执行 ]
+</code></pre>
+<p>在最终生成的 <strong>SASS</strong> 机器码层级：</p>
+<ol>
+<li><strong>所有编译器优化与指令重排已经完成</strong>；</li>
+<li><strong>GPU 硬件按程序序发射 Warp 指令，且不做 CPU 式的乱序推测执行（runs in order, no speculation）</strong>；</li>
+<li>因此，<strong>前缀推理重新恢复有效（prefix reasoning works again）</strong>，且<strong>数据依赖彻底退化为纯语法依赖（dependencies become syntactic）</strong>！</li>
+<li><strong>唯一的现实障碍</strong>：SASS 指令集并未获得 NVIDIA 的完整公开文档化（not fully documented）。</li>
+</ol>
+<hr>
+<h2 id="六未来展望与开源参考slides-6061">六、未来展望与开源参考（Slides 60–61）</h2>
+<p>团队规划了下一阶段的四大演进方向（Slide 60）：</p>
+<ol>
+<li><strong>未定义行为（Undefined behavior）</strong>：实现完整的 UB-freedom 证明，大概率下沉至 <strong>SASS 层</strong> 落地；</li>
+<li><strong>指令集覆盖率（Coverage）</strong>：补齐 PTX ISA 的其余指令与特性；</li>
+<li><strong>验证规模化（Scale）</strong>：提升自动化程度、沉淀可复用 Lean 引理库，并直接对接真实编译器（<code>nvcc</code>/<code>triton</code>）产物；</li>
+<li><strong>多硬件平台（Hardware）</strong>：将同一套形式化方法论推广至 <strong>AMD GPU、Google TPU 与 AWS Trainium</strong> 等加速器 ISA。</li>
+</ol>
+<p><strong>公开论文与工程博客（Slide 61）</strong>：</p>
+<ul>
+<li>Paper：<code>arxiv.org/abs/2611.04447</code></li>
+<li>Blog：<code>sf-tensor.com/engineering/formalizing-ptx</code></li>
+</ul>
+<hr>
+<h2 id="七附录现代-hopperblackwell-原语在-lean-ptx-模型中的建模slides-6267">七、附录：现代 Hopper/Blackwell 原语在 Lean PTX 模型中的建模（Slides 62–67）</h2>
+<p>附录详细揭示了团队如何仅靠极简的公理化 + 预言机框架，就把最棘手的现代 GPU 异步与跨线程原语全部纳入统一的形式化体系中。</p>
+<h3 id="71-代理与代理围栏proxies-and-fencesslide-63">7.1 代理与代理围栏（Proxies and Fences，Slide 63）</h3>
+<p>在 PTX 内存模型中，<strong>每一个内存事件都携带一个代理标签（proxy tag）</strong>：<code>generic</code>、<code>async</code> 或 <code>tensormap</code>。不同代理通道之间的访存天然不具备跨代理排序保证：</p>
+<pre><code class="hljs language-text">  【有代理围栏（WITH A FENCE）】
+  async write (bulk copy) ──► proxy fence ──► generic read (ld)
+  （因果路径完整建立：The causality path requires a fence）
+
+  【无代理围栏（WITHOUT）】
+  async write (bulk copy) ······ ✗ ······ generic read (ld)
+  （跨代理无序：no ordering across proxies）
+</code></pre>
+<h3 id="72-异步拷贝与-tmaasync-copies-and-tmaslide-64">7.2 异步拷贝与 TMA（Async copies and TMA，Slide 64）</h3>
+<p>对于 <code>cp.async</code> 与 TMA 批量张量拷贝，拷贝数据本身执行的读源地址与写目的地址事件<strong>并不位于发射线程的程序序（<code>po</code>）中</strong>（<em>Async ops are not in program order (po)</em>）：</p>
+<pre><code class="hljs language-text">  ISSUING THREAD（发射线程）                 THE COPY（异步拷贝代理）
+  ┌──────────────────┐                      ┌──────────────────┐
+  │ issue cp.async   │ ───────────────────► │ reads source     │
+  └────────┬─────────┘                      └────────┬─────────┘
+           │ po                                      │
+           ▼                                         ▼
+  ┌──────────────────┐                      ┌──────────────────┐
+  │ wait returns     │ ◄─── completion ──── │ writes dest      │
+  └────────┬─────────┘                      └──────────────────┘
+           │ po
+           ▼
+  ┌──────────────────┐
+  │ ld destination   │
+  └──────────────────┘
+</code></pre>
+<p>发射线程通过 <code>issue</code> 触发异步拷贝后，必须经过显式的完成同步（<code>wait returns</code> / <code>mbarrier</code> 完成机制 + 必要的代理围栏），才能把异步拷贝的 <code>writes destination</code> 纳入后续 <code>ld destination</code> 的因果可见链中。</p>
+<h3 id="73-wgmmawgmmammaasyncslide-65">7.3 WGMMA（<code>wgmma.mma_async</code>，Slide 65）</h3>
+<p>Hopper 的异步 Warp Group 矩阵乘指令 <code>wgmma.mma_async</code> 同样通过<strong>受约束的预言机</strong>优雅建模（<em>Output values come from the outside world</em>）：</p>
+<ul>
+<li><code>wgmma.mma_async</code> 写回的结果寄存器取自预言机值（<code>result registers = oracle values</code>）；</li>
+<li><strong>若核函数严格遵守 ISA 要求的同步协议</strong>（例如 <code>wgmma.fence.sync.aligned</code>、commit/wait group 等）：模型将预言机输出约束为精确矩阵乘加结果 $= A \cdot B + C$；</li>
+<li><strong>若未遵守同步协议</strong>：预言机值<strong>完全不受约束（unconstrained）</strong>——因此任何试图证明核函数输出正确的 Lean 证明都会立即卡死失败（<em>proofs can't rely on it</em>），从而倒逼核函数必须先证同步合规！</li>
+</ul>
+<h3 id="74-warp-shuffleslide-66">7.4 Warp Shuffle（Slide 66）</h3>
+<p>Warp 级寄存器洗牌指令（<code>shfl.sync</code>）同样无需复杂的锁步执行模型即可纳入预言机框架：</p>
+<pre><code class="hljs language-text">  Lane:   0    1    2    3    4    5    6    7   ...
+  输入:  a0   a1   a2   a3   a4   a5   a6   a7   (每条 lane 记录自身输入)
+  输出:  o0   o1   o2   o3   o4   o5   o6   o7   (每条 lane 接收预言机值)
+</code></pre>
+<p>所有参与同一次同步洗牌的 lane 构成一个<strong>配对集合（Matched set）</strong>：公理要求集合中每一条 lane 接收到的预言机输出 $o_i$，必须严格等于其目标伙伴 lane（partner lane）所记录的输入 $a_{\text{partner}(i)}$。</p>
+<h3 id="75-多核函数流水线multi-kernel-pipelinesslide-67">7.5 多核函数流水线（Multi-kernel Pipelines，Slide 67）</h3>
+<p>依托第 4.5 节引入的<strong>终态观测读 $R_{\text{obs}}$</strong>，多个串联核函数的端到端证明（如 MoE 三阶段核函数）可以实现无缝组合：</p>
+<pre><code class="hljs language-text">  ┌──────────────┐   observed output   ┌──────────────┐   observed output   ┌──────────────┐
+  │   KERNEL 1   │ ══════════════════► │   KERNEL 2   │ ══════════════════► │   KERNEL 3   │
+  │   routing    │  = initial memory   │   experts    │  = initial memory   │   combine    │
+  └──────────────┘                     └──────────────┘                     └──────────────┘
+</code></pre>
+<p>前一个核函数定理证明出的“观测终态内存（observed output）”直接作为下一个核函数定理的前置条件与“初始内存（initial memory）”，从而在不把整个多核应用塞进单张超大事件图的前提下，完成模块化、可组合的系统级端到端正确性证明。</p>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-114/"><span class="pager-dir">← 上一讲 (L114)</span><span class="pager-title">L114 PyCuTe 深度解析</span></a>
+        <a class="pager-card next" href="../lecture-017/"><span class="pager-dir">下一讲 (L17) →</span><span class="pager-title">L17 GPU 集合通信 (NCCL)</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一为什么需要形式化验证以及为什么选择-ptxslides-15">一、为什么需要形式化验证，以及为什么选择 PTX？（Slides 1–5）</a></li><li class="toc-h3"><a href="#11-智能体写核时代谁来检验它们slide-3">1.1 智能体写核时代：谁来检验它们？（Slide 3）</a></li><li class="toc-h3"><a href="#12-可信计算基tcb你真正需要信任什么slide-4">1.2 可信计算基（TCB）：你真正需要信任什么？（Slide 4）</a></li><li class="toc-h3"><a href="#13-为什么选择在-ptx-层建模slide-5">1.3 为什么选择在 PTX 层建模？（Slide 5）</a></li><li class="toc-h2"><a href="#二结构化子集与-gpu-验证的十年演进slides-69">二、结构化子集与 GPU 验证的十年演进（Slides 6–9）</a></li><li class="toc-h3"><a href="#21-gpu-形式化验证十年路线图slide-6">2.1 GPU 形式化验证十年路线图（Slide 6）</a></li><li class="toc-h3"><a href="#22-传统与结构化验证器的三步配方slide-7">2.2 传统与结构化验证器的“三步配方”（Slide 7）</a></li><li class="toc-h3"><a href="#23-结构化假设排除了哪些关键特性slides-89">2.3 “结构化”假设排除了哪些关键特性？（Slides 8–9）</a></li><li class="toc-h2"><a href="#三megakernel-与动态并行结构化假设在哪里崩溃slides-1012">三、Megakernel 与动态并行：结构化假设在哪里崩溃？（Slides 10–12）</a></li><li class="toc-h3"><a href="#31-megakernel单核函数-动态任务队列slide-10">3.1 Megakernel：单核函数 + 动态任务队列（Slide 10）</a></li><li class="toc-h3"><a href="#32-同类问题无处不在slide-11">3.2 同类问题无处不在（Slide 11）</a></li><li class="toc-h3"><a href="#33-范式转向slide-12">3.3 范式转向（Slide 12）</a></li><li class="toc-h2"><a href="#四在-lean-中建模-ptx公理化内存模型与预言机语义slides-1344">四、在 Lean 中建模 PTX：公理化内存模型与预言机语义（Slides 13–44）</a></li><li class="toc-h3"><a href="#41-先形式化再推理slide-13">4.1 先形式化，再推理（Slide 13）</a></li><li class="toc-h3"><a href="#42-ptx-虚拟汇编与-cuda-映射slides-1415">4.2 PTX 虚拟汇编与 CUDA 映射（Slides 14–15）</a></li><li class="toc-h3"><a href="#43-尝试-1非确定性小步操作语义及其失败slides-1618">4.3 尝试 1：非确定性小步操作语义及其失败（Slides 16–18）</a></li><li class="toc-h3"><a href="#44-形式化-ptx-弱内存一致性模型slides-1931">4.4 形式化 PTX 弱内存一致性模型（Slides 19–31）</a></li><li class="toc-h3"><a href="#45-用预言机oracles打破先有鸡还是先有蛋slides-3241">4.5 用预言机（Oracles）打破“先有鸡还是先有蛋”（Slides 32–41）</a></li><li class="toc-h3"><a href="#46-真实核函数验证结果与终止性slides-4244">4.6 真实核函数验证结果与终止性（Slides 42–44）</a></li><li class="toc-h2"><a href="#五仍未关闭的硬骨头凭空取值no-thin-air与未定义行为ubslides-4559">五、仍未关闭的硬骨头：凭空取值（No-Thin-Air）与未定义行为（UB）（Slides 45–59）</a></li><li class="toc-h3"><a href="#51-凭空取值no-thin-airslides-4549">5.1 凭空取值（No-Thin-Air，Slides 45–49）</a></li><li class="toc-h3"><a href="#52-未定义行为undefined-behavior-ubslides-5058">5.2 未定义行为（Undefined Behavior, UB，Slides 50–58）</a></li><li class="toc-h3"><a href="#53-破局曙光下沉至-sass-层slide-59">5.3 破局曙光：下沉至 SASS 层（Slide 59）</a></li><li class="toc-h2"><a href="#六未来展望与开源参考slides-6061">六、未来展望与开源参考（Slides 60–61）</a></li><li class="toc-h2"><a href="#七附录现代-hopperblackwell-原语在-lean-ptx-模型中的建模slides-6267">七、附录：现代 Hopper/Blackwell 原语在 Lean PTX 模型中的建模（Slides 62–67）</a></li><li class="toc-h3"><a href="#71-代理与代理围栏proxies-and-fencesslide-63">7.1 代理与代理围栏（Proxies and Fences，Slide 63）</a></li><li class="toc-h3"><a href="#72-异步拷贝与-tmaasync-copies-and-tmaslide-64">7.2 异步拷贝与 TMA（Async copies and TMA，Slide 64）</a></li><li class="toc-h3"><a href="#73-wgmmawgmmammaasyncslide-65">7.3 WGMMA（wgmma.mma_async，Slide 65）</a></li><li class="toc-h3"><a href="#74-warp-shuffleslide-66">7.4 Warp Shuffle（Slide 66）</a></li><li class="toc-h3"><a href="#75-多核函数流水线multi-kernel-pipelinesslide-67">7.5 多核函数流水线（Multi-kernel Pipelines，Slide 67）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/widgets.js"></script>
+</body>
+</html>

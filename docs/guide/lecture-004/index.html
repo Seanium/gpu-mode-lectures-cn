@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 4: GPU 计算与内存架构导论 · 交互精学版 · GPU MODE</title>
+  <meta name="description" content="Thomas Viehmann · PMPP Ch.4–5、SM 调度、Warp 执行、Global/Shared Memory 与 Roofline" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../lecture-004/" class="">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_004" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link active" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L04 · 交互精学版</div>
+        <h1 class="chapter-title">Lecture 4: GPU 计算与内存架构导论</h1>
+        <p class="chapter-subtitle">Thomas Viehmann · PMPP Ch.4–5、SM 调度、Warp 执行、Global/Shared Memory 与 Roofline</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_004" target="_blank" rel="noopener">gpu-mode/lectures/lecture_004 ↗</a></span>
+          <span>·</span>
+          <a href="../../lecture-004/">切换至完整讲义版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>前三讲建立了“如何编写可正确运行的 CUDA 内核”的编程模型，而本讲（对应 PMPP 第 4–5 章）则首次揭开 GPU 的物理微架构：深入 <strong>SM 执行调度管线、Warp 延迟隐藏、四维片上资源约束、Roofline 算术强度建模与 Shared Memory 分块数据复用</strong>。能否用数学公式准确诊断一个内核是受限于 HBM 带宽、片上算力、寄存器文件还是共享内存，直接决定了后续 Lecture 5（高性能 GEMM）、Lecture 8（调优清单）与 Lecture 12（FlashAttention）的工程上限。</p>
+<hr>
+<h2 id="一系统栈定位与知识地图">一、系统栈定位与知识地图</h2>
+<p>从 PyTorch 上层算子到底层硅片执行，性能瓶颈按以下因果链逐层下沉：</p>
+<ol>
+<li><strong>宿主与数据管道层</strong>：若 <code>nvidia-smi</code> 利用率远低于 100%，瓶颈通常在 CPU 数据加载（DataLoader I/O）或频繁小核同步启动（Kernel Launch Overhead），而非单核效率。</li>
+<li><strong>算子图与片外访存层（Ch.5 核心）</strong>：Eager PyTorch 为每个逐点操作单独读写 HBM；<strong>算子融合（Kernel Fusion）</strong>与<strong>片上分块（Tiling）</strong>的本质都是提高<strong>算术强度（Arithmetic Intensity, $\text{FLOP/B}$）</strong>，削减 HBM 流量。</li>
+<li><strong>SM 调度与延迟隐藏层（Ch.4 核心）</strong>：GPU 没有 CPU 那样的巨型乱序执行窗口和硬件分支预测器，而是依赖<strong>零开销硬件 Warp 上下文切换</strong>与充足的<strong>活跃 Warp 并发度（Occupancy）</strong>来掩盖 20–400 周期的指令与显存延迟。</li>
+<li><strong>指令发射与微架构执行层</strong>：规避低吞吐指令（如消费级 GA102 上的 FP64）、消除 Warp Divergence、避免寄存器溢出（Spilling）和共享内存数据竞争（RAW/WAR）。</li>
+</ol>
+<hr>
+<h2 id="二sm-微架构解剖与基于利特尔法则littles-law的延迟隐藏">二、SM 微架构解剖与基于利特尔法则（Little's Law）的延迟隐藏</h2>
+<h3 id="21-ga102rtx-3090sm-四分区物理拓扑">2.1 GA102（RTX 3090）SM 四分区物理拓扑</h3>
+<p>现代 NVIDIA GPU（Volta / Turing / Ampere / Hopper）的每个 SM 内部均被硬划分为 <strong>4 个对称子分区（SM Sub-Partitions, SMSP）</strong>。下方的硬件结构图展示了 RTX 3090（GA102, <code>sm_86</code>）单个 SM 的核心资源布局：</p>
+<pre><code class="hljs language-text">+================================================================================+
+|                   GA102 Streaming Multiprocessor (SM, sm_86)                   |
+|   Max Resident: 1536 Threads (48 Warps) | 16 Thread Blocks | 64K x 32b Regs   |
++=======================================+========================================+
+|         Sub-Partition 0 (SMSP 0)      |         Sub-Partition 1 (SMSP 1)       |
+|  [ L0 I-Cache | Warp Scheduler | Disp]|  [ L0 I-Cache | Warp Scheduler | Disp] |
+|  [ Register File: 16,384 x 32-bit   ] |  [ Register File: 16,384 x 32-bit   ]  |
+|  +-----------+-----------+----------+ |  +-----------+-----------+----------+  |
+|  | 16 FP32/  | 16 FP32   | 3rd-Gen  | |  | 16 FP32/  | 16 FP32   | 3rd-Gen  |  |
+|  |   INT32   |  (only)   | Tensor   | |  |   INT32   |  (only)   | Tensor   |  |
+|  +-----------+-----------+----------+ |  +-----------+-----------+----------+  |
+|  | 4x LD/ST  |  1x SFU   | (FP64*)  | |  | 4x LD/ST  |  1x SFU   | (FP64*)  |  |
++=======================================+========================================+
+|         Sub-Partition 2 (SMSP 2)      |         Sub-Partition 3 (SMSP 3)       |
+|   (Same: Scheduler, 16K Regs, 32 FP32 [16 INT32], 1 Tensor Core, 4 LD/ST, SFU) |
++================================================================================+
+|              Unified On-Chip SRAM: 128 KB (L1 Data Cache / Shared Mem)         |
+|           SMEM Config: 0 / 8 / 16 / 32 / 64 / 100 KB  |  L1 &gt;= 28 KB           |
++--------------------------------------------------------------------------------+
+|             4x Texture Units (Tex)        |        2nd-Gen RT Core             |
++================================================================================+
+        * 注：整颗 GA102 SM 仅配 2 个 FP64 单元（吞吐仅为 FP32 的 1/64）
+</code></pre>
+<p>跨代际主流架构关键 SM 硬件上限对比：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">硬件资源指标（单 SM）</th>
+<th style="text-align:left">RTX 3090（GA102, <code>sm_86</code>）</th>
+<th style="text-align:left">A100（GA100, <code>sm_80</code>）</th>
+<th style="text-align:left">H100（GH100, <code>sm_90</code>）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">整卡 SM 数量</td>
+<td style="text-align:left">82</td>
+<td style="text-align:left">108</td>
+<td style="text-align:left">132（SXM5）</td>
+</tr>
+<tr>
+<td style="text-align:left">最大驻留线程数 / Warp 数</td>
+<td style="text-align:left"><strong>1536（48 Warps）</strong></td>
+<td style="text-align:left">2048（64 Warps）</td>
+<td style="text-align:left">2048（64 Warps）</td>
+</tr>
+<tr>
+<td style="text-align:left">最大驻留 Thread Blocks</td>
+<td style="text-align:left">16</td>
+<td style="text-align:left">32</td>
+<td style="text-align:left">32</td>
+</tr>
+<tr>
+<td style="text-align:left">32-bit 寄存器文件容量</td>
+<td style="text-align:left">65,536（4 × 16K）</td>
+<td style="text-align:left">65,536（4 × 16K）</td>
+<td style="text-align:left">65,536（4 × 16K）</td>
+</tr>
+<tr>
+<td style="text-align:left">统一片上 L1/SMEM SRAM</td>
+<td style="text-align:left">128 KB（SMEM $\le 100\text{ KB}$）</td>
+<td style="text-align:left">192 KB（SMEM $\le 164\text{ KB}$）</td>
+<td style="text-align:left">256 KB（SMEM $\le 228\text{ KB}$）</td>
+</tr>
+<tr>
+<td style="text-align:left">单 SM FP32 / FP64 吞吐比</td>
+<td style="text-align:left"><strong>128 : 2（64:1）</strong></td>
+<td style="text-align:left">64 : 32（2:1）</td>
+<td style="text-align:left">128 : 64（2:1）</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="22-用利特尔法则littles-law定量推导延迟隐藏">2.2 用利特尔法则（Little's Law）定量推导延迟隐藏</h3>
+<p>为什么 GPU 可以去掉昂贵的乱序执行重排缓冲区（ROB）而依然跑满流水线？核心机制是<strong>硬件多线程延迟隐藏（Latency Hiding）</strong>。每个驻留 Warp 的寄存器状态常驻片上 Register File 中，当 Warp $A$ 发射一条长延迟指令（例如依赖 Global Memory 加载或高延迟 FMA 流水线）被阻塞时，Warp Scheduler 在<strong>下一个时钟周期以零切换开销</strong>直接从就绪队列（Eligible Warps）中选取另一个 Warp $B$ 发射指令。</p>
+<p>根据排队论中的<strong>利特尔法则（Little's Law）</strong>：稳态系统中维持目标吞吐率 $\lambda$ 且单次操作平均驻留延迟为 $L$ 时，系统内必须同时存在至少 $N = \lambda \cdot L$ 个并发在途请求。将其应用于 GPU SM 的两个关键层面：</p>
+<h4>1. 指令流水线延迟隐藏（算术发射维）</h4>
+<p>设单个 SM 共有 $S = 4$ 个子分区，每个子分区每周期最多发射 1 条 Warp 指令，则满载发射速率为 $\text{IssueRate} = 4\text{ warps/cycle}$（或单个子分区 $\text{IssueRate}_{\text{SMSP}} = 1\text{ warp/cycle}$）。设某类算术流水线（如 FP32 <code>FFMA</code>）的执行延迟为 $L_{\text{pipe}}$ 周期（Ampere/Hopper 上典型值为 $L_{\text{pipe}} = 4\text{ cycles}$），若同一条 Warp 内不存在独立指令（$\text{ILP} = 1$），则要使 4 个子分区每周期均不空转，单 SM 至少需要：</p>
+<p>\[N_{\text{warps}} \ge \frac{L_{\text{pipe}} \cdot \text{IssueRate}}{\text{ILP}} = \frac{4 \times 4}{1} = 16\text{ warps}\]</p>
+<p>若面对更长延迟的片外显存加载延迟 $L_{\text{mem}}$（例如 $L_{\text{mem}} \approx 300\text{–}400\text{ cycles}$），且在每次访存之间该 Warp 仅插入 $k$ 条独立算术指令，则单个 Warp 每 $L_{\text{mem}}$ 周期只能贡献约 $k$ 次发射，为保持 $\text{IssueRate}$ 满载所需的活跃 Warp 数扩展为：</p>
+<p>\[N_{\text{warps}} \ge \frac{L_{\text{mem}} \cdot \text{IssueRate}}{k}\]</p>
+<p>可见，当计算密度较低（$k$ 很小）时，需要极高的活跃 Warp 数才能填满 $L_{\text{mem}}$ 的等待窗口。</p>
+<h4>2. 显存带宽延迟积（内存级并行度 MLP 维）</h4>
+<p>对于 Memory-Bound 内核（如 <code>rgb2gray</code> 或 <code>my_gelu</code>），目标不是打满所有 ALU，而是打满 HBM 峰值带宽 $\text{BW}_{\text{peak}}$。以 RTX 3090 为例（$\text{BW}_{\text{peak}} = 936\text{ GB/s}$，82 个 SM，HBM 往返延迟 $T_{\text{lat}} \approx 250\text{ ns}$）：</p>
+<ul>
+<li>均摊到单个 SM 需维持的带宽：$\text{BW}_{\text{SM}} = 936 / 82 \approx 11.41\text{ GB/s}$；</li>
+<li>由 Little's Law，单个 SM 上必须同时维持的<strong>在途字节数（In-Flight Bytes）</strong>为：
+\[B_{\text{in-flight}} = \text{BW}_{\text{SM}} \times T_{\text{lat}} \approx 11.41\text{ GB/s} \times 250\text{ ns} \approx 2854\text{ Bytes}\]</li>
+<li>若每个 Warp 每次发射一条 32 线程合并的 <code>float</code>（4 B）全局加载，单次事务搬运 $32 \times 4 = 128\text{ B}$。在无指令级并行（每 Warp 仅 1 条未决 <code>LDG</code>）时，单 SM 至少需要：
+\[N_{\text{warps, mem}} \ge \left\lceil \frac{2854\text{ B}}{128\text{ B/warp}} \right\rceil = 23\text{ warps}\]
+即在 GA102（上限 48 Warps）上需要约 <strong>$48\%$ 以上的占用率</strong>，才能把显存控制器队列完全喂饱。</li>
+</ul>
+<div class="callout"><p><strong>系统架构洞见：高 Occupancy 是延迟隐藏的充分条件，而非绝对必要条件</strong></p>
+<p>从上述公式可见，增加在途字节数 $B_{\text{in-flight}}$ 有两条正交路径：</p>
+<ol>
+<li><strong>增加线程级并行度（TLP / Occupancy）</strong>：让更多 Warp 驻留在 SM 上；</li>
+<li><strong>增加单线程指令级并行度（ILP / 向量化加载 <code>float4</code>）</strong>：若每个线程用 <code>LDG.128</code>（<code>float4</code>）一次加载 16 B，单 Warp 单条指令即可产生 $512\text{ B}$ 在途流量，仅需 $\lceil 2854 / 512 \rceil = 6$ 个 Warp（12.5% Occupancy）即可打满带宽！这也是 Vasily Volkov 经典论文《Better Performance at Lower Occupancy》及现代高性能 GEMM/FlashAttention 内核敢于以 25%–50% Occupancy 换取大量寄存器分块（Register Blocking）的根本物理原因。</li>
+</ol>
+</div>
+<hr>
+<h2 id="三sm-占用率四维资源约束与交互实验">三、SM 占用率四维资源约束与交互实验</h2>
+<h3 id="31-硬件精确约束方程含分配粒度对齐">3.1 硬件精确约束方程（含分配粒度对齐）</h3>
+<p>单个 SM 上实际可并发驻留的活跃 Block 数量 $B_{\text{active}}$，受以下四项物理硬件上限的<strong>木桶最小值</strong>决定：</p>
+<p>\[B_{\text{active}} = \min\!\left( B_{\max}^{\text{SM}},\; \left\lfloor \frac{W_{\max}^{\text{SM}}}{W_{\text{blk}}} \right\rfloor,\; \left\lfloor \frac{R_{\text{SM}}}{W_{\text{blk}} \cdot \lceil 32 \cdot r / G_R \rceil \cdot G_R} \right\rfloor,\; \left\lfloor \frac{S_{\text{SM}}}{\lceil S_{\text{blk}} / G_S \rceil \cdot G_S} \right\rfloor \right)\]</p>
+<p>其中各项含义为：</p>
+<ul>
+<li>$W_{\text{blk}} = \lceil \text{ThreadsPerBlock} / 32 \rceil$：每 Block 包含的 Warp 数；</li>
+<li>$B_{\max}^{\text{SM}}, W_{\max}^{\text{SM}}$：单 SM 最大 Block 数与最大 Warp 数（GA102 为 16 与 48；H100 为 32 与 64）；</li>
+<li>$r$：编译器为每线程分配的 32-bit 寄存器数，硬件并非按“1 个寄存器”连续分配，而是按 <strong>Warp 级粒度 $G_R = 256$ 个寄存器</strong>向上取整分配（<code>sm_80</code>/<code>sm_86</code>/<code>sm_90</code>）；</li>
+<li>$S_{\text{blk}}$：每 Block 静态 + 动态 Shared Memory 需求，硬件按 <strong>$G_S = 128\text{ B}$</strong> 粒度向上取整分配；</li>
+<li>最终理论占用率为：$\text{Occupancy} = \dfrac{B_{\text{active}} \cdot W_{\text{blk}}}{W_{\max}^{\text{SM}}} \times 100\%$。</li>
+</ul>
+<h3 id="32-交互计算器探索-sm-资源瓶颈与占用率悬崖">3.2 交互计算器：探索 SM 资源瓶颈与占用率悬崖</h3>
+<p>拖动下方交互控件（基于 H100 SM 参数：64 Warps / 32 Blocks / 65,536 Regs / 228 KiB SMEM），亲自验证三类典型瓶颈切换：</p>
+<ol>
+<li><strong>寄存器悬崖测试</strong>：保持 <code>Threads/Block = 256</code>、<code>SMEM = 0 KiB</code>，将 <code>Regs/Thread</code> 从 <code>32</code> 缓慢增至 <code>40</code>、<code>64</code>、<code>72</code>、<code>128</code>，观察每 SM 活跃 Block 数如何呈阶梯状骤降；</li>
+<li><strong>Tile 尺寸 vs SMEM 测试</strong>：模拟较大分块，将 <code>SMEM</code> 拖至 <code>64 KiB</code>、<code>96 KiB</code>、<code>120 KiB</code>，观察瓶颈如何从线程上限切换为共享内存上限；</li>
+<li><strong>非对齐 Block 尺寸陷阱</strong>：尝试 <code>Threads/Block = 768</code>（24 Warps），即使寄存器和共享内存均为最低，由于 $\lfloor 2048 / 768 \rfloor = 2$，占用率也会被硬锁死在 $75\%$。</li>
+</ol>
+<div data-widget="gm-occupancy"></div>
+<h3 id="33-读懂-ptxas---ptxas-options-v-编译器诊断报告">3.3 读懂 <code>ptxas --ptxas-options=-v</code> 编译器诊断报告</h3>
+<p>本讲 Notebook 在 <code>load_inline</code> 中全部开启了 <code>extra_cuda_cflags=['--ptxas-options=-v']</code>，这是 CUDA 工程师定位寄存器占用与溢出的第一手观测手段。汇总本讲四个内核在 <code>sm_86</code> 上的真实编译报告：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">内核名称</th>
+<th style="text-align:left">32-bit 寄存器 / 线程</th>
+<th style="text-align:left">Static SMEM</th>
+<th style="text-align:left">Constant Mem <code>cmem[0]</code></th>
+<th style="text-align:left">Stack / Spill</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>my_empty_kernel</code></td>
+<td style="text-align:left">4</td>
+<td style="text-align:left">0 B</td>
+<td style="text-align:left">372 B</td>
+<td style="text-align:left">0 B / 0 B</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>my_gelu_kernel</code></td>
+<td style="text-align:left">12</td>
+<td style="text-align:left">0 B</td>
+<td style="text-align:left">372 B</td>
+<td style="text-align:left">0 B / 0 B</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>rgb_to_grayscale_kernel</code></td>
+<td style="text-align:left">14</td>
+<td style="text-align:left">0 B</td>
+<td style="text-align:left">372 B</td>
+<td style="text-align:left">0 B / 0 B</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>tiled_matmul_kernel</code> (<code>T=16</code>)</td>
+<td style="text-align:left"><strong>36</strong></td>
+<td style="text-align:left"><strong>2048 B</strong></td>
+<td style="text-align:left">388 B</td>
+<td style="text-align:left">0 B / 0 B</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong><code>cmem[0]</code></strong>：存放 CUDA 内核启动参数（指针、维度整型）及运行时网格参数，属于只读常量缓存（Constant Cache），命中延迟极低（仅数周期），几乎不构成瓶颈。</li>
+<li><strong><code>spill stores / spill loads</code></strong>：当每线程寄存器需求超过上限（硬件单线程最大 255 个，或被 <code>__launch_bounds__(maxThreadsPerBlock, minBlocksPerMultiprocessor)</code> 主动压低）时，编译器会将多余变量溢出至 <strong>Local Memory</strong>。虽然 Local Memory 物理上可经过 L1/L2 缓存，但一旦发生 L1 驱逐就会产生真实 HBM 流量，代价极高。</li>
+</ul>
+<h3 id="34-warp-divergence-的两代硬件机制与谓词化加载">3.4 Warp Divergence 的两代硬件机制与谓词化加载</h3>
+<ul>
+<li><strong>Pre-Volta（$\le$ Pascal）</strong>：单 PC + 32-bit Active Mask + SIMT Stack。硬件在分支处压栈，串行跑完 <code>then</code> 和 <code>else</code>，在 Immediate Post-Dominator 处强制自动重汇聚。</li>
+<li><strong>Volta+（$\ge$ Volta，独立线程调度）</strong>：每线程维护独立 PC 与调用栈，硬件的 Convergence Optimizer 动态将处于相同 PC 的线程合并发射。优点是分支间可以细粒度交错以隐藏 DRAM 延迟、允许 Warp 内细粒度锁/无死锁生产者-消费者模式；代价是<strong>不再保证自动重汇聚</strong>，需要显式 <code>__syncwarp(mask)</code> 或带掩码的通信原语（如 <code>__shfl_sync</code>）。</li>
+<li><strong>为何 <code>(cond ? x[i] : 0.f)</code> 无分歧</strong>：在 SASS 汇编级，nvcc 会先将 <code>cond</code> 写入谓词寄存器 <code>P0</code>，随后发射带谓词的加载指令 <code>@P0 LDG.E R1, [addr]</code> 与 <code>@!P0 MOV R1, RZ</code>（或 <code>SEL</code>）。Warp 内所有 32 条线程走过完全相同的 PC 序列，不产生分支跳转与控制流分裂。</li>
+</ul>
+<hr>
+<h2 id="四roofline-性能模型与算术强度的数学跃迁">四、Roofline 性能模型与算术强度的数学跃迁</h2>
+<h3 id="41-从延迟隐藏到-roofline-包络线">4.1 从延迟隐藏到 Roofline 包络线</h3>
+<p>若没有跨 Warp 延迟隐藏，总时间为 $T_{\text{total}} = T_{\text{mem}} + T_{\text{comp}}$；在 SM 具备充足活跃 Warp 并将访存与计算流水重叠后，执行时间收敛为：</p>
+<p>\[T_{\text{total}} \approx \max\!\left(T_{\text{mem}},\; T_{\text{comp}}\right) = \max\!\left(\frac{\text{Bytes}}{\text{BW}_{\text{peak}}},\; \frac{\text{FLOPs}}{P_{\text{peak}}}\right)\]</p>
+<p>两边同除以 $\text{FLOPs}$ 并取倒数，令<strong>算术强度（Arithmetic Intensity）</strong> $I = \dfrac{\text{FLOPs}}{\text{Bytes}}$，即得 Roofline 性能上限公式：</p>
+<p>\[P_{\text{attainable}}(I) = \min\!\left(P_{\text{peak}},\; \text{BW}_{\text{peak}} \cdot I\right)\]</p>
+<p>带宽斜坡与算力平台的交点称为<strong>硬件拐点（Ridge Point）</strong>：</p>
+<p>\[I_{\text{ridge}} = \frac{P_{\text{peak}}}{\text{BW}_{\text{peak}}}\]</p>
+<p>以 <strong>RTX 3090</strong> 与 <strong>H100 SXM5</strong> 为例：</p>
+<ul>
+<li><strong>RTX 3090（FP32）</strong>：$I_{\text{ridge}} = \dfrac{35.6\text{ TFLOP/s}}{936\text{ GB/s}} \approx \mathbf{38.0\text{ FLOP/B}}$；</li>
+<li><strong>H100 SXM5（FP32）</strong>：$I_{\text{ridge}} = \dfrac{67\text{ TFLOP/s}}{3350\text{ GB/s}} = \mathbf{20.0\text{ FLOP/B}}$；</li>
+<li><strong>H100 SXM5（FP16 Tensor Core）</strong>：$I_{\text{ridge}} = \dfrac{989\text{ TFLOP/s}}{3350\text{ GB/s}} \approx \mathbf{295.2\text{ FLOP/B}}$！</li>
+</ul>
+<p>任何算术强度 $I < I_{\text{ridge}}$ 的内核都属于 <strong>Memory-Bound</strong>；反之属于 <strong>Compute-Bound</strong>。</p>
+<h3 id="42-案例复盘rgb2gray-与-gelu-融合的实测拆解">4.2 案例复盘：<code>rgb2gray</code> 与 <code>GELU</code> 融合的实测拆解</h3>
+<ol>
+<li><strong><code>rgb2gray</code> 的 FP64 陷阱（<code>0.2989</code> vs <code>0.2989f</code>）</strong>：
+<ul>
+<li>$2048 \times 2048$ 图像共 $4{,}194{,}304$ 像素，读写 $4\text{ B/pixel} \Rightarrow 16.78\text{ MB}$；理论带宽时间 $16.78\text{ MB} / 936\text{ GB/s} \approx 17.9\ \mu\text{s}$。</li>
+<li>若代码中遗漏 <code>f</code> 后缀写成 <code>0.2989 * in[i]</code>，C++ 会将整型提升为 <code>double</code>（FP64），触发 GA102 每 SM 仅 <strong>2 个 FP64 单元</strong>（总算力仅 $0.556\text{ TFLOP/s}$！）。仅 5 次 FP64 运算就会将内核强行拖向 Compute-Bound。加上 <code>f</code> 后回归 FP32（$35.6\text{ TFLOP/s}$），实测仅需 <strong><code>26.94 µs</code></strong>（含启动与非完美合并开销，已达理论光速的 $\sim 70\%\text{–}74\%$）。</li>
+</ul>
+</li>
+<li><strong>近似 <code>GELU</code> 为何融合后暴涨 7.8×</strong>：
+<ul>
+<li>输入/输出为 $1024 \times 1024$ FP32 张量，单个张量占 $4\text{ MB}$。</li>
+<li><strong>Eager PyTorch <code>gelu(x)</code></strong>：<code>x**3</code>、<code>0.044715 * ...</code>、<code>x + ...</code>、<code>scale * ...</code>、<code>tanh(...)</code>、<code>1 + ...</code>、<code>0.5 * x * ...</code> 等共拆分为 <strong>7–8 个独立内核</strong>，每个内核都要从 HBM 读 $4\text{–}8\text{ MB}$ 并写回 $4\text{ MB}$ 中间张量，总计约 $60\text{–}80\text{ MB}$ 显存读写外加 8 次 Kernel Launch，实测 <strong><code>435 µs</code></strong>。</li>
+<li><strong>手写融合 <code>my_gelu_kernel</code></strong>：仅 1 次读（$4\text{ MB}$）+ 1 次写（$4\text{ MB}$）= <strong>$8\text{ MB}$</strong>，全部中间多项式与 <code>tanhf</code> 在 12 个寄存器内完成！算术强度从约 $0.2\text{ FLOP/B}$ 提升至约 $1.5\text{ FLOP/B}$，实测降至 <strong><code>55.9 µs</code></strong>（甚至快于内置 <code>F.gelu</code> 的 <code>61.6 µs</code>）。</li>
+</ul>
+</li>
+</ol>
+<h3 id="43-严格推导naive-matmul-到-t-times-t-shared-memory-tiled-matmul-的算术强度跃迁">4.3 严格推导：Naive Matmul 到 $T \times T$ Shared Memory Tiled Matmul 的算术强度跃迁</h3>
+<p>考虑 FP32（每元素 $4\text{ Bytes}$）矩阵乘法 $C_{H \times W} = M_{H \times K} \cdot N_{K \times W}$，为简化表达式设 $H = W = K = n$：</p>
+<h4>1. 朴素矩阵乘法（<code>simple_matmul_k</code>）</h4>
+<ul>
+<li>每个线程计算输出矩阵的一个元素 $C_{r,c} = \sum_{i=0}^{n-1} M_{r,i} N_{i,c}$；</li>
+<li><strong>浮点运算量</strong>：$n$ 次乘法 + $n$ 次加法 = <strong>$2n\text{ FLOPs}$</strong>（全矩阵共 $2n^3\text{ FLOPs}$）；</li>
+<li><strong>逻辑 Global Memory 流量</strong>（不计 L1/L2 硬件缓存偶然命中）：每轮循环读 1 个 <code>float</code> from $M$、1 个 <code>float</code> from $N$，合计读取 $2n \times 4 = 8n\text{ Bytes}$；末尾写回 $C_{r,c}$ 占 $4\text{ Bytes}$。全矩阵总读取流量高达 <strong>$8n^3\text{ Bytes}$</strong>；</li>
+<li><strong>算术强度</strong>：
+\[I_{\text{naive}} = \frac{2n\text{ FLOPs}}{8n\text{ B} + 4\text{ B}} \xrightarrow{n \gg 1} \frac{2n}{8n} = \mathbf{0.25\text{ FLOP/B}}\]
+在 RTX 3090 上，$0.25\text{ FLOP/B}$ 对应的带宽屋顶算力仅为 $936 \times 0.25 = 234\text{ GFLOP/s}$，连硬件峰值（$35.6\text{ TFLOP/s}$）的 <strong>$0.66\%$</strong> 都不到！</li>
+</ul>
+<h4>2. $T \times T$ Shared Memory 分块矩阵乘法（<code>tiled_matmul_kernel</code>）</h4>
+<p>将一个 $T \times T$ 线程块负责的 $T \times T$ 输出子块沿 $K$ 维切分为 $n / T$ 个阶段（Phases）：</p>
+<ul>
+<li><strong>单阶段（1 个 $K$-Tile）的算术工作量</strong>：块内 $T^2$ 条线程每条执行 $T$ 次 FMA（$2T\text{ FLOPs}$），整个 Block 本阶段共执行：
+\[\text{FLOPs}_{\text{phase}} = T^2 \times 2T = 2T^3\text{ FLOPs}\]</li>
+<li><strong>单阶段的 Global Memory 流量</strong>：块内 $T^2$ 条线程协作从 Global Memory 恰好加载 $1$ 块 $M_{\text{tile}}$（$T^2$ 个 FP32）和 $1$ 块 $N_{\text{tile}}$（$T^2$ 个 FP32）进入片上 Shared Memory：
+\[\text{Bytes}_{\text{phase}} = 2 \times T^2 \times 4\text{ B} = 8T^2\text{ Bytes}\]</li>
+<li><strong>全矩阵 Global Memory 总读取流量</strong>：共 $(n/T)^2$ 个输出块，每块执行 $n/T$ 个阶段：
+\[\text{TotalBytes}_{\text{tiled}} = \left(\frac{n}{T}\right)^2 \cdot \frac{n}{T} \cdot 8T^2 = \mathbf{\frac{8n^3}{T}\text{ Bytes}}\]
+相比朴素实现的 $8n^3\text{ Bytes}$，<strong>Global Memory 流量严格降低了 $T$ 倍！</strong></li>
+<li><strong>分块后的算术强度</strong>：
+\[I_{\text{tiled}}(T) = \frac{2T^3\text{ FLOPs}}{8T^2\text{ Bytes}} = \mathbf{\frac{T}{4}\text{ FLOP/B}}\]</li>
+</ul>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">实现方案（FP32 GEMM）</th>
+<th style="text-align:left">HBM 逻辑读取总量</th>
+<th style="text-align:left">算术强度 $I$</th>
+<th style="text-align:left">RTX 3090 带宽屋顶上限</th>
+<th style="text-align:left">距拐点（$38.0$）差距</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">朴素版 <code>simple_matmul_k</code></td>
+<td style="text-align:left">$8n^3\text{ B}$</td>
+<td style="text-align:left"><strong>$0.25\text{ FLOP/B}$</strong></td>
+<td style="text-align:left">$0.23\text{ TFLOP/s}$</td>
+<td style="text-align:left">$152\times$</td>
+</tr>
+<tr>
+<td style="text-align:left">Shared Mem 分块（$T = 16$）</td>
+<td style="text-align:left">$8n^3 / 16\text{ B}$</td>
+<td style="text-align:left"><strong>$4.0\text{ FLOP/B}$</strong></td>
+<td style="text-align:left">$3.74\text{ TFLOP/s}$</td>
+<td style="text-align:left">$9.5\times$</td>
+</tr>
+<tr>
+<td style="text-align:left">Shared Mem 分块（$T = 32$）</td>
+<td style="text-align:left">$8n^3 / 32\text{ B}$</td>
+<td style="text-align:left"><strong>$8.0\text{ FLOP/B}$</strong></td>
+<td style="text-align:left">$7.49\text{ TFLOP/s}$</td>
+<td style="text-align:left">$4.75\times$</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p><strong>关键推论</strong>：仅靠 1 线程算 1 输出元素的 Shared Memory Tiling，受限于单块最大 1024 线程（即 $T \le 32$），算术强度上限被死锁在 $8.0\text{ FLOP/B}$，仍远低于 RTX 3090 的 $38.0\text{ FLOP/B}$ 拐点！要真正跨过拐点进入 Compute-Bound，必须引入下一讲的 <strong>Thread Coarsening（2D Register Blocking）</strong>，让每个线程计算 $8 \times 8$ 个输出元素，从而在不突破 1024 线程上限的前提下将逻辑 Tile 扩大至 $128 \times 128$（$I = 32\text{ FLOP/B}$）。</p>
+</blockquote>
+<hr>
+<h2 id="五tiled-matmul-双屏障不变量与共享内存工程细节">五、Tiled Matmul 双屏障不变量与共享内存工程细节</h2>
+<h3 id="51-k-loop-中双-syncthreads-屏障防止-raw-与-war-冒险">5.1 K-Loop 中双 <code>__syncthreads()</code> 屏障：防止 RAW 与 WAR 冒险</h3>
+<p>回到课堂中 Thomas 重点提问的 <code>tiled_matmul_kernel</code> 主循环：</p>
+<pre><code class="hljs">for (int K_tileidx = 0; K_tileidx &lt; (k + TILE_SIZE - 1) / TILE_SIZE; K_tileidx++) {
+    // 阶段 A：协作加载第 K_tileidx 轮输入块到 Shared Memory
+    M_tile[ir][ic] = valid_M ? M[...] : 0.f;
+    N_tile[ir][ic] = valid_N ? N[...] : 0.f;
+
+    __syncthreads(); // &lt;--- Barrier 1 (Load -&gt; Compute)
+
+    // 阶段 B：从 Shared Memory 反复读取并执行 TILE_SIZE 次乘加
+    for (int idx = 0; idx &lt; TILE_SIZE; idx++) {
+        res += M_tile[ir][idx] * N_tile[idx][ic];
+    }
+
+    __syncthreads(); // &lt;--- Barrier 2 (Compute -&gt; 下一轮 Load)
+}
+</code></pre>
+<p>同一 Thread Block 内的不同 Warp（例如 $16 \times 16 = 256$ 线程包含 8 个 Warp：Warp 0 至 Warp 7）由 SM 异步独立调度，没有任何隐式步调一致保证。下方时序图严格刻画了缺少任一屏障时发生的硬件数据竞争（Data Race）：</p>
+<pre><code class="hljs language-text">时间轴 (Clock Cycles) ──────────────────────────────────────────────────────────────────────►
+
+            [迭代 p: Load]         B1          [迭代 p: Compute]         B2          [迭代 p+1: Load]
+Warp 0 (快): ──LDG/STS(p)──► ▓▓▓▓▓▓▓▓▓ ──────► ────FMA(读tile p)────► ▓▓▓▓▓▓▓▓▓ ────► ──LDG/STS(p+1)──►
+                               │                                         │
+Warp 7 (慢): ─────LDG/STS(p)───► ▓▓▓ ────────► ────────FMA(读tile p)─────► ▓▓▓ ──────► ───LDG/STS(p+1)─►
+
+[1] 若删去 Barrier 1 (Load -&gt; Compute)：
+    Warp 0 完成 STS(p) 后立即进入 FMA(p)，读取属于 Warp 7 负责填充的 M_tile/N_tile 元素，
+    而此时 Warp 7 尚未写回！ =&gt; 触发 RAW (Read-After-Write，先写后读) 冒险，读到未初始化或上轮脏数据！
+
+[2] 若删去 Barrier 2 (Compute -&gt; 下一轮 Load)：
+    Warp 0 率先完成 FMA(p) 进入第 p+1 轮，立即执行 STS(p+1) 覆写 Shared Memory 中的 M_tile/N_tile；
+    此时慢速的 Warp 7 仍在执行第 p 轮的 FMA(p)！ =&gt; 触发 WAR (Write-After-Read，先读后写) 冒险，
+    Warp 7 读到了第 p+1 轮的新数据并错误地与第 p 轮数据相乘！
+</code></pre>
+<h3 id="52-静态共享内存-vs-动态共享内存配置">5.2 静态共享内存 vs 动态共享内存配置</h3>
+<p>本讲内核采用的是<strong>编译期定长静态声明</strong>，而在通用库（如 PyTorch ATen、CUTLASS、FlashAttention）中经常需要根据运行时矩阵形状或硬件架构动态决定 Tile 大小，此时需使用<strong>动态共享内存</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">维度</th>
+<th style="text-align:left">静态共享内存（Static SMEM）</th>
+<th style="text-align:left">动态共享内存（Dynamic SMEM）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>声明语法</strong></td>
+<td style="text-align:left"><code>__shared__ float M_tile[16][16];</code></td>
+<td style="text-align:left"><code>extern __shared__ float smem[];</code>（内部手动指针切分）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>容量确定时机</strong></td>
+<td style="text-align:left">编译期常量表达式（<code>constexpr</code>）</td>
+<td style="text-align:left">启动期通过第三个 <code>&lt;&lt;&lt;grid, block, smem_bytes&gt;&gt;&gt;</code> 参数传入</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>默认容量上限</strong></td>
+<td style="text-align:left">最大 <strong>48 KiB / Block</strong>（传统架构默认硬上限）</td>
+<td style="text-align:left">默认 48 KiB，但可通过 <code>cudaFuncSetAttribute</code> 解锁至 <strong>100 KB（GA102）/ 164 KB（A100）/ 228 KB（H100）</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>解锁 &gt;48 KiB 必备调用</strong></td>
+<td style="text-align:left">不支持超过 48 KiB 的静态声明</td>
+<td style="text-align:left">必须在启动前调用：<code>cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, bytes)</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>动态切分 <code>M_tile</code> 与 <code>N_tile</code> 的标准写法如下：</p>
+<pre><code class="hljs">extern __shared__ float smem[];
+float* M_tile = smem;                       // 前 T*T 个 float
+float* N_tile = smem + tile_size * tile_size; // 后 T*T 个 float
+// 启动时：tiled_matmul_kernel&lt;&lt;&lt;blocks, tpb, 2 * tile_size * tile_size * sizeof(float)&gt;&gt;&gt;(...)
+</code></pre>
+<div class="callout"><p><strong>工程代码审计：本讲 Notebook 中的两处关键细节与隐蔽陷阱</strong></p>
+<ol>
+<li><strong>切勿在 <code>tiled_matmul_kernel</code> 开头写 <code>if (r &gt;= h || c &gt;= w) return;</code></strong>：
+朴素版 <code>simple_matmul_k</code> 可以直接提前 <code>return</code>，但分块版绝不可以！原因有二：（a）处于边界块内的越界线程虽然最终不写回 <code>out[r*w+c]</code>，但仍负责把 <code>M_tile</code> / <code>N_tile</code> 对应槽位填零，甚至其坐标在另一矩阵维度可能并未越界；（b）更重要的是，<strong><code>__syncthreads()</code> 要求块内所有线程共同抵达</strong>，若有线程提前 <code>return</code> 退出而同块其余线程到达循环内屏障，将直接触发硬件死锁（Deadlock）或未定义行为。因此边界判断只能放在最终写回处 <code>if ((r &lt; h) &amp;&amp; (c &lt; w)) out[r * w + c] = res;</code>。</li>
+<li><strong>源码中的两处小瑕疵（生产代码务必修正）</strong>：
+<ul>
+<li><code>rgb_to_grayscale_out</code> 与 <code>my_gelu_out</code> 中的 <code>TORCH_CHECK((h == output.size(0)) || (w == output.size(1)) || ...)</code> 误用了逻辑或 <code>||</code>（只要一项满足就通过检查），正确逻辑应全部改为 <code>&amp;&amp;</code>。</li>
+<li>矩阵乘基准单元的 <code>%timeit simple_matmul_module.simple_matmul(a, b)</code> 漏写了 <code>torch.cuda.synchronize()</code>。虽然 <code>%timeit</code> 连续提交数千次核函数后可能因 CUDA 命令队列满载产生背压而趋近真实执行时间，但规范的 GPU 计时应当始终采用 <code>torch.cuda.Event(enable_timing=True)</code> 或显式 <code>torch.cuda.synchronize()</code>。</li>
+</ul>
+</li>
+</ol>
+</div>
+<hr>
+<h2 id="六深度推导与工程自测题">六、深度推导与工程自测题</h2>
+<details class="problem-details"><summary>自测题 1：按硬件寄存器粒度精确核算 <code>tiled_matmul_kernel</code> 在 RTX 3090 上的占用率（<code>TILE_SIZE = 16</code> vs <code>32</code>）</summary><div class="details-body"><p><strong>题目</strong>：已知 RTX 3090（GA102, <code>sm_86</code>）单 SM 参数为：最大 1536 线程（48 Warps）、最大 16 Blocks、65,536 个 32-bit 寄存器（按 256 regs/warp 粒度分配）、共享内存配置为 64 KiB（65,536 B）。实测 <code>ptxas</code> 报告 <code>tiled_matmul_kernel</code> 每线程使用 <strong>36 个寄存器</strong>。请分别计算：</p>
+<ol>
+<li>当 <code>TILE_SIZE = 16</code>（每块 256 线程、2048 B SMEM）时，四项资源各自允许多少个 Block？实际 Occupancy 是多少？</li>
+<li>若将 <code>TILE_SIZE</code> 放大到 <code>32</code>（每块 1024 线程、8192 B SMEM），假设每线程仍占 36 个寄存器，四项资源上限与实际 Occupancy 变为多少？若部署在 H100（上限 2048 线程/SM）结果有何变化？</li>
+</ol>
+<p><strong>完整推导</strong>：</p>
+<p>首先计算每 Warp 实际占用的物理寄存器数（按 $G_R = 256$ 向上取整）：</p>
+<p>\[R_{\text{warp}} = \left\lceil \frac{32 \times 36}{256} \right\rceil \times 256 = \left\lceil \frac{1152}{256} \right\rceil \times 256 = 5 \times 256 = 1280\text{ regs/warp}\]</p>
+<p><strong>情形 1：<code>TILE_SIZE = 16</code>（256 线程 = 8 Warps/Block，SMEM = 2048 B/Block）</strong></p>
+<ul>
+<li><strong>Block 数上限</strong>：$B_{\text{blk}} = 16$</li>
+<li><strong>线程/Warp 上限</strong>：$B_{\text{thr}} = \lfloor 48 / 8 \rfloor = \mathbf{6}$</li>
+<li><strong>寄存器上限</strong>：每 Block 消耗 $8 \times 1280 = 10{,}240$ 个寄存器 $\Rightarrow B_{\text{reg}} = \lfloor 65{,}536 / 10{,}240 \rfloor = \mathbf{6}$（注意：若不考虑 256 粒度误算为 $\lfloor 65536 / (256 \times 36) \rfloor = 7$，就会高估寄存器余量！）</li>
+<li><strong>共享内存上限</strong>：$B_{\text{smem}} = \lfloor 65{,}536 / 2048 \rfloor = 32$</li>
+<li><strong>结果</strong>：$B_{\text{active}} = \min(16, 6, 6, 32) = \mathbf{6\text{ blocks}}$，活跃 Warp $= 6 \times 8 = 48 / 48$，<strong>理论占用率 = $100\%$</strong>。</li>
+</ul>
+<p><strong>情形 2：<code>TILE_SIZE = 32</code>（1024 线程 = 32 Warps/Block，SMEM = 8192 B/Block）</strong></p>
+<ul>
+<li><strong>在 RTX 3090（GA102）上</strong>：
+<ul>
+<li>线程上限：$\lfloor 48 / 32 \rfloor = \mathbf{1}$；</li>
+<li>寄存器上限：每 Block 消耗 $32 \times 1280 = 40{,}960$ regs $\Rightarrow \lfloor 65{,}536 / 40{,}960 \rfloor = \mathbf{1}$；</li>
+<li>SMEM 上限：$\lfloor 65{,}536 / 8192 \rfloor = 8$；</li>
+<li><strong>结果</strong>：仅能驻留 <strong>1 个 Block（32/48 Warps）</strong>，<strong>占用率反而从 $100\%$ 跌至 $66.7\%$</strong>！同时受线程与寄存器双重限制（即便寄存器降到 32，线程上限 <code>1536 / 1024 = 1</code> 依然把占用率锁死在 66.7%）。</li>
+</ul>
+</li>
+<li><strong>在 H100（2048 线程 = 64 Warps/SM）上</strong>：
+<ul>
+<li>线程上限升为 $\lfloor 64 / 32 \rfloor = 2$，但 <strong>36 寄存器仍导致每 Block 需 40,960 regs</strong>，$\lfloor 65{,}536 / 40{,}960 \rfloor = \mathbf{1}$，瓶颈从线程转移为寄存器文件（占用率仅 $32/64 = 50\%$）！只有用 <code>__launch_bounds__(1024, 2)</code> 将每线程寄存器压至 $\le 32$（使每 Warp 降至 1024 regs、每 Block 32,768 regs）且不引发严重 Spilling，才能在 H100 上塞进 2 个 Block 达到 $100\%$ 占用率。</li>
+</ul>
+</li>
+</ul>
+</div></details>
+<details class="problem-details"><summary>自测题 2：如何在保证正确性的前提下消除 K-Loop 中的第二个 <code>__syncthreads()</code>？双缓冲（Double Buffering）的硬件代价是什么？</summary><div class="details-body"><p><strong>题目</strong>：在标准单缓冲 <code>tiled_matmul_kernel</code> 中，每次 $K$-Tile 迭代都需要 2 次 <code>__syncthreads()</code>（1 次防 RAW，1 次防 WAR）。能否通过<strong>双缓冲（Double Buffering / Ping-Pong Buffering）</strong>将循环内的同步次数减半，甚至重叠访存与计算？请推导其机制与资源代价。</p>
+<p><strong>解答</strong>：</p>
+<ol>
+<li><strong>为什么单缓冲必须有 Barrier 2</strong>：因为迭代 $p+1$ 的全局加载直接覆写了迭代 $p$ 正在读取的同一片物理共享内存地址（WAR 冒险）。</li>
+<li><strong>双缓冲消除 WAR 冒险</strong>：在 Shared Memory 中分配两套互不重叠的缓冲区 <code>M_tile[2][T][T]</code> 与 <code>N_tile[2][T][T]</code>：
+<ul>
+<li><strong>Prologue（序言）</strong>：进入主循环前，先异步加载第 0 块数据到 <code>buf = 0</code>，执行一次 <code>__syncthreads()</code>；</li>
+<li><strong>主循环（迭代 $p$）</strong>：
+<ul>
+<li>在使用 <code>buf = p &amp; 1</code> 进行乘加计算的同时（或之前），向<strong>另一块缓冲区 <code>next = (p + 1) &amp; 1</code></strong> 发射第 $p+1$ 块的异步加载（Ampere+ 支持硬件指令 <code>cp.async</code> 直接从 Global Memory 绕过寄存器写入 Shared Memory）；</li>
+<li>由于写的是 <code>next</code> 而读的是 <code>buf</code>，二者物理地址无交集，<strong>WAR 冒险彻底消除</strong>！</li>
+<li>在循环末尾仅需 <strong>1 次屏障同步</strong>（确保 <code>next</code> 缓冲区的加载全部完成且所有 Warp 已读完 <code>buf</code>，以便下下轮复用 <code>buf</code>）。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>硬件代价与权衡</strong>：
+<ul>
+<li><strong>Shared Memory 容量翻倍</strong>：从 $8T^2\text{ B}$ 增至 $16T^2\text{ B}$（若采用 $S$-stage 软件流水线则为 $8 S T^2\text{ B}$），在高 Tile 尺寸下可能压低 SM Occupancy；</li>
+<li><strong>寄存器压力上升</strong>：若不使用 <code>cp.async</code>，提前加载下一块数据需在寄存器中暂存预取值，增加寄存器消耗。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>自测题 3：理论推导证明 $T=16$ 将 HBM 流量降低了 16 倍，为何 Notebook 实测仅从 <code>934 µs</code> 提速至 <code>707 µs</code>（仅 1.32×）？</summary><div class="details-body"><p><strong>题目</strong>：在 $1024 \times 1024$ FP32 矩阵乘法中，<code>tiled_matmul_kernel</code>（<code>T = 16</code>）理论上将逻辑 HBM 读取减少了 $16\times$，但 RTX 3090 实测耗时仅从 <code>934 µs</code> 降至 <code>707 µs</code>（算力仅 $\dfrac{2 \times 1024^3}{707 \times 10^{-6}} \approx 3.04\text{ TFLOP/s}$，不到峰值 $35.6\text{ TFLOP/s}$ 的 $8.5\%$）。请从硬件微架构层逐一拆解四大根本原因。</p>
+<p><strong>深度硬件诊断</strong>：</p>
+<ol>
+<li><strong>朴素版 <code>simple_matmul_k</code> 并非真正完全命中 HBM —— 它受益于 L1/L2 硬件缓存</strong>：
+$1024 \times 1024$ FP32 矩阵仅占 $4\text{ MB}$，两个输入矩阵合计 $8\text{ MB}$，而 RTX 3090 拥有 <strong>6 MB 统一 L2 Cache</strong> 以及每 SM 最高 128 KB 的 L1 Cache。同一 Warp 的 32 条线程（在 $16 \times 16$ 块中分属两行）访问 <code>m[r*k+i]</code> 时广播命中 L1，访问 <code>n[i*w+c]</code> 时连续 16 列自然合并且被相邻行块在 L2 中复用。因此朴素版实际已吃掉了大部分缓存红利，并非裸奔 $0.25\text{ FLOP/B}$。</li>
+<li><strong>算术强度仍严重低于硬件拐点</strong>：
+如第四节所证，$T = 16$ 的理论算术强度仅为 $I = 16 / 4 = 4.0\text{ FLOP/B}$，对应 RTX 3090 带宽屋顶上限是 $936 \times 4.0 = 3.74\text{ TFLOP/s}$。实测 <strong><code>3.04 TFLOP/s</code></strong> 实际上已经跑到了该分块算法带宽理论屋顶的 <strong>$81\%$</strong>！</li>
+<li><strong>共享内存带宽成为新的内部瓶颈（SMEM-Bound）</strong>：
+观察内层计算循环 <code>res += M_tile[ir][idx] * N_tile[idx][ic];</code>：每执行 <strong>1 次 FMA（2 FLOPs）</strong>，就要发射 <strong>2 条 32-bit 共享内存加载指令（<code>LDS</code>，8 Bytes）</strong>！单个 SM 的 Shared Memory 带宽约为 $32\text{ banks} \times 4\text{ B/cycle} = 128\text{ B/cycle}$，每周期最多支撑 $128 / 8 = 16$ 条线程完成 2 次 <code>LDS</code>，即最多喂饱 $16\text{ FMA/cycle}$——而单个 GA102 SM 拥有 <strong>128 个 FP32 FMA 单元</strong>！因此仅看 SMEM 到寄存器的搬运速率，就将单 SM 算力硬封顶在峰值的 $16 / 128 = 12.5\%$（约 $4.4\text{ TFLOP/s}$）以内！</li>
+<li><strong>缺少线程粗化（Thread Coarsening / 2D Register Blocking）与外积复用</strong>：
+要同时打破“HBM 算术强度天花板”和“SMEM <code>LDS</code> 带宽天花板”，必须在下一讲（Lecture 5）中把数据再往上提一级——进入<strong>寄存器文件（Register File）</strong>，让每条线程计算一个 $T_M \times T_N$（如 $8 \times 8$）的微块：每读入 $T_M$ 个 $M$ 元素与 $T_N$ 个 $N$ 元素（$4(T_M + T_N)$ B 的 <code>LDS</code>），即可执行 $T_M \cdot T_N$ 次 FMA（$2 T_M T_N$ FLOPs），将 SMEM 计算访存比从 $0.25$ 一举拉升至 $\dfrac{T_M T_N}{2(T_M + T_N)} = 2.0\text{ FLOP/B}_{\text{smem}}$，彻底释放 FP32 乃至 Tensor Core 的全部算力。</li>
+</ol>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-003/"><span class="pager-dir">← 上一讲 (L03)</span><span class="pager-title">L03 Getting Started With CUDA</span></a>
+        <a class="pager-card next" href="../lecture-005/"><span class="pager-dir">下一讲 (L05) →</span><span class="pager-title">L05 CUDA Matmul 进阶</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一系统栈定位与知识地图">一、系统栈定位与知识地图</a></li><li class="toc-h2"><a href="#二sm-微架构解剖与基于利特尔法则littles-law的延迟隐藏">二、SM 微架构解剖与基于利特尔法则（Little's Law）的延迟隐藏</a></li><li class="toc-h3"><a href="#21-ga102rtx-3090sm-四分区物理拓扑">2.1 GA102（RTX 3090）SM 四分区物理拓扑</a></li><li class="toc-h3"><a href="#22-用利特尔法则littles-law定量推导延迟隐藏">2.2 用利特尔法则（Little's Law）定量推导延迟隐藏</a></li><li class="toc-h2"><a href="#三sm-占用率四维资源约束与交互实验">三、SM 占用率四维资源约束与交互实验</a></li><li class="toc-h3"><a href="#31-硬件精确约束方程含分配粒度对齐">3.1 硬件精确约束方程（含分配粒度对齐）</a></li><li class="toc-h3"><a href="#32-交互计算器探索-sm-资源瓶颈与占用率悬崖">3.2 交互计算器：探索 SM 资源瓶颈与占用率悬崖</a></li><li class="toc-h3"><a href="#33-读懂-ptxas---ptxas-options-v-编译器诊断报告">3.3 读懂 ptxas --ptxas-options=-v 编译器诊断报告</a></li><li class="toc-h3"><a href="#34-warp-divergence-的两代硬件机制与谓词化加载">3.4 Warp Divergence 的两代硬件机制与谓词化加载</a></li><li class="toc-h2"><a href="#四roofline-性能模型与算术强度的数学跃迁">四、Roofline 性能模型与算术强度的数学跃迁</a></li><li class="toc-h3"><a href="#41-从延迟隐藏到-roofline-包络线">4.1 从延迟隐藏到 Roofline 包络线</a></li><li class="toc-h3"><a href="#42-案例复盘rgb2gray-与-gelu-融合的实测拆解">4.2 案例复盘：rgb2gray 与 GELU 融合的实测拆解</a></li><li class="toc-h3"><a href="#43-严格推导naive-matmul-到-t-times-t-shared-memory-tiled-matmul-的算术强度跃迁">4.3 严格推导：Naive Matmul 到 $T \times T$ Shared Memory Tiled Matmul 的算术强度跃迁</a></li><li class="toc-h2"><a href="#五tiled-matmul-双屏障不变量与共享内存工程细节">五、Tiled Matmul 双屏障不变量与共享内存工程细节</a></li><li class="toc-h3"><a href="#51-k-loop-中双-syncthreads-屏障防止-raw-与-war-冒险">5.1 K-Loop 中双 __syncthreads() 屏障：防止 RAW 与 WAR 冒险</a></li><li class="toc-h3"><a href="#52-静态共享内存-vs-动态共享内存配置">5.2 静态共享内存 vs 动态共享内存配置</a></li><li class="toc-h2"><a href="#六深度推导与工程自测题">六、深度推导与工程自测题</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

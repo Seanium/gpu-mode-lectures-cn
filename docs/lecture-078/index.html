@@ -1,0 +1,1182 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 78: Iris — 用 Triton 实现原生多 GPU 对称内存编程 · 完整讲义版 · GPU MODE</title>
+  <meta name="description" content="Muhammad Awad, Muhammad Osama &amp; Brandon Potter · 单核计算通信融合、对称堆与细粒度多卡 GEMM+AllReduce" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>完整讲义版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lecture-078/" class="">交互精学版</a>
+        <a href="./" class="active">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_078" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link active" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L78 · 完整讲义版</div>
+        <h1 class="chapter-title">Lecture 78: Iris — 用 Triton 实现原生多 GPU 对称内存编程</h1>
+        <p class="chapter-subtitle">Muhammad Awad, Muhammad Osama &amp; Brandon Potter · 单核计算通信融合、对称堆与细粒度多卡 GEMM+AllReduce</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_078" target="_blank" rel="noopener">gpu-mode/lectures/lecture_078 ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lecture-078/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲由 AMD Research and Advanced Development（RAD）团队的 <strong>Muhammad Awad</strong>、<strong>Muhammad Osama</strong> 与 <strong>Brandon Potter</strong> 主讲，主题为 <strong>Iris: First-Class Multi-GPU Programming Experience in Triton（在 Triton 中提供一等公民级的多 GPU 编程体验）</strong>。课程深入剖析了传统 PyTorch + RCCL/NCCL 多卡编程在主机控制路径、流同步屏障与中间缓冲区上的根本瓶颈，系统介绍了仅用 <strong>370 行核心代码</strong>即可在 Triton 中实现 OpenSHMEM/NVSHMEM 风格远程内存访问（RMA）的开源框架 <strong>Iris</strong>（<code>github.com/ROCm/iris</code>）。内容完整覆盖 Iris 的对称堆（Symmetric Heap）与 PGAS 虚拟地址翻译机制、<code>load</code>/<code>store</code> 跨卡带宽实测、多作用域原子原语、单页多 GPU 生产者-消费者范例、四类 GEMM + All-Scatter 融合/非融合模式（Unfused Bulk-Synchronous、Unfused Producer-Consumer、Fused Sequential、Fused Workgroup-Specialized）的完整 Triton 实现与 8 卡加速比评测，以及面向多节点 RDMA 的 Scale-Out 内存模型规划。</p>
+<hr>
+<h2 id="一背景动机与范式跃迁从粗粒度集合通信到-triton-原生-rmaslides-14">一、背景动机与范式跃迁：从粗粒度集合通信到 Triton 原生 RMA（Slides 1–4）</h2>
+<h3 id="11-iris-项目定位与核心设计目标slides-12">1.1 Iris 项目定位与核心设计目标（Slides 1–2）</h3>
+<p><strong>Iris</strong>（开源地址：<code>github.com/ROCm/iris</code>，<code>import iris</code>）是一个基于 Triton 构建的开源多 GPU <strong>远程内存访问（Remote Memory Access, RMA；注：跨节点 RDMA 支持正在开发中）</strong> 框架，其核心实现仅包含 <strong>370 行代码</strong>。Iris 在 Triton 生态内部直接提供类似 OpenSHMEM / NVSHMEM / rocSHMEM 的编程接口，核心目标包括：</p>
+<ol>
+<li><strong>让多 GPU 编程成为 Triton 的一等公民（First-Class Citizen）</strong>：在完整保留 Triton 原有可编程性与单卡性能的前提下，将跨卡通信直接下沉为设备端原生原语；</li>
+<li><strong>提供高度一致的宿主端与设备端抽象</strong>：宿主端（Host-side）遵循 PyTorch 风格的张量分配与构造接口，设备端（Device-side）遵循 Triton 风格的显存读写与原子操作接口。</li>
+</ol>
+<p>在运行形态上，CPU 只需在初始化后向多张 GPU（如 GPU1、GPU2、GPU3）一次性启动融合核函数，各 GPU 即可在核函数内部直接通过高速互联（如 AMD Infinity Fabric / xGMI 或 NVIDIA NVLink）交换数据块，无需在通信与计算之间反复返回主机侧协调。</p>
+<h3 id="12-传统多-gpu-范式contemporary-approachslide-3">1.2 传统多 GPU 范式：Contemporary Approach（Slide 3）</h3>
+<p>当前主流的 PyTorch + RCCL/NCCL 多 GPU 编程范式采用<strong>主机发起的粗粒度集合通信（Host-Initiated Bulk-Synchronous Collective Communication）</strong>架构。其典型的宿主线程调度与 RCCL 集合通信核结构如下：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-comment">// MAIN CPU THREAD</span>
+torch.cuda.<span class="hljs-built_in">set_device</span>(rank);
+A_KERNEL&lt;&lt;&lt;..., stream&gt;&gt;&gt;(buf);
+RCCL&lt;&lt;&lt;...&gt;&gt;&gt;(buf);
+B_KERNEL&lt;&lt;&lt;..., stream&gt;&gt;&gt;(buf);
+
+<span class="hljs-comment">// RCCL COMM KERNEL</span>
+<span class="hljs-comment">// Per workgroup</span>
+<span class="hljs-keyword">for</span> (step in collective_schedule) {
+    <span class="hljs-built_in">post_peer</span>();
+    <span class="hljs-built_in">wait_peer</span>();
+}
+</code></pre>
+<p>这一传统范式具有以下结构性特征与性能瓶颈：</p>
+<ul>
+<li><strong>CPU 发起通信控制路径（CPU initiates communication control path）</strong>：
+<ul>
+<li>主机与设备之间的同步依赖专用的 <strong>GPU-CPU 通道操作（GPU-CPU Channel Operations）</strong>；</li>
+<li>整个计算-通信流程被严格划分为<strong>块同步（Bulk-Synchronous）</strong>阶段：必须先完整执行 <code>A_KERNEL</code>，经过流同步（Stream Synchronize）后由 CPU 触发 <code>RCCL</code> 核执行多步集合调度（<code>post_peer()</code> / <code>wait_peer()</code>），再经过一次流同步后才能启动依赖通信结果的 <code>B_KERNEL</code>。</li>
+</ul>
+</li>
+<li><strong>无法提前启动远程通信</strong>：由于 GPU 核函数之间存在显式的流同步边界，即使 <code>A_KERNEL</code> 中最早完成的一批输出分块（Tile）已经就绪，远程设备通信也必须等待整个 <code>A_KERNEL</code> 全部结束才能开始，导致计算单元与跨卡互联链路在串行阶段交替闲置。</li>
+</ul>
+<h3 id="13-iris-范式world-of-irisslide-4">1.3 Iris 范式：World of Iris（Slide 4）</h3>
+<p>在 <strong>Iris</strong> 范式下，多卡计算与通信被统一编排进同一个 GPU 核函数，宿主端只需执行单次核函数启动：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-comment">// MAIN CPU THREAD</span>
+torch.cuda.<span class="hljs-built_in">set_device</span>(rank);
+FUSED_KERNEL&lt;&lt;&lt;..., stream&gt;&gt;&gt;(buf);
+
+<span class="hljs-comment">// IRIS COMM + COMP KERNEL</span>
+<span class="hljs-comment">// Per workgroup</span>
+<span class="hljs-built_in">compute</span>();
+<span class="hljs-keyword">if</span> (need_to_put_to_peer) {
+    <span class="hljs-built_in">store</span>(dst, data, peer);
+}
+<span class="hljs-built_in">compute</span>();
+<span class="hljs-keyword">if</span> (need_to_get_from_peer) {
+    data = <span class="hljs-built_in">load</span>(src, peer);
+}
+</code></pre>
+<p>Iris 范式从根源上重塑了多 GPU 执行模型，带来以下核心优势：</p>
+<ul>
+<li><strong>GPU 发起通信控制路径（GPU initiates communication control path）</strong>：支持<strong>动态通信阶段（Dynamic communication phases）</strong>，控制流完全驻留在 GPU 工作组内部；</li>
+<li><strong>消除中间缓冲区（No intermediate buffers）</strong>：数据绕过集合通信库内部的临时 staging buffer，直接写入目标应用的最终张量显存中；</li>
+<li><strong>数据一经产出立即启动远程通信（Remote device communication may begin as soon as data is produced）</strong>：
+<ul>
+<li>天然适配基于分块（Tiled）的矩阵与注意力算法；</li>
+<li>天然支持按工作组划分通信/计算角色的<strong>特化分工（Partitioned communication / computation schemes with specialized roles）</strong>。</li>
+</ul>
+</li>
+</ul>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">对比维度</th>
+<th style="text-align:left">传统范式（PyTorch + RCCL/NCCL）</th>
+<th style="text-align:left">Iris 范式（Triton 原生 RMA）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>通信控制路径发起方</strong></td>
+<td style="text-align:left">CPU 主线程（经由 GPU-CPU Channel 同步）</td>
+<td style="text-align:left">GPU 设备端工作组直接发起</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>执行同步模型</strong></td>
+<td style="text-align:left">块同步（Bulk-Synchronous），核间存在流同步屏障</td>
+<td style="text-align:left">动态细粒度同步，支持分块级流水与异步重叠</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>中间缓冲区开销</strong></td>
+<td style="text-align:left">需要集合通信库的内部通道/暂存缓冲</td>
+<td style="text-align:left">无中间缓冲，数据直写对端应用显存</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>远程传输启动时机</strong></td>
+<td style="text-align:left">必须等待上游完整计算核结束</td>
+<td style="text-align:left">单个输出 Tile 计算完成即可立即发送</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>架构适配性</strong></td>
+<td style="text-align:left">固定集合调度表（Ring / Tree 等）</td>
+<td style="text-align:left">适配分块算法、生产者-消费者及工作组特化</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="二iris-架构设计支柱与核心-api-体系slides-514">二、Iris 架构设计支柱与核心 API 体系（Slides 5–14）</h2>
+<h3 id="21-四大架构支柱slides-510">2.1 四大架构支柱（Slides 5–10）</h3>
+<p>Iris 的系统架构围绕四个核心维度构建：</p>
+<ol>
+<li><strong>专家级极简工程实现（Designed by Experts, Built for Scale）</strong>：
+<ul>
+<li>由 GPU 架构与分布式计算专家从零构建；</li>
+<li><strong>极简依赖</strong>：仅依赖 <strong>Triton、PyTorch 与 HIP Runtime</strong>，不引入任何额外重型框架或第三方分布式运行时。</li>
+</ul>
+</li>
+<li><strong>清晰贴合直觉的抽象层（Clean Abstractions）</strong>：
+<ul>
+<li>完全在 <strong>Python</strong> 中实现完整的<strong>对称堆（Symmetric Heap）</strong>管理；</li>
+<li>宿主端提供 <strong>PyTorch 风格</strong>的张量分配与初始化 API；</li>
+<li>设备端提供 <strong>Triton 风格</strong>的 <code>load</code>、<code>store</code> 与 <code>atomic</code> 远程访存原语。</li>
+</ul>
+</li>
+<li><strong>计算与通信深度协同（Communication + Computation）</strong>：
+<ul>
+<li>内置设备端集合通信示例（Broadcast、Scatter、Reduce 等）；</li>
+<li>提供多种锁（Lock）变体以支撑细粒度计算-通信重叠；</li>
+<li>通过工作组特化（Workgroup Specialization）实现细粒度 GEMM + 通信重叠。</li>
+</ul>
+</li>
+<li><strong>面向扩展的设计（Scalable by Design）</strong>：
+<ul>
+<li>完整支持单机多卡 <strong>Scale-Up</strong>（节点内全互联多 GPU）；</li>
+<li>多机 <strong>Scale-Out</strong>（跨节点 RDMA 后端）正在持续开发中。</li>
+</ul>
+</li>
+</ol>
+<h3 id="22-宿主端pytorch-风格对称张量构造-apislides-1113">2.2 宿主端：PyTorch 风格对称张量构造 API（Slides 11–13）</h3>
+<p>Iris 宿主端接口几乎无缝复刻了 PyTorch 的张量工厂方法，所有创建的张量底层均分配在 <strong>Iris 对称堆（Symmetric Heap）</strong> 上，从而天然具备跨 GPU 直接寻址能力。以 <code>iris.full</code> 为例，其完整签名与文档说明如下：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">full</span>(<span class="hljs-params">
+    self,
+    size,
+    fill_value,
+    *,
+    out=<span class="hljs-literal">None</span>,
+    dtype=<span class="hljs-literal">None</span>,
+    layout=torch.strided,
+    device=<span class="hljs-literal">None</span>,
+    requires_grad=<span class="hljs-literal">False</span>,
+</span>):
+    <span class="hljs-string">&quot;&quot;&quot;
+    Creates a tensor of size `size` filled with `fill_value`.
+    The tensor&#x27;s dtype is inferred from `fill_value`.
+    The tensor is allocated on the Iris symmetric heap.
+
+    Args:
+        size (int...): a list, tuple, or torch.Size of integers defining the
+            shape of the output tensor.
+        fill_value (Scalar): the value to fill the output tensor with.
+
+    Keyword Arguments:
+        out (Tensor, optional): the output tensor.
+        dtype (torch.dtype, optional): the desired data type of returned tensor.
+            Default: if None, uses a global default (see torch.set_default_dtype()).
+        layout (torch.layout, optional): the desired layout of returned Tensor.
+            Default: torch.strided. Note: Iris tensors always use `torch.strided`
+            regardless of this parameter.
+        device (torch.device, optional): the desired device of returned tensor.
+            Default: if None, uses the current device for the default tensor type.
+        requires_grad (bool, optional): If autograd should record operations on the
+            returned tensor. Default: False.
+    &quot;&quot;&quot;</span>
+</code></pre>
+<p>除 <code>full(...)</code> 外，Iris 还提供完整的 PyTorch 风格张量创建接口族：</p>
+<ul>
+<li><code>iris.ones(...)</code></li>
+<li><code>iris.zeros(...)</code></li>
+<li><code>iris.zero_like(...)</code></li>
+<li><code>iris.arange(...)</code></li>
+<li><code>iris.linspace(...)</code>（原幻灯片写作 <code>iris.linespace(...)</code>）</li>
+<li><code>iris.empty(...)</code></li>
+<li><code>iris.randint(...)</code></li>
+<li><code>iris.rand(...)</code></li>
+<li><code>iris.randn(...)</code></li>
+</ul>
+<blockquote>
+<p><strong>工程细节提示</strong>：如 <code>full</code> 文档所述，无论用户传入何种 <code>layout</code> 参数，Iris 在对称堆上分配的张量始终采用 <code>torch.strided</code> 步长内存布局，以保证跨设备偏移计算的确定性。</p>
+</blockquote>
+<h3 id="23-设备端triton-风格-load-与-store-远程访存原语slide-14">2.3 设备端：Triton 风格 <code>load</code> 与 <code>store</code> 远程访存原语（Slide 14）</h3>
+<p>在 Triton 设备核函数（<code>@triton.jit</code>）内部，Iris 将跨卡远程读写封装为与 <code>tl.load</code> / <code>tl.store</code> 高度相似的 <code>iris.load</code> 与 <code>iris.store</code> 原语：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">load</span>(<span class="hljs-params">pointer, to_rank, from_rank, heap_bases, mask=<span class="hljs-literal">None</span></span>):
+    <span class="hljs-string">&quot;&quot;&quot;
+    Loads a value from the specified memory location and rank.
+
+    Args:
+        pointer (int): The source pointer.
+        to_rank (int): The current rank.
+        from_rank (int): The rank to load data from.
+        heap_bases (int): The heap bases.
+        mask (Optional[tl.tensor], optional): A boolean tensor
+            used to guard memory accesses.
+
+    Returns:
+        Any: The loaded value.
+    &quot;&quot;&quot;</span>
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">store</span>(<span class="hljs-params">pointer, value, from_rank, to_rank, heap_bases, mask=<span class="hljs-literal">None</span></span>):
+    <span class="hljs-string">&quot;&quot;&quot;
+    Writes data to the specified memory location and rank.
+
+    Args:
+        pointer (int): The destination pointer.
+        value (Any): The value to be written.
+        from_rank (int): The current rank.
+        to_rank (int): The rank to store into.
+        heap_bases (int): The heap bases.
+        mask (Optional[tl.tensor], optional): A boolean tensor
+            used to guard memory accesses. Defaults to None.
+
+    Returns:
+        None
+    &quot;&quot;&quot;</span>
+</code></pre>
+<p>务必注意两个 API 中 <code>from_rank</code> 与 <code>to_rank</code> 围绕<strong>当前发起请求的 GPU（GPU 0）</strong>的参数顺序与硬件事务方向：</p>
+<ul>
+<li><strong><code>load(pointer, to_rank, from_rank, heap_bases, mask=None)</code></strong>：数据流向是从远端 <code>from_rank</code>（GPU 1）读取到当前执行的 <code>to_rank</code>（GPU 0）。执行时 GPU 0 向 GPU 1 发出远程读请求，再由 GPU 1 将数据返回至 GPU 0 的寄存器。</li>
+<li><strong><code>store(pointer, value, from_rank, to_rank, heap_bases, mask=None)</code></strong>：数据流向是从当前执行的 <code>from_rank</code>（GPU 0）直接单向写入远端 <code>to_rank</code>（GPU 1）的对称堆地址中。</li>
+</ul>
+<hr>
+<h2 id="三对称堆symmetric-heap与远程地址翻译实测slides-1522">三、对称堆（Symmetric Heap）与远程地址翻译实测（Slides 15–22）</h2>
+<h3 id="31-pgas-与-iris-对称堆内存模型slide-15">3.1 PGAS 与 Iris 对称堆内存模型（Slide 15）</h3>
+<p>Iris 的底层内存模型采用经典的<strong>分区全局地址空间（Partitioned Global Address Space, PGAS）</strong>抽象——<strong>对称堆（Symmetric Heap）</strong>。其核心思想是：<strong>任意进程（Rank）都仅需两个偏移量，即可在设备端直接计算出任意对称变量在目标远端进程虚拟地址空间中的真实指针</strong>：</p>
+<ol>
+<li>目标进程的对称堆基址在其虚拟地址空间中的偏移（Heap Base）；</li>
+<li>该对称变量在对称堆内部的相对字节偏移（SymHeap Offset）。</li>
+</ol>
+<p>为保证该不变式成立，对称堆遵循两条系统约束：</p>
+<ul>
+<li>对称变量的分配例程必须是<strong>集体操作（Collective）</strong>，或者其堆内偏移在各进程间预先已知；</li>
+<li>初始化阶段必须在所有参与进程间通过 <code>all_gather</code> 收集并共享所有进程的堆基址数组（<code>heap_bases</code>），并建立跨卡虚拟内存访问映射（P2P / IPC 映射）。</li>
+</ul>
+<p>幻灯片以 3 个进程（Process 0、Process 1、Process 2）共同分配对称张量 <code>TENSOR_X</code> 为例展示了地址布局：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">进程</th>
+<th style="text-align:center">虚拟地址空间起始</th>
+<th style="text-align:center">对称堆基址（Heap Base）</th>
+<th style="text-align:center"><code>TENSOR_X</code> 堆内偏移（SymHeap Offset）</th>
+<th style="text-align:center"><code>TENSOR_X</code> 真实虚拟地址</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Process 0 (<code>P0</code>)</strong></td>
+<td style="text-align:center"><code>0x0</code></td>
+<td style="text-align:center"><code>0xFFFCABC0</code></td>
+<td style="text-align:center"><code>0x448</code></td>
+<td style="text-align:center"><code>0xFFFCB008</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Process 1 (<code>P1</code>)</strong></td>
+<td style="text-align:center"><code>0x0</code></td>
+<td style="text-align:center"><code>0xFFFC0420</code></td>
+<td style="text-align:center"><code>0x448</code></td>
+<td style="text-align:center"><code>0xFFFC0868</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Process 2 (<code>P2</code>)</strong></td>
+<td style="text-align:center"><code>0x0</code></td>
+<td style="text-align:center"><code>0xFFFB5140</code></td>
+<td style="text-align:center"><code>0x448</code></td>
+<td style="text-align:center"><code>0xFFFB5588</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>可以看到，尽管不同进程的操作系统/运行时为各自的对称堆分配了不同的虚拟基址（<code>0xFFFCABC0</code>、<code>0xFFFC0420</code>、<code>0xFFFB5140</code>），但由于对称分配保证了 <code>TENSOR_X</code> 在各进程对称堆内的相对偏移严格相同（均为 <code>0x448</code>），任意 GPU 只需用本地指针减去本地堆基址，再加上目标 GPU 的堆基址，即可零通信开销地定位远端 <code>TENSOR_X</code>。</p>
+<h3 id="32-load-与-translate-的-triton-完整实现slides-1621">3.2 <code>load</code> 与 <code>__translate</code> 的 Triton 完整实现（Slides 16–21）</h3>
+<p>Iris 的远程 <code>load</code> 及其核心地址翻译函数 <code>__translate</code> 的完整 Triton 代码如下：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">load</span>(<span class="hljs-params">pointer, to_rank, from_rank, heap_bases, mask=<span class="hljs-literal">None</span></span>):
+    translated_ptr = __translate(pointer, to_rank, from_rank, heap_bases)
+    result = tl.load(translated_ptr, mask=mask)
+    <span class="hljs-keyword">return</span> result
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">__translate</span>(<span class="hljs-params">ptr, from_rank, to_rank, heap_bases</span>):
+    from_base = tl.load(heap_bases + from_rank)
+    to_base = tl.load(heap_bases + to_rank)
+    offset = tl.cast(ptr, tl.uint64) - from_base
+    to_base_byte = tl.cast(to_base, tl.pointer_type(tl.int8))
+    translated_ptr_byte = to_base_byte + offset
+    translated_ptr = tl.cast(translated_ptr_byte, ptr.dtype)
+    <span class="hljs-keyword">return</span> translated_ptr
+</code></pre>
+<p>以 GPU 0（<code>P0</code>，当前 rank，堆基址 <code>0xFFFCABC0</code>）从 GPU 1（<code>P1</code>，源 rank，堆基址 <code>0xFFFC0420</code>）加载偏移为 <code>0x448</code> 的张量为例，整个 <code>__translate</code> 与访存过程严格分为四个步骤（Slides 18–21）：</p>
+<ol>
+<li><strong>加载堆基址（Load heap bases）</strong>：从设备端数组 <code>heap_bases</code> 中读取本地基址 <code>from_base</code>（<code>0xFFFCABC0</code>）与目标端基址 <code>to_base</code>（<code>0xFFFC0420</code>）；</li>
+<li><strong>计算当前 Rank 的堆内字节偏移（Compute offset on current rank）</strong>：将本地指针 <code>ptr</code> 转为 <code>tl.uint64</code> 后减去 <code>from_base</code>，得到字节偏移 <code>offset = 0x448</code>；</li>
+<li><strong>将偏移量加到目标堆基址（Add offset to destination's heap base）</strong>：先将 <code>to_base</code> 强转为字节指针类型 <code>tl.pointer_type(tl.int8)</code>，再执行 <code>to_base_byte + offset</code>，确保按 1 字节步长精确加上字节偏移，避免受张量元素位宽（如 FP16/FP32）倍乘干扰；</li>
+<li><strong>还原指针类型并执行原生 <code>tl.load</code></strong>：将 <code>translated_ptr_byte</code> 强转回原始类型 <code>ptr.dtype</code>，直接调用 Triton 标准 <code>tl.load(translated_ptr, mask=mask)</code>，由硬件经由高速互联直接读取目标 GPU 显存。</li>
+</ol>
+<h3 id="33-8-卡-load-amp-store-全互联性能实测slide-22">3.3 8 卡 <code>load</code> &amp; <code>store</code> 全互联性能实测（Slide 22）</h3>
+<p>课程展示了在 8-GPU 节点（GPU <code>00</code> 至 <code>07</code>）上使用 Iris 设备端 <code>load</code> 与 <code>store</code> 原语进行全对全（8×8）带宽压测的结果。纵轴为源 GPU（Source GPU），横轴为目标 GPU（Destination GPU），数值为<strong>相对于硬件实测可达的 HBM（对角线本地访问）与 xGMI（非对角线跨卡访问）带宽的归一化百分比（Normalized Bandwidth %）</strong>：</p>
+<h4><code>iris.load</code> 8×8 归一化带宽矩阵（%）</h4>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">Src \ Dst</th>
+<th style="text-align:center">00</th>
+<th style="text-align:center">01</th>
+<th style="text-align:center">02</th>
+<th style="text-align:center">03</th>
+<th style="text-align:center">04</th>
+<th style="text-align:center">05</th>
+<th style="text-align:center">06</th>
+<th style="text-align:center">07</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><strong>00</strong></td>
+<td style="text-align:center"><strong>93.3</strong></td>
+<td style="text-align:center">98.7</td>
+<td style="text-align:center">99.0</td>
+<td style="text-align:center">97.9</td>
+<td style="text-align:center">97.7</td>
+<td style="text-align:center">99.1</td>
+<td style="text-align:center">97.5</td>
+<td style="text-align:center">96.3</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>01</strong></td>
+<td style="text-align:center">99.1</td>
+<td style="text-align:center"><strong>96.2</strong></td>
+<td style="text-align:center">98.4</td>
+<td style="text-align:center">99.0</td>
+<td style="text-align:center">98.4</td>
+<td style="text-align:center">97.9</td>
+<td style="text-align:center">97.6</td>
+<td style="text-align:center">96.9</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>02</strong></td>
+<td style="text-align:center">98.7</td>
+<td style="text-align:center">98.3</td>
+<td style="text-align:center"><strong>99.2</strong></td>
+<td style="text-align:center">98.2</td>
+<td style="text-align:center">96.7</td>
+<td style="text-align:center">96.8</td>
+<td style="text-align:center">96.0</td>
+<td style="text-align:center">96.4</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>03</strong></td>
+<td style="text-align:center">98.1</td>
+<td style="text-align:center">98.9</td>
+<td style="text-align:center">99.0</td>
+<td style="text-align:center"><strong>96.5</strong></td>
+<td style="text-align:center">97.7</td>
+<td style="text-align:center">97.3</td>
+<td style="text-align:center">95.5</td>
+<td style="text-align:center">96.0</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>04</strong></td>
+<td style="text-align:center">98.0</td>
+<td style="text-align:center">98.6</td>
+<td style="text-align:center">96.6</td>
+<td style="text-align:center">97.1</td>
+<td style="text-align:center"><strong>99.0</strong></td>
+<td style="text-align:center">99.2</td>
+<td style="text-align:center">98.8</td>
+<td style="text-align:center">98.5</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>05</strong></td>
+<td style="text-align:center">98.6</td>
+<td style="text-align:center">97.8</td>
+<td style="text-align:center">97.3</td>
+<td style="text-align:center">97.2</td>
+<td style="text-align:center">99.2</td>
+<td style="text-align:center"><strong>99.9</strong></td>
+<td style="text-align:center">98.4</td>
+<td style="text-align:center">98.5</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>06</strong></td>
+<td style="text-align:center">97.7</td>
+<td style="text-align:center">97.5</td>
+<td style="text-align:center">95.7</td>
+<td style="text-align:center">95.9</td>
+<td style="text-align:center">98.8</td>
+<td style="text-align:center">99.4</td>
+<td style="text-align:center"><strong>95.2</strong></td>
+<td style="text-align:center">98.4</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>07</strong></td>
+<td style="text-align:center">96.3</td>
+<td style="text-align:center">97.1</td>
+<td style="text-align:center">96.1</td>
+<td style="text-align:center">96.0</td>
+<td style="text-align:center">99.0</td>
+<td style="text-align:center">99.1</td>
+<td style="text-align:center">98.4</td>
+<td style="text-align:center"><strong>97.2</strong></td>
+</tr>
+</tbody>
+</table></div>
+<h4><code>iris.store</code> 8×8 归一化带宽矩阵（%）</h4>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">Src \ Dst</th>
+<th style="text-align:center">00</th>
+<th style="text-align:center">01</th>
+<th style="text-align:center">02</th>
+<th style="text-align:center">03</th>
+<th style="text-align:center">04</th>
+<th style="text-align:center">05</th>
+<th style="text-align:center">06</th>
+<th style="text-align:center">07</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><strong>00</strong></td>
+<td style="text-align:center"><strong>99.8</strong></td>
+<td style="text-align:center">98.7</td>
+<td style="text-align:center">98.1</td>
+<td style="text-align:center">96.5</td>
+<td style="text-align:center">97.8</td>
+<td style="text-align:center">98.1</td>
+<td style="text-align:center">96.5</td>
+<td style="text-align:center">95.9</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>01</strong></td>
+<td style="text-align:center">98.9</td>
+<td style="text-align:center"><strong>99.3</strong></td>
+<td style="text-align:center">97.5</td>
+<td style="text-align:center">98.2</td>
+<td style="text-align:center">97.6</td>
+<td style="text-align:center">97.7</td>
+<td style="text-align:center">96.4</td>
+<td style="text-align:center">96.2</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>02</strong></td>
+<td style="text-align:center">98.3</td>
+<td style="text-align:center">97.5</td>
+<td style="text-align:center"><strong>99.2</strong></td>
+<td style="text-align:center">98.1</td>
+<td style="text-align:center">95.4</td>
+<td style="text-align:center">96.3</td>
+<td style="text-align:center">94.9</td>
+<td style="text-align:center">95.1</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>03</strong></td>
+<td style="text-align:center">97.9</td>
+<td style="text-align:center">98.6</td>
+<td style="text-align:center">98.0</td>
+<td style="text-align:center"><strong>99.8</strong></td>
+<td style="text-align:center">96.5</td>
+<td style="text-align:center">96.6</td>
+<td style="text-align:center">95.9</td>
+<td style="text-align:center">95.6</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>04</strong></td>
+<td style="text-align:center">97.6</td>
+<td style="text-align:center">97.8</td>
+<td style="text-align:center">96.0</td>
+<td style="text-align:center">97.5</td>
+<td style="text-align:center"><strong>98.6</strong></td>
+<td style="text-align:center">98.5</td>
+<td style="text-align:center">98.0</td>
+<td style="text-align:center">98.4</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>05</strong></td>
+<td style="text-align:center">97.7</td>
+<td style="text-align:center">97.8</td>
+<td style="text-align:center">96.8</td>
+<td style="text-align:center">96.8</td>
+<td style="text-align:center">98.4</td>
+<td style="text-align:center"><strong>99.4</strong></td>
+<td style="text-align:center">98.5</td>
+<td style="text-align:center">98.4</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>06</strong></td>
+<td style="text-align:center">96.5</td>
+<td style="text-align:center">96.0</td>
+<td style="text-align:center">95.3</td>
+<td style="text-align:center">95.4</td>
+<td style="text-align:center">97.6</td>
+<td style="text-align:center">97.6</td>
+<td style="text-align:center"><strong>99.2</strong></td>
+<td style="text-align:center">97.5</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>07</strong></td>
+<td style="text-align:center">95.7</td>
+<td style="text-align:center">96.6</td>
+<td style="text-align:center">95.8</td>
+<td style="text-align:center">95.4</td>
+<td style="text-align:center">98.5</td>
+<td style="text-align:center">98.5</td>
+<td style="text-align:center">98.0</td>
+<td style="text-align:center"><strong>99.7</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>实测结果表明，无论是本地 HBM（对角线 93.3%–99.9%）还是跨卡 xGMI 互联（非对角线 <code>load</code> 达 95.5%–99.4%，<code>store</code> 达 94.9%–98.9%），通过 Triton + Iris 地址翻译直接发射的远程内存访问几乎完整打满了物理硬件带宽上限。</p>
+<hr>
+<h2 id="四跨卡原子原语与单页多-gpu-生产者-消费者范例slides-2328">四、跨卡原子原语与单页多 GPU 生产者-消费者范例（Slides 23–28）</h2>
+<h3 id="41-远程原子操作-api-与内存序作用域定义slide-23">4.1 远程原子操作 API 与内存序/作用域定义（Slide 23）</h3>
+<p>为了在设备端实现细粒度跨卡同步、无锁队列与规约（Reduction），Iris 提供了完整的远程原子操作原语集合：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">atomic_add</span>(<span class="hljs-params">pointer, val, from_rank, to_rank, heap_bases, mask=<span class="hljs-literal">None</span>, sem=<span class="hljs-literal">None</span>, scope=<span class="hljs-literal">None</span></span>)
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">atomic_cas</span>(<span class="hljs-params">pointer, cmp, val, from_rank, to_rank, heap_bases, sem=<span class="hljs-literal">None</span>, scope=<span class="hljs-literal">None</span></span>)
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">atomic_xchg</span>(<span class="hljs-params">pointer, val, from_rank, to_rank, heap_bases, mask=<span class="hljs-literal">None</span>, sem=<span class="hljs-literal">None</span>, scope=<span class="hljs-literal">None</span></span>)
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">atomic_xor</span>(<span class="hljs-params">pointer, val, from_rank, to_rank, heap_bases, mask=<span class="hljs-literal">None</span>, sem=<span class="hljs-literal">None</span>, scope=<span class="hljs-literal">None</span></span>)
+</code></pre>
+<p>此外还完整支持：<code>atomic_and</code>、<code>atomic_or</code>、<code>atomic_min</code>、<code>atomic_max</code>。</p>
+<p>其统一文档契约如下：</p>
+<pre><code class="hljs language-python"><span class="hljs-string">&quot;&quot;&quot;
+Atomically &lt;op&gt; the memory location at pointer.
+
+Args:
+    pointer (int): The source pointer.
+    from_rank (int): The current rank.
+    to_rank (int): The remote rank.
+    heap_bases (int): The heap bases.
+    mask (Optional[tl.tensor], optional): A boolean tensor
+        used to guard memory accesses. Defaults to None.
+    sem (str, optional): Specifies the memory semantics for
+        the operation. Acceptable values are &quot;acquire&quot;,
+        &quot;release&quot;, &quot;acq_rel&quot; (stands for &quot;ACQUIRE_RELEASE&quot;),
+        and &quot;relaxed&quot;. Defaults to &quot;acq_rel&quot;.
+    scope (str, optional): Defines the scope of threads
+        that observe the synchronizing effect of the atomic
+        operation. Acceptable values are &quot;gpu&quot; (default), &quot;cta&quot;
+        (cooperative thread array, thread block), or &quot;sys&quot;
+        (stands for &quot;SYSTEM&quot;). Defaults to &quot;gpu&quot;.
+&quot;&quot;&quot;</span>
+</code></pre>
+<h3 id="42-hello-iris单页完整多-gpu-生产者-消费者程序slides-2428">4.2 Hello, Iris：单页完整多 GPU 生产者-消费者程序（Slides 24–28）</h3>
+<p>课程通过一个可完整放进单张幻灯片的双卡生产者-消费者（Producer-Consumer）示例，展示了 Iris 端到端的工作流：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">main</span>():
+    dist.init_process_group(backend=<span class="hljs-string">&quot;nccl&quot;</span>)
+    <span class="hljs-comment"># 1. Initialize an Iris Instance (1 GiB symmetric heap)</span>
+    iris_instance = iris.iris(heap_size=<span class="hljs-number">1</span> &lt;&lt; <span class="hljs-number">30</span>)
+
+    <span class="hljs-comment"># 2. Allocate and initialize tensors across ranks</span>
+    <span class="hljs-built_in">input</span> = iris.randint(...)
+    flags = iris.zeros(...)
+
+    <span class="hljs-comment"># 3. Launch producer-consumer kernels on different ranks (GPUs)</span>
+    <span class="hljs-keyword">if</span> iris_instance.local_rank() == <span class="hljs-number">0</span>:
+        <span class="hljs-keyword">with</span> torch.cuda.stream(producer_stream):
+            producer_kernel[grid](<span class="hljs-built_in">input</span>, flags, ...)
+    <span class="hljs-keyword">else</span>:
+        <span class="hljs-keyword">with</span> torch.cuda.stream(consumer_stream):
+            consumer_kernel[grid](<span class="hljs-built_in">input</span>, flags, ...)
+
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">producer_kernel</span>(<span class="hljs-params">input_ptr, flag_ptr, ...</span>):
+    <span class="hljs-comment"># Logic to produce data:</span>
+    <span class="hljs-comment"># Producer kernel places the data in remote ranks using iris.store()</span>
+    iris.store(
+        input_ptr + offsets,
+        input_data,
+        local_rank,
+        to_rank,
+        heap_bases,
+        mask=mask,
+    )
+    <span class="hljs-comment"># Signal consumer kernel:</span>
+    <span class="hljs-comment"># Using an atomic compare-and-swap, signal that the data is ready to be consumed</span>
+    compare = <span class="hljs-number">0</span>
+    value = <span class="hljs-number">1</span>
+    iris.atomic_cas(
+        flag_ptr + pid,
+        compare,
+        value,
+        local_rank,
+        to_rank,
+        heap_bases,
+        sem=<span class="hljs-string">&quot;release&quot;</span>,
+        scope=<span class="hljs-string">&quot;sys&quot;</span>,
+    )
+
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">consumer_kernel</span>(<span class="hljs-params">input_ptr, output_ptr, ...</span>):
+    <span class="hljs-comment"># Wait for producer&#x27;s signal:</span>
+    <span class="hljs-comment"># Using an atomic compare-and-swap, wait for the data to be ready</span>
+    result = <span class="hljs-number">0</span>
+    <span class="hljs-keyword">while</span> result == <span class="hljs-number">0</span>:
+        compare = <span class="hljs-number">1</span>
+        value = <span class="hljs-number">0</span>
+        result = iris.atomic_cas(
+            flag_ptr + pid,
+            compare,
+            value,
+            local_rank,
+            local_rank,
+            heap_bases,
+            sem=<span class="hljs-string">&quot;acquire&quot;</span>,
+            scope=<span class="hljs-string">&quot;sys&quot;</span>,
+        )
+    <span class="hljs-comment"># Fetch data using iris.load() and consume the produced data:</span>
+    data = iris.load(
+        input_ptr + offsets,
+        local_rank,
+        local_rank,
+        heap_bases,
+        mask,
+    )
+    <span class="hljs-comment"># Consume data:</span>
+    <span class="hljs-comment"># ...</span>
+</code></pre>
+<p>这一范例浓缩了跨卡无主机协调同步的标准范式：</p>
+<ol>
+<li><strong>初始化与对称分配</strong>：在 <code>torch.distributed</code> 进程组之上创建 <code>iris.iris(heap_size=1 &lt;&lt; 30)</code> 实例，并分配共享对称数据张量 <code>input</code> 与信号量张量 <code>flags</code>；</li>
+<li><strong>生产者端推送与释放信号</strong>：Rank 0 先通过 <code>iris.store()</code> 将产出数据直接写入远端 <code>to_rank</code> 显存，随后调用 <code>iris.atomic_cas(..., 0, 1, ..., sem=&quot;release&quot;, scope=&quot;sys&quot;)</code> 将对端对应 <code>pid</code> 的标志位从 <code>0</code> 置为 <code>1</code>，保证先前所有跨卡数据写入在系统作用域（<code>sys</code>）内对远端可见后，标志位才生效；</li>
+<li><strong>消费者端获取信号与消费</strong>：目标 Rank 在本地标志位上使用 <code>sem=&quot;acquire&quot;, scope=&quot;sys&quot;</code> 的 <code>iris.atomic_cas(..., 1, 0, ...)</code> 自旋等待并原子复位标志位，获取成功后通过 <code>iris.load()</code> 读取数据并进入后续计算。</li>
+</ol>
+<hr>
+<h2 id="五计算-通信融合模式分类学与-gemm-all-scatter-深度评测slides-2947">五、计算-通信融合模式分类学与 GEMM + All-Scatter 深度评测（Slides 29–47）</h2>
+<h3 id="51-融合与非融合模式分类学taxonomy与基准任务定义slides-2931">5.1 融合与非融合模式分类学（Taxonomy）与基准任务定义（Slides 29–31）</h3>
+<p>为了系统性探索多 GPU 计算与通信的重叠空间，Iris 以分布式大语言模型中最核心的复合算子 <strong>GEMM + All-Scatter</strong> 为基准任务：</p>
+<ul>
+<li><strong>问题定义</strong>：给定左矩阵 $A \in \mathbb{R}^{m \times k}$ 与按列切分到 $P = \text{num\_gpus}$ 张卡上的右矩阵 $B \in \mathbb{R}^{k \times n}$（每张 GPU 持有列分片 $B_r \in \mathbb{R}^{k \times (n/P)}$），各 GPU 各自计算其本地输出列分片 $C_r = A B_r \in \mathbb{R}^{m \times (n/P)}$，随后<strong>每张 GPU 将自己算出的 $n/\text{num\_gpus}$ 列数据 Scatter 到所有其他 GPU 的全局结果矩阵 $C \in \mathbb{R}^{m \times n}$ 对应列槽位中</strong>，最终每张 GPU 都拥有完整的输出矩阵 $C$。</li>
+</ul>
+<p>Iris 将所有可能的计算-通信组织方式归纳为两棵清晰的模式树（Taxonomy）：</p>
+<pre><code class="hljs language-text">Patterns
+├── Unfused（计算与通信分离为两个独立核函数）
+│   ├── Bulk-Synchronous（块同步：同流串行启动）
+│   └── Producer-Consumer（生产者-消费者：双流异步启动 + 瓦片锁）
+│       └── Work Queue（工作队列动态分发）
+└── Fused（计算与通信融合为单个核函数）
+    ├── Sequential（顺序融合：每个工作组算完一个 Tile 立即远程写入）
+    └── Producer-Consumer（单核内生产者-消费者）
+        ├── Workgroup-Specialized（工作组特化：按 pid 静态划分计算/通信 CU）
+        ├── Wave-Specialized*（波前/Warp 特化：当前 Triton 语言不支持，需借助 Gluon）
+        └── Work Queue（单核内动态工作队列）
+</code></pre>
+<blockquote>
+<p><strong>重要注脚</strong>：原幻灯片明确指出，<code>Wave-Specialized</code>（同一工作组内不同 Wave/Warp 分别承担 GEMM 与通信）目前<strong>无法仅靠标准 Triton 语言实现，需要依赖 Gluon</strong>。</p>
+</blockquote>
+<p>以下四节依次展示四种已完成并在 6 组真实 LLM 矩阵尺寸（<code>8192×3584×14336</code>、<code>8192×4096×12288</code>、<code>8192×4096×14336</code>、<code>8192×4608×36864</code>、<code>8192×8192×28672</code>、<code>8192×8192×30720</code>）与 <code>World Size ∈ {1, 2, 4, 8}</code> 下相对于 <code>torch+rccl (unfused, bulk-synchronous)</code> 基准（1.0×）进行实测的模式。</p>
+<hr>
+<h3 id="52-模式一unfused-bulk-synchronousslides-3234">5.2 模式一：Unfused, Bulk-Synchronous（Slides 32–34）</h3>
+<h4>执行模型（Slide 32）</h4>
+<p>在同一个流 <code>main_stream</code> 上先启动持久 GEMM 核函数，等待整个 GEMM 核完全执行完毕并越过流同步点后，再启动基于 Iris 的持久 All-Scatter 通信核函数。从单卡 <code>GPU0</code>（示例含 <code>CU0</code>–<code>CU4</code>）的视角看：</p>
+<ul>
+<li>所有 CU 先承受核启动延迟，并行执行 GEMM 分块；若总分块数不能被 CU 数整除，最后一波仅部分 CU（如 <code>CU0</code>）执行剩余 GEMM 分块，其余 CU 空转等待；</li>
+<li>所有 CU 必须到达同步点后，才能集体进入 <code>COMM</code> 通信核阶段，同样可能产生通信尾波不均衡。</li>
+</ul>
+<h4>完整 Triton 实现与启动代码（Slide 33）</h4>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit()</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">persistent_gemm</span>(<span class="hljs-params">A, B, C</span>):
+    pid = tl.program_id(<span class="hljs-number">0</span>)
+    <span class="hljs-keyword">for</span> tile_id <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(pid, total_tiles, GEMM_SMS):
+        acc = tl.zeros((BLOCK_SIZE_M, BLOCK_SIZE_N), dtype=acc_dtype)
+        ...
+        <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, loop_k):
+            a = tl.load(A_BASE)
+            b = tl.load(B_BASE)
+            acc += tl.dot(a, b)
+            A_BASE += BLOCK_SIZE_K * stride_ak
+            B_BASE += BLOCK_SIZE_K * stride_bk
+        <span class="hljs-comment"># Accumulator registers with C results</span>
+        c = acc.to(C.<span class="hljs-built_in">type</span>.element_ty)
+        tl.store(C + global_offset, c, mask=sub_mask)
+
+
+<span class="hljs-meta">@triton.jit()</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">persistent_all_scatter</span>(<span class="hljs-params">C</span>):
+    pid = tl.program_id(<span class="hljs-number">0</span>)
+    <span class="hljs-keyword">for</span> tile_id <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(pid, total_tiles, COMM_SMS):
+        <span class="hljs-keyword">for</span> remote_rank <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(world_size):
+            <span class="hljs-keyword">if</span> remote_rank != cur_rank:
+                iris.put(
+                    C + global_offset,
+                    C + global_offset,
+                    cur_rank,
+                    remote_rank,
+                    heap_bases,
+                    mask=sub_mask,
+                )
+
+
+<span class="hljs-comment"># Launch Code</span>
+<span class="hljs-keyword">with</span> torch.cuda.stream(main_stream):
+    C = persistent_gemm[(gemm_sms,)](A, B, C)
+<span class="hljs-keyword">with</span> torch.cuda.stream(main_stream):
+    persistent_all_scatter[(comm_sms,)](C)
+</code></pre>
+<h4>实测加速比表现（Slide 34）</h4>
+<p>仅通过将 RCCL 替换为轻量级、无中间缓冲的 Iris <code>persistent_all_scatter</code>，Unfused Bulk-Synchronous 已在多数中小规模输出与 2/4 卡配置上超越 <code>torch+rccl</code>：</p>
+<ul>
+<li>在 <code>8192×4608×36864</code> 上达到 <strong>~1.41×（1 卡）</strong>、<strong>~1.33×（2 卡）</strong>、<strong>~1.57×（4 卡）</strong>、<strong>~1.23×（8 卡）</strong>；</li>
+<li>在 <code>8192×3584×14336</code> 上稳定提升至 <strong>~1.35×（8 卡）</strong>；</li>
+<li>但在大输出尺寸的 8 卡配置（<code>8192×8192×28672</code> 约 <strong>0.92×</strong>、<code>8192×8192×30720</code> 约 <strong>0.88×</strong>）下，由于缺乏计算-通信重叠且直接广播通信竞争加剧，略低于高度调优的 RCCL。</li>
+</ul>
+<hr>
+<h3 id="53-模式二unfused-producer-consumerslides-3538">5.3 模式二：Unfused, Producer-Consumer（Slides 35–38）</h3>
+<h4>执行模型（Slide 36）</h4>
+<p>将 GEMM 核与 All-Scatter 核<strong>异步启动到两条独立的 HIP/CUDA 流（<code>gemm_stream</code> 与 <code>comm_stream</code>）</strong>上并发驻留 GPU：</p>
+<ul>
+<li>计算 CU（如 <code>CU0</code>–<code>CU2</code>）运行 <code>persistent_gemm</code>，每完成一个输出 Tile（<code>Tile0</code>, <code>Tile1</code>, ...）并写透显存后，立即释放对应的瓦片锁 <code>locks[tile_id]</code>；</li>
+<li>通信 CU（如 <code>CU3</code>–<code>CU4</code>）运行 <code>persistent_all_scatter</code>，在对应瓦片锁上自旋等待，一旦某个 Tile 解锁，立即通过 <code>iris.put</code> 将该 Tile 散播至全部远端 GPU，与计算 CU 正在推进的下一批 Tile（<code>Tile3</code>, <code>Tile4</code>, <code>Tile5</code>）实现细粒度重叠。</li>
+</ul>
+<h4>完整 Triton 实现与启动代码（Slide 37）</h4>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit()</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">persistent_gemm</span>(<span class="hljs-params">A, B, C, locks</span>):
+    pid = tl.program_id(<span class="hljs-number">0</span>)
+    <span class="hljs-keyword">for</span> tile_id <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(pid, total_tiles, GEMM_SMS):
+        acc = tl.zeros((BLOCK_SIZE_M, BLOCK_SIZE_N), dtype=acc_dtype)
+        ...
+        <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, loop_k):
+            a = tl.load(A_BASE)
+            b = tl.load(B_BASE)
+            acc += tl.dot(a, b)
+            A_BASE += BLOCK_SIZE_K * stride_ak
+            B_BASE += BLOCK_SIZE_K * stride_bk
+        <span class="hljs-comment"># Accumulator registers with C results</span>
+        c = acc.to(C.<span class="hljs-built_in">type</span>.element_ty)
+        tl.store(
+            C + global_offset,
+            c,
+            mask=sub_mask,
+            cache_modifier=<span class="hljs-string">&quot;.wt&quot;</span>,
+        )
+        tl.atomic_cas(
+            locks + tile_id,
+            <span class="hljs-number">0</span>,
+            <span class="hljs-number">1</span>,
+            sem=<span class="hljs-string">&quot;release&quot;</span>,
+            scope=<span class="hljs-string">&quot;gpu&quot;</span>,
+        )
+
+
+<span class="hljs-meta">@triton.jit()</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">persistent_all_scatter</span>(<span class="hljs-params">C, locks</span>):
+    pid = tl.program_id(<span class="hljs-number">0</span>)
+    <span class="hljs-keyword">for</span> tile_id <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(pid, total_tiles, COMM_SMS):
+        <span class="hljs-keyword">while</span> (
+            tl.atomic_cas(
+                locks + tile_id,
+                <span class="hljs-number">1</span>,
+                <span class="hljs-number">0</span>,
+                sem=<span class="hljs-string">&quot;acquire&quot;</span>,
+                scope=<span class="hljs-string">&quot;gpu&quot;</span>,
+            )
+            == <span class="hljs-number">0</span>
+        ):
+            <span class="hljs-keyword">pass</span>
+        <span class="hljs-keyword">for</span> remote_rank <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(world_size):
+            <span class="hljs-keyword">if</span> remote_rank != cur_rank:
+                iris.put(
+                    C + global_offset,
+                    C + global_offset,
+                    cur_rank,
+                    remote_rank,
+                    heap_bases,
+                    mask=sub_mask,
+                )
+
+
+<span class="hljs-comment"># Launch Code</span>
+<span class="hljs-keyword">with</span> torch.cuda.stream(gemm_stream):
+    C = persistent_gemm[(gemm_sms,)](A, B, C)
+<span class="hljs-keyword">with</span> torch.cuda.stream(comm_stream):
+    persistent_all_scatter[(comm_sms,)](C)
+</code></pre>
+<blockquote>
+<p><strong>关键实现要点</strong>：此处 GEMM 与 All-Scatter 运行在<strong>同一张 GPU</strong> 上，因此 <code>tl.store</code> 使用 <code>cache_modifier=&quot;.wt&quot;</code>（Write-Through 写穿透 L1 缓存）并配合 <code>scope=&quot;gpu&quot;</code> 的 <code>release</code>/<code>acquire</code> 原子 CAS 锁，即可确保通信 CU 读取到最新的 Tile 数据。</p>
+</blockquote>
+<h4>实测加速比表现（Slide 38）</h4>
+<p>引入分块级计算-通信重叠后，多卡加速比实现跨越式增长：</p>
+<ul>
+<li><strong><code>8192×3584×14336</code></strong>：4 卡跃升至 <strong>~1.83×</strong>，8 卡飙升至惊人的 <strong>~2.48×</strong>（全场最高单点加速比）；</li>
+<li><strong><code>8192×4096×12288</code></strong>：2 卡 <strong>~1.41×</strong>、4 卡 <strong>~1.58×</strong>、8 卡 <strong>~1.55×</strong>；</li>
+<li><strong><code>8192×4096×14336</code></strong>：2 卡 <strong>~1.48×</strong>、4 卡 <strong>~1.65×</strong>、8 卡 <strong>~1.48×</strong>；</li>
+<li><strong><code>8192×8192×28672</code> 与 <code>8192×8192×30720</code></strong>：全面扭转 8 卡劣势，跃升至 <strong>~1.19×–1.37×</strong>；</li>
+<li>唯一短板出现在计算极度密集的 <strong><code>8192×4608×36864</code></strong>：将部分 CU 划给通信流导致 GEMM 峰值算力受损（2 卡约 <strong>0.92×</strong>、4 卡 <strong>~1.36×</strong>，反而不如占满全部 CU 的 Bulk-Synchronous）。</li>
+</ul>
+<hr>
+<h3 id="54-模式三fused-sequentialslides-3942">5.4 模式三：Fused, Sequential（Slides 39–42）</h3>
+<h4>执行模型（Slide 40）</h4>
+<p>将 GEMM 与 All-Scatter 彻底融合进<strong>单个核函数</strong>，并让 GPU 上<strong>全部 CU（<code>num_cus</code>）</strong>都参与计算与通信：每个工作组完成一个 GEMM Tile 后，无需经过本地 HBM 写回与重读，<strong>直接从累加器寄存器出发</strong>将结果本地写回并立即通过 <code>iris.store</code> 散播至所有远端 GPU，随后继续执行下一个 Tile 的 GEMM。</p>
+<h4>完整 Triton 实现与启动代码（Slide 41）</h4>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit()</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">persistent_gemm_all_scatter</span>(<span class="hljs-params">A, B, C</span>):
+    pid = tl.program_id(<span class="hljs-number">0</span>)
+    <span class="hljs-keyword">for</span> tile_id <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(pid, total_tiles, GEMM_SMS):
+        acc = tl.zeros((BLOCK_SIZE_M, BLOCK_SIZE_N), dtype=acc_dtype)
+        ...
+        <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, loop_k):
+            a = tl.load(A_BASE)
+            b = tl.load(B_BASE)
+            acc += tl.dot(a, b)
+            A_BASE += BLOCK_SIZE_K * stride_ak
+            B_BASE += BLOCK_SIZE_K * stride_bk
+        <span class="hljs-comment"># Accumulator registers with C results</span>
+        c = acc.to(C.<span class="hljs-built_in">type</span>.element_ty)
+        <span class="hljs-comment"># Store data to the global result using puts</span>
+        <span class="hljs-keyword">for</span> remote_rank <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(world_size):
+            <span class="hljs-keyword">if</span> remote_rank == cur_rank:
+                <span class="hljs-comment"># For the current rank, we can use store</span>
+                tl.store(c_global + global_offset, c, mask=sub_mask)
+            <span class="hljs-keyword">else</span>:
+                iris.store(
+                    c_global + global_offset,
+                    c,
+                    cur_rank,
+                    remote_rank,
+                    heap_bases,
+                    mask=sub_mask,
+                )
+
+
+<span class="hljs-comment"># Launch Code</span>
+<span class="hljs-keyword">with</span> torch.cuda.stream(main_stream):
+    C = persistent_gemm_all_scatter[(num_cus,)](A, B, C)
+</code></pre>
+<h4>实测加速比表现（Slide 42）</h4>
+<p>Fused Sequential 消除了双核启动延迟、消除了瓦片锁开销、免除了通信核从本地 HBM 重读 <code>C</code> 的带宽浪费，同时保留了 <strong>100% 的 CU 用于 GEMM 算力</strong>：</p>
+<ul>
+<li>在大 $K$ 计算密集型尺寸 <strong><code>8192×4608×36864</code></strong> 上表现一骑绝尘：4 卡达到 <strong>~1.80×</strong>、8 卡达到 <strong>~1.50×</strong>，大幅超越所有其他模式；</li>
+<li>在其余尺寸上相较 Bulk-Synchronous 也有普遍提升（如 <code>8192×3584×14336</code> 8 卡达 <strong>~1.62×</strong>，<code>8192×4096×12288</code> 8 卡达 <strong>~1.24×</strong>）；</li>
+<li>但在通信占比更高的尺寸上，因单个 CU 在执行 <code>iris.store</code> 期间无法同步计算下一 Tile，其峰值性能仍略逊于具有显式计算-通信并发的 Producer-Consumer 模式。</li>
+</ul>
+<hr>
+<h3 id="55-模式四fused-workgroup-specializedslides-4346">5.5 模式四：Fused, Workgroup-Specialized（Slides 43–46）</h3>
+<h4>执行模型（Slide 44）</h4>
+<p>结合了单核融合与生产者-消费者重叠的优势：在 <code>main_stream</code> 上启动<strong>单个持久核函数</strong>，在核函数内部根据工作组编号 <code>pid = tl.program_id(0)</code> 执行<strong>工作组特化（Workgroup Specialization）</strong>：</p>
+<ul>
+<li><code>pid &lt; GEMM_SMS</code> 的工作组专职执行 GEMM 计算，产出 Tile 后通过 <code>.wt</code> 写透并释放 <code>locks + tile_id</code>；</li>
+<li><code>pid &gt;= GEMM_SMS</code> 的 <code>COMM_SMS = NUM_SMS - GEMM_SMS</code> 个工作组专职执行 All-Scatter 通信，在 <code>locks + tile_id</code> 上自旋获取后立即向所有远端 Rank 发起 <code>iris.put</code>。</li>
+</ul>
+<p>这种设计在保留全链路细粒度重叠的同时，消除了跨双流启动两个独立核函数的调度开销与时间错位。</p>
+<h4>完整 Triton 实现与启动代码（Slide 45）</h4>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit()</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">persistent_gemm_all_scatter</span>(<span class="hljs-params">A, B, C</span>):
+    pid = tl.program_id(<span class="hljs-number">0</span>)
+    <span class="hljs-comment"># Workgroup specialization:</span>
+    <span class="hljs-comment"># Split the kernel into two paths, one that</span>
+    <span class="hljs-comment"># performs the GEMM and another that performs the</span>
+    <span class="hljs-comment"># communication. Uses persistent-kernel.</span>
+    <span class="hljs-keyword">if</span> pid &lt; GEMM_SMS:
+        <span class="hljs-keyword">for</span> tile_id <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(pid, total_tiles, GEMM_SMS):
+            ...
+            <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, loop_k):
+                a = tl.load(A_BASE)
+                b = tl.load(B_BASE)
+                acc += tl.dot(a, b)
+                A_BASE += BLOCK_SIZE_K * stride_ak
+                B_BASE += BLOCK_SIZE_K * stride_bk
+            <span class="hljs-comment"># Accumulator registers with C results</span>
+            c = acc.to(C.<span class="hljs-built_in">type</span>.element_ty)
+            tl.store(
+                c_global + global_offset,
+                c,
+                mask=sub_mask,
+                cache_modifier=<span class="hljs-string">&quot;.wt&quot;</span>,
+            )
+            tl.atomic_cas(
+                locks + tile_id,
+                <span class="hljs-number">0</span>,
+                <span class="hljs-number">1</span>,
+                sem=<span class="hljs-string">&quot;release&quot;</span>,
+                scope=<span class="hljs-string">&quot;gpu&quot;</span>,
+            )
+    <span class="hljs-keyword">else</span>:  <span class="hljs-comment"># pid &gt;= GEMM_SMS</span>
+        COMM_SMS = NUM_SMS - GEMM_SMS
+        pid = pid - GEMM_SMS
+        <span class="hljs-keyword">for</span> tile_id <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(pid, total_tiles, COMM_SMS):
+            <span class="hljs-keyword">while</span> (
+                tl.atomic_cas(
+                    locks + tile_id,
+                    <span class="hljs-number">1</span>,
+                    <span class="hljs-number">0</span>,
+                    sem=<span class="hljs-string">&quot;acquire&quot;</span>,
+                    scope=<span class="hljs-string">&quot;gpu&quot;</span>,
+                )
+                == <span class="hljs-number">0</span>
+            ):
+                <span class="hljs-keyword">pass</span>
+            <span class="hljs-keyword">for</span> remote_rank <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(world_size):
+                <span class="hljs-keyword">if</span> remote_rank != cur_rank:
+                    iris.put(
+                        c_global + global_offset,
+                        c_global + global_offset,
+                        cur_rank,
+                        remote_rank,
+                        heap_bases,
+                        mask=sub_mask,
+                    )
+
+
+<span class="hljs-comment"># Launch Code</span>
+<span class="hljs-keyword">with</span> torch.cuda.stream(main_stream):
+    C = persistent_gemm_all_scatter[(num_cus,)](
+        A, B, C, GEMM_SMS, COMM_SMS
+    )
+</code></pre>
+<h4>实测加速比表现（Slide 46）</h4>
+<p>Fused Workgroup-Specialized 在大输出尺寸与 2 卡配置中全面称王：</p>
+<ul>
+<li><strong><code>8192×8192×28672</code></strong>：2 卡 <strong>~1.47×</strong>、4 卡 <strong>~1.63×</strong>、8 卡 <strong>~1.43×</strong>，全多卡配置第一；</li>
+<li><strong><code>8192×8192×30720</code></strong>：2 卡 <strong>~1.47×</strong>、4 卡 <strong>~1.60×</strong>、8 卡 <strong>~1.36×</strong>，全多卡配置第一；</li>
+<li><strong><code>8192×4096×12288</code>（2 卡）</strong>达 <strong>~1.67×</strong>，<strong><code>8192×4096×14336</code>（2 卡）</strong>达 <strong>~1.60×</strong>，<strong><code>8192×3584×14336</code>（2 卡）</strong>达 <strong>~1.50×</strong>，均夺得 2 卡最优。</li>
+</ul>
+<hr>
+<h3 id="56-模式选择结论which-pattern-should-i-use-all-of-themslide-47">5.6 模式选择结论：“Which pattern should I use? All of them!”（Slide 47）</h3>
+<p>综合 6 组矩阵尺寸与 4 种 World Size 下的全部五组对照曲线（<code>torch+rccl</code> 基准 + 4 种 Iris 模式），课程给出了发人深省的核心工程结论——<strong>没有任何一种单一模式能够通吃所有张量形状与卡数</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">矩阵尺寸（GEMM 规模）</th>
+<th style="text-align:left">2 卡最优模式（约加速比）</th>
+<th style="text-align:left">4 卡最优模式（约加速比）</th>
+<th style="text-align:left">8 卡最优模式（约加速比）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong><code>8192×3584×14336</code></strong></td>
+<td style="text-align:left">Fused WG-Specialized (~1.50×)</td>
+<td style="text-align:left">Unfused Producer-Consumer (~1.83×)</td>
+<td style="text-align:left">Unfused Producer-Consumer (<strong>~2.48×</strong>)</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong><code>8192×4096×12288</code></strong></td>
+<td style="text-align:left">Fused WG-Specialized (<strong>~1.67×</strong>)</td>
+<td style="text-align:left">Unfused Producer-Consumer (~1.58×)</td>
+<td style="text-align:left">Unfused Producer-Consumer (~1.55×)</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong><code>8192×4096×14336</code></strong></td>
+<td style="text-align:left">Fused WG-Specialized (<strong>~1.60×</strong>)</td>
+<td style="text-align:left">Unfused Producer-Consumer (<strong>~1.65×</strong>)</td>
+<td style="text-align:left">Unfused Producer-Consumer (~1.48×)</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong><code>8192×4608×36864</code></strong></td>
+<td style="text-align:left">Unfused Bulk-Sync (~1.33×)</td>
+<td style="text-align:left">Fused Sequential (<strong>~1.80×</strong>)</td>
+<td style="text-align:left">Fused Sequential (<strong>~1.50×</strong>)</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong><code>8192×8192×28672</code></strong></td>
+<td style="text-align:left">Fused WG-Specialized (~1.47×)</td>
+<td style="text-align:left">Fused WG-Specialized (<strong>~1.63×</strong>)</td>
+<td style="text-align:left">Fused WG-Specialized (~1.43×)</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong><code>8192×8192×30720</code></strong></td>
+<td style="text-align:left">Fused WG-Specialized (~1.47×)</td>
+<td style="text-align:left">Fused WG-Specialized (<strong>~1.60×</strong>)</td>
+<td style="text-align:left">Fused WG-Specialized (~1.36×)</td>
+</tr>
+</tbody>
+</table></div>
+<p>正如演讲者所总结：</p>
+<blockquote>
+<p>“仅仅在这 6 个尺寸上，答案就已经是‘视情况而定（it depends）’。Iris 主张：<strong>我们应当拥有一种足够简便的方式来描述并快速实验上述任意一种模式，同时底层硬件也应当原生支持所有这些模式。</strong>”</p>
+</blockquote>
+<hr>
+<h2 id="六应用生态scale-out-内存模型规划与未来路线图slides-4851">六、应用生态、Scale-Out 内存模型规划与未来路线图（Slides 48–51）</h2>
+<h3 id="61-iris-示例库与多卡应用生态slide-48">6.1 Iris 示例库与多卡应用生态（Slide 48）</h3>
+<p>开源仓库 <code>https://github.com/ROCm/iris/tree/main/examples</code> 已内置丰富的设备端多 GPU 算子与端到端应用示例：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">应用 / 复合算子</th>
+<th style="text-align:center">当前状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>All-Load, All-Store</strong></td>
+<td style="text-align:center">✓ 已完成（Completed）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FlashDecode</strong></td>
+<td style="text-align:center">✓ 已完成（Completed）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Remote Atomics</strong></td>
+<td style="text-align:center">✓ 已完成（Completed）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>GEMM + All-Scatter（4 种融合/非融合变体）</strong></td>
+<td style="text-align:center">✓ 已完成（Completed）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>GEMM + One-Shot All-Reduce</strong></td>
+<td style="text-align:center">✓ 已完成（Completed）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>GEMM + Atomic All-Reduce</strong></td>
+<td style="text-align:center">✓ 已完成（Completed）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>GEMM + Ring-based All-Reduce</strong></td>
+<td style="text-align:center">进行中（In Progress）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>All-Gather + GEMM</strong></td>
+<td style="text-align:center">进行中（In Progress）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>GEMM + Reduce-Scatter</strong></td>
+<td style="text-align:center">进行中（In Progress）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Mixture of Experts（MoE）</strong></td>
+<td style="text-align:center">进行中（In Progress）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>End-to-End Models（vLLM w/ Iris）</strong></td>
+<td style="text-align:center">进行中（In Progress）</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="62-scale-out-计划面向多节点-rdma-的局部性感知内存模型slide-49">6.2 Scale-Out 计划：面向多节点 RDMA 的局部性感知内存模型（Slide 49）</h3>
+<p>从单机多卡（Scale-Up）迈向多机集群（Scale-Out），Iris 提出沿用成熟清晰的 HIP/CUDA 内存模型，通过引入<strong>局部性感知内存作用域（Locality-Aware Memory Scopes）</strong>来统一覆盖片内、卡内、节点内与跨节点集群通信：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Synchronization Scopes（同步作用域）</span>
+block   <span class="hljs-comment"># Block scope   （工作组 / CTA 作用域）</span>
+gpu     <span class="hljs-comment"># GPU scope     （单卡设备作用域）</span>
+sys     <span class="hljs-comment"># System scope  （单节点系统作用域，覆盖节点内多 GPU 与 Host）</span>
+world   <span class="hljs-comment"># World scope   （跨节点全局作用域，覆盖 RDMA 集群）</span>
+
+<span class="hljs-comment"># Memory orders（内存序）</span>
+relaxed <span class="hljs-comment"># Relaxed memory order</span>
+acquire <span class="hljs-comment"># Acquire memory order</span>
+release <span class="hljs-comment"># Release memory order</span>
+acq_rel <span class="hljs-comment"># Consume / Acquire-Release memory order</span>
+</code></pre>
+<p>在此统一抽象之上，Iris 的 Scale-Out 路线将提供：</p>
+<ul>
+<li><strong>底层 RDMA 原语（Low-level RDMA primitives）</strong>；</li>
+<li><strong>通过清晰示例呈现的优化集合通信实现</strong>；</li>
+<li><strong>快速原型验证细粒度计算/通信重叠方案的能力</strong>。</li>
+</ul>
+<h3 id="63-后续演进方向与社区共建slides-5051">6.3 后续演进方向与社区共建（Slides 50–51）</h3>
+<p>Iris 团队规划了两条并行的演进主线：</p>
+<ol>
+<li><strong>库开发与产品化（Library Development）</strong>：
+<ul>
+<li>深度集成至主流大模型推理框架（如 vLLM）；</li>
+<li>持续完善库接口稳定性与产品级质量；</li>
+<li>落地多节点 Scale-Out 后端。</li>
+</ul>
+</li>
+<li><strong>应用与工作负载拓展（Applications and Workloads）</strong>：
+<ul>
+<li>补齐 <code>GEMM + Ring-based All-Reduce</code>、<code>All-Gather + GEMM</code>、<code>GEMM + Reduce-Scatter</code>、<code>Mixture of Experts (MoE)</code> 等核心分布式大模型算子；</li>
+<li>扩充跨领域示例、文档与工程用例。</li>
+</ul>
+</li>
+</ol>
+<p>Iris 坚持完全开源路线（<code>import iris</code> · <code>github.com/ROCm/iris</code>），鼓励 GPU 系统开发者试用、压测与提交 PR 共同塑造 Triton 多 GPU 编程生态。（注：Slide 51 为 AMD 2025 标准商标与技术免责声明。）</p>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-071/"><span class="pager-dir">← 上一讲 (L71)</span><span class="pager-title">L71 FlexOlmo 灵活数据 MoE</span></a>
+        <div></div>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一背景动机与范式跃迁从粗粒度集合通信到-triton-原生-rmaslides-14">一、背景动机与范式跃迁：从粗粒度集合通信到 Triton 原生 RMA（Slides 1–4）</a></li><li class="toc-h3"><a href="#11-iris-项目定位与核心设计目标slides-12">1.1 Iris 项目定位与核心设计目标（Slides 1–2）</a></li><li class="toc-h3"><a href="#12-传统多-gpu-范式contemporary-approachslide-3">1.2 传统多 GPU 范式：Contemporary Approach（Slide 3）</a></li><li class="toc-h3"><a href="#13-iris-范式world-of-irisslide-4">1.3 Iris 范式：World of Iris（Slide 4）</a></li><li class="toc-h2"><a href="#二iris-架构设计支柱与核心-api-体系slides-514">二、Iris 架构设计支柱与核心 API 体系（Slides 5–14）</a></li><li class="toc-h3"><a href="#21-四大架构支柱slides-510">2.1 四大架构支柱（Slides 5–10）</a></li><li class="toc-h3"><a href="#22-宿主端pytorch-风格对称张量构造-apislides-1113">2.2 宿主端：PyTorch 风格对称张量构造 API（Slides 11–13）</a></li><li class="toc-h3"><a href="#23-设备端triton-风格-load-与-store-远程访存原语slide-14">2.3 设备端：Triton 风格 load 与 store 远程访存原语（Slide 14）</a></li><li class="toc-h2"><a href="#三对称堆symmetric-heap与远程地址翻译实测slides-1522">三、对称堆（Symmetric Heap）与远程地址翻译实测（Slides 15–22）</a></li><li class="toc-h3"><a href="#31-pgas-与-iris-对称堆内存模型slide-15">3.1 PGAS 与 Iris 对称堆内存模型（Slide 15）</a></li><li class="toc-h3"><a href="#32-load-与-translate-的-triton-完整实现slides-1621">3.2 load 与 __translate 的 Triton 完整实现（Slides 16–21）</a></li><li class="toc-h3"><a href="#33-8-卡-load-amp-store-全互联性能实测slide-22">3.3 8 卡 load &amp;amp; store 全互联性能实测（Slide 22）</a></li><li class="toc-h2"><a href="#四跨卡原子原语与单页多-gpu-生产者-消费者范例slides-2328">四、跨卡原子原语与单页多 GPU 生产者-消费者范例（Slides 23–28）</a></li><li class="toc-h3"><a href="#41-远程原子操作-api-与内存序作用域定义slide-23">4.1 远程原子操作 API 与内存序/作用域定义（Slide 23）</a></li><li class="toc-h3"><a href="#42-hello-iris单页完整多-gpu-生产者-消费者程序slides-2428">4.2 Hello, Iris：单页完整多 GPU 生产者-消费者程序（Slides 24–28）</a></li><li class="toc-h2"><a href="#五计算-通信融合模式分类学与-gemm-all-scatter-深度评测slides-2947">五、计算-通信融合模式分类学与 GEMM + All-Scatter 深度评测（Slides 29–47）</a></li><li class="toc-h3"><a href="#51-融合与非融合模式分类学taxonomy与基准任务定义slides-2931">5.1 融合与非融合模式分类学（Taxonomy）与基准任务定义（Slides 29–31）</a></li><li class="toc-h3"><a href="#52-模式一unfused-bulk-synchronousslides-3234">5.2 模式一：Unfused, Bulk-Synchronous（Slides 32–34）</a></li><li class="toc-h3"><a href="#53-模式二unfused-producer-consumerslides-3538">5.3 模式二：Unfused, Producer-Consumer（Slides 35–38）</a></li><li class="toc-h3"><a href="#54-模式三fused-sequentialslides-3942">5.4 模式三：Fused, Sequential（Slides 39–42）</a></li><li class="toc-h3"><a href="#55-模式四fused-workgroup-specializedslides-4346">5.5 模式四：Fused, Workgroup-Specialized（Slides 43–46）</a></li><li class="toc-h3"><a href="#56-模式选择结论which-pattern-should-i-use-all-of-themslide-47">5.6 模式选择结论：“Which pattern should I use? All of them!”（Slide 47）</a></li><li class="toc-h2"><a href="#六应用生态scale-out-内存模型规划与未来路线图slides-4851">六、应用生态、Scale-Out 内存模型规划与未来路线图（Slides 48–51）</a></li><li class="toc-h3"><a href="#61-iris-示例库与多卡应用生态slide-48">6.1 Iris 示例库与多卡应用生态（Slide 48）</a></li><li class="toc-h3"><a href="#62-scale-out-计划面向多节点-rdma-的局部性感知内存模型slide-49">6.2 Scale-Out 计划：面向多节点 RDMA 的局部性感知内存模型（Slide 49）</a></li><li class="toc-h3"><a href="#63-后续演进方向与社区共建slides-5051">6.3 后续演进方向与社区共建（Slides 50–51）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/widgets.js"></script>
+</body>
+</html>

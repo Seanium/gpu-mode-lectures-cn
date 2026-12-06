@@ -1,0 +1,723 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 11: 深度学习中的稀疏性（Sparsity）与 2:4 硬件加速 · 完整讲义版 · GPU MODE</title>
+  <meta name="description" content="Jesse Cai · 2:4 半结构化稀疏 Tensor Core 编码、PyTorch SemiStructuredSparseTensor 与端到端压缩收益" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>完整讲义版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lecture-011/" class="">交互精学版</a>
+        <a href="./" class="active">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_011" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link active" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L11 · 完整讲义版</div>
+        <h1 class="chapter-title">Lecture 11: 深度学习中的稀疏性（Sparsity）与 2:4 硬件加速</h1>
+        <p class="chapter-subtitle">Jesse Cai · 2:4 半结构化稀疏 Tensor Core 编码、PyTorch SemiStructuredSparseTensor 与端到端压缩收益</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_011" target="_blank" rel="noopener">gpu-mode/lectures/lecture_011 ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lecture-011/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲由 PyTorch 核心架构优化工程师 <strong>Jesse Cai</strong>（GitHub <code>@jcaip</code>，Meta PyTorch Core 团队）主讲，录制于 2024 年 3 月 21 日，系统梳理了 GPU 稀疏计算（GPU Sparsity）从基础剪枝理论、稀疏模式设计、NVIDIA Ampere/Hopper 2:4 半结构化稀疏硬件加速、PyTorch 高层 API 与 <code>torch.compile</code> 集成，到块稀疏（Block Sparsity）、2:4 稀疏训练（Sparse Training）及前沿融合核函数挑战的完整脉络。以下完整整理并翻译全部 27 页幻灯片（<code>sparsity.pptx</code>）中的正文、图表、基准数据、工作流架构与源码片段。</p>
+<hr>
+<h2 id="1-讲者背景与稀疏化的核心定义slides-14">1. 讲者背景与稀疏化的核心定义（Slides 1–4）</h2>
+<h3 id="11-讲者简介slides-12">1.1 讲者简介（Slides 1–2）</h3>
+<ul>
+<li><strong>主题</strong>：GPU Sparsity（GPU 稀疏计算），2024 年 3 月 21 日</li>
+<li><strong>讲者</strong>：Jesse Cai（Meta PyTorch Core 团队，常驻纽约，毕业于 UCLA）</li>
+<li><strong>核心方向</strong>：架构优化（Architecture Optimization）、量化（Quantization）与稀疏性（Sparsity），聚焦生成式 AI 模型（LLM 与 ViT）</li>
+<li><strong>联系方式</strong>：<code>jessecai@meta.com</code> · GitHub <code>@jcaip</code></li>
+</ul>
+<h3 id="12-什么是稀疏化-剪枝slide-3">1.2 什么是稀疏化 / 剪枝？（Slide 3）</h3>
+<p>稀疏化（Sparsity）与剪枝（Pruning）的核心动机可以概括为一句话：<strong>如果少量参数就能完成同样的拟合任务，为什么要浪费算力在大量冗余参数上？</strong> 这一问题拆分为两个紧密耦合的技术维度：</p>
+<ol>
+<li><strong>精度维度（Accuracy）</strong>：将模型中的部分参数置零（zero out parameters），同时尽量不损或可恢复原始模型精度。</li>
+<li><strong>性能维度（Performance）</strong>：如何让“乘以零”在真实硬件上真正变快。</li>
+</ol>
+<p>模型剪枝的历史可追溯至 1989 年的奠基性工作 <strong>Optimal Brain Damage</strong>（Yann LeCun, John Denker, Sara Solla，NeurIPS 1989；课件中注为 Hinton 89）。Slide 3 给出了经典的剪枝与部署流水线：</p>
+<pre><code class="hljs language-text">+--------------------+     +------------------------------+     +-------------------------+
+|  User Neural       | --&gt; | Train the network until      | --&gt; | Remove a subset of      |
+|  Network           |     | reasonable solution obtained |     | the parameters (Prune)  |
++--------------------+     +------------------------------+     +-------------------------+
+                                                                             |
+                                                                             v
++----------------------------------------+     +------------------+     +-------------------------+
+| Run pruned network using optimized     | &lt;-- | Pruned Neural    | &lt;-- | Retrain the model to    |
+| sparse kernels for accelerated infer.  |     | Network          |     | recover lost accuracy   |
++----------------------------------------+     +------------------+     +-------------------------+
+</code></pre>
+<h3 id="13-性能直觉为什么乘以零并不自动变快slide-4">1.3 性能直觉：为什么“乘以零”并不自动变快？（Slide 4）</h3>
+<p>从数学上看，计算 $0 \times 1231231$ 比计算 $123123123 \times 123123$ 快得多——<strong>但前提是你真正跳过了这次乘法</strong>。如果硬件仍旧按照标准的竖式乘法逐位计算 $0 \times 1231231$，它消耗的时钟周期与计算 $2 \times 1231231$ 几乎完全相同。</p>
+<p>因此，在深度学习模型中利用稀疏性加速的关键在于两步配合：首先在权重（或激活）矩阵中引入大量零值，其次通过专门的稀疏存储格式与稀疏计算核函数，在底层执行阶段真正跳过所有与零相关的乘加运算（MAC）。</p>
+<hr>
+<h2 id="2-稀疏模式权衡灵活性-vs-gpu-并行效率slides-58">2. 稀疏模式权衡：灵活性 vs GPU 并行效率（Slides 5–8）</h2>
+<h3 id="21-常见的四种稀疏模式对比slide-5">2.1 常见的四种稀疏模式对比（Slide 5）</h3>
+<p>往权重矩阵里填零的方式决定了<strong>模型表达灵活性（影响精度）</strong>与<strong>内存/计算结构规整度（影响硬件性能）</strong>之间的根本权衡。Slide 5 展示了在 $50\%$ 稀疏度下四种典型稀疏模式的掩码可视化（原图 Table 4.4）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">稀疏模式（Sparsity Pattern）</th>
+<th style="text-align:left">掩码形态示例（$4 \times 8$ 矩阵，$50\%$ 稀疏度，<code>1</code> 为非零，<code>0</code> 为零）</th>
+<th style="text-align:left">精度灵活性</th>
+<th style="text-align:left">GPU 硬件加速难度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>非结构化稀疏</strong><br>（Unstructured Sparsity）</td>
+<td style="text-align:left"><code>1 0 1 1 0 1 0 1</code><br><code>0 0 1 1 1 1 1 0</code><br><code>1 0 0 0 1 0 1 0</code><br><code>0 1 1 0 0 0 0 1</code></td>
+<td style="text-align:left">最高（任意元素独立置零）</td>
+<td style="text-align:left">极难（零值随机分布，破坏分块与合并访存）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>2:4 半结构化稀疏</strong><br>（2:4 Semi-Structured）</td>
+<td style="text-align:left"><code>[0 1 1 0] [1 0 1 0]</code><br><code>[0 0 1 1] [1 1 0 0]</code><br><code>[1 0 0 1] [0 1 0 1]</code><br><code>[0 1 0 1] [1 0 1 0]</code></td>
+<td style="text-align:left">较高（每连续 4 个元素任选 2 个为 0）</td>
+<td style="text-align:left">硬件原生支持（Ampere/Hopper Sparse Tensor Core）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>块稀疏</strong><br>（$4\times 4$ Block-wise）</td>
+<td style="text-align:left"><code>[0 0 0 0] [1 1 1 1]</code><br><code>[0 0 0 0] [1 1 1 1]</code><br><code>[0 0 0 0] [1 1 1 1]</code><br><code>[0 0 0 0] [1 1 1 1]</code></td>
+<td style="text-align:left">中等（整块置零，需更强恢复算法）</td>
+<td style="text-align:left">较高（块尺寸够大时可跳过整块 Tile 计算）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>结构化稀疏</strong><br>（Row-wise Structured）</td>
+<td style="text-align:left"><code>1 1 1 1 1 1 1 1</code><br><code>0 0 0 0 0 0 0 0</code><br><code>1 1 1 1 1 1 1 1</code><br><code>0 0 0 0 0 0 0 0</code></td>
+<td style="text-align:left">最低（整行/整列/整通道裁剪）</td>
+<td style="text-align:left">极易（直接缩减矩阵尺寸，复用稠密核函数）</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="22-传统稀疏表示与-coo-格式的局限slide-6">2.2 传统稀疏表示与 COO 格式的局限（Slide 6）</h3>
+<p>要在张量乘法中跳过零元素，必须采用<strong>稀疏表示（Sparse Representations）+ 稀疏核函数（Sparse Kernels）</strong>，将数据数值（data）与拓扑结构（structure/indices）解耦存储。以最基础的 <strong>COO（Coordinate Format）</strong> 表示为例：</p>
+<p>\[
+\begin{bmatrix}
+1 & 2 & 3 \\
+0 & 0 & 0 \\
+0 & 0 & 0
+\end{bmatrix}
+\quad \longrightarrow \quad
+\begin{aligned}
+\text{index} &: \langle (0,0),\; (0,1),\; (0,2) \rangle \\
+\text{data} &: \langle 1,\; 2,\; 3 \rangle
+\end{aligned}
+\]</p>
+<p>虽然 PyTorch 原生在 <code>torch.sparse</code> 中支持 COO/CSR/CSC/BSR 等传统稀疏格式，但对于深度学习中常见的矩阵乘法而言，传统非结构化稀疏矩阵乘（SpMM）<strong>通常只有在极高稀疏度（$> 99\%$）时才能快于稠密矩阵乘</strong>。这是因为索引解码开销、不规则显存访问以及无法利用 Tensor Core 的宽向量指令彻底吞噬了减少 FLOPs 带来的收益。</p>
+<h3 id="23-为什么-gpu-难以并行化非结构化稀疏slide-7">2.3 为什么 GPU 难以并行化非结构化稀疏？（Slide 7）</h3>
+<ul>
+<li><strong>非结构化稀疏（Unstructured Sparsity）</strong>：对精度十分友好，但在 GPU 上几乎无法提速。GPU 的执行模型（SIMT Warp 与 Tensor Core）天然面向规整的二维数据块（Tiles/Blocks）运作；随机散布的零元素意味着无法构造规则的稠密 Tile，导致线程束负载严重不均、合并访存失效。</li>
+<li><strong>结构化剪枝（Structured Pruning）</strong>：如果我们直接移除整行、整列或整个注意力头/通道，剩余权重依然构成一个尺寸更小的稠密矩阵，可以<strong>零门槛直接复用高度优化的稠密 GEMM 内核</strong>。然而其代价是剪枝粒度过粗，对模型精度的破坏极大，往往难以通过微调完全恢复。</li>
+</ul>
+<h3 id="24-gpu-友好的两条实用稀疏路线slide-8">2.4 GPU 友好的两条实用稀疏路线（Slide 8）</h3>
+<p>为了在“GPU 硬件并行度”与“模型精度保留”之间取得工程上的最佳平衡，现代 GPU 稀疏化聚焦于两条核心路径：</p>
+<ol>
+<li><strong>半结构化 2:4 稀疏（Semi-Structured 2:4 Sparsity）</strong>：
+<ul>
+<li>固定 $50\%$ 稀疏度，由 NVIDIA Ampere 及后续架构的 Sparse Tensor Core 原生硬件加速，理论最高加速比 $2\times$。</li>
+<li>粒度足够细，精度相对容易恢复。</li>
+</ul>
+</li>
+<li><strong>块稀疏（Block Sparsity）</strong>：
+<ul>
+<li>基于固定尺寸的二维块（如 $32\times 32$、$64\times 64$），在 $90\%$ 稀疏度下可实现约 $3.4\times$ 的内核加速。</li>
+<li>需要更先进的训练/剪枝算法来恢复精度，例如 <strong>Superblock</strong>（<code>pytorch-labs/superblock</code>）与 <strong>DRESS</strong>（<code>arXiv:2207.00670</code>）。</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h2 id="3-24-半结构化稀疏格式后端与端到端实测slides-912">3. 2:4 半结构化稀疏：格式、后端与端到端实测（Slides 9–12）</h2>
+<h3 id="31-24-半结构化稀疏格式与压缩原理slide-9">3.1 2:4 半结构化稀疏格式与压缩原理（Slide 9）</h3>
+<p><strong>2:4 稀疏</strong>也称作 $M:N$ 稀疏或细粒度结构化稀疏（Fine-grained Structured Sparsity），其核心约束是：<strong>沿着指定维度，每连续 4 个元素中至少有 2 个为 0</strong>。该约束既可施加在条带（Strip，即 $1\times 4$ 行向量切片）上，也可施加在块（Tile）上。</p>
+<p>Slide 9 展示了 NVIDIA 2:4 稀疏压缩存储格式：将形状为 $R \times C$ 的 2:4 稀疏权重矩阵 $W$ 压缩为两部分存储：</p>
+<pre><code class="hljs language-text">原始 2:4 稀疏矩阵 W (R x C)                 压缩后存储表示 (Compressed W)
++--+--+--+--+--+--+--+--+                  +--+--+--+--+   +--+--+--+--+
+|v0| 0|v1| 0| 0|v2|v3| 0|  (每 4 元含 2 非零)  |v0|v1|v2|v3|   |00|10|01|10|  &lt;- 2-bit 位置索引
+| 0|v4| 0|v5| 0| 0|v6|v7|       =====&gt;     |v4|v5|v6|v7| + |01|11|10|11|     (每非零元占 2 bit)
+|v8|v9| 0| 0| 0| 0|va|vb|                  |v8|v9|va|vb|   |00|01|10|11|
++--+--+--+--+--+--+--+--+                  +--+--+--+--+   +--+--+--+--+
+&lt;--------- C -----------&gt;                  &lt;--- C/2 ---&gt;   &lt;--- C/2 ---&gt;
+                                           非零数值载荷       2-bit 索引元数据
+                                           (R x C/2)        (R x C/2 x 2 bits)
+</code></pre>
+<p>关键特性总结（Slide 9）：</p>
+<ul>
+<li><strong>加速潜力</strong>：理论最高 $2\times$ 计算加速；实际工程中平均加速约 $1.6\times$，具体收益高度依赖矩阵的 $(M, N, K)$ 形状。</li>
+<li><strong>精度恢复配方</strong>：经典方案简单直接——<strong>一次剪枝后重训练（Prune once then retrain）</strong>即可在多数视觉与语言任务中基本无损恢复精度。</li>
+<li><strong>底层内核后端</strong>：PyTorch 同时对接 <strong><code>cuSPARSELt</code></strong>（NVIDIA 官方闭源高性能稀疏库）与 <strong><code>CUTLASS</code></strong>（NVIDIA 开源 C++ 模板库）两大后端。</li>
+</ul>
+<h3 id="32-cusparselt-执行管线剖析slide-10">3.2 <code>cuSPARSELt</code> 执行管线剖析（Slide 10）</h3>
+<p>Slide 10 给出了 NVIDIA <code>cuSPARSELt</code> 执行 2:4 稀疏矩阵乘 $D = A \cdot B$ 的完整 C API 生命周期，明确划分了“离线剪枝压缩”与“在线反复推理”两阶段：</p>
+<pre><code class="hljs language-text">[离线准备阶段]
+1. 描述符初始化：
+   - cusparseLtStructuredDescriptorInit()  --&gt; 描述左矩阵 A (dense -&gt; 2:4 structured)
+   - cusparseLtDenseDescriptorInit()       --&gt; 描述右矩阵 B (dense) 与输出矩阵 D (dense)
+2. 矩阵乘与计划构建：
+   - cusparseLtMatmulDescriptorInit()      --&gt; 绑定 A, B, D 构成 cusparseLtMatmulDescriptor_t
+   - cusparseLtMatmulAlgSelectionInit()    --&gt; 初始化算法选择器 cusparseLtMatmulAlgSelection_t
+   - cusparseLtMatmulPlanInit()            --&gt; 结合描述符与算法选择生成 cusparseLtMatmulPlan_t
+3. 权重离线剪枝与压缩：
+   - A (dense) --[cusparseLtSpMMAPrune()]--&gt; A (pruned, 满足 2:4 模式)
+               --[cusparseLtSpMMACompress()]--&gt; A (compressed, 紧缩数据 + 2-bit 元数据)
+
+[在线推理循环阶段]
+4. 执行稀疏矩阵乘（B/C 输入可随批次动态变化，A_compressed 复用）：
+   - cusparseLtMatmul(plan, A_compressed, B, D)  ==&gt;  在 Sparse Tensor Core 上执行 D = A * B
+</code></pre>
+<h3 id="33-端到端实测结果slide-11">3.3 端到端实测结果（Slide 11）</h3>
+<p>Slide 11 展示了两组极具代表性的实测数据：一组是 PyTorch 团队在 <strong>SAM（Segment Anything Model）<code>vit_h</code> 图像编码器</strong>上的推理基准对比，另一组是 NVIDIA 官方关于“一次剪枝 + 重训练”精度恢复能力的跨架构汇总表。</p>
+<h4>表 1：SAM <code>vit_h</code> 图像编码器（<code>batch_size = 32</code>）推理性能与精度对比</h4>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">优化配置（Model）</th>
+<th style="text-align:center"><code>bs=32</code> 耗时 (s)</th>
+<th style="text-align:center">吞吐量 (img/sec)</th>
+<th style="text-align:center">峰值显存 (GB)</th>
+<th style="text-align:center">COCO 2017 Val 精度（E2E）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>fp16</code>（基线）</td>
+<td style="text-align:center">2.37</td>
+<td style="text-align:center">13.52</td>
+<td style="text-align:center">56.5</td>
+<td style="text-align:center">0.5842</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>compiled</code>（<code>torch.compile</code>）</td>
+<td style="text-align:center">1.64</td>
+<td style="text-align:center">19.55</td>
+<td style="text-align:center">47.3</td>
+<td style="text-align:center">0.5842</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>SDPA</code>（Flash/高效注意力）</td>
+<td style="text-align:center">1.58</td>
+<td style="text-align:center">20.24</td>
+<td style="text-align:center">29.2</td>
+<td style="text-align:center">0.5842</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>int8 weight only quant</code></td>
+<td style="text-align:center">1.58</td>
+<td style="text-align:center">20.26</td>
+<td style="text-align:center">28.6</td>
+<td style="text-align:center">0.5837</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>int8 dynamic (weight + activation) quant</code></td>
+<td style="text-align:center">1.40</td>
+<td style="text-align:center">22.79</td>
+<td style="text-align:center">29.2</td>
+<td style="text-align:center">0.5846</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong><code>2:4 sparsity (magnitude)</code></strong></td>
+<td style="text-align:center"><strong>1.39</strong></td>
+<td style="text-align:center"><strong>23.03</strong></td>
+<td style="text-align:center"><strong>28.0</strong></td>
+<td style="text-align:center"><strong>0.5331</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>从表中可以清晰看到两个关键现象：</p>
+<ol>
+<li><strong>性能与显存优势显著</strong>：在叠加 <code>torch.compile</code> 与 <code>SDPA</code> 后，2:4 稀疏（<code>cuSPARSELt</code> 后端）进一步将吞吐推高至 <strong>23.03 img/s</strong>（相对 <code>fp16</code> 基线提升 $1.70\times$，相对 <code>compiled+SDPA</code> 进一步提速约 $1.14\times$），且峰值显存降至全场最低的 <strong>28.0 GB</strong>。</li>
+<li><strong>纯幅度剪枝的精度瓶颈</strong>：未经微调的简单幅度剪枝（magnitude pruning）导致 COCO 2017 端到端验证精度从 <code>0.5842</code> 下跌至 <code>0.5331</code>。这也直接印证了为何高精度剪枝与恢复方法至关重要。</li>
+</ol>
+<h4>表 2：采用 2:4“一次剪枝 + 重训练”配方的多模型精度恢复结果（NVIDIA Table 2）</h4>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">网络架构（Network）</th>
+<th style="text-align:left">数据集（Data Set）</th>
+<th style="text-align:center">评价指标（Metric）</th>
+<th style="text-align:center">Dense FP16</th>
+<th style="text-align:center">Sparse FP16 (2:4)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">ResNet-50</td>
+<td style="text-align:left">ImageNet</td>
+<td style="text-align:center">Top-1</td>
+<td style="text-align:center">76.1</td>
+<td style="text-align:center">76.2</td>
+</tr>
+<tr>
+<td style="text-align:left">ResNeXt-101_32x8d</td>
+<td style="text-align:left">ImageNet</td>
+<td style="text-align:center">Top-1</td>
+<td style="text-align:center">79.3</td>
+<td style="text-align:center">79.3</td>
+</tr>
+<tr>
+<td style="text-align:left">Xception</td>
+<td style="text-align:left">ImageNet</td>
+<td style="text-align:center">Top-1</td>
+<td style="text-align:center">79.2</td>
+<td style="text-align:center">79.2</td>
+</tr>
+<tr>
+<td style="text-align:left">SSD-RN50</td>
+<td style="text-align:left">COCO2017</td>
+<td style="text-align:center">bbAP</td>
+<td style="text-align:center">24.8</td>
+<td style="text-align:center">24.8</td>
+</tr>
+<tr>
+<td style="text-align:left">MaskRCNN-RN50</td>
+<td style="text-align:left">COCO2017</td>
+<td style="text-align:center">bbAP</td>
+<td style="text-align:center">37.9</td>
+<td style="text-align:center">37.9</td>
+</tr>
+<tr>
+<td style="text-align:left">FairSeq Transformer</td>
+<td style="text-align:left">EN-DE WMT'14</td>
+<td style="text-align:center">BLEU</td>
+<td style="text-align:center">28.2</td>
+<td style="text-align:center">28.5</td>
+</tr>
+<tr>
+<td style="text-align:left">BERT-Large</td>
+<td style="text-align:left">SQuAD v1.1</td>
+<td style="text-align:center">F1</td>
+<td style="text-align:center">91.9</td>
+<td style="text-align:center">91.9</td>
+</tr>
+</tbody>
+</table></div>
+<p>在传统 CV 与中小规模 Transformer 上，重训练即可几乎零损恢复 2:4 稀疏精度；而在十亿至百亿参数级的现代 LLM 上，全量重训练成本过高，社区因此发展出 <strong>SparseGPT</strong>（基于二阶海森矩阵逆逐层重建误差补偿）与 <strong>Wanda</strong>（按权重绝对值与校准输入激活 $L_2$ 范数乘积 $|W_{ij}| \cdot \|X_j\|_2$ 进行单次剪枝）等后训练稀疏化算法，并可与轻量级微调（LoRA / 少量 Token 续训）结合以收窄精度差距。</p>
+<h3 id="34-pytorch-极简稀疏-api-与-torchcompile-融合转置slide-12">3.4 PyTorch 极简稀疏 API 与 <code>torch.compile</code> 融合转置（Slide 12）</h3>
+<p>PyTorch 将 2:4 稀疏封装为极简的两步流程：<strong>先将零值放到合法的 2:4 位置，再调用 <code>to_sparse_semi_structured</code></strong> 将其包装为 <code>SparseSemiStructuredTensor</code> 子类。Slide 12 给出了完整的可运行脚本（原 Gist：<code>https://gist.github.com/jcaip/44376cd69d3a05cbe16610b4379d9b70</code>）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">from</span> torch.sparse <span class="hljs-keyword">import</span> to_sparse_semi_structured, SparseSemiStructuredTensor
+
+<span class="hljs-comment"># Sparsity helper functions</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">apply_fake_sparsity</span>(<span class="hljs-params">model</span>):
+    <span class="hljs-string">&quot;&quot;&quot;
+    This function simulates 2:4 sparsity on all linear layers in a model.
+    It uses the torch.ao.pruning flow.
+    &quot;&quot;&quot;</span>
+    <span class="hljs-comment"># torch.ao.pruning flow</span>
+    <span class="hljs-keyword">from</span> torch.ao.pruning <span class="hljs-keyword">import</span> WeightNormSparsifier
+    sparse_config = []
+    <span class="hljs-keyword">for</span> name, mod <span class="hljs-keyword">in</span> model.named_modules():
+        <span class="hljs-keyword">if</span> <span class="hljs-built_in">isinstance</span>(mod, torch.nn.Linear):
+            sparse_config.append({<span class="hljs-string">&quot;tensor_fqn&quot;</span>: <span class="hljs-string">f&quot;<span class="hljs-subst">{name}</span>.weight&quot;</span>})
+
+    sparsifier = WeightNormSparsifier(sparsity_level=<span class="hljs-number">1.0</span>,
+                                      sparse_block_shape=(<span class="hljs-number">1</span>,<span class="hljs-number">4</span>),
+                                      zeros_per_block=<span class="hljs-number">2</span>)
+    sparsifier.prepare(model, sparse_config)
+    sparsifier.step()
+
+    sparsifier.step()
+    sparsifier.squash_mask()
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">apply_sparse</span>(<span class="hljs-params">model</span>):
+    apply_fake_sparsity(model)
+    <span class="hljs-keyword">for</span> name, mod <span class="hljs-keyword">in</span> model.named_modules():
+        <span class="hljs-keyword">if</span> <span class="hljs-built_in">isinstance</span>(mod, torch.nn.Linear):
+            mod.weight = torch.nn.Parameter(to_sparse_semi_structured(mod.weight))
+</code></pre>
+<p>Slide 12 同时指出了一个至关重要的底层系统细节——<strong>与 <code>torch.compile</code> 协同消除转置开销</strong>：</p>
+<ul>
+<li>NVIDIA Sparse Tensor Core 硬件指令规定：<strong>仅支持左操作数（第一个矩阵）为 2:4 稀疏矩阵，右操作数必须为稠密矩阵</strong>。</li>
+<li>在 PyTorch 的 <code>nn.Linear</code> 前向计算中，标准形式为 $Y = X W^\top$，其中稀疏权重 $W^\top$ 位于右侧。</li>
+<li>为了满足“左矩阵稀疏”的硬件约束，PyTorch 利用矩阵转置恒等式将计算改写为：
+\[X W^\top = \left((X W^\top)^\top\right)^\top = \left(W X^\top\right)^\top\]</li>
+<li>这样就可以把压缩后的 $W$ 作为左操作数送入 <code>cuSPARSELt</code> 或 <code>CUTLASS</code>，但会引入对输入激活 $X$ 与输出结果的转置操作。<strong>配合 <code>torch.compile</code>（TorchInductor）可以将这些外围转置融合进上下游算子或直接消除内存拷贝</strong>，避免转置拖垮稀疏加速收益。</li>
+</ul>
+<hr>
+<h2 id="4-块稀疏block-sparsity与当前演进方向slides-1314">4. 块稀疏（Block Sparsity）与当前演进方向（Slides 13–14）</h2>
+<h3 id="41-块稀疏微基准与端到端收益slide-13">4.1 块稀疏微基准与端到端收益（Slide 13）</h3>
+<p>针对块稀疏路线，PyTorch 团队使用 <strong>Superblock</strong>（<code>https://github.com/pytorch-labs/superblock</code>）算法来恢复高稀疏度下的模型精度。Slide 13 给出了在 <strong>ViT-L 两个 MLP 线性层（<code>Batch size = 256</code>）</strong> 上不同块大小（<code>blocksize</code>）与稀疏度（<code>sparsity_level</code>）相对稠密 GEMM 的加速比微基准测试表：</p>
+<h4>ViT-L MLP 层块稀疏微基准加速比（<code>Batch size = 256</code>）</h4>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">线性层与稀疏度</th>
+<th style="text-align:center"><code>blocksize = 8</code></th>
+<th style="text-align:center"><code>blocksize = 16</code></th>
+<th style="text-align:center"><code>blocksize = 32</code></th>
+<th style="text-align:center"><code>blocksize = 64</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>MLP 1</strong> · <code>sparsity_level = 0.9</code></td>
+<td style="text-align:center">0.007×</td>
+<td style="text-align:center">0.509×</td>
+<td style="text-align:center"><strong>1.439×</strong></td>
+<td style="text-align:center"><strong>2.202×</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>MLP 1</strong> · <code>sparsity_level = 0.8</code></td>
+<td style="text-align:center">0.003×</td>
+<td style="text-align:center">0.262×</td>
+<td style="text-align:center">0.666×</td>
+<td style="text-align:center"><strong>1.776×</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>MLP 2</strong> · <code>sparsity_level = 0.9</code></td>
+<td style="text-align:center">0.008×</td>
+<td style="text-align:center">0.429×</td>
+<td style="text-align:center"><strong>1.073×</strong></td>
+<td style="text-align:center"><strong>1.631×</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>MLP 2</strong> · <code>sparsity_level = 0.8</code></td>
+<td style="text-align:center">0.004×</td>
+<td style="text-align:center">0.280×</td>
+<td style="text-align:center">0.795×</td>
+<td style="text-align:center"><strong>1.251×</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>从实测表可得出极强的硬件规律：</p>
+<ul>
+<li>当 <code>blocksize = 8</code> 或 <code>16</code> 时，块尺寸远小于 GPU GEMM 内核的 Threadblock Tile 尺寸，无法充分填充 Tensor Core 流水线，反而比稠密计算慢数倍乃至上百倍（<code>0.003×</code>）。</li>
+<li>只有当 <strong><code>blocksize &gt;= 32</code> 且稀疏度达 <code>0.9</code></strong>（或 <strong><code>blocksize = 64</code> 且稀疏度 <code>0.8–0.9</code></strong>）时，块稀疏才实现显著正向加速（最高达 <strong>2.202×</strong>）。</li>
+<li><strong>端到端结果（ImageNet ViT-L）</strong>：实现 <strong>1.44×</strong> 端到端推理加速，Top-1 精度仅轻微下降（<code>78% -&gt; 76%</code>）。</li>
+</ul>
+<h3 id="42-当前推进中的核心工作slide-14">4.2 当前推进中的核心工作（Slide 14）</h3>
+<p>Slide 14 列出了 PyTorch 团队在稀疏方向上的三大在研重点：</p>
+<ol>
+<li><strong>与量化正交组合（Composing with Quantization）</strong>：同时攻克“2:4 稀疏 + 低比特量化”在底层内核性能（Performance）与模型精度（Accuracy）两方面的难题。</li>
+<li><strong>2:4 稀疏训练（2:4 Sparse Training）</strong>：将 2:4 加速从推理前推至训练阶段。</li>
+<li><strong>剪枝算法实验生态（<code>torchao</code>）</strong>：在 <code>pytorch-labs/ao</code>（现 <code>pytorch/ao</code>）仓库中系统化验证剪枝与精度恢复配方。讲者特别强调：<strong>“我们在这里急需社区帮助！精度恢复与剪枝算法是目前最大的卡点（current sticking point）。”</strong></li>
+</ol>
+<hr>
+<h2 id="5-24-稀疏训练架构前反向实现与开放挑战slides-1523">5. 2:4 稀疏训练：架构、前反向实现与开放挑战（Slides 15–23）</h2>
+<h3 id="51-24-稀疏训练的核心判据与早期实验slides-1516">5.1 2:4 稀疏训练的核心判据与早期实验（Slides 15–16）</h3>
+<p><strong>2:4 稀疏能否用于模型训练？答案是可以。</strong> 其加速成立的充要条件极为直白：</p>
+<p>\[\text{Time}(\text{Sparsify}) + \text{Time}(\text{sparse\_mm}) < \text{Time}(\text{dense\_mm})\]</p>
+<p>与推理不同，训练的前向与反向传播必须同时用到矩阵及其转置（$W$ 与 $W^\top$，或对激活稀疏时的 $X$ 与 $X^\top$）。xFormers 团队在 <strong>DINO</strong> 自监督视觉模型上开展了 2:4 稀疏训练实验（通过对<strong>激活值 Activations</strong> 施加 2:4 稀疏），取得了 <strong>10%–20% 的端到端训练加速</strong>，在 ImageNet-1k 上的精度差距约为 <code>0.5%</code> 级别（课件原文标注：<code>0.5% acc gap (81.6 -&gt; 80.5)</code>）。</p>
+<h3 id="52-vit-base-imagenet-mlp-gelu-初步实验结果slide-17">5.2 ViT-Base (ImageNet) MLP + GeLU 初步实验结果（Slide 17）</h3>
+<p>Slide 17 对比了在 ViT-Base 的 MLP 模块中，分别在激活函数（GeLU）<strong>之前（<code>sp24_preact</code>）</strong>和<strong>之后（<code>sp24_postact</code>）</strong>施加 2:4 激活稀疏的三种 <code>forward</code> 实现代码及训练曲线：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># 1. Baseline (稠密基线)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, x: Tensor</span>) -&gt; Tensor:
+    x = <span class="hljs-variable language_">self</span>.fc1(x)
+    x = <span class="hljs-variable language_">self</span>.act(x)
+    x = <span class="hljs-variable language_">self</span>.drop(x)
+    x = <span class="hljs-variable language_">self</span>.fc2(x)
+    x = <span class="hljs-variable language_">self</span>.drop(x)
+    <span class="hljs-keyword">return</span> x
+
+<span class="hljs-comment"># 2. sp24_preact (GeLU 激活前施加 2:4 稀疏)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, x: Tensor</span>) -&gt; Tensor:
+    x = <span class="hljs-variable language_">self</span>.fc1(x)
+
+    x = <span class="hljs-variable language_">self</span>.sparsify_24(x)
+
+    x = <span class="hljs-variable language_">self</span>.act(x)
+    x = <span class="hljs-variable language_">self</span>.drop(x)
+    x = <span class="hljs-variable language_">self</span>.fc2(x)
+    x = <span class="hljs-variable language_">self</span>.drop(x)
+    <span class="hljs-keyword">return</span> x
+
+<span class="hljs-comment"># 3. sp24_postact (GeLU + Dropout 后施加 2:4 稀疏)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, x: Tensor</span>) -&gt; Tensor:
+    x = <span class="hljs-variable language_">self</span>.fc1(x)
+    x = <span class="hljs-variable language_">self</span>.act(x)
+    x = <span class="hljs-variable language_">self</span>.drop(x)
+
+    x = <span class="hljs-variable language_">self</span>.sparsify_24(x.<span class="hljs-built_in">abs</span>())
+
+    x = <span class="hljs-variable language_">self</span>.fc2(x)
+    x = <span class="hljs-variable language_">self</span>.drop(x)
+    <span class="hljs-keyword">return</span> x
+</code></pre>
+<p>在 ImageNet 上训练至 30,000 Iteration 的 <strong>Acc@5 曲线</strong>观测如下：</p>
+<ul>
+<li><strong><code>baseline</code>（蓝线）</strong>：从 10.5k 步约 <code>54%</code> 稳步攀升至 30k 步约 <strong><code>83.8%</code></strong>。</li>
+<li><strong><code>sp24_preact</code>（橙线）</strong>：全过程紧贴基线，在 26.5k 步达到约 <strong><code>81.9%</code></strong>，略优于 <code>sp24_postact</code>。</li>
+<li><strong><code>sp24_postact</code>（绿线）</strong>：与基线差距始终控制在 <code>0.7%–0.8%</code> 以内，30k 步达到约 <strong><code>83.0%</code></strong>。</li>
+</ul>
+<h3 id="53-推理-vs-训练完整数据流图与本质差异slides-1819">5.3 推理 vs 训练：完整数据流图与本质差异（Slides 18–19）</h3>
+<p>Slide 18 用端到端数据流图清晰对比了 2:4 稀疏在<strong>推理</strong>与<strong>训练</strong>中截然不同的执行路径：</p>
+<pre><code class="hljs language-text">========================= [场景一：2:4 稀疏推理 (Inference)] =========================
+
+[离线阶段 Offline]                                 [运行时阶段 Runtime (Inference)]
+Weight (fp16)     torch.ao.pruning   Pruned Weight    cslt_compress     Compressed Sparse Weight
+[1, 2, 3, 4]  ---&gt;  (幅值/算法剪枝) ---&gt; [0, 0, 3, 4]  ---&gt;  (离线压缩) ---&gt; [[3, 4, 7, 8, mask metadata]]
+[5, 6, 7, 8]                         [0, 0, 7, 8]                                  |
+                                                                                   v
+                                                   Activation (fp16) ---------&gt; [cslt_mm] ---&gt; Output (fp16)
+
+
+========================= [场景二：2:4 稀疏训练 (Training)] ==========================
+
+                                      +------------------ Runtime (forward) ------------------+
+Weight (fp16)                         |  xops.sparsify24   Compressed Sparse Weight           |
+[1, 2, 3, 4]  =======================&gt;|  (在线双路稀疏压缩) -&gt; [[3, 4, 7, 8, mask metadata]] ----+--&gt; [cslt_mm] --&gt; Output (fp16)
+[5, 6, 7, 8]                          |         |                      X (fp16) --------------+
+     ^                                +---------|--------------------------|------------------+
+     |                                          |                          | (保存用于反向)
+     | Gradient update                          v                          |
+     |                                +---------|------ Runtime (backward) |------------------+
+     |                                |  Compressed Sparse Transpose       |                  |
+     |                                |  [[3, 7, 4, 8, transpose metadata]]|                  |
+     |                                |             |                      |                  |
+     |                                |             v                      |                  |
+     |                                |  dL/dW &lt;-- [cslt_mm] &lt;-------------+-- dL/dOutput     |
+     |                                |                                    v      (fp16)      |
+     +--------------------------------|-- dL/dX &lt;-- [dense_mm] &lt;-----------+------------------+
+                                      +-------------------------------------------------------+
+</code></pre>
+<p>Slide 19 总结了<strong>训练与推理的四大结构性差异</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">对比维度</th>
+<th style="text-align:left">2:4 稀疏训练（Training）</th>
+<th style="text-align:left">2:4 稀疏推理（Inference）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>核心收益与显存开销</strong></td>
+<td style="text-align:left">仅获得<strong>计算（Compute）加速</strong>，存在轻微<strong>显存惩罚（$9/8\times$）</strong></td>
+<td style="text-align:left">同时获得<strong>计算 + 显存/带宽双重加速</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>稀疏化时机</strong></td>
+<td style="text-align:left">必须在<strong>运行时（Runtime）</strong>动态完成</td>
+<td style="text-align:left">可在<strong>离线（Offline）</strong>一次性完成</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>矩阵存储份数</strong></td>
+<td style="text-align:left">必须同时保存<strong>原矩阵 $W$ 与转置矩阵 $W^\top$</strong> 的压缩态</td>
+<td style="text-align:left">仅需保存<strong>单份 $W$</strong> 即可</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>输出布局与转置处理</strong></td>
+<td style="text-align:left">必须产出<strong>连续（contiguous）输出</strong>，以对接分布式集合通信（AllReduce 等）</td>
+<td style="text-align:left">可返回非连续 View，交由 <strong><code>torch.compile</code></strong> 自动消除后续转置</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="54-24-稀疏训练核心组件与完整源码slides-2022">5.4 2:4 稀疏训练核心组件与完整源码（Slides 20–22）</h3>
+<p>Slide 20 将 2:4 稀疏训练拆解为四个关键系统组件：</p>
+<ol>
+<li><strong>快速在线稀疏化算子（Fast Sparsification Ops）</strong>：单次融合核函数高效计算 <code>X_compressed</code>（供前向使用）与 <code>X_t_compressed</code>（供反向使用）。</li>
+<li><strong>自定义 <code>torch.autograd.Function</code></strong>：
+<ul>
+<li><strong>前向（Forward）</strong>：将输入压缩为稀疏张量子类 <code>X_compressed</code>，计算 $\text{output} = X W^\top$。</li>
+<li><strong>反向（Backward）</strong>：计算输入梯度 $\text{input.grad} = \text{output.grad} \cdot W$ 以及权重梯度 $W.\text{grad} = \text{output.grad}^\top \cdot \text{input}$（复用 <code>X_t_compressed</code>；注：原幻灯片将两式合并简写为 <code>input.grad = output.grad @ W.grad = output.grad.T @ input</code>）。</li>
+</ul>
+</li>
+<li><strong><code>cuSPARSELt</code> 稀疏矩阵乘后端</strong>。</li>
+<li><strong>面向分布式集合通信的转置融合（Transposition Fusion）</strong>。</li>
+</ol>
+<p>Slide 21 与 Slide 22 完整展示了 xFormers 中 <code>_Sparsify24Func</code> 的 <code>forward</code> 与 <code>backward</code> 实现源码：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">_Sparsify24Func</span>(torch.autograd.Function):
+<span class="hljs-meta">    @staticmethod</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">ctx, x: torch.Tensor, algo: <span class="hljs-built_in">str</span>, gradient: <span class="hljs-built_in">str</span>, backend: <span class="hljs-built_in">str</span></span>):  <span class="hljs-comment"># type: ignore[override]</span>
+        <span class="hljs-keyword">if</span> gradient <span class="hljs-keyword">not</span> <span class="hljs-keyword">in</span> [GRADIENT_SP24, GRADIENT_DENSE]:
+            <span class="hljs-keyword">raise</span> ValueError(
+                <span class="hljs-string">f&quot;Invalid gradient type: &#x27;<span class="hljs-subst">{gradient}</span>&#x27;. &quot;</span>
+                <span class="hljs-string">f&quot;Expected &#x27;<span class="hljs-subst">{GRADIENT_SP24}</span>&#x27; or &#x27;<span class="hljs-subst">{GRADIENT_DENSE}</span>&#x27;&quot;</span>
+            )
+        <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> <span class="hljs-built_in">isinstance</span>(x, Sparse24Tensor):
+            (packed, meta, packed_t, meta_t, threads_masks) = SparsifyBothWays.OPERATOR(
+                x, algorithm=algo, backend=backend
+            )
+            cls = (
+                Sparse24TensorCutlass
+                <span class="hljs-keyword">if</span> backend == BACKEND_CUTLASS
+                <span class="hljs-keyword">else</span> Sparse24TensorCuSparseLt
+            )
+            out = cls(
+                x.shape,
+                packed=packed,
+                meta=meta,
+                packed_t=packed_t,
+                meta_t=meta_t,
+                threads_masks=threads_masks,
+                requires_grad=<span class="hljs-literal">False</span>,
+            )
+        <span class="hljs-keyword">else</span>:
+            <span class="hljs-keyword">if</span> x.threads_masks <span class="hljs-keyword">is</span> <span class="hljs-literal">None</span>:
+                <span class="hljs-keyword">raise</span> ValueError(<span class="hljs-string">&quot;!!&quot;</span>)
+            out = x
+        ctx.threads_masks = out.threads_masks
+        ctx.meta = out.meta
+        ctx.meta_t = out.meta_t
+        ctx.dtype = out.dtype
+        ctx.gradient = gradient
+        <span class="hljs-keyword">return</span> out
+
+<span class="hljs-meta">    @staticmethod</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">backward</span>(<span class="hljs-params">ctx, grad_out: torch.Tensor</span>):  <span class="hljs-comment"># type: ignore[override]</span>
+        <span class="hljs-keyword">if</span> <span class="hljs-built_in">isinstance</span>(grad_out, Sparse24Tensor):
+            <span class="hljs-keyword">return</span> grad_out, <span class="hljs-literal">None</span>, <span class="hljs-literal">None</span>, <span class="hljs-literal">None</span>
+        <span class="hljs-keyword">assert</span> <span class="hljs-keyword">not</span> <span class="hljs-built_in">isinstance</span>(grad_out, Sparse24Tensor)
+        <span class="hljs-keyword">assert</span> grad_out.dtype == ctx.dtype
+        <span class="hljs-keyword">if</span> ctx.gradient == GRADIENT_SP24:
+            packed, packed_t = SparsifyApply.OPERATOR(grad_out, ctx.threads_masks)
+            grad_in: torch.Tensor = Sparse24TensorCutlass(
+                grad_out.shape,
+                packed,
+                ctx.meta,
+                packed_t,
+                ctx.meta_t,
+                ctx.threads_masks,
+                requires_grad=grad_out.requires_grad,
+            )
+        <span class="hljs-keyword">elif</span> ctx.gradient == GRADIENT_DENSE:
+            <span class="hljs-keyword">assert</span> ctx.threads_masks.is_contiguous()
+            grad_in = SparsifyApplyDenseOutput.OPERATOR(grad_out, ctx.threads_masks)
+        <span class="hljs-keyword">else</span>:
+            <span class="hljs-keyword">assert</span> <span class="hljs-literal">False</span>, <span class="hljs-string">f&quot;Unsupported gradient type: <span class="hljs-subst">{ctx.gradient}</span>&quot;</span>
+        <span class="hljs-keyword">return</span> (
+            grad_in,
+            <span class="hljs-literal">None</span>,
+            <span class="hljs-literal">None</span>,
+            <span class="hljs-literal">None</span>,
+        )
+</code></pre>
+<p>源码设计要点解析：</p>
+<ul>
+<li><code>SparsifyBothWays.OPERATOR</code> 一次性输出正向压缩数据与元数据 <code>(packed, meta)</code>、转置压缩数据与元数据 <code>(packed_t, meta_t)</code> 以及供反向传播复用的逐线程掩码 <code>threads_masks</code>。</li>
+<li><code>backward</code> 支持两种梯度模式：<code>GRADIENT_SP24</code> 沿用前向保存的 <code>threads_masks</code> 直接将上游梯度压缩为 <code>Sparse24TensorCutlass</code> 以进一步加速反向 GEMM；<code>GRADIENT_DENSE</code> 则通过 <code>SparsifyApplyDenseOutput.OPERATOR</code> 按前向掩码将对应置零位置的梯度归零，返回稠密梯度张量。</li>
+</ul>
+<h3 id="55-稀疏训练的三大开放问题slide-23">5.5 稀疏训练的三大开放问题（Slide 23）</h3>
+<ol>
+<li><strong>自定义 <code>autograd.Function</code> 与 <code>torch.compile</code> 的兼容性冲突</strong>：TorchDynamo 在进行图推测（speculating）时，因为 <code>forward</code> 返回了一个张量子类（<code>Sparse24Tensor</code>），便假定反向传播流入 <code>backward</code> 的 <code>grad_out</code> 也属于同一张量子类（这正是 Slide 22 高亮行 <code>if isinstance(grad_out, Sparse24Tensor):</code> 试图绕过的边界问题）。</li>
+<li><strong>双路压缩张量的显存复用</strong>：能否让 <code>A_compressed</code> 与 <code>A_t_compressed</code> 共享同一份非零元素存储空间？表面看两者包含的非零元素集合完全一致，但在底层硬件布局中二者经过了不同的 <strong>Swizzle 重排</strong>，因此无法直接零拷贝共享。</li>
+<li><strong>基于 <code>torch.compile</code> 重写快速稀疏化例程</strong>：Quansight 的 Alek（Aleksandar Samardžić）已基于 <code>torch.compile</code> 为 CUTLASS 编写了高效的稀疏化例程，未来探索能否将同类方法扩展至 <code>cuSPARSELt</code> 格式。</li>
+</ol>
+<hr>
+<h2 id="6-未来方向与-gpu-mode-社区挑战清单slides-2427">6. 未来方向与 GPU MODE 社区挑战清单（Slides 24–27）</h2>
+<h3 id="61-稀疏模式的组合与演进slides-2425">6.1 稀疏模式的组合与演进（Slides 24–25）</h3>
+<ol>
+<li><strong>块稀疏 + 2:4 稀疏嵌套叠加（Block Sparsity + 2:4 Sparsity）</strong>：存在两种层次化组合方式——要么让每个非零块内部继续施加 2:4 稀疏，要么以块为粒度按 2:4 规律排布（Block-level 2:4）。</li>
+<li><strong>置乱块稀疏（SHFL-BW）</strong>：将通道/行置乱（Shuffle）融入稀疏模式以获取更高的精度灵活性，并借助 <code>torch.compile</code> 融合 Shuffle 操作，将额外开销压至极低。Slide 25 展示了 SHFL-BW（Figure 3）从非结构化逼近到 Tensor Core 稠密分块的四步在线变换机制：</li>
+</ol>
+<pre><code class="hljs language-text">灵活性 (Flexibility) &lt;=========================================&gt; 计算效率 (Computation Efficiency)
+
+(a) Unstructured     (b) Shfl-BW (行模式聚类前)     (c) Vector-wise (同行模式聚组)    (d) Block-wise (列拼接成块)
+[■ . . . ■ .]        1:[■ . ■ . . .]  --+          1:[■ . ■ . . .]  \                [■ ■] . . . .  \
+[. ■ . . ■ .]        2:[. ■ . ■ . .]  --+-+        4:[■ . ■ . . .]  / v 行成组       [■ ■] . . . .  /
+[. . ■ . . ■]   ≈    3:[■ . ■ . . ■]  --+-+--+  =&gt; 2:[. ■ . ■ . .]              =&gt;   [■ ■] . . . .   --&gt; Tensor Core
+[■ . ■ . . .]        4:[■ . ■ . . .]  --+ |  |     5:[. ■ . ■ . .]                   [■ ■] . . . .       高效稠密计算
+[. . . ■ . ■]        5:[. ■ . ■ . .]  ----+  |     3:[■ . ■ . . ■]                   [■ ■][■ p] . .
+[■ . ■ . . ■]        6:[■ . ■ . . ■]  -------+     6:[■ . ■ . . ■]                   [■ ■][■ p] . .
+                                                                                         (p=pad)
+                     |-- Step 1: 聚合相同模式的行 --&gt;|-- Step 2: 拼接非零列成稠密 Tile --&gt;|
+</code></pre>
+<ol start="3">
+<li><strong>2:4 稀疏 Dropout（2:4 Sparse Dropout）</strong>：探索将传统随机 Dropout 替换为符合 2:4 硬件模式的稀疏失活机制（讲者顺带调侃了一句：&quot;Do people still use dropout anymore?&quot;）。</li>
+</ol>
+<h3 id="62-面向-cuda-gpu-mode-社区的底层核函数攻坚清单slide-26">6.2 面向 CUDA / GPU MODE 社区的底层核函数攻坚清单（Slide 26）</h3>
+<p>Slide 26 为 GPU 核函数开发者列出了八项极具工程价值的具体优化方向：</p>
+<ul>
+<li><strong>缩小 CUTLASS 与 <code>cuSPARSELt</code> 的性能差距</strong>（特别致谢 Aleksandar Samardžić 在该方向的杰出工作）</li>
+<li><strong>将转置直接融合进稀疏矩阵乘核函数</strong>（Fuse transposition into matmul），彻底消除外围转置访存</li>
+<li><strong>将反量化融合进 CUTLASS 稀疏内核</strong>（Fuse dequant into CUTLASS kernel），打通“低比特量化 + 2:4 稀疏”的联合加速</li>
+<li><strong>稀疏内核的参数自动调优</strong>（Autotuning parameters for sparse kernels，覆盖不同矩阵形状的 Tile/Split-K 策略）</li>
+<li><strong>编写更大粒度的融合核函数</strong>（Writing larger fused kernels，如融合偏置、激活与稀疏化）</li>
+<li><strong>探索更灵活的硬件友好稀疏模式</strong>（More flexible sparsity patterns）</li>
+<li><strong>按稀疏格式加载并现场处理的内核</strong>（Load-as-sparse kernels）</li>
+<li><strong>推动在 Triton 中引入 2:4 稀疏原生支持</strong>（Add to Triton?）</li>
+</ul>
+<h3 id="63-总结slide-27">6.3 总结（Slide 27）</h3>
+<ul>
+<li><strong>长期愿景</strong>：GPU 稀疏计算仍处于早期阶段，但正在构建能够将可部署模型容量推向 <strong>$2\times$ 甚至更高规模</strong>的底层基础设施。</li>
+<li><strong>精度是当前核心瓶颈</strong>：硬件与内核需要向算法研究者开放更灵活的稀疏模式，以降低精度恢复门槛。</li>
+<li><strong>性能已获工程验证</strong>：实测已充分证明 GPU 稀疏化可行且能带来显著端到端提速；后续可通过叠加不同维度的稀疏/量化技术并攻克边角矩阵形状进一步榨干硬件潜能。</li>
+<li><strong>核心洞察</strong>：在现代 AI 系统中，<strong>模型精度（Accuracy）与系统性能（Performance）正变得前所未有地紧密交织（intertwined）</strong>——算法剪枝模式的设计必须与 GPU 硬件执行单元协同演进。</li>
+</ul>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-104/"><span class="pager-dir">← 上一讲 (L104)</span><span class="pager-title">L104 Gluon 底层方言</span></a>
+        <a class="pager-card next" href="../lecture-030/"><span class="pager-dir">下一讲 (L30) →</span><span class="pager-title">L30 Quantized Training 量化训练</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-讲者背景与稀疏化的核心定义slides-14">1. 讲者背景与稀疏化的核心定义（Slides 1–4）</a></li><li class="toc-h3"><a href="#11-讲者简介slides-12">1.1 讲者简介（Slides 1–2）</a></li><li class="toc-h3"><a href="#12-什么是稀疏化-剪枝slide-3">1.2 什么是稀疏化 / 剪枝？（Slide 3）</a></li><li class="toc-h3"><a href="#13-性能直觉为什么乘以零并不自动变快slide-4">1.3 性能直觉：为什么“乘以零”并不自动变快？（Slide 4）</a></li><li class="toc-h2"><a href="#2-稀疏模式权衡灵活性-vs-gpu-并行效率slides-58">2. 稀疏模式权衡：灵活性 vs GPU 并行效率（Slides 5–8）</a></li><li class="toc-h3"><a href="#21-常见的四种稀疏模式对比slide-5">2.1 常见的四种稀疏模式对比（Slide 5）</a></li><li class="toc-h3"><a href="#22-传统稀疏表示与-coo-格式的局限slide-6">2.2 传统稀疏表示与 COO 格式的局限（Slide 6）</a></li><li class="toc-h3"><a href="#23-为什么-gpu-难以并行化非结构化稀疏slide-7">2.3 为什么 GPU 难以并行化非结构化稀疏？（Slide 7）</a></li><li class="toc-h3"><a href="#24-gpu-友好的两条实用稀疏路线slide-8">2.4 GPU 友好的两条实用稀疏路线（Slide 8）</a></li><li class="toc-h2"><a href="#3-24-半结构化稀疏格式后端与端到端实测slides-912">3. 2:4 半结构化稀疏：格式、后端与端到端实测（Slides 9–12）</a></li><li class="toc-h3"><a href="#31-24-半结构化稀疏格式与压缩原理slide-9">3.1 2:4 半结构化稀疏格式与压缩原理（Slide 9）</a></li><li class="toc-h3"><a href="#32-cusparselt-执行管线剖析slide-10">3.2 cuSPARSELt 执行管线剖析（Slide 10）</a></li><li class="toc-h3"><a href="#33-端到端实测结果slide-11">3.3 端到端实测结果（Slide 11）</a></li><li class="toc-h3"><a href="#34-pytorch-极简稀疏-api-与-torchcompile-融合转置slide-12">3.4 PyTorch 极简稀疏 API 与 torch.compile 融合转置（Slide 12）</a></li><li class="toc-h2"><a href="#4-块稀疏block-sparsity与当前演进方向slides-1314">4. 块稀疏（Block Sparsity）与当前演进方向（Slides 13–14）</a></li><li class="toc-h3"><a href="#41-块稀疏微基准与端到端收益slide-13">4.1 块稀疏微基准与端到端收益（Slide 13）</a></li><li class="toc-h3"><a href="#42-当前推进中的核心工作slide-14">4.2 当前推进中的核心工作（Slide 14）</a></li><li class="toc-h2"><a href="#5-24-稀疏训练架构前反向实现与开放挑战slides-1523">5. 2:4 稀疏训练：架构、前反向实现与开放挑战（Slides 15–23）</a></li><li class="toc-h3"><a href="#51-24-稀疏训练的核心判据与早期实验slides-1516">5.1 2:4 稀疏训练的核心判据与早期实验（Slides 15–16）</a></li><li class="toc-h3"><a href="#52-vit-base-imagenet-mlp-gelu-初步实验结果slide-17">5.2 ViT-Base (ImageNet) MLP + GeLU 初步实验结果（Slide 17）</a></li><li class="toc-h3"><a href="#53-推理-vs-训练完整数据流图与本质差异slides-1819">5.3 推理 vs 训练：完整数据流图与本质差异（Slides 18–19）</a></li><li class="toc-h3"><a href="#54-24-稀疏训练核心组件与完整源码slides-2022">5.4 2:4 稀疏训练核心组件与完整源码（Slides 20–22）</a></li><li class="toc-h3"><a href="#55-稀疏训练的三大开放问题slide-23">5.5 稀疏训练的三大开放问题（Slide 23）</a></li><li class="toc-h2"><a href="#6-未来方向与-gpu-mode-社区挑战清单slides-2427">6. 未来方向与 GPU MODE 社区挑战清单（Slides 24–27）</a></li><li class="toc-h3"><a href="#61-稀疏模式的组合与演进slides-2425">6.1 稀疏模式的组合与演进（Slides 24–25）</a></li><li class="toc-h3"><a href="#62-面向-cuda-gpu-mode-社区的底层核函数攻坚清单slide-26">6.2 面向 CUDA / GPU MODE 社区的底层核函数攻坚清单（Slide 26）</a></li><li class="toc-h3"><a href="#63-总结slide-27">6.3 总结（Slide 27）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/widgets.js"></script>
+</body>
+</html>

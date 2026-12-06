@@ -1,0 +1,660 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 9: GPU 并行归约（Reductions）与数值非确定性 · 交互精学版 · GPU MODE</title>
+  <meta name="description" content="Mark Saroufim · 树形归约、分歧消除、多流/分段归约、浮点精度敏感性与非确定性分析" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../lecture-009/" class="">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_009" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link active" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L09 · 交互精学版</div>
+        <h1 class="chapter-title">Lecture 9: GPU 并行归约（Reductions）与数值非确定性</h1>
+        <p class="chapter-subtitle">Mark Saroufim · 树形归约、分歧消除、多流/分段归约、浮点精度敏感性与非确定性分析</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_009" target="_blank" rel="noopener">gpu-mode/lectures/lecture_009 ↗</a></span>
+          <span>·</span>
+          <a href="../../lecture-009/">切换至完整讲义版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>并行归约（Parallel Reduction）是 GPU 系统中最基础也最具代表性的<strong>内存带宽受限型（Memory-Bound）算子</strong>：它不仅直接对应 <code>torch.sum</code>、<code>max</code>、<code>min</code>、<code>prod</code>，更是 <code>Softmax</code>、<code>LayerNorm</code>、<code>RMSNorm</code>、<code>CrossEntropyLoss</code>、梯度范数裁剪（Gradient Norm Clipping）以及多卡 <code>AllReduce</code> 的核心微内核。本精学指南在完全覆盖第 9 讲全部 CUDA 内核与数值脚本的基础上，补充完整的 <strong>Roofline 算术强度定量证明、交错寻址与顺序寻址的 Warp 活跃通道与 SMEM Bank 冲突硬件图解、Warp Shuffle / <code>float4</code> 向量化现代生产内核，以及浮点误差上界（串行 vs 树形 vs Kahan）与 GPU 确定性归约工程体系</strong>。</p>
+<hr>
+<h2 id="1-系统定位与定量-roofline-分析为什么归约-100-受限于-hbm-带宽">1. 系统定位与定量 Roofline 分析：为什么归约 100% 受限于 HBM 带宽？</h2>
+<p>在优化任何 GPU 核函数之前，第一步必须通过 Roofline 模型确立性能天花板。对于长度为 $N$ 的一维张量求和归约 $y = \sum_{i=0}^{N-1} x_i$：</p>
+<ol>
+<li><strong>总浮点运算量（FLOPs）</strong>：将 $N$ 个元素归约为 1 个标量，无论采用串行循环还是二分树形结构，所需的加法次数恒为：
+\[W = N - 1 \approx N\text{ FLOPs}\]</li>
+<li><strong>最小全局内存流量（Bytes）</strong>：必须至少从 HBM 读取全部 $N$ 个输入元素，并写回 1 个最终标量结果。设元素字节宽度为 $B_T = \text{sizeof}(T)$：
+\[Q_{\min} = (N + 1) \cdot B_T \approx N \cdot B_T\text{ Bytes}\]</li>
+<li><strong>算术强度（Arithmetic Intensity, $I$）</strong>：
+\[I = \frac{W}{Q_{\min}} = \frac{N - 1}{(N + 1) B_T} \approx \frac{1}{B_T}\text{ FLOP/B}\]</li>
+</ol>
+<p>代入常见深度学习数据精度：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">数据精度</th>
+<th style="text-align:center">单元素字节数 $B_T$</th>
+<th style="text-align:center">归约算术强度 $I$</th>
+<th style="text-align:center">A100 SXM 脊点（FP32: 9.56 FLOP/B）</th>
+<th style="text-align:center">H100 SXM 脊点（FP32: 20.0 FLOP/B）</th>
+<th style="text-align:left">瓶颈属性</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>FP64</strong></td>
+<td style="text-align:center">8 B</td>
+<td style="text-align:center">$0.125\text{ FLOP/B}$</td>
+<td style="text-align:center">远低于脊点（$1.3\%$）</td>
+<td style="text-align:center">远低于脊点（$0.6\%$）</td>
+<td style="text-align:left">极端 HBM 带宽受限</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FP32</strong></td>
+<td style="text-align:center">4 B</td>
+<td style="text-align:center"><strong>$0.25\text{ FLOP/B}$</strong></td>
+<td style="text-align:center">远低于脊点（$2.6\%$）</td>
+<td style="text-align:center">远低于脊点（$1.25\%$）</td>
+<td style="text-align:left"><strong>100% HBM 带宽受限</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FP16 / BF16</strong></td>
+<td style="text-align:center">2 B</td>
+<td style="text-align:center">$0.50\text{ FLOP/B}$</td>
+<td style="text-align:center">远低于脊点</td>
+<td style="text-align:center">远低于脊点</td>
+<td style="text-align:left">100% HBM 带宽受限</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FP8</strong></td>
+<td style="text-align:center">1 B</td>
+<td style="text-align:center">$1.00\text{ FLOP/B}$</td>
+<td style="text-align:center">远低于脊点</td>
+<td style="text-align:center">远低于脊点</td>
+<td style="text-align:left">100% HBM 带宽受限</td>
+</tr>
+</tbody>
+</table></div>
+<p>在 NVIDIA H100 SXM（FP32 峰值 67 TFLOPS、HBM3 峰值带宽 $3350\text{ GB/s}$）上，FP32 归约的理论最高算力吞吐仅为：</p>
+<p>\[P_{\text{attainable}} = \text{BW}_{\text{peak}} \times I_{\text{FP32}} = 3350\text{ GB/s} \times 0.25\text{ FLOP/B} = 837.5\text{ GFLOPS}\]</p>
+<p>这仅仅相当于 GPU FP32 峰值算力的 $1.25\%$！因此，<strong>衡量归约内核优劣的唯一核心指标不是 FLOPS，而是有效显存带宽（Achieved Bandwidth）及其占峰值 HBM 带宽的百分比</strong>：</p>
+<p>\[\text{BW}_{\text{achieved}} = \frac{(N + 1) \cdot \text{sizeof}(T)}{t_{\text{kernel}}}, \qquad \eta_{\text{BW}} = \frac{\text{BW}_{\text{achieved}}}{\text{BW}_{\text{HBM,peak}}} \times 100\%\]</p>
+<div class="callout"><p><strong>核心硬件工程直觉</strong>：因为归约的算术强度仅为 $0.25\text{ FLOP/B}$（FP32），任何额外增加全局内存读写次数的设计（例如 <code>simple_reduce.cu</code> 在全局内存中反复原地读写 $\log_2 N$ 轮）都会将有效带宽按倍数腰斩；反之，所有优化手段（合并访存、共享内存复用、加载即归约、线程粗化、<code>float4</code> 向量化、Warp Shuffle）的最终目标只有一个——<strong>让每个输入字节只穿越 HBM 总线一次，并保持足够多的在途内存请求（In-Flight Memory Requests）以彻底打满 HBM 控制器流水线</strong>。</p>
+</div>
+<hr>
+<h2 id="2-六阶段演进天梯从朴素全局归约到现代-warp-shuffle-与多流流水线">2. 六阶段演进天梯：从朴素全局归约到现代 Warp Shuffle 与多流流水线</h2>
+<p>下表将第 9 讲的 6 个 CUDA 阶段与现代生产级 Warp Shuffle 归约统一纳入同一演进坐标系，对比每一代内核在分支分歧、全局访存、SMEM Bank 冲突、同步屏障与 HBM 带宽利用率上的本质跃迁：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">演化阶段</th>
+<th style="text-align:left">对应实现 / 源码</th>
+<th style="text-align:left">活跃线程与寻址模式</th>
+<th style="text-align:left">Warp 控制分歧</th>
+<th style="text-align:left">全局内存事务特征</th>
+<th style="text-align:left">SMEM Bank 冲突</th>
+<th style="text-align:center">块内同步次数（<code>BLOCK=1024</code>）</th>
+<th style="text-align:center">典型 HBM 带宽效率 $\eta_{\text{BW}}$（大 $N$）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>1. 交错寻址</strong></td>
+<td style="text-align:left"><code>simple_reduce.cu</code></td>
+<td style="text-align:left"><code>i = 2*t; if (t % s == 0)</code>（或 <code>t % (2s) == 0</code>）</td>
+<td style="text-align:left"><strong>极严重</strong>：全部 32 个 Warp 从第 2 轮起持续分歧至最后</td>
+<td style="text-align:left"><strong>非合并</strong>且 $\log_2 N$ 轮反复写回全局内存</td>
+<td style="text-align:left">若直接搬入 SMEM 并压缩索引会触发 <strong>2/4/.../32 路 Bank 冲突</strong></td>
+<td style="text-align:center">11 次 <code>__syncthreads</code></td>
+<td style="text-align:center">$< 5\%$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>2. 顺序寻址</strong></td>
+<td style="text-align:left"><code>control_divergence_reduce.cu</code></td>
+<td style="text-align:left"><code>i = t; stride = blockDim.x; stride /= 2; if (t &lt; stride)</code></td>
+<td style="text-align:left"><strong>显著消除</strong>：<code>stride &gt;= 32</code> 时整 Warp 退场，仅最后 5 轮在 Warp 0 内分歧</td>
+<td style="text-align:left"><strong>100% 合并</strong>，但仍需 $\log_2 N$ 轮全局内存读写</td>
+<td style="text-align:left"><strong>0 Bank 冲突</strong>（连续线程映射到连续 Bank）</td>
+<td style="text-align:center">11 次 <code>__syncthreads</code></td>
+<td style="text-align:center">$10\% - 20\%$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>3. 共享内存 + 首次加载归约</strong></td>
+<td style="text-align:left"><code>shared_reduce.cu</code> / <code>segment_reduce.cu</code></td>
+<td style="text-align:left"><code>input_s[t] = input[i] + input[i + BLOCK_DIM]</code></td>
+<td style="text-align:left">仅 Warp 0 最后 5 轮分歧</td>
+<td style="text-align:left"><strong>单次合并读取</strong> + 块级单次 <code>atomicAdd</code></td>
+<td style="text-align:left"><strong>0 Bank 冲突</strong></td>
+<td style="text-align:center">10 次 <code>__syncthreads</code></td>
+<td style="text-align:center">$35\% - 55\%$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>4. 线程粗化 + Grid-Stride</strong></td>
+<td style="text-align:left"><code>reduce_coarsening.cu</code> + <code>float4</code> 向量化</td>
+<td style="text-align:left">每线程在寄存器中按 <code>gridDim.x * blockDim.x</code> 步长累加多块瓦片</td>
+<td style="text-align:left">仅尾部块内归约存在少量分歧</td>
+<td style="text-align:left"><strong>128-bit <code>LDG.E.128</code> 向量化合并读</strong>，块数与原子争用大幅缩减</td>
+<td style="text-align:left"><strong>0 Bank 冲突</strong></td>
+<td style="text-align:center">每块 10 次（总块数下降 $C\times$）</td>
+<td style="text-align:center">$70\% - 85\%$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>5. Warp Shuffle / <code>redux.sync</code></strong></td>
+<td style="text-align:left">现代生产核（CUB / PyTorch ATen / Triton）</td>
+<td style="text-align:left">块内先用 <code>__shfl_down_sync</code> 寄存器直连归约，SMEM 仅存 32 个 Warp 和</td>
+<td style="text-align:left">最后 5 轮<strong>无需共享内存与 <code>__syncthreads()</code></strong></td>
+<td style="text-align:left">128-bit 向量化满带宽流式读取</td>
+<td style="text-align:left"><strong>0 Bank 冲突</strong>（SMEM 用量从 4 KB 降至 <strong>128 B</strong>）</td>
+<td style="text-align:center"><strong>仅 1 次 <code>__syncthreads()</code></strong></td>
+<td style="text-align:center"><strong>$85\% - 93\%$</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>6. 多流 / 多卡重叠</strong></td>
+<td style="text-align:left"><code>multistream-reduce.cu</code>（修正分片与页锁定内存）</td>
+<td style="text-align:left"><code>cudaMallocHost</code> + 分片 <code>cudaMemcpyAsync</code> + 多流/多设备并行</td>
+<td style="text-align:left">同上</td>
+<td style="text-align:left">隐藏 PCIe H2D/D2H 延迟，聚合多卡 HBM 总带宽</td>
+<td style="text-align:left">同上</td>
+<td style="text-align:center">同上</td>
+<td style="text-align:center">逼近 $K \times \eta_{\text{BW}}$ 或 PCIe 线速</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="3-硬件级图解交错寻址-vs-顺序寻址活跃通道与-smem-bank-冲突">3. 硬件级图解：交错寻址 vs 顺序寻址（活跃通道与 SMEM Bank 冲突）</h2>
+<p>为什么仅仅把 <code>for (s = 1; s &lt;= blockDim.x; s *= 2)</code> 改写为 <code>for (s = blockDim.x; s &gt;= 1; s /= 2)</code>，就能同时消灭 <strong>Warp 控制分歧</strong> 与 <strong>Shared Memory Bank 冲突</strong>？以下用硬件通道视角完整展开。</p>
+<h3 id="31-两种寻址树的-warp-活跃通道active-lanes对比">3.1 两种寻址树的 Warp 活跃通道（Active Lanes）对比</h3>
+<p>为便于清晰展示，考虑 8 线程（假设微型硬件 Warp 宽度为 4，共 Warp 0 = <code>{t0..t3}</code>、Warp 1 = <code>{t4..t7}</code>）归约 16 个元素；在真实 NVIDIA GPU 上将宽度等比放大至 32 线程/Warp 即可完全同构：</p>
+<pre><code class="hljs language-text">================================================================================
+方案 A：交错寻址（Interleaved Addressing, simple_reduce.cu）
+索引：i = 2 * t；条件：t % stride == 0；步长：stride = 1 -&gt; 2 -&gt; 4 -&gt; 8
+================================================================================
+         |------- Warp 0 (t0..t3) -------|------- Warp 1 (t4..t7) -------|
+Thread   |  t0     t1     t2     t3      |  t4     t5     t6     t7      | 活跃 Warp 数
+---------+-------------------------------+-------------------------------+-------------
+stride=1 | [0+1]  [2+3]  [4+5]  [6+7]    | [8+9] [10+11][12+13][14+15]   | 2/2 (无分歧, 但步长=2非合并)
+stride=2 | [0+2]   --    [4+6]   --      | [8+10]  --   [12+14]  --      | 2/2 (两 Warp 均 50% 分歧!)
+stride=4 | [0+4]   --     --     --      | [8+12]  --     --     --      | 2/2 (两 Warp 均 75% 分歧!)
+stride=8 | [0+8]   --     --     --      |  --     --     --     --      | 1/2 (Warp 0 仍 75% 分歧!)
+
+================================================================================
+方案 B：收敛式顺序寻址（Sequential Addressing, control_divergence_reduce.cu）
+索引：i = t；条件：t &lt; stride；步长：stride = 8 -&gt; 4 -&gt; 2 -&gt; 1
+================================================================================
+         |------- Warp 0 (t0..t3) -------|------- Warp 1 (t4..t7) -------|
+Thread   |  t0     t1     t2     t3      |  t4     t5     t6     t7      | 活跃 Warp 数
+---------+-------------------------------+-------------------------------+-------------
+stride=8 | [0+8]  [1+9]  [2+10] [3+11]   | [4+12] [5+13] [6+14] [7+15]   | 2/2 (0 分歧, 100% 合并读)
+stride=4 | [0+4]  [1+5]  [2+6]  [3+7]    |  --     --     --     --      | 1/2 (Warp 1 整组跳过, 0 分歧!)
+stride=2 | [0+2]  [1+3]   --     --      |  --     --     --     --      | 1/2 (仅 Warp 0 开始分歧)
+stride=1 | [0+1]   --     --     --      |  --     --     --     --      | 1/2 (仅 Warp 0 分歧)
+</code></pre>
+<h3 id="32-为什么交错寻址在-shared-memory-中会触发严重-bank-冲突而顺序寻址是-0-冲突">3.2 为什么交错寻址在 Shared Memory 中会触发严重 Bank 冲突，而顺序寻址是 0 冲突？</h3>
+<p>NVIDIA GPU 的 Shared Memory 划分为 <strong>32 个独立的 4 字节宽 Bank</strong>。对于 <code>float input_s[]</code> 数组，元素 <code>input_s[k]</code> 所在的 Bank 编号为：</p>
+<p>\[\text{Bank}(k) = k \bmod 32\]</p>
+<p>在同一个时钟周期内，如果同一 Warp 的不同线程访问<strong>同一个 Bank 中的不同地址</strong>，硬件必须将这些请求串行化为 $M$ 次事务（即 $M$-way Bank Conflict）。</p>
+<ol>
+<li><strong>交错寻址（若为了消除分支分歧，按 Mark Harris 经典第 2 版写法将活跃线程映射为 <code>int idx = 2 * stride * t;</code> 写入 SMEM）</strong>：
+<ul>
+<li>当 <code>stride = 1</code> 时，线程 $t \in [0, 31]$ 访问 <code>input_s[2t]</code>。其 Bank 编号为 $(2t) \bmod 32$：
+<ul>
+<li>线程 <code>t = 0</code> 访问 <code>input_s[0]</code>（<strong>Bank 0</strong>），线程 <code>t = 16</code> 访问 <code>input_s[32]</code>（<strong>Bank 0</strong>）！</li>
+<li>线程 <code>t = 1</code> 访问 <code>input_s[2]</code>（<strong>Bank 2</strong>），线程 <code>t = 17</code> 访问 <code>input_s[34]</code>（<strong>Bank 2</strong>）！</li>
+<li>奇数 Bank 全部闲置，偶数 Bank 全部发生 <strong>2-way Bank Conflict</strong>。</li>
+</ul>
+</li>
+<li>当 <code>stride = 2</code> 时，线程 $t$ 访问 <code>input_s[4t]</code>，$\gcd(4, 32) = 4 \implies$ <strong>4-way Bank Conflict</strong>！</li>
+<li>当 <code>stride = 16</code> 时，线程 $t$ 访问 <code>input_s[32t]</code>，全部 32 个线程同时撞击 <strong>Bank 0</strong> $\implies$ 灾难性的 <strong>32-way Bank Conflict</strong>（Shared Memory 带宽跌至 $1/32$）！</li>
+</ul>
+</li>
+</ol>
+<pre><code class="hljs language-text">[Bank 映射对比：Warp 0 (t0..t31) 读取 Shared Memory]
+
+交错寻址 idx = 2*s*t (以 s=1 为例):
+  t0  -&gt; input_s[0]  (Bank  0)  &lt;--┐ 2-way Conflict!
+  t16 -&gt; input_s[32] (Bank  0)  &lt;--┘
+  t1  -&gt; input_s[2]  (Bank  2)  &lt;--┐ 2-way Conflict!
+  t17 -&gt; input_s[34] (Bank  2)  &lt;--┘
+  ... (所有奇数 Bank 1,3,5,...,31 全部空转！)
+
+顺序寻址 input_s[t] += input_s[t + stride] (任意 stride):
+  读操作 1: t0..t31 -&gt; input_s[0..31]                -&gt; Bank 0..31 (一对一满射, 0 Conflict!)
+  读操作 2: t0..t31 -&gt; input_s[stride .. stride+31]  -&gt; Bank (stride+t) mod 32 (循环移位满射, 0 Conflict!)
+  写操作  : t0..t31 -&gt; input_s[0..31]                -&gt; Bank 0..31 (一对一满射, 0 Conflict!)
+</code></pre>
+<p>由于 $f(t) = (t + \text{stride}) \bmod 32$ 对任意整数 <code>stride</code> 都是 $\{0, 1, \dots, 31\}$ 上的<strong>双射（Bijection）</strong>，顺序寻址在所有轮次中都严格保证 <strong>0-way Shared Memory Bank Conflict</strong>。</p>
+<hr>
+<h2 id="4-跨越最后-5-轮瓶颈现代生产级-warp-shuffle-float4-归约内核">4. 跨越最后 5 轮瓶颈：现代生产级 Warp Shuffle + <code>float4</code> 归约内核</h2>
+<p>第 9 讲的 <code>reduce_coarsening.cu</code> 已经引入了寄存器级粗化，但在块内归约阶段仍然存在两处开销：</p>
+<ol>
+<li>即使在仅剩单个 Warp（<code>stride &lt;= 16</code>）的最后 5 轮中，仍然在读写 Shared Memory 并执行了 5 次多余的 <code>__syncthreads()</code>；</li>
+<li>每次全局内存加载仅读取 1 个 32-bit <code>float</code>（<code>LDG.E</code>），未利用 128-bit 向量化加载指令（<code>LDG.E.128</code> via <code>float4</code>）减少指令发射压力。</li>
+</ol>
+<p>现代 NVIDIA GPU（Kepler 及以后架构）提供了 <strong>Warp Shuffle 指令</strong> <code>__shfl_down_sync(mask, val, delta)</code>，允许同一个 Warp 内的 32 个线程<strong>直接通过 SM 内部互连网络交换寄存器数据，完全绕过 Shared Memory 且无需 <code>__syncthreads()</code></strong>。在 Hopper（SM90）及以上架构中，硬件甚至新增了单周期 Warp 级规约指令 <code>redux.sync.add.s32</code>（整数）以进一步压缩延迟。</p>
+<p>下面给出从 <code>reduce_coarsening.cu</code> 升级到 <strong>~90% HBM 带宽利用率</strong>的现代生产级 CUDA 归约内核：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;cuda_runtime.h&gt;</span></span>
+
+<span class="hljs-comment">// 1. Warp 级寄存器直连归约：零 SMEM 访问、零 __syncthreads()</span>
+<span class="hljs-function">__device__ __forceinline__ <span class="hljs-type">float</span> <span class="hljs-title">warpReduceSum</span><span class="hljs-params">(<span class="hljs-type">float</span> val)</span> </span>{
+    <span class="hljs-meta">#<span class="hljs-keyword">pragma</span> unroll</span>
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> offset = <span class="hljs-number">16</span>; offset &gt; <span class="hljs-number">0</span>; offset &gt;&gt;= <span class="hljs-number">1</span>) {
+        val += __shfl_down_sync(<span class="hljs-number">0xffffffff</span>, val, offset);
+    }
+    <span class="hljs-keyword">return</span> val;
+}
+
+<span class="hljs-comment">// 2. 块级归约：每个 Warp 内部先 Shuffle，SMEM 仅需 32 个 float (128 Bytes)</span>
+<span class="hljs-function">__device__ __forceinline__ <span class="hljs-type">float</span> <span class="hljs-title">blockReduceSum</span><span class="hljs-params">(<span class="hljs-type">float</span> val)</span> </span>{
+    <span class="hljs-type">static</span> __shared__ <span class="hljs-type">float</span> warp_sums[<span class="hljs-number">32</span>];  <span class="hljs-comment">// 最多 1024 / 32 = 32 个 Warp</span>
+    <span class="hljs-type">int</span> lane = threadIdx.x &amp; <span class="hljs-number">31</span>;            <span class="hljs-comment">// threadIdx.x % 32</span>
+    <span class="hljs-type">int</span> wid  = threadIdx.x &gt;&gt; <span class="hljs-number">5</span>;            <span class="hljs-comment">// threadIdx.x / 32</span>
+
+    val = <span class="hljs-built_in">warpReduceSum</span>(val);               <span class="hljs-comment">// 第一级：32 个 Warp 各自内部寄存器归约</span>
+    <span class="hljs-keyword">if</span> (lane == <span class="hljs-number">0</span>) {
+        warp_sums[wid] = val;               <span class="hljs-comment">// 仅每个 Warp 的 lane 0 写入 SMEM</span>
+    }
+    __syncthreads();                        <span class="hljs-comment">// 整块归约全过程唯一一次屏障！</span>
+
+    <span class="hljs-comment">// 第二级：仅由 Warp 0 读取各 Warp 的部分和并再次执行 Warp Shuffle</span>
+    <span class="hljs-type">int</span> num_warps = (blockDim.x + <span class="hljs-number">31</span>) &gt;&gt; <span class="hljs-number">5</span>;
+    val = (threadIdx.x &lt; num_warps) ? warp_sums[lane] : <span class="hljs-number">0.0f</span>;
+    <span class="hljs-keyword">if</span> (wid == <span class="hljs-number">0</span>) {
+        val = <span class="hljs-built_in">warpReduceSum</span>(val);
+    }
+    <span class="hljs-keyword">return</span> val;
+}
+
+<span class="hljs-comment">// 3. Grid-Stride 线程粗化 + float4 128-bit 向量化归约核函数</span>
+<span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">VectorizedWarpReduceKernel</span><span class="hljs-params">(<span class="hljs-type">const</span> <span class="hljs-type">float</span>* __restrict__ input,
+                                           <span class="hljs-type">float</span>* __restrict__ output,
+                                           <span class="hljs-type">int</span> n)</span> </span>{
+    <span class="hljs-type">float</span> sum = <span class="hljs-number">0.0f</span>;
+    <span class="hljs-type">int</span> tid = blockIdx.x * blockDim.x + threadIdx.x;
+    <span class="hljs-type">int</span> stride = gridDim.x * blockDim.x;
+
+    <span class="hljs-comment">// 向量化主循环：每条指令读取 4 个 float (16 Bytes, LDG.E.128)</span>
+    <span class="hljs-type">int</span> n_vec = n &gt;&gt; <span class="hljs-number">2</span>;  <span class="hljs-comment">// n / 4</span>
+    <span class="hljs-type">const</span> float4* vec_in = <span class="hljs-keyword">reinterpret_cast</span>&lt;<span class="hljs-type">const</span> float4*&gt;(input);
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = tid; i &lt; n_vec; i += stride) {
+        float4 v = vec_in[i];
+        sum += (v.x + v.y) + (v.z + v.w);
+    }
+
+    <span class="hljs-comment">// 处理非 4 对齐的尾部标量元素</span>
+    <span class="hljs-type">int</span> tail_start = n_vec &lt;&lt; <span class="hljs-number">2</span>;
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = tail_start + tid; i &lt; n; i += stride) {
+        sum += input[i];
+    }
+
+    sum = <span class="hljs-built_in">blockReduceSum</span>(sum);
+
+    <span class="hljs-keyword">if</span> (threadIdx.x == <span class="hljs-number">0</span>) {
+        <span class="hljs-built_in">atomicAdd</span>(output, sum);
+    }
+}
+</code></pre>
+<div class="callout"><p><strong>为什么 Grid-Stride Loop 优于固定 <code>COARSE_FACTOR</code>？</strong>
+在 <code>reduce_coarsening.cu</code> 中，如果把 <code>COARSE_FACTOR</code> 静态写死为 <code>64</code>，当处理小张量时 <code>numBlocks</code> 可能骤降至低于 GPU 的 SM 数量（如 H100 有 132 个 SM），造成严重 SM 欠饱和。而 <strong>Grid-Stride Loop</strong> 将“启动块数”与“数据规模”彻底解耦：启动配置固定为 <code>numBlocks = min(max_needed, num_SMs * 4)</code>（例如在 H100 上启动 528 个 Block），既保证了所有 SM 满载隐藏 HBM 延迟，又将全局 <code>atomicAdd</code> 次数严格锁死在常量级（528 次），无论 $N$ 是 $10^6$ 还是 $10^9$！</p>
+</div>
+<hr>
+<h2 id="5-数值学深度剖析浮点非结合律误差上界与-gpu-确定性">5. 数值学深度剖析：浮点非结合律、误差上界与 GPU 确定性</h2>
+<p>第 9 讲专门花费三个脚本（<code>accuracy.py</code>、<code>nondeterminism.py</code>、<code>sensitivity.py</code>）强调数值问题，这在生产级大模型训练中至关重要：一次看似微不足道的浮点舍入差异，经过百层 Transformer 残差累加和数万步 AdamW 迭代后，可能引发训练发散或复现失败。</p>
+<h3 id="51-串行累加-vs-树形归约-vs-kahan-补偿求和的严格误差上界推导">5.1 串行累加 vs 树形归约 vs Kahan 补偿求和的严格误差上界推导</h3>
+<p>设 IEEE 754 浮点格式的<strong>单位舍入误差（Unit Roundoff）</strong>为 $u = \frac{1}{2}\epsilon_{\text{mach}}$（即 FP16 为 $u = 2^{-11} \approx 4.88 \times 10^{-4}$，BF16 为 $u = 2^{-8} \approx 3.91 \times 10^{-3}$，FP32 为 $u = 2^{-24} \approx 5.96 \times 10^{-8}$，FP64 为 $u = 2^{-53} \approx 1.11 \times 10^{-16}$）。在无溢出/下溢的标准浮点模型下，单次加法满足：</p>
+<p>\[\text{fl}(a + b) = (a + b)(1 + \delta), \qquad |\delta| \le u\]</p>
+<p>根据 Nicholas Higham（<em>Accuracy and Stability of Numerical Algorithms</em>）的经典前向误差分析，三种求和算法的绝对误差上界 $|\hat{S}_N - S_N|$ 存在数量级差异：</p>
+<ol>
+<li>
+<p><strong>串行从左到右累加（Naive Sequential Sum）</strong>：
+元素 $x_1, x_2$ 经历了 $N - 1$ 次连乘舍入因子 $(1 + \delta_k)$，其余 $x_k$ 经历 $N - k + 1$ 次。一阶展开得最坏情况误差上界：
+\[|\hat{S}_{\text{seq}} - S_N| \le \gamma_{N-1} \sum_{i=1}^{N} |x_i| \approx (N - 1) u \sum_{i=1}^{N} |x_i| = O(N \cdot \epsilon_{\text{mach}})\]
+其中 $\gamma_k = \frac{ku}{1 - ku}$。在零均值随机舍入假设下，均方根（RMS）误差按 $O(\sqrt{N}\cdot \epsilon_{\text{mach}})$ 增长。当 $N = 10^7$ 且使用 FP16（$u \approx 5 \times 10^{-4}$）时，串行累加的相对误差可达 $100\%$ 以上（彻底崩溃）。</p>
+</li>
+<li>
+<p><strong>两两配对树形归约（Pairwise / Binary-Tree Reduction — GPU 天然结构！）</strong>：
+在深度为 $h = \lceil \log_2 N \rceil$ 的平衡二叉树中，<strong>每一个输入元素 $x_i$ 从叶子节点走到根节点最多只参与 $h = \lceil \log_2 N \rceil$ 次浮点加法</strong>！因此每个元素累积的舍入因子连乘长度仅为 $\lceil \log_2 N \rceil$，而非 $N - 1$：
+\[|\hat{S}_{\text{tree}} - S_N| \le \gamma_{\lceil \log_2 N \rceil} \sum_{i=1}^{N} |x_i| \approx \lceil \log_2 N \rceil \cdot u \sum_{i=1}^{N} |x_i| = O(\log_2 N \cdot \epsilon_{\text{mach}})\]
+随机舍入下的 RMS 误差仅为 $O(\sqrt{\log_2 N} \cdot \epsilon_{\text{mach}})$。以 $N = 2^{20} \approx 10^6$ 为例，最坏误差系数从 $10^6$ 骤降为 <strong>$20$</strong>——这正是 GPU 并行归约相比 CPU 朴素 <code>for</code> 循环的一个意外红利：<strong>树形归约不仅更快，而且数值精度天然高出数个数量级</strong>！</p>
+</li>
+<li>
+<p><strong>Kahan 补偿求和（Kahan Compensated Summation）</strong>：
+通过维护一个低位截断误差补偿变量 <code>c</code> 来捕获每次大数加小数时丢失的尾数低位：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-type">float</span> sum = <span class="hljs-number">0.0f</span>;
+<span class="hljs-type">float</span> c = <span class="hljs-number">0.0f</span>;  <span class="hljs-comment">// 运行时丢失的低位补偿值</span>
+<span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; n; ++i) {
+    <span class="hljs-type">float</span> y = input[i] - c;    <span class="hljs-comment">// 将上次丢失的低位补偿回当前元素</span>
+    <span class="hljs-type">float</span> t = sum + y;         <span class="hljs-comment">// 大数 + 小数，y 的低位被截断</span>
+    c = (t - sum) - y;         <span class="hljs-comment">// 精确还原出本次被截断的负误差</span>
+    sum = t;
+}
+</code></pre>
+<p>其严格最坏误差上界为：
+\[|\hat{S}_{\text{Kahan}} - S_N| \le \big(2u + O(N u^2)\big) \sum_{i=1}^{N} |x_i|\]
+只要 $N u \ll 1$（例如在 FP32 中 $N \ll 1.6 \times 10^7$），误差上界基本恒定为 $2u \approx O(\epsilon_{\text{mach}})$，<strong>与归约长度 $N$ 无关</strong>！</p>
+</li>
+</ol>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">累加策略</th>
+<th style="text-align:center">最坏情况误差上界</th>
+<th style="text-align:center">预期 RMS 误差</th>
+<th style="text-align:center">每元素算术指令</th>
+<th style="text-align:left">适用场景与工程权衡</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">FP16 串行累加</td>
+<td style="text-align:center">$O(N \cdot 2^{-11})$</td>
+<td style="text-align:center">$O(\sqrt{N} \cdot 2^{-11})$</td>
+<td style="text-align:center">1 FLOP</td>
+<td style="text-align:left"><strong>禁止用于深度学习归约</strong>（极易发生 <code>accuracy.py</code> 吞噬与溢出）</td>
+</tr>
+<tr>
+<td style="text-align:left">FP32 串行累加</td>
+<td style="text-align:center">$O(N \cdot 2^{-24})$</td>
+<td style="text-align:center">$O(\sqrt{N} \cdot 2^{-24})$</td>
+<td style="text-align:center">1 FLOP</td>
+<td style="text-align:left">CPU 基准实现；大 $N$ 时精度不如 GPU 树形归约</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FP32 树形归约（GPU 标准）</strong></td>
+<td style="text-align:center"><strong>$O(\log_2 N \cdot 2^{-24})$</strong></td>
+<td style="text-align:center"><strong>$O(\sqrt{\log_2 N} \cdot 2^{-24})$</strong></td>
+<td style="text-align:center"><strong>1 FLOP</strong></td>
+<td style="text-align:left"><strong>PyTorch / cuBLAS / Triton 主力方案</strong>：精度高、零额外指令、满带宽</td>
+</tr>
+<tr>
+<td style="text-align:left">FP32 Kahan 补偿求和</td>
+<td style="text-align:center">$O(2^{-23} + N \cdot 2^{-48})$</td>
+<td style="text-align:center">$O(2^{-24})$</td>
+<td style="text-align:center">4 FLOPs（串行依赖链）</td>
+<td style="text-align:left">极端病态条件数科学计算；<strong>严禁开启 <code>--use_fast_math</code></strong>（编译器会把 <code>(t - sum) - y</code> 代数化简为 <code>0</code> 导致算法失效）</td>
+</tr>
+<tr>
+<td style="text-align:left">FP64 累加</td>
+<td style="text-align:center">$O(\log_2 N \cdot 2^{-53})$</td>
+<td style="text-align:center">$O(\sqrt{\log_2 N} \cdot 2^{-53})$</td>
+<td style="text-align:center">1 FP64 FLOP</td>
+<td style="text-align:left">高精度验证；消费级 GPU 上 FP64 吞吐极低，但对带宽受限归约仍可隐藏部分算力延迟</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="52-为什么-atomicadd-会导致非确定性如何实现严格确定性归约">5.2 为什么 <code>atomicAdd</code> 会导致非确定性？如何实现严格确定性归约？</h3>
+<p>在 <code>segment_reduce.cu</code> 与 <code>reduce_coarsening.cu</code> 中，每个线程块完成块内归约后执行：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-keyword">if</span> (t == <span class="hljs-number">0</span>) {
+    <span class="hljs-built_in">atomicAdd</span>(output, input_s[<span class="hljs-number">0</span>]);
+}
+</code></pre>
+<p>尽管每个 Block 内部的二分树拓扑完全固定（因此单个 Block 产出的局部和 $B_0, B_1, \dots, B_{M-1}$ 是确定性的），但 <strong>GigaThread Engine 将 Block 派发到各 SM 的时序以及内存控制器处理各 Block <code>atomicAdd</code> 请求的仲裁顺序在每次运行时都可能发生微小漂移</strong>。</p>
+<ul>
+<li>第 1 次运行实际计算的顺序可能是：$(((B_0 + B_3) + B_1) + B_2)$；</li>
+<li>第 2 次运行实际计算的顺序可能是：$(((B_2 + B_0) + B_3) + B_1)$。</li>
+</ul>
+<p>结合 <code>nondeterminism.py</code> 的结论——浮点加法不满足结合律——这两种归约顺序在最低有效位（甚至在存在大数正负抵消时在高位）上会产生<strong>按位不相等（Non-Bit-Identical）的结果</strong>。</p>
+<p><strong>工业级确定性归约解决方案</strong>：</p>
+<ol>
+<li><strong>两趟固定顺序归约（Deterministic Two-Pass Reduction）</strong>：
+<ul>
+<li><strong>Pass 1</strong>：启动 $M$ 个 Block，第 <code>b</code> 个 Block 将其局部和写入<strong>固定下标</strong> <code>partial[blockIdx.x] = block_sum;</code>（完全不使用 <code>atomicAdd</code>！）。</li>
+<li><strong>Pass 2</strong>：启动 <strong>1 个 Block</strong>，按固定下标顺序归约长度为 $M$ 的 <code>partial[0 .. M-1]</code>。</li>
+<li>由于两趟的所有加法括号树拓扑在每次运行时 100% 静态固定，结果严格按位可复现，且额外代价仅为一小段 $4M$ 字节的 L2 驻留写入与一次微秒级单块核函数启动。</li>
+</ul>
+</li>
+<li><strong>PyTorch 中的确定性控制接口</strong>：<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
+torch.use_deterministic_algorithms(<span class="hljs-literal">True</span>)
+</code></pre>
+开启该开关后，PyTorch ATen 后端与 CUB 库（<code>cub::DeviceReduce::Sum</code>）会自动避开依赖 <code>atomicAdd</code> 非确定顺序的内核路径，转而调度基于固定归约树拓扑的确定性实现（对于某些尚未提供确定性 CUDA 核的算子，则会直接抛出 <code>RuntimeError</code> 提醒开发者）。</li>
+</ol>
+<div class="callout"><p><strong>工程权衡提示</strong>：切勿误以为开启 <code>torch.use_deterministic_algorithms(True)</code> 就一定意味着“准确度更高”。确定性保证的是<strong>同硬件同输入下两次运行按位一致</strong>，而数值准确度由<strong>累加精度（FP32/FP64）与树形深度（$O(\log_2 N)$）</strong>决定。同时，跨不同 GPU 架构或不同 CUDA/cuBLAS 版本间，即便开启确定性标志，由于分块尺寸（<code>BLOCK_DIM</code>）或张量核指令差异，归约括号拓扑仍可能改变，因此跨设备回归测试应使用相对/绝对容差（<code>torch.allclose(rtol, atol)</code>）而非严格按位相等。</p>
+</div>
+<hr>
+<h2 id="6-深度推导与自测实战题">6. 深度推导与自测实战题</h2>
+<details class="problem-details"><summary>练习 1：定量审计交错寻址 vs 顺序寻址的 Warp 分歧率与 SMEM Bank 冲突次数</summary><div class="details-body"><p><strong>题目</strong>：设线程块大小 <code>BLOCK_DIM = 1024</code>（32 个 Warp），对长度为 2048 的 <code>float</code> 数组执行单块归约。</p>
+<ol>
+<li>在 <code>simple_reduce.cu</code> 的交错寻址方案（<code>if (threadIdx.x % stride == 0)</code>，<code>stride = 1, 2, 4, ..., 1024</code>）中，共有多少轮迭代存在 Warp 内控制分歧？在 <code>stride = 32</code> 这一轮，活跃 Warp 数和单 Warp 通道利用率（Active Lane Efficiency）分别是多少？</li>
+<li>在 <code>control_divergence_reduce.cu</code> 的顺序寻址方案（<code>if (threadIdx.x &lt; stride)</code>，<code>stride = 1024, 512, ..., 1</code>）中，共有多少轮存在 Warp 内控制分歧？在 <code>stride = 32</code> 这一轮，活跃 Warp 数和单 Warp 通道利用率分别是多少？</li>
+<li>若将交错寻址改为共享内存压缩索引版本 <code>int idx = 2 * stride * threadIdx.x; input_s[idx] += input_s[idx + stride];</code>，计算在 <code>stride = 1, 2, 4, 8, 16</code> 时读 <code>input_s[idx]</code> 分别触发多少路（$M$-way）Shared Memory Bank 冲突？</li>
+</ol>
+<hr>
+<p><strong>完整解答</strong>：</p>
+<ol>
+<li>
+<p><strong>交错寻址（<code>simple_reduce.cu</code>）</strong>：</p>
+<ul>
+<li>迭代共 11 轮：<code>stride = 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024</code>。</li>
+<li>仅第 1 轮（<code>stride = 1</code>）满足所有线程 <code>threadIdx.x % 1 == 0</code>，无分歧；从 <code>stride = 2</code> 到 <code>stride = 1024</code> 的<strong>全部 10 轮</strong>均存在 Warp 内分歧！</li>
+<li>当 <code>stride = 32</code> 时，满足 <code>threadIdx.x % 32 == 0</code> 的线程为 <code>0, 32, 64, ..., 992</code>——恰好每个 Warp 的 Lane 0 活跃、Lane 1..31 全部空转。因此：
+<ul>
+<li><strong>活跃 Warp 数 = 32 个</strong>（无一 Warp 提前退场）；</li>
+<li><strong>单 Warp 通道利用率 = $1/32 = 3.125\%$</strong>。</li>
+</ul>
+</li>
+<li>（注意：从 <code>stride = 64</code> 起部分 Warp 彻底静默，例如 <code>stride = 64</code> 时有 16 个 Warp 各自 1/32 活跃，但依然保持严重分歧。）</li>
+</ul>
+</li>
+<li>
+<p><strong>顺序寻址（<code>control_divergence_reduce.cu</code>）</strong>：</p>
+<ul>
+<li><code>stride = 1024, 512, 256, 128, 64, 32</code> 共 6 轮均为 32 的整数倍，活跃线程区间 $[0, \text{stride})$ 精确对齐整 Warp 边界，因此<strong>这 6 轮的 Warp 内控制分歧均为 0</strong>！</li>
+<li>仅在最后 <strong>5 轮</strong>（<code>stride = 16, 8, 4, 2, 1</code>）中，仅存的 Warp 0 内部出现分歧。</li>
+<li>当 <code>stride = 32</code> 时，活跃线程为 <code>0..31</code>，全部集中在 Warp 0：
+<ul>
+<li><strong>活跃 Warp 数 = 1 个</strong>（其余 31 个 Warp 跳过分支，零算术指令发射）；</li>
+<li><strong>Warp 0 通道利用率 = $32/32 = 100\%$</strong>！</li>
+</ul>
+</li>
+</ul>
+</li>
+<li>
+<p><strong>共享内存交错索引的 Bank 冲突路数</strong>：</p>
+<ul>
+<li>同一 Warp 内相邻线程 $t$ 的元素偏移步长为 $\Delta = 2 \cdot \text{stride}$。</li>
+<li>32-bank 架构下，等步长访问 <code>input_s[k_0 + t * Δ]</code> 的冲突路数公式为：
+\[M = \gcd(\Delta, 32) = \gcd(2 \cdot \text{stride}, 32)\]</li>
+<li>代入各轮步长：
+<ul>
+<li><code>stride = 1</code> ($\Delta = 2$)：$\gcd(2, 32) = 2 \implies$ <strong>2-way Bank Conflict</strong>；</li>
+<li><code>stride = 2</code> ($\Delta = 4$)：$\gcd(4, 32) = 4 \implies$ <strong>4-way Bank Conflict</strong>；</li>
+<li><code>stride = 4</code> ($\Delta = 8$)：$\gcd(8, 32) = 8 \implies$ <strong>8-way Bank Conflict</strong>；</li>
+<li><code>stride = 8</code> ($\Delta = 16$)：$\gcd(16, 32) = 16 \implies$ <strong>16-way Bank Conflict</strong>；</li>
+<li><code>stride = 16</code> ($\Delta = 32$)：$\gcd(32, 32) = 32 \implies$ <strong>32-way Bank Conflict</strong>（所有 32 个线程同时访问 Bank 0）。</li>
+</ul>
+</li>
+<li>反观顺序寻址，步长恒为 $\Delta = 1$，$\gcd(1, 32) = 1$，全程严格 <strong>0 Bank Conflict</strong>。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>练习 2：H100 SXM 上的归约 Roofline 带宽利用率实测计算与 <code>float4</code> 收益分析</summary><div class="details-body"><p><strong>题目</strong>：在 NVIDIA H100 SXM（HBM3 峰值带宽 $3350\text{ GB/s}$，SM 数量 $132$）上对长度为 $N = 2^{28}$（$268{,}435{,}456$ 个 FP32 元素，约 $1.074\text{ GB}$）的数组求和。</p>
+<ol>
+<li>计算该归约任务的理论最短执行时间 $t_{\min}$（假设 100% 打满峰值 HBM 带宽）。</li>
+<li>若分别测得 <code>segment_reduce.cu</code> 耗时 $0.78\text{ ms}$，而改进后的 <code>VectorizedWarpReduceKernel</code>（Grid-Stride + <code>float4</code> + Warp Shuffle）耗时 $0.36\text{ ms}$，分别求两者的有效带宽 $\text{BW}_{\text{achieved}}$ 与带宽效率 $\eta_{\text{BW}}$。</li>
+<li>为什么在 $N = 2^{28}$ 时 <code>segment_reduce.cu</code> 的 <code>atomicAdd</code> 开销不可忽略，而 Grid-Stride 版本彻底消除了该瓶颈？</li>
+</ol>
+<hr>
+<p><strong>完整解答</strong>：</p>
+<ol>
+<li>
+<p><strong>理论最短执行时间</strong>：</p>
+<ul>
+<li>总读写字节数：$Q_{\min} = (2^{28} + 1) \times 4\text{ B} \approx 1{,}073{,}741{,}828\text{ B} \approx 1.07374\text{ GB}$（按 SI $10^9\text{ B/GB}$ 与厂商带宽口径一致）。</li>
+<li>理论时间下界：
+\[t_{\min} = \frac{1.07374\text{ GB}}{3350\text{ GB/s}} \approx 0.3205\text{ ms}\;(320.5\;\mu\text{s})\]</li>
+</ul>
+</li>
+<li>
+<p><strong>两版内核的有效带宽与效率</strong>：</p>
+<ul>
+<li><code>segment_reduce.cu</code>（$t = 0.78\text{ ms}$）：
+\[\text{BW}_1 = \frac{1.07374\text{ GB}}{0.78 \times 10^{-3}\text{ s}} \approx 1376.6\text{ GB/s}, \qquad \eta_1 = \frac{1376.6}{3350} \approx 41.1\%\]</li>
+<li><code>VectorizedWarpReduceKernel</code>（$t = 0.36\text{ ms}$）：
+\[\text{BW}_2 = \frac{1.07374\text{ GB}}{0.36 \times 10^{-3}\text{ s}} \approx 2982.6\text{ GB/s}, \qquad \eta_2 = \frac{2982.6}{3350} \approx 89.0\%\]</li>
+<li>性能提升 $2.17\times$，达到真实硬件 HBM 控制器可触及的上限区间（约 $85\% - 92\%$，剩余 $\sim 10\%$ 来自 DRAM 刷新、ECC 与核函数启动/收尾尾部效应）。</li>
+</ul>
+</li>
+<li>
+<p><strong><code>atomicAdd</code> 争用与指令发射差距</strong>：</p>
+<ul>
+<li>在 <code>segment_reduce.cu</code> 中，<code>numBlocks = 2^{28} / 1024 = 262{,}144</code> 个 Block！这不仅导致超过 26 万次针对<strong>同一全局地址 <code>output</code></strong> 的 <code>atomicAdd</code> 在 L2 缓存同一分区上排起长队，而且每个 Block 只加载 1 个 <code>float</code> 后就有 512 个线程立刻闲置，并执行了 10 次 <code>__syncthreads()</code>。</li>
+<li>在 Grid-Stride + <code>float4</code> 版本中，仅启动 <code>132 * 4 = 528</code> 个 Block（每块 256 或 512 线程），全局 <code>atomicAdd</code> 次数从 <strong>262,144 次暴降至 528 次</strong>（缩减近 $500\times$）；同时每条 <code>LDG.E.128</code> 加载 16 字节，将访存指令发射数压缩为原来的 $1/4$，轻松打满 HBM3 带宽。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>练习 3：修复 <code>multistream-reduce.cu</code> 的三大生产缺陷并改造为两趟确定性归约</summary><div class="details-body"><p><strong>题目</strong>：回顾上游文件 <code>upstream/lecture_009/multistream-reduce.cu</code> 中的三个缺陷（全量重复拷贝导致结果翻倍、可分页内存阻塞异步 DMA、默认流同步 <code>cudaMemset</code>），并结合第 5.2 节的确定性原理，写出：</p>
+<ol>
+<li>修复后的单机多卡分片异步流水线主机端调度核心逻辑（正确输出 <code>10000</code>）；</li>
+<li>单卡无 <code>atomicAdd</code> 的两趟按位确定性归约调用框架。</li>
+</ol>
+<hr>
+<p><strong>完整解答</strong>：</p>
+<p><strong>1. 修复后的多卡分片异步流水线主机代码片段</strong>：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-comment">// 使用页锁定内存（Pinned Memory）以解锁真正的 H2D / D2H 异步 DMA 引擎重叠</span>
+<span class="hljs-type">float</span>* h_input = <span class="hljs-literal">nullptr</span>;
+<span class="hljs-built_in">cudaMallocHost</span>(&amp;h_input, bytes);
+<span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; size; ++i) h_input[i] = <span class="hljs-number">1.0f</span>;
+
+<span class="hljs-comment">// 均匀切分各 GPU 负责的数据区间 [offset, offset + chunk_size)</span>
+<span class="hljs-type">int</span> base_chunk = size / NUM_DEVICES;
+<span class="hljs-type">int</span> remainder  = size % NUM_DEVICES;
+
+<span class="hljs-type">float</span>* d_input[NUM_DEVICES];
+<span class="hljs-type">float</span>* d_output[NUM_DEVICES];
+<span class="hljs-type">float</span>* h_partial[NUM_DEVICES];
+cudaStream_t streams[NUM_DEVICES];
+
+<span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; NUM_DEVICES; ++i) {
+    <span class="hljs-type">int</span> chunk_size = base_chunk + (i &lt; remainder ? <span class="hljs-number">1</span> : <span class="hljs-number">0</span>);
+    <span class="hljs-type">int</span> offset     = i * base_chunk + (i &lt; remainder ? i : remainder);
+    <span class="hljs-type">size_t</span> chunk_bytes = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-type">size_t</span>&gt;(chunk_size) * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>);
+
+    <span class="hljs-built_in">cudaSetDevice</span>(i);
+    <span class="hljs-built_in">cudaStreamCreate</span>(&amp;streams[i]);
+    <span class="hljs-built_in">cudaMalloc</span>(&amp;d_input[i], chunk_bytes);
+    <span class="hljs-built_in">cudaMalloc</span>(&amp;d_output[i], <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>));
+    <span class="hljs-built_in">cudaMallocHost</span>(&amp;h_partial[i], <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>));
+
+    <span class="hljs-comment">// 全程在非默认流 streams[i] 中异步入队，避免默认流隐式同步</span>
+    <span class="hljs-built_in">cudaMemsetAsync</span>(d_output[i], <span class="hljs-number">0</span>, <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>), streams[i]);
+    <span class="hljs-built_in">cudaMemcpyAsync</span>(d_input[i], h_input + offset, chunk_bytes,
+                    cudaMemcpyHostToDevice, streams[i]);
+
+    <span class="hljs-type">int</span> numBlocks = (chunk_size + BLOCK_DIM * COARSE_FACTOR - <span class="hljs-number">1</span>) / (BLOCK_DIM * COARSE_FACTOR);
+    CoarsenedReduction&lt;&lt;&lt;numBlocks, BLOCK_DIM, <span class="hljs-number">0</span>, streams[i]&gt;&gt;&gt;(
+        d_input[i], d_output[i], chunk_size);
+
+    <span class="hljs-built_in">cudaMemcpyAsync</span>(h_partial[i], d_output[i], <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>),
+                    cudaMemcpyDeviceToHost, streams[i]);
+}
+
+<span class="hljs-type">float</span> final_sum = <span class="hljs-number">0.0f</span>;
+<span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; NUM_DEVICES; ++i) {
+    <span class="hljs-built_in">cudaSetDevice</span>(i);
+    <span class="hljs-built_in">cudaStreamSynchronize</span>(streams[i]);
+    final_sum += *h_partial[i];  <span class="hljs-comment">// 严格按设备编号 0, 1, ..., NUM_DEVICES-1 确定性聚合</span>
+}
+<span class="hljs-comment">// 此时 final_sum == 10000.0f，且两张卡的 H2D/Compute/D2H 真正并行重叠</span>
+</code></pre>
+<p><strong>2. 单卡两趟按位确定性归约（消除 <code>atomicAdd</code> 非确定性）</strong>：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-comment">// 将核函数末尾的 atomicAdd(output, sum) 替换为按块下标确定性写入：</span>
+<span class="hljs-comment">// if (threadIdx.x == 0) { block_partials[blockIdx.x] = sum; }</span>
+
+<span class="hljs-comment">// Pass 1: 启动 numBlocks 个块，将每个块的局部和写入 d_partials[0 .. numBlocks-1]</span>
+DeterministicReducePass&lt;&lt;&lt;numBlocks, BLOCK_DIM&gt;&gt;&gt;(d_input, d_partials, n);
+
+<span class="hljs-comment">// Pass 2: 仅启动 1 个块，按固定索引顺序将 d_partials[0 .. numBlocks-1] 归约为单个标量 d_output[0]</span>
+DeterministicReducePass&lt;&lt;&lt;<span class="hljs-number">1</span>, BLOCK_DIM&gt;&gt;&gt;(d_partials, d_output, numBlocks);
+</code></pre>
+<p>该两趟架构中，无论 SM 调度各 Block 完成 Pass 1 的先后次序如何变化，<code>d_partials[b]</code> 永远严格对应第 <code>b</code> 个分块的确定性结果，随后 Pass 2 按固定的树形拓扑聚合 <code>d_partials[0 .. numBlocks-1]</code>，从而保证跨次运行 100% 按位一致。</p>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-008/"><span class="pager-dir">← 上一讲 (L08)</span><span class="pager-title">L08 CUDA 性能优化清单</span></a>
+        <a class="pager-card next" href="../lecture-012/"><span class="pager-dir">下一讲 (L12) →</span><span class="pager-title">L12 FlashAttention 手写实现</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-系统定位与定量-roofline-分析为什么归约-100-受限于-hbm-带宽">1. 系统定位与定量 Roofline 分析：为什么归约 100% 受限于 HBM 带宽？</a></li><li class="toc-h2"><a href="#2-六阶段演进天梯从朴素全局归约到现代-warp-shuffle-与多流流水线">2. 六阶段演进天梯：从朴素全局归约到现代 Warp Shuffle 与多流流水线</a></li><li class="toc-h2"><a href="#3-硬件级图解交错寻址-vs-顺序寻址活跃通道与-smem-bank-冲突">3. 硬件级图解：交错寻址 vs 顺序寻址（活跃通道与 SMEM Bank 冲突）</a></li><li class="toc-h3"><a href="#31-两种寻址树的-warp-活跃通道active-lanes对比">3.1 两种寻址树的 Warp 活跃通道（Active Lanes）对比</a></li><li class="toc-h3"><a href="#32-为什么交错寻址在-shared-memory-中会触发严重-bank-冲突而顺序寻址是-0-冲突">3.2 为什么交错寻址在 Shared Memory 中会触发严重 Bank 冲突，而顺序寻址是 0 冲突？</a></li><li class="toc-h2"><a href="#4-跨越最后-5-轮瓶颈现代生产级-warp-shuffle-float4-归约内核">4. 跨越最后 5 轮瓶颈：现代生产级 Warp Shuffle + float4 归约内核</a></li><li class="toc-h2"><a href="#5-数值学深度剖析浮点非结合律误差上界与-gpu-确定性">5. 数值学深度剖析：浮点非结合律、误差上界与 GPU 确定性</a></li><li class="toc-h3"><a href="#51-串行累加-vs-树形归约-vs-kahan-补偿求和的严格误差上界推导">5.1 串行累加 vs 树形归约 vs Kahan 补偿求和的严格误差上界推导</a></li><li class="toc-h3"><a href="#52-为什么-atomicadd-会导致非确定性如何实现严格确定性归约">5.2 为什么 atomicAdd 会导致非确定性？如何实现严格确定性归约？</a></li><li class="toc-h2"><a href="#6-深度推导与自测实战题">6. 深度推导与自测实战题</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

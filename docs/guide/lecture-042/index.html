@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 42/43: Turing GPU 上的 8-Bit 整数矩阵乘法 · 交互精学版 · GPU MODE</title>
+  <meta name="description" content="Erik Schultheis · 不写内联汇编驱动 Tensor Core（WMMA vs dp4a）、确定性测试与指令吞吐深度剖析" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../lecture-042/" class="">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_042" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link active" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L42 · 交互精学版</div>
+        <h1 class="chapter-title">Lecture 42/43: Turing GPU 上的 8-Bit 整数矩阵乘法</h1>
+        <p class="chapter-subtitle">Erik Schultheis · 不写内联汇编驱动 Tensor Core（WMMA vs dp4a）、确定性测试与指令吞吐深度剖析</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_042" target="_blank" rel="noopener">gpu-mode/lectures/lecture_042 ↗</a></span>
+          <span>·</span>
+          <a href="../../lecture-042/">切换至完整讲义版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本精学指南从<strong>微架构吞吐定量推导、整数数值边界证明、Roofline 内存墙解析与编译器代码生成（<code>ptxas</code> / SASS）</strong>四个维度，彻底拆解 GPU MODE Lecture 42/43（Erik Schultheis）：为什么在 Turing（<code>sm_75</code>）上仅凭纯 CUDA C++ 与 <code>nvcuda::wmma</code> 就能将 INT8 GEMM 加速 $8.3\times$ 以上；<code>IDP4A</code>（<code>dp4a</code>）与 <code>IMMA</code> Tensor Core 之间 $8\times$ 的算力鸿沟来自何处；以及纯 C++ WMMA 相对手写内联 PTX <code>mma.sync + ldmatrix</code> 的能力边界究竟画在哪里。</p>
+<hr>
+<h2 id="1-系统定位与学习地图turing-int8-gemm-在-gpu-算子栈中的坐标">1. 系统定位与学习地图：Turing INT8 GEMM 在 GPU 算子栈中的坐标</h2>
+<p>在现代 AI 基础设施的 GEMM 优化演进谱系中，不同硬件世代与编程抽象层构成了一条清晰的阶梯：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>抽象层级</th>
+<th>代表原语 / API</th>
+<th>目标架构</th>
+<th>控制粒度</th>
+<th>典型可达利用率（相对 cuBLASLt）</th>
+<th>核心工程代价</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>标量 CUDA Core</td>
+<td><code>int32 += int8 * int8</code> (<code>IMAD</code>)</td>
+<td>全世代</td>
+<td>单线程标量</td>
+<td>$< 1\%$</td>
+<td>无向量化，指令与吞吐极低</td>
+</tr>
+<tr>
+<td>整数 SIMD 路径</td>
+<td><code>__dp4a()</code> (<code>IDP.4A</code>)</td>
+<td>Pascal (<code>sm_61</code>)+</td>
+<td>单线程 4-way 点积</td>
+<td>$\sim 10\%\text{–}15\%$（受限于 CUDA Core 算力）</td>
+<td>无法调用 Tensor Core 矩阵阵列</td>
+</tr>
+<tr>
+<td><strong>高层 C++ Tensor Core（本讲主线）</strong></td>
+<td><strong><code>nvcuda::wmma</code> + 布局预重排</strong></td>
+<td><strong>Turing (<code>sm_75</code>)+</strong></td>
+<td><strong>Warp 级 <code>16×16×16</code> 不透明 Fragment</strong></td>
+<td><strong>Part I $\sim 40\%$；Part II $\sim 70\%\text{–}85\%$</strong></td>
+<td><strong>零内联汇编，受限于 Fragment 不透明性</strong></td>
+</tr>
+<tr>
+<td>底层 PTX Tensor Core</td>
+<td><code>mma.sync</code> + <code>ldmatrix</code> + XOR Swizzle</td>
+<td>Turing (<code>sm_75</code>)+</td>
+<td>Warp 级已知寄存器布局 <code>m8n8k16</code>/<code>m16n8k16</code></td>
+<td>$\sim 90\%\text{–}98\%$</td>
+<td>需编写内联 PTX，手工管理寄存器/共享内存布局</td>
+</tr>
+<tr>
+<td>现代异步管线</td>
+<td><code>cp.async</code> / TMA + <code>wgmma</code> + Warp Specialization</td>
+<td>Ampere (<code>sm_80</code>) / Hopper (<code>sm_90</code>)</td>
+<td>Warp Group（128 线程）异步流水线</td>
+<td>$\sim 95\%\text{–}100\%$</td>
+<td>架构特性高度耦合，状态机复杂</td>
+</tr>
+</tbody>
+</table></div>
+<p>选择 <strong>Turing（Quadro RTX 4000 / TU104，<code>sm_75</code>）</strong> 作为教学沙箱具有极高的系统工程洞察力：它恰好是<strong>第一代原生支持 INT8 Tensor Core（<code>IMMA</code>）</strong>的架构，同时尚未引入 <code>cp.async</code>、TMA、Cluster 或 2:4 稀疏等高阶特性。把硬件变量收敛到最小集合后，所有性能波动都会干净地暴露在 <strong>Coalescing（合并访存）、Register Tiling、Shared Memory Bank Conflict、Occupancy/Spilling 与指令降级（Lowering）</strong> 这五条最底层的通用定律上。</p>
+<hr>
+<h2 id="2-int8-确定性与-int32-累加器防溢出数学证明">2. INT8 确定性与 INT32 累加器防溢出数学证明</h2>
+<p>使用交互式低比特数值探索器对比 FP32、BF16、FP16、FP8 与整型量化格式在位宽、动态范围和量化步长上的根本差异：</p>
+<div data-widget="gm-quant-bits"></div>
+<h3 id="21-为什么-int8-gemm-具有严格确定性而浮点-gemm-没有">2.1 为什么 INT8 GEMM 具有严格确定性，而浮点 GEMM 没有？</h3>
+<p>在浮点矩阵乘法中，每次乘加都会引入 IEEE 754 舍入操作 $\mathrm{fl}(\cdot)$，导致加法<strong>不满足结合律</strong>：</p>
+<p>\[\mathrm{fl}\big(\mathrm{fl}(a + b) + c\big) \neq \mathrm{fl}\big(a + \mathrm{fl}(b + c)\big)\]</p>
+<p>因此，改变分块维度 $K_{\text{tile}}$、启用 Split-K 并行归约、甚至改变 Tensor Core 内部 4-way 树状累加顺序，都会产生肉眼可见的 ULP 偏差。工程测试时不得不设定经验性的 <code>atol</code>/<code>rtol</code> 容差，极易掩盖低频边界 Bug。</p>
+<p>相比之下，INT8 $\times$ INT8 $\to$ INT32 矩阵乘法在<strong>未发生 32-bit 有符号溢出</strong>的区间内，其加法在整数环 $\mathbb{Z}$ 上是<strong>精确且严格满足结合律与交换律</strong>的：</p>
+<p>\[\sum_{l=1}^{K} a_{il} b_{lj} \equiv \sum_{b=1}^{K/K_{\text{tile}}} \left( \sum_{l \in \text{tile } b} a_{il} b_{lj} \right)\]</p>
+<p>无论如何重构循环分块、Warp 划分或双缓冲调度，正确核函数的输出必须与参考解<strong>按位完全一致（Bit-exact）</strong>。</p>
+<h3 id="22-精确防溢出界限推导k-131072">2.2 精确防溢出界限推导：$K < 131{,}072$</h3>
+<p>考虑有符号 8-bit 整数 <code>int8_t</code> 与有符号 32-bit 累加器 <code>int32_t</code>：</p>
+<ul>
+<li><code>int8_t</code> 的取值范围为 $[-2^7,\; 2^7 - 1] = [-128,\; +127]$。</li>
+<li>两个 <code>int8_t</code> 相乘的极值：
+<ul>
+<li>最大正乘积：$(-128) \times (-128) = +16{,}384 = 2^{14}$；</li>
+<li>最小负乘积：$(-128) \times (+127) = -16{,}256$。</li>
+</ul>
+</li>
+<li><code>int32_t</code> 的表示范围为 $[-2^{31},\; 2^{31} - 1] = [-2{,}147{,}483{,}648,\; +2{,}147{,}483{,}647]$。</li>
+</ul>
+<p>为了保证对<strong>任意最坏情况输入矩阵</strong>（例如 $A, B$ 全填 $-128$）在内积归约维度 $K$ 上绝不发生上溢，必须满足：</p>
+<p>\[K \cdot (-128)^2 \le 2^{31} - 1 \iff K \cdot 2^{14} \le 2^{31} - 1\]</p>
+<p>解得精确上界：</p>
+<p>\[K \le \left\lfloor \frac{2^{31} - 1}{2^{14}} \right\rfloor = 2^{17} - 1 = 131{,}071 \quad \Longleftrightarrow \quad K < 131{,}072\]</p>
+<p>不同量化截断约定下的精确防溢出界汇总如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>输入与累加数据类型</th>
+<th>单项乘积最大绝对值</th>
+<th>累加器正上限</th>
+<th>严格无溢出最大 $K$</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>有符号 <code>int8_t × int8_t → int32_t</code>（全范围 $[-128, 127]$）</td>
+<td>$128^2 = 16{,}384$</td>
+<td>$2^{31} - 1$</td>
+<td><strong>$131{,}071$</strong>（$K < 131{,}072$）</td>
+</tr>
+<tr>
+<td>对称量化 <code>int8_t × int8_t → int32_t</code>（截断至 $[-127, 127]$）</td>
+<td>$127^2 = 16{,}129$</td>
+<td>$2^{31} - 1$</td>
+<td><strong>$133{,}144$</strong></td>
+</tr>
+<tr>
+<td>无符号 <code>uint8_t × uint8_t → uint32_t</code>（$[0, 255]$）</td>
+<td>$255^2 = 65{,}025$</td>
+<td>$2^{32} - 1$</td>
+<td><strong>$66{,}050$</strong></td>
+</tr>
+<tr>
+<td>混合 <code>uint8_t × int8_t → int32_t</code>（如 AVX512-VNNI）</td>
+<td>$255 \times 128 = 32{,}640$</td>
+<td>$2^{31} - 1$</td>
+<td><strong>$65{,}792$</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>在本讲的基准测试规模 $n = K = 15{,}040$ 下，$K$ 仅为上限 $131{,}071$ 的 $11.5\%$，因此即便是极端对抗性测试矩阵也绝不会溢出。同时注意在硬件层面，PTX/SASS <code>IMMA</code> 指令默认对 <code>s32</code> 采用模 $2^{32}$ 回绕累加（除非显式指定 <code>.satfinite</code> 饱和模式）；只要真值严格落在 $[-2^{31}, 2^{31}-1]$ 内，中间项也不会触发不可逆截断。</p>
+<div class="callout"><p><strong>工程验证建议（Freivalds + 结构化矩阵组合拳）</strong>：针对 $n = 15040$ 级别的大矩阵，开发调试期不要每次都跑慢速 CPU 参考实现。推荐三层回归套件：① <strong>$32\times 32$ 单位阵与常量分块矩阵</strong>（秒级暴露索引/步长/转置错误的空间图案）；② <strong>Freivalds 随机投影检验</strong>（生成 $t = 10$ 个随机 $\{0, 1\}$ 向量 $x$，用 $O(n^2)$ 校验 $Cx = A(Bx)$，漏检率 $\le 2^{-10} < 10^{-3}$，整数精确判等零误报）；③ <strong>最终发布前与 <code>cublasLtMatmul</code> 做一次全量按位比对</strong>。</p>
+</div>
+<hr>
+<h2 id="3-turing-微架构深度剖析idp4adp4avs-imma-tensor-core-的-8times-算力跃迁">3. Turing 微架构深度剖析：<code>IDP4A</code>（<code>dp4a</code>）vs <code>IMMA</code> Tensor Core 的 $8\times$ 算力跃迁</h2>
+<p>为什么必须使用 Tensor Core，而不是在 CUDA Core 上用 <code>__dp4a</code> 写一个极致优化的 INT8 GEMM？下面我们直接从 <strong>Turing TU104 SM 微架构</strong>的每周期硬件吞吐算起。</p>
+<h3 id="31-turing-smsm75执行单元拓扑">3.1 Turing SM（<code>sm_75</code>）执行单元拓扑</h3>
+<p>一个 Turing SM 内部划分为 <strong>4 个对称的子分区（SMSP, SM Sub-Partition）</strong>，每个 SMSP 拥有独立的 Warp 调度器（Warp Scheduler）、指令分发单元（Dispatch Unit）与 16,384 个 32-bit 寄存器（全 SM 共 65,536 个 32-bit 寄存器）。每个 SM 的核心算术单元配置为：</p>
+<ul>
+<li><strong>64 个 FP32 Core</strong>（每 SMSP 16 个）</li>
+<li><strong>64 个 INT32 Core</strong>（每 SMSP 16 个，可与 FP32 并发双发射）</li>
+<li><strong>8 个 Turing Tensor Core</strong>（每 SMSP 2 个，每个支持 FP16 / INT8 / INT4 / INT1 矩阵乘加）</li>
+</ul>
+<pre><code class="hljs language-text">+================================================================================+
+|                   NVIDIA Turing SM (sm_75, e.g. TU104)                         |
+|           4 Sub-Partitions (SMSP)  |  65,536 x 32-bit Registers                |
++================================================================================+
+|  [SMSP 0]  Warp Scheduler -&gt; Register File (16K x 32-bit)                      |
+|     |-- 16x FP32 Cores  : 16 FFMA/clk     =  32 FP32 FLOPs/clk                 |
+|     |-- 16x INT32/IDP   :  8 IDP4A/clk*   =  32 MACs =  64 INT8 Ops/clk        |
+|     |   (1 Warp IDP4A = 32 thds x 4 MACs  = 256 Ops/instr, issues in 4 clks)   |
+|     |--  2x Tensor Cores: 256 INT8 MAC/clk= 512 INT8 Ops/clk                   |
+|         (1 Warp IMMA.8816 = 8x8x16x2      = 2048 Ops/instr, issues in 4 clks!) |
++--------------------------------------------------------------------------------+
+|  [SMSP 1]  (identical)   |  [SMSP 2]  (identical)   |  [SMSP 3]  (identical)   |
++================================================================================+
+|   SM Aggregate Peak (4 SMSPs combined):                                        |
+|   * FP32 FMA     :  64 MACs/clk  =   128 FLOPs/SM/clk  (1x baseline)           |
+|   * INT8 IDP4A   : 128 MACs/clk* =   256 Ops/SM/clk    (2x FP32; 4x if 64/clk) |
+|   * FP16 HMMA TC : 512 MACs/clk  = 1,024 FLOPs/SM/clk  (8x FP32)               |
+|   * INT8 IMMA TC :1024 MACs/clk  = 2,048 Ops/SM/clk    (16x FP32 = 8x IDP4A!)  |
++================================================================================+
+|   Unified L1 Data Cache / Shared Memory: 96 KB (32 KB or 64 KB Shared Mem)     |
++================================================================================+
+  *注：单条 Warp 级指令层面，IMMA.8816 (2048 Ops/instr) 相对 IDP.4A (256 Ops/instr)
+   亦具备严格的 8x 指令算术密度放大倍率。
+</code></pre>
+<h3 id="32-逐项周期吞吐对比与-quadro-rtx-4000-的-114-tops-验算">3.2 逐项周期吞吐对比与 Quadro RTX 4000 的 114 TOPS 验算</h3>
+<ol>
+<li><strong>标量 INT32 路径（<code>IMAD</code>）</strong>：
+<ul>
+<li>64 条 INT32 MAC / SM / cycle = <strong>128 Ops / SM / cycle</strong>。</li>
+</ul>
+</li>
+<li><strong><code>dp4a</code> 路径（SASS <code>IDP.4A</code>）</strong>：
+<ul>
+<li>每条 <code>dp4a</code> 指令在单个线程内执行 4 路 INT8 点积累加：$d = c + \sum_{r=0}^{3} a_r b_r$，即 <strong>4 INT8 MACs = 8 INT8 Ops / 线程 / 指令</strong>。</li>
+<li>对整个 32 线程的 Warp，发射一条 <code>IDP.4A</code> 指令产生 $32 \times 8 = \mathbf{256\text{ INT8 Ops / Warp 指令}}$。</li>
+<li>在 Turing <code>sm_75</code> 的 <code>IDP</code> 管线上（按 32 线程/SM/cycle，即每 SMSP 每 4 周期消化 1 条 Warp <code>IDP.4A</code>），整颗 SM 的吞吐为 $32 \times 4\text{ MACs} = 128\text{ MACs/SM/cycle} = \mathbf{256\text{ INT8 Ops/SM/cycle}}$（即便按 64 个 INT32 核的理论满宽上限计，也仅为 512 Ops/SM/cycle）。</li>
+</ul>
+</li>
+<li><strong>Turing Tensor Core INT8 路径（<code>wmma::mma_sync</code> $\to$ 4× <code>IMMA.8816</code>）</strong>：
+<ul>
+<li>单个 Turing Tensor Core 每周期可执行 <strong>128 次 INT8 FMA = 256 INT8 Ops/cycle</strong>（恰好是 FP16 64 FMA/cycle 的 $2\times$）。</li>
+<li>每 SM 拥有 8 个 Tensor Core $\implies$ <strong>$8 \times 128 = 1024\text{ INT8 MACs/SM/cycle} = \mathbf{2048\text{ INT8 Ops/SM/cycle}}$</strong>！</li>
+<li>相对 <code>IDP4A</code> 的 256 Ops/SM/cycle（以及指令密度 2048 Ops vs 256 Ops），Tensor Core 带来了整整 <strong>$8\times$ 的算力与指令发射密度跃迁</strong>！不仅算得快，而且每完成 2048 次运算只需发射 1 条 Warp 指令（读 3 个源寄存器操作数），极大缓解了寄存器文件读端口带宽（RF Read Bandwidth）与指令取指/译码瓶颈。</li>
+</ul>
+</li>
+<li><strong>反推 Quadro RTX 4000（TU104）的 Speed of Light</strong>：
+<ul>
+<li>Quadro RTX 4000 配备 <strong>36 个 SM</strong>，Boost 频率约 <strong>1.545 GHz</strong>：
+\[\text{Peak INT8 TOPS} = 36\text{ SMs} \times 2048\text{ Ops/SM/cycle} \times 1.545 \times 10^9\text{ Hz} \approx \mathbf{113.91\text{ TOPS}} \approx \mathbf{114\text{ TOPS}}\]</li>
+<li>与讲义 Slide 28 给出的 <strong>&quot;Speed of Light is $\approx 114\text{ TOPS}$&quot;</strong> 严丝合缝！</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h2 id="4-六步演进的-roofline-与硬件剖析复盘">4. 六步演进的 Roofline 与硬件剖析复盘</h2>
+<p>Quadro RTX 4000 配备 256-bit 位宽、13 Gbps 速率的 GDDR6 显存，理论显存带宽 $B_{\text{peak}} = 416\text{ GB/s}$。由此直接得出 INT8 Tensor Core 的 <strong>Roofline 拐点（Ridge Point）</strong>：</p>
+<p>\[I_{\text{ridge}} = \frac{114 \times 10^{12}\text{ Ops/s}}{416 \times 10^9\text{ B/s}} \approx \mathbf{274\text{ Ops/Byte}}\]</p>
+<p>而对于任意使用正方形输出瓦片 $T \times T$、单元素占 $1\text{ Byte}$ 的 INT8 GEMM，在不计 L2 跨块复用的理想流式访存模型下，其全局内存算术强度（Arithmetic Intensity）拥有一个极其简洁的闭式解：</p>
+<p>\[I_{\text{INT8}}(T) = \frac{2 T^2 K}{(T K + K T) \cdot 1\text{ Byte}} = \mathbf{T\;\text{Ops/Byte}}\]</p>
+<p>把讲义中的 6 个核函数版本逐一代入这个 Roofline 公式，每一步耗时跳变的底层物理原因立刻一目了然：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>优化阶段</th>
+<th>瓦片规模 $T$</th>
+<th>理论全局 AI（Ops/B）</th>
+<th>内存墙理论上限（TOPS）</th>
+<th>实测 GEMM 耗时</th>
+<th>实测算力（TOPS）</th>
+<th>主导瓶颈（Nsight Compute 诊断）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1. <code>row-major</code>（朴素）</td>
+<td>$16 \times 16$</td>
+<td>$\ll 16$（严重跨步浪费）</td>
+<td>$< 6.66$</td>
+<td>1482.5 ms</td>
+<td>4.59</td>
+<td>非合并读导致 Sector 利用率极低，LSU 满队引发 <strong>LG-Throttle</strong></td>
+</tr>
+<tr>
+<td>2. <code>col-major</code>（预转置 $B^T$）</td>
+<td>$16 \times 16$</td>
+<td>$16$</td>
+<td>$6.66$（L2 略有加成）</td>
+<td>922.2 ms</td>
+<td>7.38</td>
+<td>访存已合并，但无复用，贴着内存墙运行；单位 Selected 周期 Stall 仍高</td>
+</tr>
+<tr>
+<td>3. <code>registers</code>（$3\times 3$ 寄存器分块）</td>
+<td>$48 \times 48$</td>
+<td>$48$</td>
+<td>$19.97$</td>
+<td>513.2 ms</td>
+<td>13.26</td>
+<td>流量减为 $1/3$，LG-Throttle 骤降；72+ 累加器导致<strong>低占有率</strong></td>
+</tr>
+<tr>
+<td>4. <code>smem</code>（9-Warp 共享内存）</td>
+<td>$144 \times 144$</td>
+<td>$144$</td>
+<td>$59.90$（+L2 复用）</td>
+<td>331.9 ms</td>
+<td>20.50</td>
+<td>2 Block/SM 引发<strong>寄存器溢出</strong> + 内层 <code>load_matrix_sync</code> 读 SMEM 过慢</td>
+</tr>
+<tr>
+<td>5. <code>shuffle 1</code>（加载时洗牌）</td>
+<td>$144 \times 144$</td>
+<td>$144$</td>
+<td>$59.90$</td>
+<td>193.8 ms</td>
+<td>35.11</td>
+<td>溢出消失、SMEM <code>LDS.64</code> 零冲突；但全局 <code>load_matrix_sync</code> 引发 <strong>Long Scoreboard</strong></td>
+</tr>
+<tr>
+<td>6. <code>shuffle 2</code>（$O(n^2)$ 预洗牌）</td>
+<td>$144 \times 144$</td>
+<td>$144$（+L2 复用）</td>
+<td>$59.90+$</td>
+<td><strong>178.3 ms</strong></td>
+<td><strong>38.16</strong></td>
+<td>全局/共享全链路 <code>LDG.64/STS.64/LDS.64</code> 线性化，达 <strong>~40% SOL</strong>；待双缓冲与大 Tile</td>
+</tr>
+</tbody>
+</table></div>
+<div class="callout"><p><strong>读懂 Nsight Compute Warp Stall 的铁律</strong>：讲义 Slide 36–38 揭示了初学者最常踩的 Profiling 误区——<code>Stall LG-Throttle</code> 等指标是按 <strong>cycles per Selected instruction</strong> 归一化的。当你把非合并访存修成合并访存后，总耗时从 1482 ms 降到 922 ms，分子（总停顿周期）和分母（发射指令数）同时缩小，导致归一化后的 Stall 柱状图看起来「毫无改善」。诊断优化是否生效，必须同时观察 <strong>总执行周期（Duration）、全局内存 Sector 传输字节数、指令总数（Inst Executed）</strong> 三项绝对指标，再结合归一化 Stall 占比寻找下一瓶颈。</p>
+</div>
+<hr>
+<h2 id="5-共享内存布局与零-bank-冲突mmaloaddirectint2图解">5. 共享内存布局与零 Bank 冲突：<code>mma_load_direct</code>（<code>int2</code>）图解</h2>
+<p>为什么在 <code>smem</code> 版本中，明明已经把数据搬进了高带宽共享内存，速度却卡在 331.9 ms？核心原因在于 <code>wmma::load_matrix_sync(frag, &amp;xx[idx][0], 16)</code> 面对原始的 $16 \times 16$ <code>int8_t</code> 行主序瓦片时存在双重劣化：</p>
+<ol>
+<li><strong>Bank 冲突与窄位宽加载</strong>：$16 \times 16$ <code>int8_t</code> 每行恰好 16 字节（占 4 个 4-byte Bank），因此第 $r$ 行与第 $r + 8$ 行精确落在<strong>相同的 4 个 Bank</strong> 上；<code>load_matrix_sync</code> 将元素分发给 32 个 lane 时，极易触发多路 Bank 冲突与额外的地址重排指令（<code>IMAD</code> / <code>PRMT</code>）。</li>
+<li><strong>高寄存器压力触发 Spilling</strong>：内层 $3 \times 3$ 循环内频繁展开 <code>load_matrix_sync</code> 生成大量临时地址寄存器，当要求每 SM 驻留 2 个 288 线程块（共 576 线程，每线程上限 $\approx 112$ 寄存器）以掩盖 <code>__syncthreads()</code> 延迟时，编译器被迫将部分变量溢出到 Local Memory（走 L1/L2 路径，重新推高 LG-Throttle）。</li>
+</ol>
+<p>而 Erik Schultheis 的 <strong><code>mma_store_direct</code> / <code>mma_load_direct</code></strong> 巧妙利用「同一程序运行期内 WMMA 内部布局不变」的事实，彻底重构了共享内存中的瓦片布局：</p>
+<pre><code class="hljs language-text">[方案 A: 原始 16x16 int8_t 共享内存布局 (ldd = 16 bytes)]
+Byte Offset   0..3   4..7   8..11  12..15  |  16..19  20..23  24..27  28..31 ...
+Shared Bank   B0     B1     B2     B3      |  B4      B5      B6      B7     ...
+Row 0  (16B) [a0,0..a0,15 -&gt; B0..B3  ]     | Row 1  [a1,0..a1,15 -&gt; B4..B7  ]
+Row 8  (16B) [a8,0..a8,15 -&gt; B0..B3!!] &lt;-- 同一 Bank! 跨行同时读取触发 Bank Conflict
+--&gt; 内层调用 load_matrix_sync: 生成复杂地址计算 + 窄 LDS + 寄存器溢出
+
+================================================================================
+
+[方案 B: Shuffle 1/2 线性 Fragment 布局 (32 lanes x int2 = 256 bytes / Fragment)]
+             +--- Cycle 1: Half-Warp 0 (Lanes 0..15, 16 x 8B = 128B) ---+
+Lane ID:     |  L0     L1     L2     ...    L14    L15                  |
+Data (int2): | [8B]   [8B]   [8B]    ...   [8B]   [8B]                  |
+Banks:       | B0,B1  B2,B3  B4,B5   ...  B28,29 B30,31  ==&gt; 32/32 Banks, 0 冲突!
+             +--- Cycle 2: Half-Warp 1 (Lanes 16..31, 16 x 8B = 128B) --+
+Lane ID:     |  L16    L17    L18    ...    L30    L31                  |
+Data (int2): | [8B]   [8B]   [8B]    ...   [8B]   [8B]                  |
+Banks:       | B0,B1  B2,B3  B4,B5   ...  B28,29 B30,31  ==&gt; 32/32 Banks, 0 冲突!
+--&gt; 内层调用 mma_load_direct: 单条 LDS.64 (每线程 1 条指令), 0 Bank Conflict, 0 Spilling!
+</code></pre>
+<p>在 <code>shuffle 2</code> 中，通过 <code>swizzle_kernel_a</code> / <code>swizzle_kernel_b</code> 将 $O(n^2)$ 的首次 <code>load_matrix_sync</code> 洗牌搬到主核函数之外后，主循环里的全局加载也退化为 <code>mma_load_direct</code>（32 个 lane 连续读取 256 字节 = 两个完全对齐的 128 字节 L1 Cache Line = 8 个满载的 32 字节 L2 Sector），<strong>L1/L2 合并效率直接拉满至 100%</strong>！</p>
+<hr>
+<h2 id="6-为什么纯-c-nvcudawmma-会遇到天花板对比-mmasync-ldmatrix">6. 为什么纯 C++ <code>nvcuda::wmma</code> 会遇到天花板？对比 <code>mma.sync</code> + <code>ldmatrix</code></h2>
+<p>本讲标题极具启发性：<em>Using Tensorcores without Inline Assembly</em>。一个自然而关键的工程问题是：<strong>如果不写内联 PTX 汇编，纯 C++ WMMA 究竟能追到 cuBLASLt 的百分之多少？剩下的差距卡在哪些硬件壁垒上？</strong></p>
+<h3 id="61-纯-c-wmma-的实际天花板7085-cublaslt">6.1 纯 C++ WMMA 的实际天花板：~70%–85% cuBLASLt</h3>
+<p>在 Part I（尚无双缓冲、块尺寸仅 $144 \times 144$、访存仅 64-bit <code>int2</code>）中，纯 C++ WMMA 已达到 ~40% SOL。叠加 Part II 的四项纯 C++ 手段后：</p>
+<ol>
+<li><strong>Shared Memory + Register 双缓冲（Double Buffering）</strong>：用两套 <code>xx[2][...]</code> / <code>yy[2][...]</code> 与两套寄存器 Fragment 掩盖全局加载的 Long Scoreboard 延迟；</li>
+<li><strong>更大块分块（如 $128 \times 256 \times 64$ 或 $256 \times 128 \times 64$）+ L2 Block Swizzling</strong>：将全局算术强度推过 $I_{\text{ridge}} \approx 274\text{ Ops/Byte}$；</li>
+<li><strong>128-bit <code>int4</code> 满宽向量化</strong>：沿 $K$ 维度每次合并加载 2 个连续 Fragment（每 lane 16 字节 <code>LDG.128</code> / <code>STS.128</code> / <code>LDS.128</code>）；</li>
+<li><strong>手工交错加载与 MMA 指令序列</strong>（配合 <code>#pragma unroll</code>）。</li>
+</ol>
+<p>无需一行内联汇编，纯 CUDA C++ WMMA 即可稳定达到 <strong>cuBLASLt 实测吞吐的 70%–85%</strong>。</p>
+<h3 id="62-最后-1530-的硬墙为何工业库cutlass-cublaslt转向-mmasync-ldmatrix">6.2 最后 15%–30% 的硬墙：为何工业库（CUTLASS / cuBLASLt）转向 <code>mma.sync</code> + <code>ldmatrix</code></h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th><code>nvcuda::wmma</code>（纯 C++）</th>
+<th>PTX <code>mma.sync</code> + <code>ldmatrix</code>（CUTLASS / cuBLASLt）</th>
+<th>性能与功能影响</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Fragment 寄存器布局</strong></td>
+<td><strong>不透明（Unspecified）</strong>，标准禁止直接按行列索引 <code>frag.x</code></td>
+<td><strong>PTX ISA 严格文档化</strong>，精确规定每个 lane 持有哪几个 <code>(row, col)</code> 元素</td>
+<td>WMMA 无法做寄存器级自定义变换</td>
+</tr>
+<tr>
+<td><strong>Epilogue 融合能力</strong></td>
+<td><strong>无法在寄存器中融合</strong> Per-Channel 反量化缩放、Bias 加法、ReLU/GeLU 等；必须先 <code>store_matrix_sync</code> 写回 Shared Memory 中转（Staging），再读回计算</td>
+<td>直接在寄存器中按已知 <code>(row, col)</code> 映射完成 <code>fp32_out = scale_m[r] * scale_n[c] * int32_acc + bias[c]</code>，单次合并写回全局内存</td>
+<td>WMMA 融合算子额外消耗 SMEM 容量、带宽与 <code>__syncthreads()</code></td>
+</tr>
+<tr>
+<td><strong>共享内存加载指令</strong></td>
+<td>依赖编译器将 <code>load_matrix_sync</code> 降级，常产生次优 <code>LDS</code>；借助 <code>mma_load_direct</code> 规避后仍需 $O(n^2)$ 离线预洗牌（对动态激活矩阵 $A$ 仍有额外写回/重读显存开销）</td>
+<td>原生调用 Turing 新增的 <strong><code>ldmatrix</code>（SASS <code>LDSM</code>）</strong> 硬件指令 + <strong>XOR Swizzled Shared Memory</strong>，无需任何离线预洗牌即可零冲突一步加载并硬件转置到位</td>
+<td><code>LDSM</code> 直接省去 $O(n^2)$ 预处理核函数与额外显存占用</td>
+</tr>
+<tr>
+<td><strong>矩阵原子粒度</strong></td>
+<td>INT8 仅暴露 <code>16×16×16</code>（及 <code>32×8×16</code>、<code>8×32×16</code>），单 Fragment 占 8 个累加器，做 $3\times 3$ 需 72 寄存器</td>
+<td>暴露更细粒度的 <strong><code>m8n8k16</code>（<code>IMMA.8816</code>）</strong> 原语（单条仅 2 个 <code>int32</code> 累加器/线程），允许更灵活的非对称 Warp Tile（如 $64 \times 64$ 精确控寄存器）</td>
+<td>更优的寄存器分配与双缓冲空间，避免 Spilling</td>
+</tr>
+<tr>
+<td><strong>流水线与记分牌控制</strong></td>
+<td>依赖 <code>ptxas</code> 启发式重排，难以精确控制 <code>LDG</code>/<code>LDS</code>/<code>IMMA</code> 发射节拍</td>
+<td>配合细粒度 <code>mma.sync</code> 与 <code>ldmatrix</code> 原子交错调度，最大化隐藏 <code>LDS</code> 到 <code>IMMA</code> 的 Short Scoreboard 延迟</td>
+<td>榨干最后 15%–20% Tensor Core 发射槽位</td>
+</tr>
+</tbody>
+</table></div>
+<div class="callout"><p><strong>何时用纯 C++ WMMA，何时上 PTX <code>mma.sync</code> / CuTe？</strong></p>
+<ul>
+  <li><strong>教学、快速原型、固定权重静态预重排场景</strong>：纯 C++ WMMA + <code>mma_load_direct</code> 是极佳的工程甜点（Sweet Spot）——代码量不到 150 行，可读性极高，且离线预洗牌权重 $W$ 在推理阶段只需做一次（摊销为零），就能拿到 70%+ 极致性能。</li>
+  <li><strong>生产级大模型推理/训练（动态激活 + 复杂 Epilogue 融合 + 变长/非对齐矩阵）</strong>：由于激活矩阵 $A$ 在层间实时变化，无法承受额外全局读写预洗牌，且必须融合反量化/残差/激活函数，此时应采用 <strong>CUTLASS / CuTe（底层封装 `mma.sync` + `ldmatrix` + XOR Swizzle）</strong>。</li>
+</ul></div>
+<hr>
+<h2 id="7-深度推导与硬件自测题">7. 深度推导与硬件自测题</h2>
+<details class="problem-details"><summary>自测题 1：Roofline 拐点与最小无 L2 依赖 Block Tile 推导</summary><div class="details-body"><p><strong>题目</strong>：在 Quadro RTX 4000（TU104，36 SMs，1.545 GHz Boost，GDDR6 带宽 $416\text{ GB/s}$）上执行 INT8 GEMM（$A \in \mathbb{I}_8^{M \times K},\; B \in \mathbb{I}_8^{K \times N} \to C \in \mathbb{I}_{32}^{M \times N}$）。</p>
+<ol>
+<li>若每个 Thread Block 计算非正方形的输出瓦片 $B_M \times B_N$（忽略输出 $C$ 写回开销，仅计沿 $K$ 维加载 $A, B$），推导其全局内存算术强度 $I(B_M, B_N)$（单位：Ops/Byte）。</li>
+<li>当限制共享内存单次缓存瓦片容量 $S = (B_M + B_N) \cdot B_K \le 16{,}384\text{ Bytes}$（为双缓冲留出空间，且 $B_K = 32$）时，怎样选择 $(B_M, B_N)$ 使算术强度最大化？此时是否已经跨过 RTX 4000 的 Roofline 拐点 $I_{\text{ridge}} \approx 274\text{ Ops/Byte}$？</li>
+</ol>
+<p><strong>解析</strong>：</p>
+<ol>
+<li>整个 Block 沿 $K$ 维完成计算需执行 $2 B_M B_N K$ 次 INT8 运算，从全局内存读取 $(B_M K + B_N K) \times 1\text{ Byte}$ 数据，故算术强度为：
+\[I(B_M, B_N) = \frac{2 B_M B_N K}{(B_M + B_N) K} = \frac{2 B_M B_N}{B_M + B_N}\;\text{Ops/Byte}\]
+即 $B_M$ 与 $B_N$ 的<strong>调和平均数</strong>！</li>
+<li>给定单缓冲约束 $(B_M + B_N) \cdot 32 \le 16{,}384 \implies B_M + B_N \le 512$。由均值不等式，在和定值 $B_M + B_N = 512$ 下，积 $B_M B_N$ 在正方形 <strong>$B_M = B_N = 256$</strong> 时取最大值：
+\[I_{\max} = \frac{2 \times 256 \times 256}{256 + 256} = \mathbf{256\;\text{Ops/Byte}}\]
+对比 Roofline 拐点 $I_{\text{ridge}} = 114{,}000 / 416 \approx 274\text{ Ops/Byte}$，即使将单缓冲拉到 $256 \times 256 \times 32$（双缓冲合计 32 KB，正好契合 Turing 64 KB Shared Memory 下 2 Block/SM 的容量预算！），单靠 Block 内共享内存复用仅达 256 Ops/Byte，距 274 Ops/Byte 仍差最后 7%——这正是为什么工业级 GEMM 还要配合 <strong>L2 Cache CTA Swizzling</strong>（让同一时间波次内相邻的 Thread Block 共享相同的 $A$ 行块或 $B$ 列块，利用 TU104 的 4 MB L2 缓存将有效 DRAM 流量再降 $2\times\text{–}3\times$），从而彻底跨越计算受限区！</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>自测题 2：Shared Memory Bank 冲突精确证明 —— <code>mma_load_direct</code> vs 原始 16×16 布局</summary><div class="details-body"><p><strong>题目</strong>：NVIDIA Turing 的共享内存由 32 个宽 4 字节的 Bank 组成，字节地址 <code>addr</code> 对应的 Bank 编号为 $\text{bank}(\text{addr}) = \lfloor \text{addr} / 4 \rfloor \bmod 32$。</p>
+<ol>
+<li>证明 <code>mma_load_direct</code> 中 <code>reinterpret_cast&lt;int2 *&gt;(source)[lane_id]</code>（要求 <code>source</code> 至少 8 字节对齐）在执行 <code>LDS.64</code> 时严格满足 <strong>0 Bank Conflict</strong>。</li>
+<li>假设不采用 <code>mma_load_direct</code>，而是在共享内存中存放原始 $16 \times 16$ <code>int8_t</code> 矩阵（行步长 <code>ldd = 16</code> 字节），如果 Warp 内前 16 个线程（<code>lane_id = 0..15</code>）同时按列读取第 0 列到第 3 列的 4 字节打包数据（即线程 $t$ 读取第 $t$ 行的前 4 个字节 <code>row = t, byte_offset = 16 * t</code>），请计算会产生几路 Bank 冲突？如何通过最简单的 Padding 消除该冲突？</li>
+</ol>
+<p><strong>解析</strong>：</p>
+<ol>
+<li>设基地址 <code>source</code> 落在 Bank $b_0$（8 字节对齐意味着 $b_0$ 为偶数）。Turing 硬件对 64-bit 共享内存事务（<code>LDS.64</code>）按半 Warp（Half-Warp）分两拍服务：
+<ul>
+<li><strong>第 1 拍（<code>lane_id</code> $t \in \{0, 1, \dots, 15\}$）</strong>：线程 $t$ 访问字节偏移 $8t \dots 8t+7$，占用两个连续 Bank：
+\[b_1(t) = (b_0 + 2t) \bmod 32, \qquad b_2(t) = (b_0 + 2t + 1) \bmod 32\]
+由于 $t$ 取遍 $0 \dots 15$，$2t$ 取遍 $0, 2, 4, \dots, 30$，$2t+1$ 取遍 $1, 3, 5, \dots, 31$。32 个请求精确双射到全部 32 个不同 Bank，冲突路数 = <strong>0</strong>。</li>
+<li><strong>第 2 拍（<code>lane_id</code> $t \in \{16, 17, \dots, 31\}$）</strong>：令 $t' = t - 16 \in \{0 \dots 15\}$，同理精确双射到全部 32 个 Bank，冲突路数 = <strong>0</strong>。</li>
+</ul>
+</li>
+<li>当 <code>ldd = 16</code> 字节且线程 $t \in \{0..15\}$ 读取地址 $16t$（宽 4 字节）时，Bank 编号为：
+\[\text{bank}(t) = \left\lfloor \frac{16t}{4} \right\rfloor \bmod 32 = (4t) \bmod 32\]
+当 $t$ 与 $t + 8$ 相差 8 时，$4(t + 8) \equiv 4t \pmod{32}$！因此线程对 $(0, 8), (1, 9), \dots, (7, 15)$ 两两碰撞在同一个 Bank 上，产生 <strong>2-way Bank 冲突</strong>（如果 32 个线程按同样跨步读 32 行，则是 <strong>4-way Bank 冲突</strong>）。
+<ul>
+<li><strong>Padding 消除方案</strong>：将行步长增加 4 字节（或 16 字节以保持 <code>wmma</code> 16 字节对齐要求！注意 <code>wmma::load_matrix_sync</code> 对 <code>int8_t</code> 要求 <code>ldm</code> 必须是 <strong>16 的倍数</strong>，所以不能简单 +4，而需改为 <code>ldd = 32</code> 字节时反而会变成 4-way 冲突——实际对 16 字节对齐的 <code>int8_t</code> 行，只有当 <code>ldd = 16 + 16 = 32</code> 时 $\gcd(8, 32) = 8$ 冲突更严重，唯有 <strong><code>ldd = 16 + 4 = 20</code>（不满足 WMMA 对齐）</strong> 或 <strong>对每行加 16 字节但对 256-bit 宽 Tile 采用 <code>ldd = 128 + 16 = 144</code> 字节</strong>（此时 $144 / 4 = 36 \equiv 4 \pmod{32}$，仍有 4 路冲突；若 <code>ldd = 128 + 16</code> 不行，需用 <strong>XOR Swizzle</strong> 而非纯 Padding！）。这从数学上再次印证了为何 Erik Schultheis 的 <code>mma_load_direct</code> 线性布局方案对 WMMA 而言如此巧妙——<strong>它既满足 16 字节/8 字节对齐，又彻底绕开了 Padding 失效的陷阱！</strong></li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>自测题 3：寄存器预算、Spilling 根因与 Part II 双缓冲 <code>int4</code> 升级计算</summary><div class="details-body"><p><strong>题目</strong>：Turing SM 共有 65,536 个 32-bit 寄存器，寄存器分配以 Warp 为粒度（每 Warp 32 线程，按每线程 8 个寄存器步进对齐）。</p>
+<ol>
+<li>在本讲 <code>smem</code> 核函数中，每个 Thread Block 有 9 个 Warp（288 线程），每个 Warp 计算 $3 \times 3$ 个 <code>16×16×16</code> <code>int32_t</code> 输出 Fragment。
+<ul>
+<li>仅累加器 <code>v[3][3]</code>、3 个 <code>y_fragments[3]</code> 与 1 个 <code>x</code> 就需要多少个 32-bit 寄存器/线程？</li>
+<li>若通过 <code>__launch_bounds__(288, 2)</code> 强制每 SM 驻留 2 个并发 Block（共 18 个 Warp = 576 线程），单线程可用寄存器硬上限是多少？解释为什么 <code>smem</code> 版本出现 Spilling，而 <code>shuffle 1</code> 移除内层 <code>load_matrix_sync</code> 后 Spilling 消失。</li>
+</ul>
+</li>
+<li>在 Part II 中，如果我们将 $K$ 维度单步分块从 $16$ 扩大到 $32$，并把全局加载从 <code>int2</code>（64-bit）升级为 <code>int4</code>（128-bit），每个线程一次 <code>LDG.128</code> 恰好载入相邻 2 个 $K$ 步的 Fragment 数据。此时 <code>xx</code> 与 <code>yy</code> 启用双缓冲（Double Buffering）共需多少 KB 共享内存？能否在 Turing（每 SM 最大 64 KB Shared Memory）上维持 2 个并发 Block？</li>
+</ol>
+<p><strong>解析</strong>：</p>
+<ol>
+<li><strong>寄存器精算</strong>：
+<ul>
+<li>累加器 <code>v[3][3]</code>：每个 <code>16×16</code> <code>int32_t</code> Fragment 含 $256 / 32 = 8$ 个 <code>int32_t</code> 寄存器/线程 $\implies 9 \times 8 = \mathbf{72\text{ regs}}$。</li>
+<li>输入 Fragment：<code>y_fragments[3]</code>（$3 \times 2 = 6\text{ regs}$）+ <code>x</code>（$2\text{ regs}$）= <strong>8 regs</strong>。</li>
+<li>核心矩阵状态合计已达 <strong>$72 + 8 = 80\text{ regs/thread}$</strong>。</li>
+<li>2 个并发 Block（576 线程）的单线程硬件上限：
+\[\left\lfloor \frac{65{,}536}{576} \right\rfloor = 113.7 \xrightarrow{\text{按 8 寄存器对齐}} \mathbf{112\text{ regs/thread}}\]
+（实际 <code>ptxas</code> 考虑 256-register/Warp 分配粒度下常收紧至 104 或 96 regs/thread）。</li>
+<li>留给循环计数器、指针基址、步长乘法与临时变量的余量仅剩约 <strong>16–32 个寄存器</strong>！在 <code>smem</code> 版本中，内层循环展开的 <code>load_matrix_sync</code> 会生成大量并发存活的偏移地址与字节重排临时寄存器，轻松冲破 112 上限触发 Spilling；而在 <code>shuffle 1</code> 中，内层 <code>mma_load_direct</code> 只需 1 个基址 + <code>lane_id</code>，活跃临时变量锐减至 $< 16$ 个，总寄存器数回落到 $\sim 96\text{–}104$，Spilling 随即彻底消失！</li>
+</ul>
+</li>
+<li><strong>Part II 双缓冲共享内存精算</strong>：
+<ul>
+<li>单块 $A$ 瓦片（9 个 $16\times 16$ Fragment $\times$ 2 步 $K$ = 18 个 Fragment）：$18 \times 256\text{ B} = 4{,}608\text{ B}$。</li>
+<li>单块 $B$ 瓦片（同上）：$4{,}608\text{ B}$。</li>
+<li>单缓冲合计：$9{,}216\text{ B} = 9\text{ KB}$；</li>
+<li><strong>双缓冲合计</strong>：$2 \times 9\text{ KB} = \mathbf{18\text{ KB / Block}}$。</li>
+<li>在 Turing SM 配置 64 KB Shared Memory（32 KB L1）模式下，2 个并发 Block 仅消耗 <strong>$36\text{ KB} \le 64\text{ KB}$</strong>，完全可以稳定维持 2 个并发 Block，甚至还有 28 KB 富余空间可将块规模进一步扩大（例如扩至 $K_{\text{tile}} = 64$ 对应 36 KB/Block 单块满载，或扩至 $128 \times 256 \times 32$ 对应 $2 \times (128+256)\times 32 = 24\text{ KB/Block}$，2 Block 共 48 KB $\le 64$ KB）！</li>
+</ul>
+</li>
+</ol>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-038/"><span class="pager-dir">← 上一讲 (L38)</span><span class="pager-title">L38 ARM CPU 低比特内核</span></a>
+        <a class="pager-card next" href="../lecture-084/"><span class="pager-dir">下一讲 (L84) →</span><span class="pager-title">L84 Numerics and AI 数值学</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-系统定位与学习地图turing-int8-gemm-在-gpu-算子栈中的坐标">1. 系统定位与学习地图：Turing INT8 GEMM 在 GPU 算子栈中的坐标</a></li><li class="toc-h2"><a href="#2-int8-确定性与-int32-累加器防溢出数学证明">2. INT8 确定性与 INT32 累加器防溢出数学证明</a></li><li class="toc-h3"><a href="#21-为什么-int8-gemm-具有严格确定性而浮点-gemm-没有">2.1 为什么 INT8 GEMM 具有严格确定性，而浮点 GEMM 没有？</a></li><li class="toc-h3"><a href="#22-精确防溢出界限推导k-131072">2.2 精确防溢出界限推导：$K &lt; 131{,}072$</a></li><li class="toc-h2"><a href="#3-turing-微架构深度剖析idp4adp4avs-imma-tensor-core-的-8times-算力跃迁">3. Turing 微架构深度剖析：IDP4A（dp4a）vs IMMA Tensor Core 的 $8\times$ 算力跃迁</a></li><li class="toc-h3"><a href="#31-turing-smsm75执行单元拓扑">3.1 Turing SM（sm_75）执行单元拓扑</a></li><li class="toc-h3"><a href="#32-逐项周期吞吐对比与-quadro-rtx-4000-的-114-tops-验算">3.2 逐项周期吞吐对比与 Quadro RTX 4000 的 114 TOPS 验算</a></li><li class="toc-h2"><a href="#4-六步演进的-roofline-与硬件剖析复盘">4. 六步演进的 Roofline 与硬件剖析复盘</a></li><li class="toc-h2"><a href="#5-共享内存布局与零-bank-冲突mmaloaddirectint2图解">5. 共享内存布局与零 Bank 冲突：mma_load_direct（int2）图解</a></li><li class="toc-h2"><a href="#6-为什么纯-c-nvcudawmma-会遇到天花板对比-mmasync-ldmatrix">6. 为什么纯 C++ nvcuda::wmma 会遇到天花板？对比 mma.sync + ldmatrix</a></li><li class="toc-h3"><a href="#61-纯-c-wmma-的实际天花板7085-cublaslt">6.1 纯 C++ WMMA 的实际天花板：~70%–85% cuBLASLt</a></li><li class="toc-h3"><a href="#62-最后-1530-的硬墙为何工业库cutlass-cublaslt转向-mmasync-ldmatrix">6.2 最后 15%–30% 的硬墙：为何工业库（CUTLASS / cuBLASLt）转向 mma.sync + ldmatrix</a></li><li class="toc-h2"><a href="#7-深度推导与硬件自测题">7. 深度推导与硬件自测题</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

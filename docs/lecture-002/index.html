@@ -1,0 +1,777 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 2: PMPP 第 1–3 章核心回顾 · 完整讲义版 · GPU MODE</title>
+  <meta name="description" content="Andreas Koepf · 异构计算、网格/块/线程索引、向量加法、灰度图与均值滤波内核" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>完整讲义版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lecture-002/" class="">交互精学版</a>
+        <a href="./" class="active">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_002" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link active" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L02 · 完整讲义版</div>
+        <h1 class="chapter-title">Lecture 2: PMPP 第 1–3 章核心回顾</h1>
+        <p class="chapter-subtitle">Andreas Koepf · 异构计算、网格/块/线程索引、向量加法、灰度图与均值滤波内核</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_002" target="_blank" rel="noopener">gpu-mode/lectures/lecture_002 ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lecture-002/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲由 Andreas Koepf 主讲，系统回顾经典教材 <em>Programming Massively Parallel Processors</em>（简称 <strong>PMPP</strong>）第 1 至第 3 章的核心内容，涵盖并行计算兴起的硬件动因、异构数据并行编程模型（Host/Device、显存管理、核函数启动与编译链）、多维网格与多维内存布局映射，并配套三个完整的官方实战项目：<code>vector_addition</code>（原生 CUDA C 向量加法）、<code>rgb_to_grayscale</code>（基于 PyTorch <code>load_inline</code> 的交错 RGB 转灰度图核函数）与 <code>mean_filter</code>（3D 多通道平面均值滤波核函数）。</p>
+<hr>
+<h2 id="课程议程与学习目标slides-12">课程议程与学习目标（Slides 1–2）</h2>
+<p>本讲对应 <strong>CUDA-MODE Lecture 2</strong>（原课件 <code>cuda_mode_lecture2.pptx</code>，共 33 页），严格围绕 PMPP 前三章展开：</p>
+<ol>
+<li><strong>第 1 章：导论（Introduction）</strong>——现代算力需求、CPU 功耗墙、CUDA 异构编程的崛起、阿姆达尔定律（Amdahl's Law）及并行编程的核心挑战。</li>
+<li><strong>第 2 章：异构数据并行计算（Heterogeneous Data Parallel Computing）</strong>——Host 与 Device 分工、CUDA C 扩展语法、<code>cudaMalloc</code>/<code>cudaMemcpy</code>/<code>cudaFree</code>、错误处理、1D 线程索引、函数限定符与 <code>nvcc</code> 编译链。</li>
+<li><strong>第 3 章：多维网格与多维数据（Multidimensional Grids and Data）</strong>——2D/3D Grid 与 Block 组织、行主序/列主序/Stride 内存线性化、图像均值滤波（含边界条件处理）与基础矩阵乘法核函数。</li>
+</ol>
+<hr>
+<h2 id="第一部分并行计算导论pmpp-第-1-章slides-38">第一部分：并行计算导论（PMPP 第 1 章，Slides 3–8）</h2>
+<h3 id="11-算力动机与-cpu-功耗墙slides-34">1.1 算力动机与 CPU 功耗墙（Slides 3–4）</h3>
+<p>现代高性能计算与人工智能对浮点吞吐量（FLOPS）的需求呈指数级增长（课件调侃为 <em>&quot;GPU go brrr, more FLOPS please&quot;</em>），其核心驱动力包括：</p>
+<ul>
+<li><strong>科学仿真与世界模型</strong>：游戏物理引擎、气象预报、蛋白质折叠与机器人控制。</li>
+<li><strong>大模型规模定律（Scaling Laws）</strong>：更大规模的模型展现出更强的推理与泛化能力，成为通向通用人工智能（AGI）的关键路径，服务于气候治理、医学研究等高价值领域；GPU 已成为现代深度学习不可或缺的底层算力支柱。</li>
+</ul>
+<p>从处理器演进史来看，经典软件长期建立在<strong>串行程序（Sequential Programs）</strong>假设之上，依赖单核 CPU 主频提升来获得免费的性能红利。然而，大约自 <strong>2003 年</strong>起，CPU 频率提升趋势因<strong>能耗与散热瓶颈</strong>被迫放缓：</p>
+<ul>
+<li><strong>功耗墙（The Power Wall）</strong>：根据 M. Horowitz、F. Labonte、O. Shacham、K. Olukotun、L. Hammond、C. Batten（1970–2010）以及 K. Rupp（2010–2017）的微处理器历史统计数据，芯片集成的晶体管数量（单位：千个）仍沿对数尺度从 $10^0$ 持续增长至 $10^8$，但单核时钟频率（MHz）却在数 GHz 处趋于平缓——继续拉高主频将导致芯片热密度过高而无法实现工程上可行的冷却散热。</li>
+<li><strong>转向多核时代</strong>：硬件厂商由此转向多核（Multi-core）CPU 架构，软件开发者也被迫面对多线程编程带来的新复杂度，例如<strong>死锁（Deadlocks）</strong>与<strong>数据竞争（Data Races）</strong>。</li>
+</ul>
+<h3 id="12-cuda-的崛起与异构协作slide-5">1.2 CUDA 的崛起与异构协作（Slide 5）</h3>
+<ul>
+<li><strong>并行计算核心范式</strong>：CUDA 专为现代并行软件设计，GPU 的峰值浮点算力（Peak FLOPS）远高于多核 CPU。其核心原则是将计算任务细粒度地切分并分配给大量并发线程。</li>
+<li><strong>吞吐量优先的设计哲学</strong>：GPU 聚焦于<strong>海量线程的整体执行吞吐量（Execution Throughput）</strong>。若程序仅启动少量线程，在 GPU 上反而表现极差。</li>
+<li><strong>CPU + GPU 异构协同</strong>：在完整应用中，串行逻辑与控制流密集部分留在 CPU 执行，而数值计算密集且高度数据并行的部分卸载到 GPU 加速。</li>
+<li><strong>CUDA 与 GPGPU 演进</strong>：<strong>CUDA</strong> 全称为 <strong>Compute Unified Device Architecture</strong>（统一计算设备架构）。在 CUDA 诞生之前的早期 <strong>GPGPU</strong>（通用 GPU 计算）时代，开发者只能借助图形学 API（如 OpenGL 或 Direct3D）将数值数组伪装成纹理并编写着色器来“曲线救国”。如今，得益于 GPU 硬件的大规模普及与成熟的 CUDA 编程模型，GPU 并行开发已成为主流工程能力。</li>
+</ul>
+<h3 id="13-阿姆达尔定律amdahls-lawslide-6">1.3 阿姆达尔定律（Amdahl's Law，Slide 6）</h3>
+<p>并行加速比（Speedup）定义为原始慢系统耗时与加速后快系统耗时之比：</p>
+<p>\[\text{speedup} = \frac{\text{slow\_sys\_time}}{\text{fast\_sys\_time}}\]</p>
+<p>程序最终可达到的理论加速比上限，严格受限于其中<strong>可并行化部分的占比 $p$</strong>：</p>
+<p>\[\text{speedup} < \frac{1}{1 - p}\]</p>
+<ul>
+<li><strong>实例</strong>：如果一个程序中可并行部分 $p = 90\%$，即便将这 90% 的计算加速到耗时趋近于零，剩下 $10\%$ 的串行部分仍然决定整体加速比严格小于 $10\times$。</li>
+<li><strong>现实意义</strong>：幸运的是，对于绝大多数真实科学与深度学习负载（尤其是大规模数据集上的张量运算），可并行占比 $p > 99\%$，因此在 GPU 上获得超过 $100\times$ 的端到端加速在工程上是完全可实现的。</li>
+</ul>
+<h3 id="14-并行编程的挑战与pmpp核心目标slides-78">1.4 并行编程的挑战与《PMPP》核心目标（Slides 7–8）</h3>
+<p>课件引用了一句经典工程警句：<em>&quot;If you do not care about performance, parallel programming is very easy&quot;</em>（如果你不在乎性能，并行编程非常简单）。在追求高性能的实践中，并行开发面临四大核心挑战：</p>
+<ol>
+<li><strong>算法重构难度高</strong>：设计高效并行算法通常远难于串行算法。例如，将带有数据依赖的递推计算（如前缀和 Prefix Sum / Scan）并行化，往往需要反直觉的算法思想。</li>
+<li><strong>访存瓶颈主导（Memory-Bound）</strong>：大量核函数的实际运行速度并非受限于算力，而是受限于显存延迟与显存带宽吞吐。</li>
+<li><strong>输入数据敏感性</strong>：并行程序的性能表现可能随输入数据的形状、分布与稀疏特性发生剧烈波动。</li>
+<li><strong>同步开销</strong>：并非所有应用都是“天然易并行（Embarrassingly Parallel）”的；线程间的同步（Synchronization）必然引入等待开销。</li>
+</ol>
+<p>基于此，《PMPP》教材确立了三大教学目标：</p>
+<ol>
+<li><strong>并行编程与计算思维（Parallel Programming &amp; Computational Thinking）</strong>：学会将问题分解为可并行的数据与计算模式。</li>
+<li><strong>正确性与可靠性（Correct &amp; Reliable）</strong>：同时掌握功能正确性调试与性能瓶颈调试（Debugging Function &amp; Performance）。</li>
+<li><strong>可扩展性（Scalability）</strong>：通过规范化与局部化内存访问（Regularize and Localize Memory Access），使算法能够随硬件规模平滑扩展。</li>
+</ol>
+<p>《PMPP》以 GPU 作为具象学习载体，通过动手编写 CUDA 实例建立通用的并行编程底层思维——这些核心方法论同样可迁移至其他异构 AI 加速器。</p>
+<hr>
+<h2 id="第二部分异构数据并行计算pmpp-第-2-章slides-923">第二部分：异构数据并行计算（PMPP 第 2 章，Slides 9–23）</h2>
+<h3 id="21-异构数据并行与-rgb-转灰度图示例slides-910">2.1 异构数据并行与 RGB 转灰度图示例（Slides 9–10）</h3>
+<ul>
+<li><strong>异构计算（Heterogeneous）</strong>：指 CPU 与 GPU 协同工作。</li>
+<li><strong>数据并行（Data Parallelism）</strong>：将大规模数据处理任务拆分为大量彼此独立、可并发执行的子计算。</li>
+</ul>
+<p>本章引入两个典型数据并行案例：<strong>向量加法（Vector Addition）</strong>与 <strong>RGB 图像转灰度图（RGB to Grayscale）</strong>。在灰度转换中，每个输出像素的亮度值（Luminance，$L$）仅依赖对应位置的单个输入像素的红、绿、蓝三通道值，彼此完全独立，只需执行一次简单加权求和：</p>
+<p>\[L = 0.21 \cdot r + 0.72 \cdot g + 0.07 \cdot b\]</p>
+<blockquote>
+<p>注：Slide 9 给出的 Rec.709 亮度权重为 <code>0.21 / 0.72 / 0.07</code>（三者之和为 <code>1.00</code>）；而在 PMPP 原书及本讲 <code>grayscale_kernel.cu</code> 源码中沿用了 <code>0.21f * r + 0.71f * g + 0.07f * b</code>。</p>
+</blockquote>
+<p>Slide 10 展示了 <strong>PMPP Figure 2.2</strong>（图像灰度转换中的数据并行性）：输入数组 <code>I[0], I[1], ..., I[N-1]</code> 中的每一个元素包含 <code>(r, g, b)</code> 三个分量，各自经过独立的加权计算单元一一映射到输出数组 <code>O[0], O[1], ..., O[N-1]</code>，像素之间不存在任何跨像素读写依赖。</p>
+<h3 id="22-cuda-c-编程模型与核心术语slide-11">2.2 CUDA C 编程模型与核心术语（Slide 11）</h3>
+<ul>
+<li><strong>语法极简扩展</strong>：CUDA C 在标准 ANSI C 的基础上仅引入少量关键字与执行配置语法。</li>
+<li><strong>标准术语</strong>：CPU 称为<strong>主机（Host）</strong>，GPU 称为<strong>设备（Device）</strong>。</li>
+<li><strong>混合源码文件</strong>：同一份 CUDA C 源码（<code>.cu</code>）可同时包含 Host 代码与 Device 代码。</li>
+<li><strong>核函数（Kernels）与线程网格（Grid of Threads）</strong>：在设备上被批量并发执行的函数称为 <strong>Kernel</strong>；每启动一次 Kernel，就会在 GPU 上拉起一个由大量线程组成的 <strong>Grid</strong>。</li>
+<li><strong>并发重叠执行</strong>：CPU（Host）代码与 GPU（Device）核函数可异步并发执行（Overlapped）。</li>
+<li><strong>大规模线程策略</strong>：在 GPU 编程中不要畏惧启动海量线程——为每一个输出张量元素分配一个独立线程（One thread per output element）是最自然且高效的入门策略。</li>
+</ul>
+<h3 id="23-向量加法工作流slides-1213">2.3 向量加法工作流（Slides 12–13）</h3>
+<p>向量加法体现了 GPU 编程最基础的转换思想：<strong>将串行循环（Loop）替换为并发线程网格（Threads）</strong>。因为向量 $C[i] = A[i] + B[i]$ 的每一位加法完全独立，天然适合数据并行。</p>
+<p>Slide 13 给出了“单线程对应单向量元素”的映射示意：输入向量 $x$ 与输入向量 $y$ 的第 $i$ 个分量由第 $i$ 个线程读取并相加，写入输出向量 $z$ 的第 $i$ 个位置。</p>
+<p>一个朴素（Naive）的端到端 GPU 向量加法包含五个标准步骤（Slide 12）：</p>
+<ol>
+<li>在设备端分配向量所需的显存空间（<code>cudaMalloc</code>）；</li>
+<li>将输入向量从主机内存拷贝至设备显存（Host → Device，<code>cudaMemcpy</code>）；</li>
+<li>启动核函数在 GPU 上执行逐元素加法；</li>
+<li>将计算结果从设备显存拷贝回主机内存（Device → Host，<code>cudaMemcpy</code>）；</li>
+<li>释放设备端显存（<code>cudaFree</code>）。</li>
+</ol>
+<p><strong>工程实践提示</strong>：在实际深度学习与高性能计算系统中，我们通常会<strong>尽可能长时间地将数据常驻在 GPU 显存中</strong>，从而连续异步调度多个核函数（Asynchronously schedule many kernel launches），避免反复跨越 PCIe 总线做低效的 Host ↔ Device 拷贝。</p>
+<h3 id="24-cuda-显存分配拷贝与错误处理slides-1416">2.4 CUDA 显存分配、拷贝与错误处理（Slides 14–16）</h3>
+<p>NVIDIA GPU 拥有独立于 CPU 内存的板载 DRAM，在 CUDA 内存模型中称为<strong>设备全局显存（Device Global Memory）</strong>（其余片上存储层级如 Shared Memory、Constant Memory 等将在 PMPP 第 5 章展开）。</p>
+<h4>1. 显存分配与释放：<code>cudaMalloc</code> &amp; <code>cudaFree</code>（Slide 14）</h4>
+<pre><code class="hljs language-c"><span class="hljs-type">float</span> *A_d;
+<span class="hljs-type">size_t</span> size = n * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>);  <span class="hljs-comment">// 以字节为单位的总大小</span>
+cudaMalloc((<span class="hljs-type">void</span>**)&amp;A_d, size);   <span class="hljs-comment">// 注意：第一个参数是指向指针的指针 (void**)</span>
+...
+cudaFree(A_d);
+</code></pre>
+<ul>
+<li><code>cudaMalloc</code> 之所以接收 <code>(void**)&amp;A_d</code>（指针的地址），是因为函数返回值已被用于返回错误状态码 <code>cudaError_t</code>，分配好的设备地址必须通过输出参数写回指针变量 <code>A_d</code>。</li>
+</ul>
+<h4>2. 主机与设备间数据传输：<code>cudaMemcpy</code>（Slide 15）</h4>
+<pre><code class="hljs language-c"><span class="hljs-comment">// 将输入向量从主机内存拷贝到设备显存 (host -&gt; device)</span>
+cudaMemcpy(A_d, A_h, size, cudaMemcpyHostToDevice);
+cudaMemcpy(B_d, B_h, size, cudaMemcpyHostToDevice);
+...
+<span class="hljs-comment">// 将计算结果从设备显存拷回主机内存 (device -&gt; host)</span>
+cudaMemcpy(C_h, C_d, size, cudaMemcpyDeviceToHost);
+</code></pre>
+<p>参数顺序遵循标准 C <code>memcpy(dst, src, count)</code> 约定，第四个参数显式指明拷贝方向（<code>cudaMemcpyHostToDevice</code> 或 <code>cudaMemcpyDeviceToHost</code>）。</p>
+<h4>3. CUDA 错误检查（Slide 16）</h4>
+<ul>
+<li>所有 CUDA Runtime API 调用均返回 <code>cudaError_t</code> 类型的状态码。</li>
+<li>只要返回值不等于 <code>cudaSuccess</code>，就意味着发生了错误（如显存不足、非法参数、核函数启动配置超限等）。</li>
+<li>工程上<strong>必须始终检查 CUDA API 返回状态</strong>，例如通过封装 <code>gpuErrchk</code> 宏或 PyTorch 中的 <code>C10_CUDA_KERNEL_LAUNCH_CHECK()</code> 宏在出错第一时间打印 <code>cudaGetErrorString(code)</code>、文件名与行号。</li>
+</ul>
+<h3 id="25-核函数spmd线程坐标与限定符slides-1720">2.5 核函数、SPMD、线程坐标与限定符（Slides 17–20）</h3>
+<h4>1. 核函数与线程层次（Slide 17）</h4>
+<ul>
+<li>调用核函数 <code>fn&lt;&lt;&lt;...&gt;&gt;&gt;(...)</code> 会启动一个线程网格（Grid）。</li>
+<li>网格中的所有线程执行<strong>完全相同的代码指令流</strong>，处理不同的数据切片，这种并行执行模型称为 <strong>SPMD（Single Program, Multiple Data，单程序多数据）</strong>。</li>
+<li>线程采用两级层次结构组织：<strong>网格（Grid）由若干线程块（Thread Blocks）组成，每个线程块由若干线程（Threads）组成</strong>。</li>
+<li>硬件架构规定：单个线程块最多包含 <strong>1024 个线程</strong>。</li>
+</ul>
+<h4>2. 核函数内置坐标变量（Slides 18–19）</h4>
+<p>在核函数内部，硬件为每个线程自动提供内置坐标与维度变量：</p>
+<ul>
+<li><code>blockIdx</code>：当前线程所在线程块在 Grid 中的索引；</li>
+<li><code>threadIdx</code>：当前线程在所属 Block 内的局部索引；</li>
+<li><code>blockDim</code>：每个线程块包含的线程数。</li>
+</ul>
+<p>课件用电话号码体系类比这组两级坐标：<code>blockIdx</code> 相当于“区号（Area Code）”，<code>threadIdx</code> 相当于“本地号码（Local Phone Number）”，二者组合即可在全 Grid 范围内唯一标识任意一个线程，从而让执行相同代码的不同线程确定各自负责的数据下标。对于 1D 向量加法，线程全局索引公式为：</p>
+<pre><code class="hljs language-c"><span class="hljs-type">int</span> i = blockIdx.x * blockDim.x + threadIdx.x;
+</code></pre>
+<p>Slide 19 展示了 <strong>PMPP Figure 2.9</strong>（网格内所有线程执行相同核函数代码）：<code>Block 0</code>（线程 <code>0..255</code>）、<code>Block 1</code>（线程 <code>0..255</code>）直至 <code>Block N-1</code>（线程 <code>0..255</code>），所有线程并行执行相同的两行语句 <code>i = blockIdx.x * blockDim.x + threadIdx.x; C[i] = A[i] + B[i];</code>，但凭借不同的 <code>blockIdx.x</code> 与 <code>threadIdx.x</code> 精确访问互不重叠的数组元素。</p>
+<h4>3. 函数声明限定符（Slide 20，PMPP Figure 2.11）</h4>
+<p>CUDA C 提供三个函数声明限定符，决定函数的调用方、执行位置与执行实体：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">限定符（Qualifier Keyword）</th>
+<th style="text-align:left">可调用位置（Callable From）</th>
+<th style="text-align:left">执行位置（Executed On）</th>
+<th style="text-align:left">执行主体（Executed By）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>__host__</code>（默认）</td>
+<td style="text-align:left">Host</td>
+<td style="text-align:left">Host</td>
+<td style="text-align:left">调用方主机线程（Caller host thread）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>__global__</code></td>
+<td style="text-align:left">Host（或支持动态并行的 Device）</td>
+<td style="text-align:left">Device</td>
+<td style="text-align:left">新启动的设备线程网格（New grid of device threads）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>__device__</code></td>
+<td style="text-align:left">Device</td>
+<td style="text-align:left">Device</td>
+<td style="text-align:left">调用方设备线程（Caller device thread）</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>用 <code>__global__</code> 声明的函数即 CUDA <strong>核函数（Kernel）</strong>，调用它会启动一个新的设备线程网格（且返回类型必须为 <code>void</code>）。</li>
+<li>用 <code>__device__</code> 声明的辅助函数只能由 GPU 线程内部调用。</li>
+<li>若在函数声明前<strong>同时标注 <code>__host__ __device__</code></strong>，编译器将同时生成 CPU 版本与 GPU 版本的机器码，便于复用通用数学或工具函数。</li>
+</ul>
+<h3 id="26-向量加法核函数启动配置与-nvcc-编译链slides-2123">2.6 向量加法核函数、启动配置与 <code>nvcc</code> 编译链（Slides 21–23）</h3>
+<h4>1. 带边界检查的向量加法核函数（Slide 21）</h4>
+<p>由于向量长度 <code>n</code> 未必能被线程块大小 <code>blockDim.x</code> 整除，最后一个线程块中必然存在索引 <code>i &gt;= n</code> 的多余线程。因此核函数内部<strong>必须进行边界检查（Bounds Check）</strong>，防止越界读写未分配的设备显存：</p>
+<pre><code class="hljs language-c"><span class="hljs-comment">// compute vector sum C = A + B</span>
+<span class="hljs-comment">// each thread performs one pair-wise addition</span>
+__global__
+<span class="hljs-type">void</span> <span class="hljs-title function_">vecAddKernel</span><span class="hljs-params">(<span class="hljs-type">float</span>* A, <span class="hljs-type">float</span>* B, <span class="hljs-type">float</span>* C, <span class="hljs-type">int</span> n)</span> {
+  <span class="hljs-type">int</span> i = threadIdx.x + blockDim.x * blockIdx.x;
+  <span class="hljs-keyword">if</span> (i &lt; n) {  <span class="hljs-comment">// check bounds</span>
+    C[i] = A[i] + B[i];
+  }
+}
+</code></pre>
+<h4>2. 核函数启动配置语法（Slide 22）</h4>
+<p>启动核函数时，通过尖括号 <code>&lt;&lt;&lt;numBlocks, numThreads&gt;&gt;&gt;</code> 指定执行配置（后续课程还会引入第 3 个参数动态共享内存字节数与第 4 个参数 <code>cudaStream_t</code>）：</p>
+<pre><code class="hljs language-c">dim3 <span class="hljs-title function_">numThreads</span><span class="hljs-params">(<span class="hljs-number">256</span>)</span>;
+dim3 <span class="hljs-title function_">numBlocks</span><span class="hljs-params">((n + numThreads.x - <span class="hljs-number">1</span>) / numThreads.x)</span>;
+vecAddKernel&lt;&lt;&lt;numBlocks, numThreads&gt;&gt;&gt;(A_d, B_d, C_d, n);
+</code></pre>
+<blockquote>
+<p>注：Slide 22 原片中简写为 <code>dim3 numBlocks((n + numThreads - 1) / numThreads);</code>，在实际 C++ 编译中 <code>dim3</code> 结构体不能直接参与标量整除运算，需访问 <code>.x</code> 分量或使用整型 <code>unsigned int</code> 配合向上取整辅助函数 <code>cdiv(n, numThreads)</code>（见下文 <code>vector_addition.cu</code> 完整实现）。</p>
+</blockquote>
+<h4>3. CUDA 编译工具链：<code>nvcc</code> → PTX → SASS（Slide 23）</h4>
+<ul>
+<li><strong><code>nvcc</code>（NVIDIA CUDA Compiler）</strong>：负责分离 Host 与 Device 代码，将 CUDA 核函数编译为 <strong>PTX</strong>（Parallel Thread Execution）。</li>
+<li><strong>PTX</strong>：一种面向 NVIDIA GPU 的低级虚拟指令集与虚拟机（VM）中间表示，屏蔽了不同代际 GPU 的部分微架构差异以保证前向兼容性。</li>
+<li><strong>SASS</strong>：图形/计算驱动程序（或编译期 <code>ptxas</code> 汇编器）最终将 PTX 翻译为针对具体 GPU 硬件架构的可执行原生二进制机器码 <strong>SASS</strong>。</li>
+</ul>
+<hr>
+<h2 id="第三部分多维网格与多维数据映射pmpp-第-3-章slides-2433">第三部分：多维网格与多维数据映射（PMPP 第 3 章，Slides 24–33）</h2>
+<h3 id="31-多维-gridblock-层次与内置变量slides-2427">3.1 多维 Grid/Block 层次与内置变量（Slides 24–27）</h3>
+<p>处理图像、矩阵和张量等高维数据时，CUDA 允许将两级层次结构（Grid 与 Block）直接配置为 <strong>1D、2D 或 3D 坐标空间</strong>：</p>
+<ul>
+<li><strong>共享内存作用域</strong>：同一个线程块（Block）内的所有线程可以共同访问该块的<strong>片上共享内存（Shared Memory）</strong>，单块线程总数上限仍为 <strong>1024</strong>（即 <code>blockDim.x * blockDim.y * blockDim.z &lt;= 1024</code>）。</li>
+<li><strong>Slide 25（PMPP Figure 3.1 多维网格组织示例）</strong>：Host 端先后向 Device 发射 <code>Kernel 1</code>（对应 <code>Grid 1</code>，包含 $2 \times 2$ 个线程块 <code>Block(0,0)</code>、<code>Block(0,1)</code>、<code>Block(1,0)</code>、<code>Block(1,1)</code>）与 <code>Kernel 2</code>（对应 <code>Grid 2</code>）。放大查看 <code>Block(1,1)</code> 可见其内部组织为一个三维线程块（$2 \times 2 \times 4 = 16$ 个线程，按教材记法标示为 <code>Thread(0,0,0)</code> 至 <code>Thread(0,1,3)</code> 及后层 <code>Thread(1,0,0)</code> 至 <code>Thread(1,0,3)</code>）。</li>
+<li><strong>动态网格尺寸与调度独立性（Slide 26）</strong>：
+<ul>
+<li>每次核函数启动都可根据当前输入张量的形状动态计算不同的 Grid 尺寸，典型启动规模涵盖数千乃至数百万个线程。</li>
+<li>遵循“单线程负责单输出元素”（例如一像素一线程、一张量元素一线程）的直观映射。</li>
+<li><strong>调度顺序任意</strong>：硬件可以按任意顺序调度不同线程块执行，程序不可依赖块间执行次序。</li>
+<li><strong>低维简化</strong>：不需要三维时，将未使用的维度设为 <code>1</code>（例如 1D 用于序列、2D 用于图像）：</li>
+</ul>
+</li>
+</ul>
+<pre><code class="hljs language-c">dim3 <span class="hljs-title function_">grid</span><span class="hljs-params">(<span class="hljs-number">32</span>, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>)</span>;
+dim3 <span class="hljs-title function_">block</span><span class="hljs-params">(<span class="hljs-number">128</span>, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>)</span>;
+kernelFunction&lt;&lt;&lt;grid, block&gt;&gt;&gt;(...);
+<span class="hljs-comment">// 总线程数: 128 * 32 = 4096</span>
+</code></pre>
+<ul>
+<li><strong>核函数内置变量汇总（Slide 27）</strong>：</li>
+</ul>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">内置变量</th>
+<th style="text-align:left">类型</th>
+<th style="text-align:left">说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>blockIdx</code></td>
+<td style="text-align:left"><code>uint3</code></td>
+<td style="text-align:left">当前线程块的 3D 坐标（<code>.x</code>, <code>.y</code>, <code>.z</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>threadIdx</code></td>
+<td style="text-align:left"><code>uint3</code></td>
+<td style="text-align:left">当前线程在块内的 3D 坐标（<code>.x</code>, <code>.y</code>, <code>.z</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>blockDim</code></td>
+<td style="text-align:left"><code>dim3</code></td>
+<td style="text-align:left">每个线程块各维度的线程数量（网格内所有线程取值相同）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>gridDim</code></td>
+<td style="text-align:left"><code>dim3</code></td>
+<td style="text-align:left">整个网格各维度的线程块数量（网格内所有线程取值相同）</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="32-多维数组在内存中的线性布局slide-28">3.2 多维数组在内存中的线性布局（Slide 28）</h3>
+<p>尽管算法逻辑上存在 2D、3D 乃至 $N$ 维数组，但物理 DRAM 在底层始终是一段<strong>平坦的 1D 字节序列</strong>。将 2D 矩阵线性化（Linearize）到 1D 内存主要有两种经典方式，而 PyTorch Tensor 与 NumPy <code>ndarray</code> 则统一通过<strong>步长（Strides）</strong>来描述任意维度的物理排布：</p>
+<ol>
+<li><strong>行主序（Row-Major，C/C++/CUDA/PyTorch 默认）</strong>：同一行的元素在物理内存中连续存放。例如 $3 \times 3$ 矩阵：
+\[\begin{bmatrix} A & B & C \\ D & E & F \\ G & H & I \end{bmatrix} \xrightarrow{\text{Row-Major 线性化}} [A, B, C, D, E, F, G, H, I]\]
+对于高 $H$、宽 $W$ 的二维数组（如 Slide 28 所示 $4 \times 4$ 矩阵，逻辑坐标 <code>(0,0)..(0,3)</code>, <code>(1,0)..(1,3)</code>, <code>(2,0)..(2,3)</code>, <code>(3,0)..(3,3)</code> 按行依次首尾拼接），逻辑坐标 <code>(row, col)</code> 对应的 1D 偏移地址为：
+\[\text{offset}_{\text{row-major}} = \text{row} \times W + \text{col}\]</li>
+<li><strong>列主序（Column-Major，Fortran/MATLAB/cuBLAS 默认）</strong>：同一列的元素在物理内存中连续存放。若以列优先填入相同物理序列 <code>[A, B, C, D, E, F, G, H, I]</code>，则其逻辑视图对应：
+\[\begin{bmatrix} A & D & G \\ B & E & H \\ C & F & I \end{bmatrix}\]
+逻辑坐标 <code>(row, col)</code> 对应的 1D 偏移地址为 $\text{offset}_{\text{col-major}} = \text{col} \times H + \text{row}$。</li>
+</ol>
+<h3 id="33-图像均值滤波与边界条件处理slides-2931">3.3 图像均值滤波与边界条件处理（Slides 29–31）</h3>
+<p>Slide 29 引入 <strong>PMPP 3.3 节（p. 60）图像模糊示例（Image Blur / Mean Filter）</strong>，对应 <strong>PMPP Figure 3.6</strong>（原花束图像与模糊后图像对比）：</p>
+<ul>
+<li><strong>多读单写模式</strong>：每个线程仍只负责计算并写入 <strong>1 个输出像素</strong>，但需要读取该像素周围 $(2r + 1) \times (2r + 1)$ 方形邻域内的多个输入像素并求均值。</li>
+<li><strong>通道扩展</strong>：教材示例先以单通道灰度图讲解，但可无缝扩展至多通道 RGB 图像（利用 <code>threadIdx.z</code> 索引通道）。</li>
+<li><strong>行主序寻址与有效计数</strong>：输入/输出指针均按行主序寻址；同时维护计数器 <code>pixels</code> 精确记录落入图像有效范围内的邻域像素个数，避免边缘像素因除以固定常数 $(2r+1)^2$ 而产生黑边变暗失真。</li>
+<li><strong>双重边界保护</strong>：外层检查线程坐标是否在图像内（<code>col &lt; width &amp;&amp; row &lt; height</code>），内层检查每个邻域采样点 <code>(curRow, curCol)</code> 是否越出图像四条边。</li>
+</ul>
+<p>Slide 30 展示了 <strong>PMPP Figure 3.9（图像边缘像素的边界条件处理）</strong>，以半径 <code>radius = 1</code>（$3 \times 3$ 滤波窗）为例标出 5 种典型的边界情形：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">标号</th>
+<th style="text-align:left">中心像素位置</th>
+<th style="text-align:left">落入图像内部的有效像素数</th>
+<th style="text-align:left">越界被跳过的采样点数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">情形 1</td>
+<td style="text-align:left">左上角顶点</td>
+<td style="text-align:left">4（$2 \times 2$）</td>
+<td style="text-align:left">5</td>
+</tr>
+<tr>
+<td style="text-align:left">情形 2</td>
+<td style="text-align:left">左边界内部</td>
+<td style="text-align:left">6（$3 \times 2$）</td>
+<td style="text-align:left">3</td>
+</tr>
+<tr>
+<td style="text-align:left">情形 3</td>
+<td style="text-align:left">上边界内部</td>
+<td style="text-align:left">6（$2 \times 3$）</td>
+<td style="text-align:left">3</td>
+</tr>
+<tr>
+<td style="text-align:left">情形 4</td>
+<td style="text-align:left">右边界内部</td>
+<td style="text-align:left">6（$3 \times 2$）</td>
+<td style="text-align:left">3</td>
+</tr>
+<tr>
+<td style="text-align:left">情形 5</td>
+<td style="text-align:left">右下角顶点</td>
+<td style="text-align:left">4（$2 \times 2$）</td>
+<td style="text-align:left">5</td>
+</tr>
+</tbody>
+</table></div>
+<p>Slide 31 直接展示了多通道均值滤波核函数 <code>mean_filter_kernel</code> 的完整源码（与官方项目 <code>mean_filter/mean_filter_kernel.cu</code> 完全一致，见下文第四部分全量代码）。</p>
+<h3 id="34-矩阵乘法朴素核函数slides-3233">3.4 矩阵乘法朴素核函数（Slides 32–33）</h3>
+<p>矩阵乘法（Matrix Multiplication）是科学计算、工程仿真与深度学习的核心基础算子，本质是计算左矩阵 $M$ 的行向量与右矩阵 $N$ 的列向量的内积：</p>
+<p>\[P[\text{row}, \text{col}] = \sum_{k=0}^{\text{Width}-1} M[\text{row}, k] \cdot N[k, \text{col}]\]</p>
+<ul>
+<li><strong>线程映射策略</strong>：同样采用“单线程负责输出矩阵 $P$ 中的一个元素”，下面以方阵（<code>rows == cols == Width</code>）为例。</li>
+<li><strong>Slide 32（PMPP Figure 3.11 完整核函数代码）</strong>：</li>
+</ul>
+<pre><code class="hljs language-c">__global__ <span class="hljs-type">void</span> <span class="hljs-title function_">MatrixMulKernel</span><span class="hljs-params">(<span class="hljs-type">float</span>* M, <span class="hljs-type">float</span>* N,
+                                <span class="hljs-type">float</span>* P, <span class="hljs-type">int</span> Width)</span> {
+    <span class="hljs-type">int</span> row = blockIdx.y * blockDim.y + threadIdx.y;
+    <span class="hljs-type">int</span> col = blockIdx.x * blockDim.x + threadIdx.x;
+    <span class="hljs-keyword">if</span> ((row &lt; Width) &amp;&amp; (col &lt; Width)) {
+        <span class="hljs-type">float</span> Pvalue = <span class="hljs-number">0</span>;
+        <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> k = <span class="hljs-number">0</span>; k &lt; Width; ++k) {
+            Pvalue += M[row * Width + k] * N[k * Width + col];
+        }
+        P[row * Width + col] = Pvalue;
+    }
+}
+</code></pre>
+<ul>
+<li><strong>Slide 33（PMPP Figure 3.10 输出矩阵分块映射示意图）</strong>：展示通过多个维度为 <code>BLOCK_WIDTH × BLOCK_WIDTH</code> 的线程块平铺覆盖输出矩阵 $P$（维度 <code>WIDTH × WIDTH</code>）。块内坐标为 <code>(row, col)</code> 的单个线程沿行扫描 $M$ 的整条第 <code>row</code> 行、沿列扫描 $N$ 的整条第 <code>col</code> 列，累加乘积后写回 <code>P[row * Width + col]</code>。</li>
+</ul>
+<hr>
+<h2 id="第四部分官方实战代码库全量源码lecture002">第四部分：官方实战代码库全量源码（<code>lecture_002/</code>）</h2>
+<p>根据 <code>upstream/lecture_002/README.md</code>，运行以下三个示例需提前安装 <strong>PyTorch（2.1.2 或更高版本）</strong> 与 <strong>CUDA Toolkit（含 <code>nvcc</code> 编译器）</strong>：</p>
+<ul>
+<li><code>vector_addition</code>：经典独立 CUDA C 示例，在目录内执行 <code>make</code> 即可编译生成可执行文件。</li>
+<li><code>rgb_to_grayscale</code>：通过 PyTorch 的 <code>torch.utils.cpp_extension.load_inline</code> 即时编译自定义 CUDA 核函数，读取输入图像并输出灰度图 <code>output.png</code>（在目录内运行 <code>python rgb_to_grayscale.py</code>）。</li>
+<li><code>mean_filter</code>：同样基于 <code>load_inline</code> 编译 3D 多通道均值滤波核函数，对每个 RGB 通道独立计算方形邻域均值并保存至 <code>output.png</code>（在目录内运行 <code>python mean_filter.py</code>）。</li>
+</ul>
+<h3 id="41-示例一原生-cuda-c-向量加法vectoraddition">4.1 示例一：原生 CUDA C 向量加法（<code>vector_addition/</code>）</h3>
+<h4>文件路径：<code>upstream/lecture_002/vector_addition/Makefile</code></h4>
+<pre><code class="hljs language-makefile">NVCC        = /usr/local/cuda/bin/nvcc
+NVCC_FLAGS  = -O3 -I/usr/local/cuda/<span class="hljs-keyword">include</span>
+LD_FLAGS    = -lcudart -L/usr/local/cuda/lib64
+EXE	        = vector_addition
+OBJ	        = vector_addition.o
+
+<span class="hljs-section">default: <span class="hljs-variable">$(EXE)</span></span>
+
+<span class="hljs-section">vector_addition.o: vector_addition.cu</span>
+	<span class="hljs-variable">$(NVCC)</span> -c -o <span class="hljs-variable">$@</span> vector_addition.cu <span class="hljs-variable">$(NVCC_FLAGS)</span>
+
+<span class="hljs-variable">$(EXE)</span>: <span class="hljs-variable">$(OBJ)</span>
+	<span class="hljs-variable">$(NVCC)</span> <span class="hljs-variable">$(OBJ)</span> -o <span class="hljs-variable">$(EXE)</span> <span class="hljs-variable">$(LD_FLAGS)</span>
+
+<span class="hljs-section">clean:</span>
+	rm -rf *.o <span class="hljs-variable">$(EXE)</span>
+</code></pre>
+<h4>文件路径：<code>upstream/lecture_002/vector_addition/vector_addition.cu</code></h4>
+<pre><code class="hljs">#include &lt;cuda.h&gt;
+#include &lt;stdio.h&gt;
+
+// compute vector sum C = A + B
+// each thread peforms one pair-wise addition
+__global__ void vecAddKernel(float *A, float *B, float *C, int n) {
+  int i = threadIdx.x + blockDim.x * blockIdx.x;
+  if (i &lt; n) {
+    C[i] = A[i] + B[i];
+  }
+}
+
+// https://stackoverflow.com/questions/14038589/what-is-the-canonical-way-to-check-for-errors-using-the-cuda-runtime-api
+#define gpuErrchk(ans) { gpuAssert((ans), __FILE__, __LINE__); }
+inline void gpuAssert(cudaError_t code, const char *file, int line, bool abort = true) {
+  if (code != cudaSuccess) {
+    fprintf(stderr, &quot;GPUassert: %s %s %d\n&quot;, cudaGetErrorString(code), file, line);
+    if (abort) {
+      exit(code);
+    }
+  }
+}
+
+inline unsigned int cdiv(unsigned int a, unsigned int b) {
+  return (a + b - 1) / b;
+}
+
+void vecAdd(float *A, float *B, float *C, int n) {
+  float *A_d, *B_d, *C_d;
+  size_t size = n * sizeof(float);
+
+  cudaMalloc((void **)&amp;A_d, size);
+  cudaMalloc((void **)&amp;B_d, size);
+  cudaMalloc((void **)&amp;C_d, size);
+
+  cudaMemcpy(A_d, A, size, cudaMemcpyHostToDevice);
+  cudaMemcpy(B_d, B, size, cudaMemcpyHostToDevice);
+
+  const unsigned int numThreads = 256;
+  unsigned int numBlocks = cdiv(n, numThreads);
+
+  vecAddKernel&lt;&lt;&lt;numBlocks, numThreads&gt;&gt;&gt;(A_d, B_d, C_d, n);
+  gpuErrchk(cudaPeekAtLastError());
+  gpuErrchk(cudaDeviceSynchronize());
+
+  cudaMemcpy(C, C_d, size, cudaMemcpyDeviceToHost);
+
+  cudaFree(A_d);
+  cudaFree(B_d);
+  cudaFree(C_d);
+}
+
+int main() {
+  const int n = 1000;
+  float A[n];
+  float B[n];
+  float C[n];
+
+  // generate some dummy vectors to add
+  for (int i = 0; i &lt; n; i += 1) {
+    A[i] = float(i);
+    B[i] = A[i] / 1000.0f;
+  }
+
+  vecAdd(A, B, C, n);
+
+  // print result
+  for (int i = 0; i &lt; n; i += 1) {
+    if (i &gt; 0) {
+      printf(&quot;, &quot;);
+      if (i % 10 == 0) {
+        printf(&quot;\n&quot;);
+      }
+    }
+    printf(&quot;%8.3f&quot;, C[i]);
+  }
+  printf(&quot;\n&quot;);
+  return 0;
+}
+</code></pre>
+<h3 id="42-示例二pytorch-loadinline-rgb-转灰度图rgbtograyscale">4.2 示例二：PyTorch <code>load_inline</code> RGB 转灰度图（<code>rgb_to_grayscale/</code>）</h3>
+<p>本示例使用 Grace Hopper 肖像作为测试输入图像，经由 <code>permute(1, 2, 0)</code> 转换为 <code>(H, W, 3)</code> 交错 RGB 布局后送入 2D CUDA 核函数：</p>
+<figure class="book-figure"><img src="../assets/images/l002_rgb_to_grayscale_Grace_Hopper.jpg" alt="Grace Hopper 官方测试原图（rgb_to_grayscale 示例输入图像，经 permute(1, 2, 0) 转为 HWC 交错三通道 RGB 张量后由 2D 网格逐像素加权求和转为单通道灰度图）" loading="lazy" /><figcaption>Grace Hopper 官方测试原图（rgb_to_grayscale 示例输入图像，经 permute(1, 2, 0) 转为 HWC 交错三通道 RGB 张量后由 2D 网格逐像素加权求和转为单通道灰度图）</figcaption></figure>
+<h4>文件路径：<code>upstream/lecture_002/rgb_to_grayscale/rgb_to_grayscale.py</code></h4>
+<pre><code class="hljs language-python"><span class="hljs-keyword">from</span> pathlib <span class="hljs-keyword">import</span> Path
+<span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">from</span> torchvision.io <span class="hljs-keyword">import</span> read_image, write_png
+<span class="hljs-keyword">from</span> torch.utils.cpp_extension <span class="hljs-keyword">import</span> load_inline
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">compile_extension</span>():
+    cuda_source = Path(<span class="hljs-string">&quot;grayscale_kernel.cu&quot;</span>).read_text()
+    cpp_source = <span class="hljs-string">&quot;torch::Tensor rgb_to_grayscale(torch::Tensor image);&quot;</span>
+
+    <span class="hljs-comment"># Load the CUDA kernel as a PyTorch extension</span>
+    rgb_to_grayscale_extension = load_inline(
+        name=<span class="hljs-string">&quot;rgb_to_grayscale_extension&quot;</span>,
+        cpp_sources=cpp_source,
+        cuda_sources=cuda_source,
+        functions=[<span class="hljs-string">&quot;rgb_to_grayscale&quot;</span>],
+        with_cuda=<span class="hljs-literal">True</span>,
+        extra_cuda_cflags=[<span class="hljs-string">&quot;-O2&quot;</span>],
+        <span class="hljs-comment"># build_directory=&#x27;./cuda_build&#x27;,</span>
+    )
+    <span class="hljs-keyword">return</span> rgb_to_grayscale_extension
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">main</span>():
+    <span class="hljs-string">&quot;&quot;&quot;
+    Use torch cpp inline extension function to compile the kernel in grayscale_kernel.cu.
+    Read input image, convert it to grayscale via custom cuda kernel and write it out as png.
+    &quot;&quot;&quot;</span>
+    ext = compile_extension()
+
+    x = read_image(<span class="hljs-string">&quot;Grace_Hopper.jpg&quot;</span>).permute(<span class="hljs-number">1</span>, <span class="hljs-number">2</span>, <span class="hljs-number">0</span>).cuda()
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;mean:&quot;</span>, x.<span class="hljs-built_in">float</span>().mean())
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Input image:&quot;</span>, x.shape, x.dtype)
+
+    <span class="hljs-keyword">assert</span> x.dtype == torch.uint8
+
+    y = ext.rgb_to_grayscale(x)
+
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Output image:&quot;</span>, y.shape, y.dtype)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;mean&quot;</span>, y.<span class="hljs-built_in">float</span>().mean())
+    write_png(y.permute(<span class="hljs-number">2</span>, <span class="hljs-number">0</span>, <span class="hljs-number">1</span>).cpu(), <span class="hljs-string">&quot;output.png&quot;</span>)
+
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    main()
+</code></pre>
+<h4>文件路径：<code>upstream/lecture_002/rgb_to_grayscale/grayscale_kernel.cu</code></h4>
+<pre><code class="hljs">#include &lt;c10/cuda/CUDAException.h&gt;
+#include &lt;c10/cuda/CUDAStream.h&gt;
+
+
+__global__
+void rgb_to_grayscale_kernel(unsigned char* output, unsigned char* input, int width, int height) {
+    const int channels = 3;
+
+    int col = blockIdx.x * blockDim.x + threadIdx.x;
+    int row = blockIdx.y * blockDim.y + threadIdx.y;
+    if (col &lt; width &amp;&amp; row &lt; height) {
+        int outputOffset = row * width + col;
+        int inputOffset = (row * width + col) * channels;
+
+        unsigned char r = input[inputOffset + 0];   // red
+        unsigned char g = input[inputOffset + 1];   // green
+        unsigned char b = input[inputOffset + 2];   // blue
+
+        output[outputOffset] = (unsigned char)(0.21f * r + 0.71f * g + 0.07f * b);
+    }
+}
+
+
+// helper function for ceiling unsigned integer division
+inline unsigned int cdiv(unsigned int a, unsigned int b) {
+  return (a + b - 1) / b;
+}
+
+
+torch::Tensor rgb_to_grayscale(torch::Tensor image) {
+    assert(image.device().type() == torch::kCUDA);
+    assert(image.dtype() == torch::kByte);
+
+    const auto height = image.size(0);
+    const auto width = image.size(1);
+
+    auto result = torch::empty({height, width, 1}, torch::TensorOptions().dtype(torch::kByte).device(image.device()));
+
+    dim3 threads_per_block(16, 16);     // using 256 threads per block
+    dim3 number_of_blocks(cdiv(width, threads_per_block.x),
+                          cdiv(height, threads_per_block.y));
+
+    rgb_to_grayscale_kernel&lt;&lt;&lt;number_of_blocks, threads_per_block, 0, torch::cuda::getCurrentCUDAStream()&gt;&gt;&gt;(
+        result.data_ptr&lt;unsigned char&gt;(),
+        image.data_ptr&lt;unsigned char&gt;(),
+        width,
+        height
+    );
+
+    // check CUDA error status (calls cudaGetLastError())
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
+
+    return result;
+}
+</code></pre>
+<h3 id="43-示例三pytorch-loadinline-3d-多通道均值滤波meanfilter">4.3 示例三：PyTorch <code>load_inline</code> 3D 多通道均值滤波（<code>mean_filter/</code>）</h3>
+<p>与 <code>rgb_to_grayscale</code> 不同，<code>mean_filter</code> 直接保留 <code>torchvision.io.read_image</code> 返回的 <code>(C, H, W)</code> 平面（Planar）三通道连续布局，并利用 <code>dim3 threads_per_block(16, 16, channels)</code> 将三个颜色通道直接映射到线程块的 $z$ 维（<code>radius = 8</code> 对应 $17 \times 17$ 方形均值窗口）：</p>
+<figure class="book-figure"><img src="../assets/images/l002_mean_filter_Grace_Hopper.jpg" alt="Grace Hopper 官方测试原图（mean_filter 示例输入图像，保持 CHW 平面三通道连续布局，通过 3D 线程块在 radius=8 的 17×17 邻域内分通道计算均值模糊）" loading="lazy" /><figcaption>Grace Hopper 官方测试原图（mean_filter 示例输入图像，保持 CHW 平面三通道连续布局，通过 3D 线程块在 radius=8 的 17×17 邻域内分通道计算均值模糊）</figcaption></figure>
+<h4>文件路径：<code>upstream/lecture_002/mean_filter/mean_filter.py</code></h4>
+<pre><code class="hljs language-python"><span class="hljs-keyword">from</span> pathlib <span class="hljs-keyword">import</span> Path
+<span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">from</span> torchvision.io <span class="hljs-keyword">import</span> read_image, write_png
+<span class="hljs-keyword">from</span> torch.utils.cpp_extension <span class="hljs-keyword">import</span> load_inline
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">compile_extension</span>():
+    cuda_source = Path(<span class="hljs-string">&quot;mean_filter_kernel.cu&quot;</span>).read_text()
+    cpp_source = <span class="hljs-string">&quot;torch::Tensor mean_filter(torch::Tensor image, int radius);&quot;</span>
+
+    <span class="hljs-comment"># Load the CUDA kernel as a PyTorch extension</span>
+    rgb_to_grayscale_extension = load_inline(
+        name=<span class="hljs-string">&quot;mean_filter_extension&quot;</span>,
+        cpp_sources=cpp_source,
+        cuda_sources=cuda_source,
+        functions=[<span class="hljs-string">&quot;mean_filter&quot;</span>],
+        with_cuda=<span class="hljs-literal">True</span>,
+        extra_cuda_cflags=[<span class="hljs-string">&quot;-O2&quot;</span>],
+        <span class="hljs-comment"># build_directory=&#x27;./cuda_build&#x27;,</span>
+    )
+    <span class="hljs-keyword">return</span> rgb_to_grayscale_extension
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">main</span>():
+    <span class="hljs-string">&quot;&quot;&quot;
+    Use torch cpp inline extension function to compile the kernel in mean_filter_kernel.cu.
+    Read input image, convert apply mean filter custom cuda kernel and write result out into output.png.
+    &quot;&quot;&quot;</span>
+    ext = compile_extension()
+
+    x = read_image(<span class="hljs-string">&quot;Grace_Hopper.jpg&quot;</span>).contiguous().cuda()
+    <span class="hljs-keyword">assert</span> x.dtype == torch.uint8
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Input image:&quot;</span>, x.shape, x.dtype)
+
+    y = ext.mean_filter(x, <span class="hljs-number">8</span>)
+
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Output image:&quot;</span>, y.shape, y.dtype)
+    write_png(y.cpu(), <span class="hljs-string">&quot;output.png&quot;</span>)
+
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    main()
+</code></pre>
+<h4>文件路径：<code>upstream/lecture_002/mean_filter/mean_filter_kernel.cu</code></h4>
+<pre><code class="hljs">#include &lt;c10/cuda/CUDAException.h&gt;
+#include &lt;c10/cuda/CUDAStream.h&gt;
+
+
+__global__
+void mean_filter_kernel(unsigned char* output, unsigned char* input, int width, int height, int radius) {
+    int col = blockIdx.x * blockDim.x + threadIdx.x;
+    int row = blockIdx.y * blockDim.y + threadIdx.y;
+    int channel = threadIdx.z;
+
+    int baseOffset = channel * height * width;
+    if (col &lt; width &amp;&amp; row &lt; height) {
+
+        int pixVal = 0;
+        int pixels = 0;
+
+        for (int blurRow=-radius; blurRow &lt;= radius; blurRow += 1) {
+            for (int blurCol=-radius; blurCol &lt;= radius; blurCol += 1) {
+                int curRow = row + blurRow;
+                int curCol = col + blurCol;
+                if (curRow &gt;= 0 &amp;&amp; curRow &lt; height &amp;&amp; curCol &gt;=0 &amp;&amp; curCol &lt; width) {
+                    pixVal += input[baseOffset + curRow * width + curCol];
+                    pixels += 1;
+                }
+            }
+        }
+
+        output[baseOffset + row * width + col] = (unsigned char)(pixVal / pixels);
+    }
+}
+
+
+// helper function for ceiling unsigned integer division
+inline unsigned int cdiv(unsigned int a, unsigned int b) {
+  return (a + b - 1) / b;
+}
+
+
+torch::Tensor mean_filter(torch::Tensor image, int radius) {
+    assert(image.device().type() == torch::kCUDA);
+    assert(image.dtype() == torch::kByte);
+    assert(radius &gt; 0);
+
+    const auto channels = image.size(0);
+    const auto height = image.size(1);
+    const auto width = image.size(2);
+
+    auto result = torch::empty_like(image);
+
+    dim3 threads_per_block(16, 16, channels);
+    dim3 number_of_blocks(
+        cdiv(width, threads_per_block.x),
+        cdiv(height, threads_per_block.y)
+    );
+
+    mean_filter_kernel&lt;&lt;&lt;number_of_blocks, threads_per_block, 0, torch::cuda::getCurrentCUDAStream()&gt;&gt;&gt;(
+        result.data_ptr&lt;unsigned char&gt;(),
+        image.data_ptr&lt;unsigned char&gt;(),
+        width,
+        height,
+        radius
+    );
+
+    // check CUDA error status (calls cudaGetLastError())
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
+
+    return result;
+}
+</code></pre>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-001/"><span class="pager-dir">← 上一讲 (L01)</span><span class="pager-title">L01 Profiling & PyTorch CUDA</span></a>
+        <a class="pager-card next" href="../lecture-003/"><span class="pager-dir">下一讲 (L03) →</span><span class="pager-title">L03 Getting Started With CUDA</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#课程议程与学习目标slides-12">课程议程与学习目标（Slides 1–2）</a></li><li class="toc-h2"><a href="#第一部分并行计算导论pmpp-第-1-章slides-38">第一部分：并行计算导论（PMPP 第 1 章，Slides 3–8）</a></li><li class="toc-h3"><a href="#11-算力动机与-cpu-功耗墙slides-34">1.1 算力动机与 CPU 功耗墙（Slides 3–4）</a></li><li class="toc-h3"><a href="#12-cuda-的崛起与异构协作slide-5">1.2 CUDA 的崛起与异构协作（Slide 5）</a></li><li class="toc-h3"><a href="#13-阿姆达尔定律amdahls-lawslide-6">1.3 阿姆达尔定律（Amdahl's Law，Slide 6）</a></li><li class="toc-h3"><a href="#14-并行编程的挑战与pmpp核心目标slides-78">1.4 并行编程的挑战与《PMPP》核心目标（Slides 7–8）</a></li><li class="toc-h2"><a href="#第二部分异构数据并行计算pmpp-第-2-章slides-923">第二部分：异构数据并行计算（PMPP 第 2 章，Slides 9–23）</a></li><li class="toc-h3"><a href="#21-异构数据并行与-rgb-转灰度图示例slides-910">2.1 异构数据并行与 RGB 转灰度图示例（Slides 9–10）</a></li><li class="toc-h3"><a href="#22-cuda-c-编程模型与核心术语slide-11">2.2 CUDA C 编程模型与核心术语（Slide 11）</a></li><li class="toc-h3"><a href="#23-向量加法工作流slides-1213">2.3 向量加法工作流（Slides 12–13）</a></li><li class="toc-h3"><a href="#24-cuda-显存分配拷贝与错误处理slides-1416">2.4 CUDA 显存分配、拷贝与错误处理（Slides 14–16）</a></li><li class="toc-h3"><a href="#25-核函数spmd线程坐标与限定符slides-1720">2.5 核函数、SPMD、线程坐标与限定符（Slides 17–20）</a></li><li class="toc-h3"><a href="#26-向量加法核函数启动配置与-nvcc-编译链slides-2123">2.6 向量加法核函数、启动配置与 nvcc 编译链（Slides 21–23）</a></li><li class="toc-h2"><a href="#第三部分多维网格与多维数据映射pmpp-第-3-章slides-2433">第三部分：多维网格与多维数据映射（PMPP 第 3 章，Slides 24–33）</a></li><li class="toc-h3"><a href="#31-多维-gridblock-层次与内置变量slides-2427">3.1 多维 Grid/Block 层次与内置变量（Slides 24–27）</a></li><li class="toc-h3"><a href="#32-多维数组在内存中的线性布局slide-28">3.2 多维数组在内存中的线性布局（Slide 28）</a></li><li class="toc-h3"><a href="#33-图像均值滤波与边界条件处理slides-2931">3.3 图像均值滤波与边界条件处理（Slides 29–31）</a></li><li class="toc-h3"><a href="#34-矩阵乘法朴素核函数slides-3233">3.4 矩阵乘法朴素核函数（Slides 32–33）</a></li><li class="toc-h2"><a href="#第四部分官方实战代码库全量源码lecture002">第四部分：官方实战代码库全量源码（lecture_002/）</a></li><li class="toc-h3"><a href="#41-示例一原生-cuda-c-向量加法vectoraddition">4.1 示例一：原生 CUDA C 向量加法（vector_addition/）</a></li><li class="toc-h3"><a href="#42-示例二pytorch-loadinline-rgb-转灰度图rgbtograyscale">4.2 示例二：PyTorch load_inline RGB 转灰度图（rgb_to_grayscale/）</a></li><li class="toc-h3"><a href="#43-示例三pytorch-loadinline-3d-多通道均值滤波meanfilter">4.3 示例三：PyTorch load_inline 3D 多通道均值滤波（mean_filter/）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/widgets.js"></script>
+</body>
+</html>

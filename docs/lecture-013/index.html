@@ -1,0 +1,752 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 13: Ring Attention 与超长序列分布式注意力 · 完整讲义版 · GPU MODE</title>
+  <meta name="description" content="Andreas Koepf · 环形 KV 通信隐藏、数值稳定 LogSumExp 合并与序列长度 FLOPS 缩放分析" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>完整讲义版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lecture-013/" class="">交互精学版</a>
+        <a href="./" class="active">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_013" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link active" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L13 · 完整讲义版</div>
+        <h1 class="chapter-title">Lecture 13: Ring Attention 与超长序列分布式注意力</h1>
+        <p class="chapter-subtitle">Andreas Koepf · 环形 KV 通信隐藏、数值稳定 LogSumExp 合并与序列长度 FLOPS 缩放分析</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_013" target="_blank" rel="noopener">gpu-mode/lectures/lecture_013 ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lecture-013/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲由 <strong>Andreas Köpf</strong> 于 2024 年 4 月 6 日在 <strong>CUDA-MODE Lecture 13</strong> 主讲，主题为 <strong>Ring Attention（跨设备序列并行注意力机制）</strong>。课程从超长上下文多模态大模型面临的显存墙出发，定量剖析了序列长度扩展下的 FLOPS 缩放规律，逐步推导了支撑 FlashAttention 与 Ring Attention 的核心数学工具——数值稳定的分块 <strong>Log-Sum-Exp（LSE）在线合并算法</strong>，进而完整讲解了 <strong>Ring Attention 环形通信计算重叠架构</strong>、自回归因果掩码下的负载失衡问题与 <strong>Striped Attention</strong> 重排方案，并延伸至长上下文解码优化 <strong>Flash-Decoding</strong>。文末完整收录了本讲配套实验 Notebook <code>howto_log_sum_exp.ipynb</code> 的全部代码、运行输出与工程注释，以及课程附带的 <code>FLOPS_scaling_attention_sequence_length.ods</code> 完整测算数据。</p>
+<hr>
+<h2 id="一课程概览与超长上下文动机slides-17">一、课程概览与超长上下文动机（Slides 1–7）</h2>
+<h3 id="11-课程提纲slides-12">1.1 课程提纲（Slides 1–2）</h3>
+<p>本讲标题为 <strong>Ring Attention: Sequence Parallel Attention Across Devices</strong>，整体内容由五个递进模块构成：</p>
+<ol>
+<li><strong>动机（Motivation）</strong>：长上下文 Transformer 与多模态世界模型应用；</li>
+<li><strong>基础回顾（Recap）</strong>：标准注意力（Vanilla Attention）、在线 Softmax（Online Softmax）与 Log-Sum-Exp；</li>
+<li><strong>Ring Attention</strong>：跨多设备的序列并行与环形 KV 通信-计算重叠；</li>
+<li><strong>Striped Attention</strong>：解决因果掩码（Causal Masking）导致的环形负载失衡；</li>
+<li><strong>Flash-Decoding</strong>：解决长上下文逐 token 推理阶段 GPU 利用率不足的问题。</li>
+</ol>
+<h3 id="12-长上下文-llm-与多模态世界模型时代slides-35">1.2 长上下文 LLM 与多模态世界模型时代（Slides 3–5）</h3>
+<p>近年来大语言模型的上下文窗口长度呈指数级跃升（参考 Google Blog 统计），代表性模型包括：</p>
+<ul>
+<li><strong>GROK-1</strong>：8K 上下文；</li>
+<li><strong>DBRX</strong>：32K 级别上下文；</li>
+<li><strong>MPT</strong>：65K 上下文（采用 ALiBi 位置编码）；</li>
+<li><strong>Yarn-Mistral-128k</strong>：128K 上下文；</li>
+<li><strong>LWM-1M（Large World Model）</strong>：支持高达 100 万（1M）token 的上下文长度（项目主页：<code>largeworldmodel.github.io</code>）。</li>
+</ul>
+<p>超长上下文能力使单一模型能够直接处理整本图书、超长技术文档、完整网页内容、长周期对话历史、大型代码仓库、高分辨率图像、长段音频乃至完整视频流，推动人工智能向<strong>多模态世界模型（Multi-modal World Models）</strong>演进：</p>
+<ul>
+<li><strong>LLaVA</strong>：面向 <code>image-text</code> 的视觉-语言理解；</li>
+<li><strong>LWM（Large World Model）</strong>：面向 <strong>Any-to-Any 自回归预测</strong>，在同一序列框架下统一支持 <code>text</code>、<code>image</code>、<code>video</code>、<code>video-text</code>、<code>text-video</code>、<code>image-text</code> 与 <code>text-image</code> 等任意模态组合。</li>
+</ul>
+<h3 id="13-核心挑战显存墙slide-6">1.3 核心挑战：显存墙（Slide 6）</h3>
+<p>当上下文扩展至数百万甚至上亿 token 时，单卡显存容量成为不可逾越的物理瓶颈。正如 Hao Liu 等人在《Ring Attention》（2023）中所指出：</p>
+<blockquote>
+<p>“在 batch size 为 1 的情况下，即便是隐藏维度仅为 1024 的小型模型，处理 1 亿（100 million）个 token 也需要超过 <strong>1000 GB</strong> 显存。”</p>
+</blockquote>
+<p>即使引入 FlashAttention 将注意力激活显存复杂度从 $O(s^2)$ 降至与序列长度呈线性关系 $O(s)$，前向与反向传播期间仍然必须<strong>物化（materialize）</strong>并驻留以下张量：</p>
+<ul>
+<li>输入张量 $Q, K, V$；</li>
+<li>注意力输出张量 $O$；</li>
+<li>用于反向传播重计算的每行统计量 $\text{LSE}$（Log-Sum-Exp）；</li>
+<li>反向传播梯度 $\mathrm{d}O$（<code>dout</code>）。</li>
+</ul>
+<p>对比当时及规划中的顶级数据中心 GPU 单卡 HBM 显存容量：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">GPU 型号</th>
+<th style="text-align:center">单卡 HBM 显存容量</th>
+<th style="text-align:left">备注</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>NVIDIA H200</strong></td>
+<td style="text-align:center">141 GB</td>
+<td style="text-align:left">HBM3e</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>AMD MI300X</strong></td>
+<td style="text-align:center">192 GB</td>
+<td style="text-align:left">HBM3</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>NVIDIA GB200 (Blackwell)</strong></td>
+<td style="text-align:center">288 GB</td>
+<td style="text-align:left">2024 年末上市（单颗 B200 / 双芯片配置参考）</td>
+</tr>
+</tbody>
+</table></div>
+<p>可见单张 GPU 的显存上限远不足以容纳百万至亿级 token 的完整序列状态，必须将序列维度本身切分到多张 GPU 上并行存储与计算。</p>
+<h3 id="14-长上下文注意力的三类技术路线slide-7">1.4 长上下文注意力的三类技术路线（Slide 7）</h3>
+<p>针对长上下文注意力计算，工程界与学术界主要沿三条技术路线演进：</p>
+<ul>
+<li><strong>路线 A：近似注意力（Approximation）</strong>：例如稀疏注意力（Sparse Attention）、低秩近似（Low-Rank / LoRA 类方法），通过牺牲部分全局精确交互换取复杂度降低；</li>
+<li><strong>路线 B：检索增强（RAG / Vector-DBs）</strong>：借助向量数据库、近似最近邻搜索（ANN Search）与局部敏感哈希（LSH）在外部检索相关片段；</li>
+<li><strong>路线 C：精确暴力分块计算（Brute-force Compute: Tiling, Blockwise）</strong>：保持数学上 <strong>100% 精确注意力</strong>，通过片上分块（FlashAttention）与跨设备序列分块（Ring Attention）突破显存限制并逼近硬件算力极限。本讲聚焦于路线 C。</li>
+</ul>
+<hr>
+<h2 id="二标准注意力与-flops-缩放规律slides-810">二、标准注意力与 FLOPS 缩放规律（Slides 8–10）</h2>
+<h3 id="21-标准注意力的二次显存瓶颈slide-8">2.1 标准注意力的二次显存瓶颈（Slide 8）</h3>
+<p>标准缩放点积注意力定义为：</p>
+<p>\[\mathrm{Attention}(Q, K, V) = \mathrm{softmax}\left(QK^T\right) V\]</p>
+<p>（工程实现中通常包含缩放因子 $1/\sqrt{d_k}$）。在朴素实现中，中间注意力分数矩阵 $S = QK^T \in \mathbb{R}^{s \times s}$ 与归一化后的概率矩阵 $P = \mathrm{softmax}(S) \in \mathbb{R}^{s \times s}$ 均需完整写回 HBM，导致<strong>显存复杂度与序列长度 $s$ 成二次方关系 $O(s^2)$</strong>。</p>
+<h3 id="22-flops-随序列长度的缩放分析slide-9-与附表测算">2.2 FLOPS 随序列长度的缩放分析（Slide 9 与附表测算）</h3>
+<p>许多人直觉认为 $O(s^2)$ 的注意力计算会在较短序列时立即压垮总算力，但 Hao Liu 等人在《Ring Attention》Appendix D 中给出了一个反直觉的结论：<strong>随着模型隐藏维度 $h$ 增大，序列长度增加所带来的单 token 计算代价比例反而下降</strong>。</p>
+<p>单层 Transformer 的总计算量可近似表示为：</p>
+<p>\[\mathrm{FLOPS}(s, h) = 24 s h^2 + 4 s^2 h\]</p>
+<p>其中 $s$ 为序列长度（<code>seqlen</code>），$h$ 为模型隐藏层维度（<code>hidden-dim</code>）：</p>
+<ul>
+<li><strong>第一项 $24 s h^2$</strong>：来自线性投影（$Q, K, V, O$ 投影共 $8 s h^2$）与前馈网络 FFN（若中间维度为 $4h$ 则为 $16 s h^2$），随 $s$ 呈<strong>线性增长</strong>；</li>
+<li><strong>第二项 $4 s^2 h$</strong>：来自注意力矩阵乘（$QK^T$ 与 $PV$ 各 $2 s^2 h$），随 $s$ 呈<strong>二次方增长</strong>。</li>
+</ul>
+<p>两者相等的临界交叉点位于：</p>
+<p>\[4 s^2 h = 24 s h^2 \implies s = 6h\]</p>
+<p>给定固定 $h$，渐近复杂度终究是 $O(s^2)$——<strong>序列长度的二次项最终一定会追上你，但临界点比多数人想象的来得更晚</strong>。</p>
+<p>以下为本讲配套表格 <code>FLOPS_scaling_attention_sequence_length.ods</code> 中给出的完整数值测算结果（以 $h = 8096$、基准序列长度 $s_1 = 4096$ 为参照，逐步放大至 $s_2 = 1{,}048{,}576$）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">缩放倍数</th>
+<th style="text-align:center">序列长度 $s_2$</th>
+<th style="text-align:center">线性项 $24 s_2 h^2$</th>
+<th style="text-align:center">注意力二次项 $4 s_2^2 h$</th>
+<th style="text-align:center">总计算量 $\mathrm{FLOPS}(s_2)$</th>
+<th style="text-align:center">总 FLOPS 倍数 $\frac{\mathrm{FLOPS}(s_2)}{\mathrm{FLOPS}(s_1)}$</th>
+<th style="text-align:center">单 Token FLOPS 倍数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center">$1\times$（基准）</td>
+<td style="text-align:center">$4{,}096$</td>
+<td style="text-align:center">$6.44 \times 10^{12}$</td>
+<td style="text-align:center">$5.43 \times 10^{11}$</td>
+<td style="text-align:center">$6.99 \times 10^{12}$</td>
+<td style="text-align:center">$1.00\times$</td>
+<td style="text-align:center">$1.00\times$</td>
+</tr>
+<tr>
+<td style="text-align:center">$2\times$</td>
+<td style="text-align:center">$8{,}192$</td>
+<td style="text-align:center">$1.29 \times 10^{13}$</td>
+<td style="text-align:center">$2.17 \times 10^{12}$</td>
+<td style="text-align:center">$1.51 \times 10^{13}$</td>
+<td style="text-align:center">$2.16\times$</td>
+<td style="text-align:center">$1.08\times$</td>
+</tr>
+<tr>
+<td style="text-align:center">$4\times$</td>
+<td style="text-align:center">$16{,}384$</td>
+<td style="text-align:center">$2.58 \times 10^{13}$</td>
+<td style="text-align:center">$8.69 \times 10^{12}$</td>
+<td style="text-align:center">$3.45 \times 10^{13}$</td>
+<td style="text-align:center">$4.93\times$</td>
+<td style="text-align:center">$1.23\times$</td>
+</tr>
+<tr>
+<td style="text-align:center">$8\times$</td>
+<td style="text-align:center">$32{,}768$</td>
+<td style="text-align:center">$5.15 \times 10^{13}$</td>
+<td style="text-align:center">$3.48 \times 10^{13}$</td>
+<td style="text-align:center">$8.63 \times 10^{13}$</td>
+<td style="text-align:center">$12.35\times$</td>
+<td style="text-align:center">$1.54\times$</td>
+</tr>
+<tr>
+<td style="text-align:center">$16\times$</td>
+<td style="text-align:center">$65{,}536$</td>
+<td style="text-align:center">$1.03 \times 10^{14}$</td>
+<td style="text-align:center">$1.39 \times 10^{14}$</td>
+<td style="text-align:center">$2.42 \times 10^{14}$</td>
+<td style="text-align:center">$34.66\times$</td>
+<td style="text-align:center">$2.17\times$</td>
+</tr>
+<tr>
+<td style="text-align:center">$32\times$</td>
+<td style="text-align:center">$131{,}072$</td>
+<td style="text-align:center">$2.06 \times 10^{14}$</td>
+<td style="text-align:center">$5.56 \times 10^{14}$</td>
+<td style="text-align:center">$7.63 \times 10^{14}$</td>
+<td style="text-align:center">$109.14\times$</td>
+<td style="text-align:center">$3.41\times$</td>
+</tr>
+<tr>
+<td style="text-align:center">$64\times$</td>
+<td style="text-align:center">$262{,}144$</td>
+<td style="text-align:center">$4.12 \times 10^{14}$</td>
+<td style="text-align:center">$2.23 \times 10^{15}$</td>
+<td style="text-align:center">$2.64 \times 10^{15}$</td>
+<td style="text-align:center">$377.55\times$</td>
+<td style="text-align:center">$5.90\times$</td>
+</tr>
+<tr>
+<td style="text-align:center">$128\times$</td>
+<td style="text-align:center">$524{,}288$</td>
+<td style="text-align:center">$8.25 \times 10^{14}$</td>
+<td style="text-align:center">$8.90 \times 10^{15}$</td>
+<td style="text-align:center">$9.73 \times 10^{15}$</td>
+<td style="text-align:center">$1392.14\times$</td>
+<td style="text-align:center">$10.88\times$</td>
+</tr>
+<tr>
+<td style="text-align:center">$256\times$</td>
+<td style="text-align:center">$1{,}048{,}576$</td>
+<td style="text-align:center">$1.65 \times 10^{15}$</td>
+<td style="text-align:center">$3.56 \times 10^{16}$</td>
+<td style="text-align:center">$3.73 \times 10^{16}$</td>
+<td style="text-align:center">$5332.45\times$</td>
+<td style="text-align:center">$20.83\times$</td>
+</tr>
+</tbody>
+</table></div>
+<p>附表中同时列出了不同规模模型的隐藏维度 $h$ 参考值（对应交叉点 $s = 6h$）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模型</th>
+<th style="text-align:center">隐藏维度 $h$</th>
+<th style="text-align:center">注意力与 FFN 计算量交叉点 $s = 6h$</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Llama 7B</strong></td>
+<td style="text-align:center">$4{,}096$</td>
+<td style="text-align:center">$24{,}576$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Llama 13B</strong></td>
+<td style="text-align:center">$5{,}140$（注：原表数值；标准为 $5{,}120$）</td>
+<td style="text-align:center">$\approx 30{,}840$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Llama 33B</strong></td>
+<td style="text-align:center">$7{,}168$</td>
+<td style="text-align:center">$43{,}008$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Llama 65B</strong></td>
+<td style="text-align:center">$8{,}192$</td>
+<td style="text-align:center">$49{,}152$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>GPT-3 175B</strong></td>
+<td style="text-align:center">$12{,}288$</td>
+<td style="text-align:center">$73{,}728$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Fantasy 1T</strong></td>
+<td style="text-align:center">$36{,}864$</td>
+<td style="text-align:center">$221{,}184$</td>
+</tr>
+</tbody>
+</table></div>
+<p>可以看到，对于 $h \approx 8192$ 的 65B 级别模型，序列长度扩展到 32K 时单 token FLOPS 仅增加至 4K 时的 $1.54\times$；直到 64K 附近二次项才刚刚反超线性项；而扩展至 1M token 时，单 token 计算量达到 4K 的 $20.83\times$。</p>
+<h3 id="23-注意力分块计算的症结softmaxslide-10">2.3 注意力分块计算的症结：Softmax（Slide 10）</h3>
+<p>矩阵乘法天然易于沿维度切分累加，但 <strong>Softmax</strong> 操作构成了注意力分块的根本障碍：</p>
+<ul>
+<li>Softmax 必须作用在分数矩阵 $S = QK^T$ 的<strong>一整行（full row）</strong>上，每个输出元素都依赖于整行所有元素的指数和分母 $\sum_j e^{S_{ij}}$；</li>
+<li>为了实现 <strong>FlashAttention</strong>（单卡 SRAM 分块）与 <strong>Ring Attention</strong>（多卡序列分块），必须能够仅依靠<strong>局部块的统计量</strong>在线/分块地计算并精确修正 Softmax 及其后的值投影输出。</li>
+</ul>
+<hr>
+<h2 id="三逐步推导分块-log-sum-exp-更新机制slides-1118">三、逐步推导分块 Log-Sum-Exp 更新机制（Slides 11–18）</h2>
+<p>幻灯片第 11–18 页与配套 Notebook <code>howto_log_sum_exp.ipynb</code> 同步演进，从朴素 Softmax 一步步推导出工业级 <code>ring-flash-attention</code> 的分块输出更新公式。</p>
+<h3 id="31-从朴素-softmax-到分块合并slides-1114">3.1 从朴素 Softmax 到分块合并（Slides 11–14）</h3>
+<ol>
+<li><strong>定义朴素 Softmax 并校验（Slide 11）</strong>：直接计算 $\exp(x) / \sum \exp(x)$，对于标准正态分布的小输入与 <code>torch.softmax()</code> 一致。</li>
+<li><strong>数值不稳定性暴露（Slide 12）</strong>：当输入向量元素较大（如 <code>x * 100</code>）时，FP32 下 $e^x$ 迅速溢出为 <code>inf</code>，导致 <code>inf / inf = nan</code>。</li>
+<li><strong>目标：将 Softmax 切分为多块（Slide 13）</strong>：将向量 $x$ 切分为两块 $x_1, x_2$，各自独立计算局部 Softmax $s_1, s_2$，核心问题是如何仅利用 $s_1, s_2$ 还原全局结果 <code>target</code>。</li>
+<li><strong>利用 <code>sum_exp</code> 撤销局部归一化（Slide 14）</strong>：每个局部输出 $s_k$ 实质上是被各自的局部指数和 $\text{sum\_exp}_k = \sum_{i \in B_k} e^{x_i}$ 除过的结果。只要保存每个块的 <code>sum_exp</code>，就能先乘回 $\text{sum\_exp}_k$“撤销”局部归一化，再除以全局总和 $\text{sum\_exp}_1 + \text{sum\_exp}_2$，完成多块无损合并。</li>
+</ol>
+<h3 id="32-数值稳定的-log-sum-exp-合并技巧slide-15">3.2 数值稳定的 Log-Sum-Exp 合并技巧（Slide 15）</h3>
+<p>为了同时解决大输入溢出问题与分块合并问题：</p>
+<ol>
+<li>利用 Softmax 的<strong>平移不变性</strong>（$\mathrm{softmax}(x + c) = \mathrm{softmax}(x)$），减去块内最大值 $m = \max(x)$ 定义 <code>stable_softmax2(x)</code>，返回归一化结果与对数指数和：
+\[\mathrm{LSE}(x) = m + \log\left(\sum_i e^{x_i - m}\right)\]</li>
+<li>合并两块时，避免直接求 $e^{\mathrm{LSE}_1}$ 与 $e^{\mathrm{LSE}_2}$ 造成再次溢出，而是运用恒等式：
+\[\frac{a}{a + b} = \frac{1}{1 + b / a}\]
+<strong>核心技巧</strong>：将指数域的除法转化为<strong>对数域的减法</strong>（$e^{\mathrm{LSE}_2} / e^{\mathrm{LSE}_1} = e^{\mathrm{LSE}_2 - \mathrm{LSE}_1}$），大幅提升数值稳定性。</li>
+</ol>
+<h3 id="33-推广至-ring-attention-的值投影合并slides-1618">3.3 推广至 Ring Attention 的值投影合并（Slides 16–18）</h3>
+<p>Slide 16 指出了从 Softmax 块合并直接过渡到完整 Attention 块合并的关键代数性质：</p>
+<ul>
+<li>FlashAttention 底层核函数在返回局部注意力输出 <code>block_out</code> 的同时，也会返回每行的 <strong><code>log-sum-exp</code>（<code>block_lse</code>）</strong>；</li>
+<li>注意力对值矩阵 $V$ 的加权求和 $O = P V$ 是<strong>线性投影（linear projection）</strong>，因此局部注意力输出 $O_k = \mathrm{softmax}(Q K_k^T) V_k$ 可以用与直接 Softmax 分块输出<strong>完全相同的方式</strong>进行重加权修正与增量累加！</li>
+<li>Slide 16–18 特别引用了开源实现 <strong><code>zhuzilin/ring-flash-attention</code></strong>（<code>ring_flash_attn/utils.py#L10-L24</code>）以及 <code>@fvsmassa</code> 制作的块级输出动态更新动画（Slide 17）。<code>zhuzilin/ring-flash-attention</code> 内部直接调用 Tri Dao 的 FlashAttention 计算本地块，外部用上述 LSE 更新逻辑完成环形聚合。</li>
+</ul>
+<hr>
+<h2 id="四ring-attention跨设备序列并行架构slides-1922">四、Ring Attention：跨设备序列并行架构（Slides 19–22）</h2>
+<h3 id="41-序列并行基础slides-1920">4.1 序列并行基础（Slides 19–20）</h3>
+<ul>
+<li><strong>Sequence Parallelism（Slide 19）</strong>：将一个 Batch 中的长序列沿着<strong>序列长度维度（sequence dimension）</strong>均匀切分到多张 GPU 设备上，每张设备仅保存和计算序列的一小段。</li>
+<li><strong>注意力层的序列并行（Slide 20，改编自 LASP）</strong>：将 $Q, K, V$ 三个张量沿序列维度均分到 $P$ 台设备，设备 $i$ 初始持有 $(Q_i, K_i, V_i)$。</li>
+</ul>
+<h3 id="42-ring-attention-核心思想slide-21">4.2 Ring Attention 核心思想（Slide 21）</h3>
+<p>Ring Attention 的架构设计建立在五个核心洞察之上：</p>
+<ol>
+<li><strong>分块计算顺序任意（Order-invariant）</strong>：对于同一个查询块 $Q_i$，遍历所有键/值块 $(K_j, V_j)$ 并用 LSE 合并的顺序可以任意排列，结果在数学上完全等价；</li>
+<li><strong>沿序列切分 QKV</strong>：将整个序列的 $Q, K, V$ 均匀切分到 $N$ 台主机/GPU 上；</li>
+<li><strong>构建概念环形拓扑（Conceptual Ring）</strong>：所有设备逻辑上首尾相连组成一个环，用于点对点（P2P）交换 KV 片段；</li>
+<li><strong>单轮全覆盖（One Pass Completes）</strong>：每一步中每台设备将当前持有的 $(K, V)$ 块发送给环上的下一台设备，同时从上一台设备接收新的 $(K, V)$ 块；经过 $N$ 步后，每个节点都已看过全序列的每一份 KV 块，该层注意力计算完成；</li>
+<li><strong>长序列下的零通信开销（Zero Overhead）</strong>：由于计算当前 KV 块所需时间随块长呈二次方增长，而传输下一块 KV 的通信量仅呈线性增长，当序列足够长时，<strong>异步 P2P 通信可以完全隐藏在本地 FlashAttention 计算背后</strong>。</li>
+</ol>
+<h3 id="43-ring-attention-算法流程slide-22">4.3 Ring Attention 算法流程（Slide 22）</h3>
+<p>每台设备（Rank $r \in \{0, \dots, N-1\}$）固定持有本地查询块 $Q_r$，并维护累加器 $(O_r, \text{LSE}_r)$。算法执行 $N$ 轮环形迭代：</p>
+<ol>
+<li><strong>初始化</strong>：将本地持有的 $(K_{\text{curr}}, V_{\text{curr}}) \leftarrow (K_r, V_r)$；</li>
+<li><strong>环形主循环（共 $N$ 步，$t = 0, \dots, N-1$）</strong>：
+<ul>
+<li><strong>异步通信启动</strong>（若 $t < N - 1$）：在独立通信流上异步发起非阻塞点对点通信，将当前 $(K_{\text{curr}}, V_{\text{curr}})$ 发送给下一跳设备 $(r + 1) \bmod N$，同时从上一跳设备 $(r - 1) \bmod N$ 接收下一轮所需的 $(K_{\text{next}}, V_{\text{next}})$；</li>
+<li><strong>本地块计算</strong>：在计算流上调用本地块级 FlashAttention 核函数计算 <code>block_out, block_lse = FlashAttn(Q_r, K_curr, V_curr)</code>；</li>
+<li><strong>LSE 状态合并</strong>：利用 <code>_update_out_and_lse</code> 将 <code>(block_out, block_lse)</code> 融合进全局累加器 <code>(O_r, LSE_r)</code>；</li>
+<li><strong>通信同步与缓冲区切换</strong>：等待本轮异步通信完成，将 <code>(K_curr, V_curr)</code> 切换为刚接收到的 <code>(K_next, V_next)</code>。</li>
+</ul>
+</li>
+<li><strong>输出</strong>：循环结束后，每台设备上的 $O_r$ 即为精确的全局注意力输出对应分片。反向传播同样沿环形传递 $(K, V)$ 与梯度 $(\mathrm{d}K, \mathrm{d}V)$，实现全程显存与算力分布式扩展。</li>
+</ol>
+<hr>
+<h2 id="五因果掩码负载失衡与-striped-attentionslides-2327">五、因果掩码负载失衡与 Striped Attention（Slides 23–27）</h2>
+<h3 id="51-自回归模型的因果掩码回顾slide-23">5.1 自回归模型的因果掩码回顾（Slide 23）</h3>
+<p>自回归语言模型（如 GPT、Llama）要求当前位置的输出<strong>只能依赖当前及之前的输入 token</strong>。其注意力分数定义为：</p>
+<p>\[S_{ij} = \begin{cases} Q_i \cdot K_j^T, & \text{if } \text{Query\_index } i \ge \text{Key\_index } j \\ -\infty, & \text{if } \text{Query\_index } i < \text{Key\_index } j \end{cases}\]</p>
+<blockquote>
+<p>注：Slide 23 文本中曾笔误写作 <code>i &lt;= j else -inf</code>，而在 Slide 24 中明确写明了正确的掩码方向：<code>output is 0 if Query_index &lt; Key_index</code>（即查询位置在键位置之前时被掩码为 $-\infty$，经 Softmax 后权重为 $0$）。</p>
+</blockquote>
+<p>在 FlashAttention 等现代核函数中：</p>
+<ul>
+<li><strong>无需在显存中物化 $s \times s$ 的掩码矩阵</strong>，掩码条件在核函数内部实时（on-the-fly）判断；</li>
+<li>对于完全落入上三角（全为 $-\infty$）的 Key 块，核函数直接<strong>跳过计算（skip completely masked key blocks）</strong>，将有效计算量减半。</li>
+</ul>
+<h3 id="52-ring-attention-在因果掩码下的严重瓶颈slides-2425">5.2 Ring Attention 在因果掩码下的严重瓶颈（Slides 24–25）</h3>
+<p>将因果掩码直接套用到朴素连续切分的 Ring Attention 上时，会产生严重的<strong>设备空转与负载失衡</strong>：</p>
+<ul>
+<li>当某设备持有的查询块索引整体小于当前接收到的键块索引（$\text{Query\_index} < \text{Key\_index}$）时，整个块的输出为 0，该设备本轮直接空闲；</li>
+<li>然而环形通信是同步推进的——<strong>环上最慢（负载最重）的设备决定了整轮迭代的步调（slowest ring host determines pace）</strong>。</li>
+</ul>
+<p>Slide 25 用一个 4 台设备（将 $Q$ 和 $K$ 均切分为 4 段，形成 $4 \times 4 = 16$ 个块 <code>A</code>–<code>P</code>）的注意力矩阵直观展示了 4 轮 Ring Attention 中各设备分配到的块：</p>
+<pre><code class="hljs language-text">           K0   K1   K2   K3
+      Q0 [  A |  B |  C |  D ]   &lt;-- 仅 A 有效（对角三角），B/C/D 全被掩码跳过
+      Q1 [  E |  F |  G |  H ]   &lt;-- E 全计算，F 对角三角，G/H 全被掩码跳过
+      Q2 [  I |  J |  K |  L ]   &lt;-- I/J 全计算，K 对角三角，L 全被掩码跳过
+      Q3 [  M |  N |  O |  P ]   &lt;-- M/N/O 全计算，P 对角三角（满载！）
+</code></pre>
+<p>按 Slide 25 给出的 4 轮环形调度顺序：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">环形轮次</th>
+<th style="text-align:center">Device 0 ($Q_0$)</th>
+<th style="text-align:center">Device 1 ($Q_1$)</th>
+<th style="text-align:center">Device 2 ($Q_2$)</th>
+<th style="text-align:center">Device 3 ($Q_3$)</th>
+<th style="text-align:center">活跃设备数 / 瓶颈耗时</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><strong>Round 1</strong></td>
+<td style="text-align:center"><strong>A</strong>（三角掩码，0.5 块）</td>
+<td style="text-align:center"><strong>F</strong>（三角掩码，0.5 块）</td>
+<td style="text-align:center"><strong>K</strong>（三角掩码，0.5 块）</td>
+<td style="text-align:center"><strong>P</strong>（三角掩码，0.5 块）</td>
+<td style="text-align:center">4/4 均衡（0.5 块）</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>Round 2</strong></td>
+<td style="text-align:center"><strong>D</strong>（全掩码，空闲）</td>
+<td style="text-align:center"><strong>E</strong>（完整计算，1.0 块）</td>
+<td style="text-align:center"><strong>J</strong>（完整计算，1.0 块）</td>
+<td style="text-align:center"><strong>O</strong>（完整计算，1.0 块）</td>
+<td style="text-align:center">3/4（1 台空闲，瓶颈 1.0 块）</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>Round 3</strong></td>
+<td style="text-align:center"><strong>C</strong>（全掩码，空闲）</td>
+<td style="text-align:center"><strong>H</strong>（全掩码，空闲）</td>
+<td style="text-align:center"><strong>I</strong>（完整计算，1.0 块）</td>
+<td style="text-align:center"><strong>N</strong>（完整计算，1.0 块）</td>
+<td style="text-align:center">2/4（2 台空闲，瓶颈 1.0 块）</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>Round 4</strong></td>
+<td style="text-align:center"><strong>B</strong>（全掩码，空闲）</td>
+<td style="text-align:center"><strong>G</strong>（全掩码，空闲）</td>
+<td style="text-align:center"><strong>L</strong>（全掩码，空闲）</td>
+<td style="text-align:center"><strong>M</strong>（完整计算，1.0 块）</td>
+<td style="text-align:center">1/4（3 台空闲，瓶颈 1.0 块）</td>
+</tr>
+</tbody>
+</table></div>
+<p>可以看到，Device 0 在 4 轮中只干了 $0.5$ 个块的活，而 Device 3 干了 $3.5$ 个块的活；由于每轮必须等待最慢的设备完成，总耗时相当于 $0.5 + 1.0 + 1.0 + 1.0 = 3.5$ 块，而 4 台设备均摊的理想耗时仅为 $2.0$ 块，接近一半的 GPU 算力在等待中白白浪费！</p>
+<h3 id="53-解决方案striped-attention重排-qkvslides-2627">5.3 解决方案：Striped Attention（重排 QKV）（Slides 26–27）</h3>
+<p>Brandon 等人（2023）提出的 <strong>Striped Attention（条纹注意力）</strong> 通过在切分前对序列 token 进行<strong>条纹式重排（strided reordering）</strong>根治了负载失衡问题：</p>
+<ul>
+<li>不再将连续的 $N/P$ 个 token 分配给同一设备，而是按取模方式交错分配：设备 $r$ 持有全局位置为 $r, r+P, r+2P, \dots$ 的 token 对应的 $Q, K, V$；</li>
+<li>经过重排后，任意两台设备之间的 $(Q_r, K_s)$ 交互块都不再是“全有效”或“全掩码”，而是<strong>全部变成近乎均匀的下三角稀疏块</strong>，每个设备在每一轮的计算量几乎完全一致（Slide 27）；</li>
+<li><strong>核函数复用技巧（Slide 27）</strong>：当且仅当 <code>host_id &lt; round</code>（即当前处理的 Key 块来源设备的条纹起始偏移大于本设备的条纹起始偏移，导致对角线位置上 $Q$ 的索引严格小于 $K$ 的索引）时，只需<strong>丢弃该块中第一个 Query 与最后一个 Key</strong>（将下三角严格偏移一格），随后即可<strong>直接调用标准的因果 FlashAttention 核函数</strong>进行计算，无需编写任何自定义稀疏核函数！</li>
+</ul>
+<hr>
+<h2 id="六长上下文推理延伸flash-decodingslides-2829">六、长上下文推理延伸：Flash-Decoding（Slides 28–29）</h2>
+<h3 id="61-flashattention-在长上下文解码阶段的瓶颈slide-28">6.1 FlashAttention 在长上下文解码阶段的瓶颈（Slide 28）</h3>
+<p>FlashAttention 在训练和预填充（Prefill）阶段表现卓越，但在<strong>逐 token 自回归推理（Decoding）</strong>阶段却是次优的：</p>
+<ul>
+<li>FlashAttention 仅沿 <strong>Batch 维度</strong> 和 <strong>Query 序列块维度</strong> 划分线程块（Thread Blocks）进行并行；</li>
+<li>在解码阶段，每次仅生成 1 个新 token（$S_q = 1$），且推理批大小（batch size）通常较小，导致启动的线程块数量远小于 GPU 上的 SM（Streaming Multiprocessor）数量，<strong>无法占满整张 GPU 的计算与显存带宽资源</strong>（引用 Stanford CRFM Blog <em>Flash-Decoding</em> 动画）。</li>
+</ul>
+<h3 id="62-解决方案flash-decodingslide-29">6.2 解决方案：Flash-Decoding（Slide 29）</h3>
+<p>Dao 等人提出的 <strong>Flash-Decoding</strong> 采用了与 Ring Attention 一脉相承的数学思想，只是并行层级从“多卡”下沉到了“单卡内的多 SM”：</p>
+<ol>
+<li><strong>沿 KV 序列长度维度并行切分（Split-K）</strong>：将超长 KV Cache 切分为多个块，分配给 GPU 上空闲的大量 SM 并行计算局部注意力输出 $O_j$ 与局部 $\text{LSE}_j$；</li>
+<li><strong>最终归约合并（Reduction）</strong>：启动一个轻量级归约核函数，利用完全相同的 <strong>Log-Sum-Exp 重加权合并公式</strong> 将所有分块的 $(O_j, \text{LSE}_j)$ 合并为最终的精确输出 $O$。</li>
+</ol>
+<p>由此在单卡长上下文解码中同样实现了近乎满载的 HBM 带宽利用率。</p>
+<hr>
+<h2 id="七发展脉络核心论文与代码资源slide-30">七、发展脉络、核心论文与代码资源（Slide 30）</h2>
+<p>Slide 30 总结了该领域从单卡分块到跨设备百万上下文的核心论文演进与开源实现：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">时间</th>
+<th style="text-align:left">作者</th>
+<th style="text-align:left">论文标题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>2022 年 5 月</strong></td>
+<td style="text-align:left">Tri Dao et al.</td>
+<td style="text-align:left"><em>FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness</em></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>2023 年 8 月</strong></td>
+<td style="text-align:left">Hao Liu et al.</td>
+<td style="text-align:left"><em>Blockwise Parallel Transformer for Large Context Models</em></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>2023 年 11 月</strong></td>
+<td style="text-align:left">Hao Liu et al.</td>
+<td style="text-align:left"><em>Ring Attention with Blockwise Transformers for Near-Infinite Context</em></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>2023 年 11 月</strong></td>
+<td style="text-align:left">Brandon et al.</td>
+<td style="text-align:left"><em>Striped Attention: Faster Ring Attention for Causal Transformers</em></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>2024 年 2 月</strong></td>
+<td style="text-align:left">Hao Liu et al.</td>
+<td style="text-align:left"><em>World Models on Million-Length Video and Language With RingAttention</em></td>
+</tr>
+</tbody>
+</table></div>
+<p>推荐开源代码库：</p>
+<ul>
+<li><code>zhuzilin/ring-flash-attention</code>：基于 Tri Dao FlashAttention 构建的高质量开源 Ring Attention / Zig-Zag Ring Attention / Striped Attention 实现；</li>
+<li><code>cuda-mode/ring-attention</code>：<code>howto_log_sum_exp.ipynb</code>（本讲配套实验 Notebook，下文完整呈现）。</li>
+</ul>
+<hr>
+<h2 id="八完整实验-notebookhowtologsumexpipynb">八、完整实验 Notebook：<code>howto_log_sum_exp.ipynb</code></h2>
+<p>以下完整保留本讲配套 Notebook <code>upstream/lecture_013/howto_log_sum_exp.ipynb</code> 的全部代码单元、中文逐段讲解及原始运行输出。</p>
+<h3 id="81-引言与朴素-softmax-验证">8.1 引言与朴素 Softmax 验证</h3>
+<p>在深度使用 <code>flash-attention</code> 时，你一定会接触到其返回的 <code>lse</code> 值。<code>lse</code> 是 <strong>&quot;log-sum-exp&quot;（对数-求和-指数）</strong> 的缩写，可用于以分块（blockwise）且数值稳定的方式计算 Softmax 乃至完整的 Attention。本 Notebook 旨在从零讲清其工作原理。</p>
+<p>首先定义一个朴素的 Softmax 函数：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">naive_softmax</span>(<span class="hljs-params">x: torch.Tensor</span>) -&gt; torch.Tensor:
+    <span class="hljs-keyword">return</span> x.exp() / x.exp().<span class="hljs-built_in">sum</span>()
+</code></pre>
+<p>并验证其输出是否与官方的 <code>torch.softmax()</code> 函数一致：</p>
+<pre><code class="hljs language-python">x = torch.randn(<span class="hljs-number">10</span>)  <span class="hljs-comment"># generate normally distributed random numbers</span>
+a = torch.softmax(x, dim=-<span class="hljs-number">1</span>) <span class="hljs-comment"># reference output</span>
+b = naive_softmax(x) <span class="hljs-comment"># our naive version</span>
+
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;a&quot;</span>, a)
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;b&quot;</span>, b)
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;allclose&quot;</span>, torch.allclose(a, b, atol=<span class="hljs-number">1e-6</span>))
+</code></pre>
+<p>运行输出：</p>
+<pre><code class="hljs language-text">a tensor([0.0695, 0.0043, 0.0450, 0.0530, 0.0109, 0.0142, 0.0665, 0.6751, 0.0143,
+        0.0472])
+b tensor([0.0695, 0.0043, 0.0450, 0.0530, 0.0109, 0.0142, 0.0665, 0.6751, 0.0143,
+        0.0472])
+allclose True
+</code></pre>
+<h3 id="82-暴露数值溢出问题">8.2 暴露数值溢出问题</h3>
+<p>当输入向量包含较大数值时，朴素 Softmax 会出现严重的数值稳定性问题（FP32 下 $e^{89} \approx 4.5 \times 10^{38}$ 即超出最大值 $3.4 \times 10^{38}$ 上溢为 <code>inf</code>，进而产生 <code>nan</code>）：</p>
+<pre><code class="hljs language-python">naive_softmax(x * <span class="hljs-number">100</span>)
+</code></pre>
+<p>运行输出：</p>
+<pre><code class="hljs language-text">tensor([0., 0., 0., 0., 0., 0., 0., nan, 0., 0.])
+</code></pre>
+<h3 id="83-利用-sumexp-实现分块-softmax">8.3 利用 <code>sum_exp</code> 实现分块 Softmax</h3>
+<p>在修复溢出之前，我们先看如何以<strong>分块方式</strong>计算 Softmax。先生成一个随机向量并将其均匀切分为两个等长块，分别在每个块上单独计算 Softmax：</p>
+<pre><code class="hljs language-python">x = torch.randn(<span class="hljs-number">10</span>)
+
+x1,x2 = torch.chunk(x, <span class="hljs-number">2</span>)
+s1 = naive_softmax(x1)
+s2 = naive_softmax(x2)
+
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;We have:&quot;</span>)
+<span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;s1 = <span class="hljs-subst">{s1}</span>&quot;</span>)
+<span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;s2 = <span class="hljs-subst">{s2}</span>&quot;</span>)
+
+target = naive_softmax(x)
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;We want:&quot;</span>)
+<span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;target = <span class="hljs-subst">{target}</span>&quot;</span>)
+</code></pre>
+<p>运行输出：</p>
+<pre><code class="hljs language-text">We have:
+s1 = tensor([0.7998, 0.0296, 0.1147, 0.0265, 0.0294])
+s2 = tensor([0.1985, 0.3296, 0.0460, 0.1054, 0.3205])
+We want:
+target = tensor([0.4914, 0.0182, 0.0705, 0.0163, 0.0181, 0.0766, 0.1271, 0.0177, 0.0406,
+        0.1236])
+</code></pre>
+<p>观察 <code>naive_softmax()</code> 可以发现，每个局部输出都被各自的 <code>x.exp().sum()</code> 除过。我们将该标量称为 <strong>&quot;sum exp&quot;</strong>（注意它与 &quot;log sum exp&quot; 的直接对应关系）。只要保留每个块的 <code>sum_exp</code>，我们就能“撤销（undo）”局部归一化，并用全局总和重新归一化，从而精确合并多个 Softmax 块：</p>
+<pre><code class="hljs language-python">sum_exp_x1 = x1.exp().<span class="hljs-built_in">sum</span>()
+sum_exp_x2 = x2.exp().<span class="hljs-built_in">sum</span>()
+s1_corrected = s1 * sum_exp_x1 / (sum_exp_x1 + sum_exp_x2)
+s2_corrected = s2 * sum_exp_x2 / (sum_exp_x1 + sum_exp_x2)
+
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;After correction with help of sum_exp values:&quot;</span>)
+s_combined = torch.cat([s1_corrected, s2_corrected])
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;s_combined&quot;</span>, s_combined)
+
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;allclose(s_combined, target):&quot;</span>, torch.allclose(s_combined, target))
+</code></pre>
+<p>运行输出：</p>
+<pre><code class="hljs language-text">After correction with help of sum_exp values:
+s_combined tensor([0.4914, 0.0182, 0.0705, 0.0163, 0.0181, 0.0766, 0.1271, 0.0177, 0.0406,
+        0.1236])
+allclose(s_combined, target): True
+</code></pre>
+<p>进一步地，我们可以让局部 Softmax 函数同时返回输出与 <code>sum_exp</code>，从而在循环中对任意数量的分块进行累加与统一修正：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">from</span> typing <span class="hljs-keyword">import</span> <span class="hljs-type">Tuple</span>, <span class="hljs-type">Sequence</span>
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">naive_softmax2</span>(<span class="hljs-params">x: torch.Tensor</span>) -&gt; <span class="hljs-type">Tuple</span>[torch.Tensor, torch.Tensor]:
+    sum_exp = x.exp().<span class="hljs-built_in">sum</span>()
+    <span class="hljs-keyword">return</span> x.exp() / sum_exp, sum_exp
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">naive_blockwise_softmax</span>(<span class="hljs-params">blocks: <span class="hljs-type">Sequence</span>[torch.Tensor]</span>) -&gt; torch.Tensor:
+    total_sum_exp = <span class="hljs-number">0</span>
+    blocks_out = []
+    <span class="hljs-keyword">for</span> block <span class="hljs-keyword">in</span> blocks:
+        block_softmax, block_sum_exp = naive_softmax2(block)
+        blocks_out.append((block_softmax, block_sum_exp))
+        total_sum_exp += block_sum_exp
+
+    out = []
+    <span class="hljs-keyword">for</span> block_softmax, block_sum_exp <span class="hljs-keyword">in</span> blocks_out:
+        out.append(block_softmax * block_sum_exp / total_sum_exp)
+
+    <span class="hljs-keyword">return</span> torch.cat(out)
+
+x_long = torch.randn(<span class="hljs-number">20</span>)
+chunks = torch.chunk(x_long, <span class="hljs-number">4</span>)
+a = naive_blockwise_softmax(chunks)
+b = torch.softmax(x_long, dim=-<span class="hljs-number">1</span>)
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;a&quot;</span>, a)
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;b&quot;</span>, b)
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;allclose:&quot;</span>, torch.allclose(a, b))
+</code></pre>
+<p>运行输出：</p>
+<pre><code class="hljs language-text">a tensor([0.0608, 0.0217, 0.0446, 0.0180, 0.0289, 0.2553, 0.0101, 0.0150, 0.0699,
+        0.0231, 0.0672, 0.0388, 0.0186, 0.0126, 0.0731, 0.0132, 0.0191, 0.0362,
+        0.1688, 0.0050])
+b tensor([0.0608, 0.0217, 0.0446, 0.0180, 0.0289, 0.2553, 0.0101, 0.0150, 0.0699,
+        0.0231, 0.0672, 0.0388, 0.0186, 0.0126, 0.0731, 0.0132, 0.0191, 0.0362,
+        0.1688, 0.0050])
+allclose: True
+</code></pre>
+<h3 id="84-平移不变性与数值稳定的-stablesoftmax2">8.4 平移不变性与数值稳定的 <code>stable_softmax2</code></h3>
+<p>接下来解决 Softmax 的数值稳定性问题。首先观察 Softmax 的<strong>平移不变性（shift/translation invariance）</strong>，即 $f(x + a) = f(x)$：</p>
+<pre><code class="hljs language-python">x = torch.randn(<span class="hljs-number">8</span>)
+<span class="hljs-built_in">print</span>(naive_softmax(x))
+<span class="hljs-built_in">print</span>(naive_softmax(x+<span class="hljs-number">5</span>))
+<span class="hljs-built_in">print</span>(naive_softmax(x-<span class="hljs-number">3</span>))
+</code></pre>
+<p>运行输出（三行完全一致）：</p>
+<pre><code class="hljs language-text">tensor([0.0107, 0.0226, 0.0729, 0.0937, 0.0722, 0.2008, 0.1214, 0.4057])
+tensor([0.0107, 0.0226, 0.0729, 0.0937, 0.0722, 0.2008, 0.1214, 0.4057])
+tensor([0.0107, 0.0226, 0.0729, 0.0937, 0.0722, 0.2008, 0.1214, 0.4057])
+</code></pre>
+<p>利用该性质，只需在求指数前减去输入向量的最大值 $m = \max(x)$，使得所有指数项的幂次 $\le 0$，即可彻底杜绝上溢：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">stable_softmax</span>(<span class="hljs-params">x</span>):
+    m = x.<span class="hljs-built_in">max</span>()
+    <span class="hljs-keyword">return</span> (x-m).exp() / (x-m).exp().<span class="hljs-built_in">sum</span>()
+</code></pre>
+<p>测试其在超大输入下的表现（与官方 <code>torch.softmax</code> 逐元素一致）：</p>
+<pre><code class="hljs language-python">large_input = torch.randn(<span class="hljs-number">10</span>) * <span class="hljs-number">100</span>
+
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;naive: &quot;</span>, naive_softmax(large_input))
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;stable: &quot;</span>, stable_softmax(large_input))
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;torch: &quot;</span>, torch.softmax(large_input, dim=-<span class="hljs-number">1</span>))
+</code></pre>
+<p>运行输出：</p>
+<pre><code class="hljs language-text">naive:  tensor([0., nan, 0., 0., 0., 0., 0., 0., 0., 0.])
+stable:  tensor([4.6243e-44, 1.0000e+00, 0.0000e+00, 0.0000e+00, 0.0000e+00, 0.0000e+00,
+        0.0000e+00, 0.0000e+00, 0.0000e+00, 0.0000e+00])
+torch:  tensor([4.6243e-44, 1.0000e+00, 0.0000e+00, 0.0000e+00, 0.0000e+00, 0.0000e+00,
+        0.0000e+00, 0.0000e+00, 0.0000e+00, 0.0000e+00])
+</code></pre>
+<p>由此构造同时返回稳定 Softmax 输出与 <code>lse</code> 的 <code>stable_softmax2</code> 函数（利用 $\log\sum_i e^{x_i} = m + \log\sum_i e^{x_i - m}$）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">stable_softmax2</span>(<span class="hljs-params">x</span>):
+    <span class="hljs-string">&quot;&quot;&quot;returns softmax result and log sum exp&quot;&quot;&quot;</span>
+    m = x.<span class="hljs-built_in">max</span>()
+    a = (x - m).exp()
+    b = a.<span class="hljs-built_in">sum</span>()
+    lse = m + torch.log(b)
+    <span class="hljs-keyword">return</span> a / b, lse
+</code></pre>
+<h3 id="85-对数域减法合并与-ring-flash-attention-核心更新函数">8.5 对数域减法合并与 <code>ring-flash-attention</code> 核心更新函数</h3>
+<p>如果直接对 <code>lse1</code> 和 <code>lse2</code> 调用 <code>torch.exp()</code> 再相除来合并两个分块，当 <code>lse</code> 数值较大时依然会触发指数溢出：</p>
+<pre><code class="hljs language-python">x = torch.randn(<span class="hljs-number">20</span>)
+
+a = torch.softmax(x, dim=-<span class="hljs-number">1</span>)
+
+x1, x2 = x.chunk(<span class="hljs-number">2</span>)
+
+b1, lse1 = stable_softmax2(x1)
+b2, lse2 = stable_softmax2(x2)
+
+c1 = b1 * torch.exp(lse1) / (torch.exp(lse1) + torch.exp(lse2))
+c2 = b2 * torch.exp(lse2) / (torch.exp(lse1) + torch.exp(lse2))
+
+<span class="hljs-built_in">print</span>(a)
+<span class="hljs-built_in">print</span>(torch.cat([c1, c2]), torch.allclose(a, torch.cat([c1, c2])))
+</code></pre>
+<p>运行输出：</p>
+<pre><code class="hljs language-text">tensor([0.0856, 0.0951, 0.0390, 0.0288, 0.0738, 0.0110, 0.0129, 0.0293, 0.0190,
+        0.1449, 0.0112, 0.0428, 0.0573, 0.0605, 0.0056, 0.0085, 0.1530, 0.0500,
+        0.0044, 0.0677])
+tensor([0.0856, 0.0951, 0.0390, 0.0288, 0.0738, 0.0110, 0.0129, 0.0293, 0.0190,
+        0.1449, 0.0112, 0.0428, 0.0573, 0.0605, 0.0056, 0.0085, 0.1530, 0.0500,
+        0.0044, 0.0677]) True
+</code></pre>
+<p>为此，利用代数变形 $\frac{a}{a + b} = \frac{1}{1 + b/a}$，将指数相除转换为对数域减法 $\frac{e^{\mathrm{lse}_2}}{e^{\mathrm{lse}_1}} = e^{\mathrm{lse}_2 - \mathrm{lse}_1}$：</p>
+<pre><code class="hljs language-python">d1 = b1 / (<span class="hljs-number">1</span> + torch.exp(lse2 - lse1))
+d2 = b2 / (<span class="hljs-number">1</span> + torch.exp(lse1 - lse2))
+<span class="hljs-built_in">print</span>(a)
+<span class="hljs-built_in">print</span>(torch.cat([d1, d2]))
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;allclose: &quot;</span>, torch.allclose(a, torch.cat([d1, d2])))
+</code></pre>
+<p>运行输出：</p>
+<pre><code class="hljs language-text">tensor([0.0856, 0.0951, 0.0390, 0.0288, 0.0738, 0.0110, 0.0129, 0.0293, 0.0190,
+        0.1449, 0.0112, 0.0428, 0.0573, 0.0605, 0.0056, 0.0085, 0.1530, 0.0500,
+        0.0044, 0.0677])
+tensor([0.0856, 0.0951, 0.0390, 0.0288, 0.0738, 0.0110, 0.0129, 0.0293, 0.0190,
+        0.1449, 0.0112, 0.0428, 0.0573, 0.0605, 0.0056, 0.0085, 0.1530, 0.0500,
+        0.0044, 0.0677])
+allclose:  True
+</code></pre>
+<p>掌握上述原理后，即可直接读懂 <code>zhuzilin/ring-flash-attention</code> 实际使用的增量输出与 LSE 更新函数 <code>_update_out_and_lse</code>（注意此处先将 <code>block_out</code> 从 FP16/BF16 提升至 <code>torch.float32</code> 以确保跨块累加精度，再更新 <code>new_lse</code> 并用指数差重加权融合新旧输出）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">_update_out_and_lse</span>(<span class="hljs-params">
+    out: torch.Tensor,
+    lse: torch.Tensor,
+    block_out: torch.Tensor,
+    block_lse: torch.Tensor,
+</span>) -&gt; <span class="hljs-type">Tuple</span>[torch.Tensor, torch.Tensor]:
+    block_out = block_out.to(torch.float32)
+    block_lse = block_lse.transpose(-<span class="hljs-number">2</span>, -<span class="hljs-number">1</span>).unsqueeze(dim=-<span class="hljs-number">1</span>)
+
+    new_lse = lse + torch.log(<span class="hljs-number">1</span> + torch.exp(block_lse - lse))
+    out = torch.exp(lse - new_lse) * out + torch.exp(block_lse - new_lse) * block_out
+
+    lse = new_lse
+    <span class="hljs-keyword">return</span> out, lse
+</code></pre>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-012/"><span class="pager-dir">← 上一讲 (L12)</span><span class="pager-title">L12 FlashAttention 手写实现</span></a>
+        <a class="pager-card next" href="../lecture-036/"><span class="pager-dir">下一讲 (L36) →</span><span class="pager-title">L36 CUTLASS & FlashAttention-3</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一课程概览与超长上下文动机slides-17">一、课程概览与超长上下文动机（Slides 1–7）</a></li><li class="toc-h3"><a href="#11-课程提纲slides-12">1.1 课程提纲（Slides 1–2）</a></li><li class="toc-h3"><a href="#12-长上下文-llm-与多模态世界模型时代slides-35">1.2 长上下文 LLM 与多模态世界模型时代（Slides 3–5）</a></li><li class="toc-h3"><a href="#13-核心挑战显存墙slide-6">1.3 核心挑战：显存墙（Slide 6）</a></li><li class="toc-h3"><a href="#14-长上下文注意力的三类技术路线slide-7">1.4 长上下文注意力的三类技术路线（Slide 7）</a></li><li class="toc-h2"><a href="#二标准注意力与-flops-缩放规律slides-810">二、标准注意力与 FLOPS 缩放规律（Slides 8–10）</a></li><li class="toc-h3"><a href="#21-标准注意力的二次显存瓶颈slide-8">2.1 标准注意力的二次显存瓶颈（Slide 8）</a></li><li class="toc-h3"><a href="#22-flops-随序列长度的缩放分析slide-9-与附表测算">2.2 FLOPS 随序列长度的缩放分析（Slide 9 与附表测算）</a></li><li class="toc-h3"><a href="#23-注意力分块计算的症结softmaxslide-10">2.3 注意力分块计算的症结：Softmax（Slide 10）</a></li><li class="toc-h2"><a href="#三逐步推导分块-log-sum-exp-更新机制slides-1118">三、逐步推导分块 Log-Sum-Exp 更新机制（Slides 11–18）</a></li><li class="toc-h3"><a href="#31-从朴素-softmax-到分块合并slides-1114">3.1 从朴素 Softmax 到分块合并（Slides 11–14）</a></li><li class="toc-h3"><a href="#32-数值稳定的-log-sum-exp-合并技巧slide-15">3.2 数值稳定的 Log-Sum-Exp 合并技巧（Slide 15）</a></li><li class="toc-h3"><a href="#33-推广至-ring-attention-的值投影合并slides-1618">3.3 推广至 Ring Attention 的值投影合并（Slides 16–18）</a></li><li class="toc-h2"><a href="#四ring-attention跨设备序列并行架构slides-1922">四、Ring Attention：跨设备序列并行架构（Slides 19–22）</a></li><li class="toc-h3"><a href="#41-序列并行基础slides-1920">4.1 序列并行基础（Slides 19–20）</a></li><li class="toc-h3"><a href="#42-ring-attention-核心思想slide-21">4.2 Ring Attention 核心思想（Slide 21）</a></li><li class="toc-h3"><a href="#43-ring-attention-算法流程slide-22">4.3 Ring Attention 算法流程（Slide 22）</a></li><li class="toc-h2"><a href="#五因果掩码负载失衡与-striped-attentionslides-2327">五、因果掩码负载失衡与 Striped Attention（Slides 23–27）</a></li><li class="toc-h3"><a href="#51-自回归模型的因果掩码回顾slide-23">5.1 自回归模型的因果掩码回顾（Slide 23）</a></li><li class="toc-h3"><a href="#52-ring-attention-在因果掩码下的严重瓶颈slides-2425">5.2 Ring Attention 在因果掩码下的严重瓶颈（Slides 24–25）</a></li><li class="toc-h3"><a href="#53-解决方案striped-attention重排-qkvslides-2627">5.3 解决方案：Striped Attention（重排 QKV）（Slides 26–27）</a></li><li class="toc-h2"><a href="#六长上下文推理延伸flash-decodingslides-2829">六、长上下文推理延伸：Flash-Decoding（Slides 28–29）</a></li><li class="toc-h3"><a href="#61-flashattention-在长上下文解码阶段的瓶颈slide-28">6.1 FlashAttention 在长上下文解码阶段的瓶颈（Slide 28）</a></li><li class="toc-h3"><a href="#62-解决方案flash-decodingslide-29">6.2 解决方案：Flash-Decoding（Slide 29）</a></li><li class="toc-h2"><a href="#七发展脉络核心论文与代码资源slide-30">七、发展脉络、核心论文与代码资源（Slide 30）</a></li><li class="toc-h2"><a href="#八完整实验-notebookhowtologsumexpipynb">八、完整实验 Notebook：howto_log_sum_exp.ipynb</a></li><li class="toc-h3"><a href="#81-引言与朴素-softmax-验证">8.1 引言与朴素 Softmax 验证</a></li><li class="toc-h3"><a href="#82-暴露数值溢出问题">8.2 暴露数值溢出问题</a></li><li class="toc-h3"><a href="#83-利用-sumexp-实现分块-softmax">8.3 利用 sum_exp 实现分块 Softmax</a></li><li class="toc-h3"><a href="#84-平移不变性与数值稳定的-stablesoftmax2">8.4 平移不变性与数值稳定的 stable_softmax2</a></li><li class="toc-h3"><a href="#85-对数域减法合并与-ring-flash-attention-核心更新函数">8.5 对数域减法合并与 ring-flash-attention 核心更新函数</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/widgets.js"></script>
+</body>
+</html>

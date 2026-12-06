@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 8: CUDA 性能优化清单（Performance Checklist） · 交互精学版 · GPU MODE</title>
+  <meta name="description" content="Mark Saroufim · Coalescing、Tiling、Thread Coarsening、Occupancy、Warp Divergence 与 Privatization" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../lecture-008/" class="">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_008" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link active" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L08 · 交互精学版</div>
+        <h1 class="chapter-title">Lecture 8: CUDA 性能优化清单（Performance Checklist）</h1>
+        <p class="chapter-subtitle">Mark Saroufim · Coalescing、Tiling、Thread Coarsening、Occupancy、Warp Divergence 与 Privatization</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_008" target="_blank" rel="noopener">gpu-mode/lectures/lecture_008 ↗</a></span>
+          <span>·</span>
+          <a href="../../lecture-008/">切换至完整讲义版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>在编写自定义 CUDA 内核时，真正拉开“能跑通”与“逼近硬件 Roofline 峰值”之间 10×–50× 性能差距的，往往不是高深算法，而是对 GPU 微架构约束的系统性核查。Lecture 8 将 Mark Saroufim 的 <strong>CUDA Performance Checklist</strong> 浓缩为 <strong>6 大可量化、可剖析、可闭环验证的硬件优化支柱</strong>。本精学指南将逐一展开这 6 项检查清单的底层硬件推导公式、Nsight Compute（<code>ncu</code>）核心计数器判据、源码中的真实微架构陷阱，并提供交互式 SM 占用率计算器与定量演练题。</p>
+<hr>
+<h2 id="0-全局视野6-大优化支柱在-gpu-硬件栈中的定位与排查优先级">0. 全局视野：6 大优化支柱在 GPU 硬件栈中的定位与排查优先级</h2>
+<p>在面对一个跑满 GPU 但吞吐低迷的 CUDA 内核时，切忌盲目调参（例如一上来就盲目追求 100% Occupancy）。依据 <strong>Roofline 模型</strong> 与 <code>ncu</code> Speed-of-Light（SOL）报告，应按照从<strong>访存子系统 → 同步与竞争 → 指令发射与延迟隐藏</strong>的工程优先级逐项排障：</p>
+<pre><code class="hljs language-text">[1] 检查 Memory Bound 还是 Compute Bound (ncu: sm__throughput vs dram__throughput)
+ │
+ ├──► 若为 Memory Bound (DRAM/L2 占比高，AI 低):
+ │     ├─► 支柱 1: Memory Coalescing   ── 消除 32B Sector 带宽放大 (浪费 2x~8x 带宽)
+ │     ├─► 支柱 2: Shared Memory Tiling ── 用片上复用把全局访存降维 (16x~32x 流量削减)
+ │     └─► 支柱 6: Privatization        ── 用 SMEM 私有副本消除全局 L2 Atomic 串行化
+ │
+ └──► 若访存流量已逼近理论下界，或受限于延迟 / 指令吞吐:
+       ├─► 支柱 3: Thread Coarsening    ── 分摊冗余 Halo/Tile 加载与调度开销，提升 ILP
+       ├─► 支柱 4: Occupancy            ── 在 4 大 SM 资源上限与 Volkov ILP/TLP 间取最优解
+       └─► 支柱 5: Warp Divergence      ── 消除长分支 SIMT Active Mask 串行化
+</code></pre>
+<div class="callout"><p><strong>核心排障准则（Order of Operations）</strong>：当一个内核存在非合并访存（每请求触发 16–32 个 32B Sector）或未做分块复用时，把 Occupancy 从 50% 调到 100% 几乎<strong>零收益</strong>——因为所有活跃 Warp 都会在同一个拥堵的 HBM/L2 队列前集体停顿（<code>stall_long_scoreboard</code>）。先压降无效字节流量，再谈延迟隐藏。</p>
+</div>
+<hr>
+<h2 id="1-支柱一全局内存合并访问memory-coalescing">1. 支柱一：全局内存合并访问（Memory Coalescing）</h2>
+<h3 id="11-32b-sector-事务模型与带宽放大公式">1.1 32B Sector 事务模型与带宽放大公式</h3>
+<p>现代 NVIDIA GPU（Volta / Ampere / Hopper / Blackwell）的 L1/L2 缓存行大小为 <strong>128 字节</strong>，但全局内存事务的最小传输粒度为 <strong>32 字节扇区（Sector）</strong>（即 $1\text{ Cache Line} = 4\times 32\text{B Sectors}$）。</p>
+<p>当一个 Warp（32 个线程）发射一条 4 字节（FP32 / INT32）加载指令 <code>LDG.E</code> 时，有效负载恰好为 $32 \times 4\text{ B} = 128\text{ B}$。假设基地址 128B 对齐，按步长（Stride）$s$ 访问 <code>in[tid * s]</code> 时，LSU 地址合并器生成的 32B 扇区事务数 $N_{\text{sec}}(s)$ 为：</p>
+<p>\[N_{\text{sec}}(s) = \begin{cases} 4s, & s \in \{1, 2, 4\} \\ \min\!\left(32,\; \lceil 32s / 8 \rceil\right), & \text{一般整数步长 } s \text{（无模回绕）} \end{cases}\]</p>
+<p>更直观地，一个 32B Sector 恰好容纳 <strong>8 个连续的 FP32 元素</strong>。因此：</p>
+<ul>
+<li><strong>$s = 1$（连续合并访问，<code>copyDataCoalesced</code>）</strong>：32 个线程覆盖 128B，命中 <strong>4 个 Sector</strong>，有效带宽利用率 $\eta = \frac{128}{4 \times 32} = 100\%$。</li>
+<li><strong>$s = 2$（<code>coalesce.cu</code> 中的 <code>copyDataNonCoalesced</code>）</strong>：32 个线程覆盖 256B（每 32B Sector 中只取 4 个偶数位 <code>float</code>），命中 <strong>8 个 Sector</strong>，有效带宽利用率 $\eta = \frac{128}{8 \times 32} = 50\%$，HBM 流量翻倍！</li>
+<li><strong>$s \ge 8$（如大跨度列遍历或宽结构体 AoS 访问）</strong>：任意相邻两个线程地址间距 $\ge 32\text{ B}$，32 个线程全部落入互不相同的 32B Sector，触发 <strong>32 个 Sector 事务</strong>（传输 $1024\text{ B}$ 仅用 $128\text{ B}$），有效带宽利用率跌至 <strong>12.5%（8× 带宽浪费）</strong>。</li>
+</ul>
+<h3 id="12-aos-vs-soa-与-row-major-vs-col-major-的工程选择">1.2 AoS vs SoA 与 Row-Major vs Col-Major 的工程选择</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>数据布局 / 遍历方式</th>
+<th>线程 <code>tid</code> 访问地址</th>
+<th>相邻线程步长（FP32 计）</th>
+<th>每 Warp 32B Sector 数</th>
+<th>有效带宽利用率</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>SoA（Structure of Arrays）</strong></td>
+<td><code>pos.x[tid]</code></td>
+<td>$s = 1$（4 B）</td>
+<td><strong>4 Sectors</strong></td>
+<td><strong>100%</strong></td>
+</tr>
+<tr>
+<td><strong>AoS（4-float 结构体）</strong></td>
+<td><code>particles[tid].x</code></td>
+<td>$s = 4$（16 B）</td>
+<td><strong>16 Sectors</strong></td>
+<td><strong>25%</strong></td>
+</tr>
+<tr>
+<td><strong>AoS（8-float 结构体）</strong></td>
+<td><code>records[tid].field0</code></td>
+<td>$s = 8$（32 B）</td>
+<td><strong>32 Sectors</strong></td>
+<td><strong>12.5%</strong></td>
+</tr>
+<tr>
+<td><strong>Row-Major 行遍历（沿列 <code>tx</code>）</strong></td>
+<td><code>A[row * N + tx]</code></td>
+<td>$s = 1$（4 B）</td>
+<td><strong>4 Sectors</strong></td>
+<td><strong>100%</strong></td>
+</tr>
+<tr>
+<td><strong>Row-Major 列遍历（沿行 <code>tx</code>）</strong></td>
+<td><code>A[tx * N + col]</code></td>
+<td>$s = N$（$4N$ B）</td>
+<td><strong>32 Sectors</strong>（$N \ge 8$）</td>
+<td><strong>12.5%</strong></td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p><strong>关键 <code>ncu</code> 诊断指标</strong>：</p>
+<ul>
+<li><code>l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum</code>（全局加载总扇区数）</li>
+<li><code>l1tex__t_requests_pipe_lsu_mem_global_op_ld.sum</code>（全局加载总 Warp 请求数）</li>
+<li><strong>核心比率</strong>：$\text{Sectors / Request} = \frac{\text{sectors}}{\text{requests}}$。对 FP32 理想值为 <strong>4.0</strong>（FP16 为 <strong>2.0</strong>，INT8 为 <strong>1.0</strong>，FP64 为 <strong>8.0</strong>）。若测得 FP32 核函数的该比值显著高于 <code>4.0</code>，立即检查步长、结构体布局或基地址未对齐。</li>
+</ul>
+</blockquote>
+<hr>
+<h2 id="2-支柱二共享内存分块shared-memory-tiling与-bank-冲突代数">2. 支柱二：共享内存分块（Shared Memory Tiling）与 Bank 冲突代数</h2>
+<h3 id="21-算术强度arithmetic-intensity的定量跃升">2.1 算术强度（Arithmetic Intensity）的定量跃升</h3>
+<p>对于 $N \times N$ 的 FP32 矩阵乘法 $C = A B$（总计算量 $2N^3$ FLOPs）：</p>
+<ol>
+<li>
+<p><strong>朴素版本 <code>matrixMulSimple</code></strong>：</p>
+<ul>
+<li>每个输出元素读取 $N$ 个 <code>A</code> 元素和 $N$ 个 <code>B</code> 元素，全矩阵共读取 $2N^3$ 个 <code>float</code>（$8N^3$ 字节，忽略极小的 $4N^2$ 写回流量）。</li>
+<li>全局内存算术强度：
+\[\text{AI}_{\text{naive}} = \frac{2N^3\text{ FLOPs}}{8N^3\text{ Bytes}} = 0.25\text{ FLOP/Byte}\]</li>
+<li>在 H100 SXM5（FP32 峰值约 $67\text{ TFLOP/s}$，HBM3 带宽约 $3.35\text{ TB/s}$，脊点 Ridge Point 约 $20\text{ FLOP/Byte}$）上，朴素 GEMM 的算术强度连脊点的 $1/80$ 都不到，性能上限被 HBM 死死卡在 $3.35 \times 0.25 \approx 0.84\text{ TFLOP/s}$！</li>
+</ul>
+</li>
+<li>
+<p><strong>分块版本 <code>matrixMulTiled</code>（分块大小 $T \times T$）</strong>：</p>
+<ul>
+<li>每个线程块负责 $T \times T$ 个输出元素，执行 $2 T^2 N$ 次浮点运算。</li>
+<li>外层循环共 $N / T$ 步，每步将 $T^2$ 个 <code>A</code> 元素与 $T^2$ 个 <code>B</code> 元素加载入 SMEM，每块总全局内存读取量为 $\frac{N}{T} \cdot 2 T^2 \cdot 4\text{ B} = 8 N T\text{ Bytes}$。</li>
+<li>分块后的算术强度：
+\[\text{AI}_{\text{tiled}} = \frac{2 T^2 N}{8 N T} = \frac{T}{4}\text{ FLOP/Byte}\]</li>
+<li>当 $T = 16$（<code>tiling.cu</code>）时，$\text{AI} = 4.0\text{ FLOP/Byte}$（全局内存流量缩减 <strong>16×</strong>）；当 $T = 32$ 时，$\text{AI} = 8.0\text{ FLOP/Byte}$（流量缩减 <strong>32×</strong>）。要进一步突破至脊点以上，则需结合 <strong>支柱 3（线程粗化 / 寄存器分块 Register Tiling）</strong> 让单线程计算 $r_M \times r_N$ 输出子块，将 SMEM 访存也再压缩一个量级。</li>
+</ul>
+</li>
+</ol>
+<h3 id="22-shared-memory-bank-冲突的精确数论公式">2.2 Shared Memory Bank 冲突的精确数论公式</h3>
+<p>GPU 片上 Shared Memory 被划分为 <strong>32 个等宽的存储体（Banks）</strong>，每个 Bank 宽度为 <strong>4 字节（32-bit word）</strong>。字节地址 <code>addr</code>（或 32 位字索引 <code>w = addr / 4</code>）映射到的 Bank 编号为：</p>
+<p>\[\text{Bank}(w) = w \bmod 32\]</p>
+<p>当同一个 Warp 内的 32 个线程同时按字步长 $s$ 访问 Shared Memory（第 $t$ 个线程访问 <code>smem[base + t * s]</code>）时：</p>
+<ul>
+<li>所有线程落入的<strong>不同 Bank 数量</strong>为 $\frac{32}{\gcd(s, 32)}$；</li>
+<li>落入同一 Bank 的不同地址必须串行服务，因此产生的 <strong>Bank 冲突路数（Serialization Factor）</strong> 精确等于：</li>
+</ul>
+<p>\[\text{Bank Conflict Way} = \gcd(s, 32)\]</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>访存步长 $s$（32-bit word）</th>
+<th>$\gcd(s, 32)$</th>
+<th>硬件行为</th>
+<th>吞吐效率</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>$s = 1$（或任意奇数 $s = 2k+1$）</td>
+<td><strong>1</strong></td>
+<td>32 个线程命中 32 个不同 Bank，单周期并发完成（无冲突）</td>
+<td><strong>100%</strong></td>
+</tr>
+<tr>
+<td>$s = 0$（所有线程读<strong>同一地址</strong>）</td>
+<td>特例（广播）</td>
+<td>硬件 Broadcast 机制，单周期广播给全部线程（无冲突）</td>
+<td><strong>100%</strong></td>
+</tr>
+<tr>
+<td>$s = 2$（如 <code>TILE_WIDTH = 16</code> 或 <code>float2</code> 错位）</td>
+<td><strong>2</strong></td>
+<td>2-way Bank Conflict，吞吐减半</td>
+<td><strong>50%</strong></td>
+</tr>
+<tr>
+<td>$s = 16$（如 <code>TILE_WIDTH = 16</code> 列读）</td>
+<td><strong>16</strong></td>
+<td>16-way Bank Conflict（仅用 2 个 Bank）</td>
+<td><strong>6.25%</strong></td>
+</tr>
+<tr>
+<td>$s = 32$（如 <code>float smem[32][32]</code> 按列访问）</td>
+<td><strong>32</strong></td>
+<td>32-way Bank Conflict，全部串行至 Bank 0</td>
+<td><strong>3.125%</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>经典消除手段</strong>：</p>
+<ol>
+<li><strong>+1 列填充（Padding）</strong>：将 <code>__shared__ float tile[32][32]</code> 改为 <code>__shared__ float tile[32][33]</code>，列步长变为 $s = 33$，$\gcd(33, 32) = 1$，彻底零冲突（代价是额外 ~3% SMEM 容量且可能破坏 16B 向量化对齐）。</li>
+<li><strong>XOR Swizzling（现代 CUTLASS / FlashAttention 标配）</strong>：保持行宽为 2 的幂（兼容 <code>cp.async</code> / TMA 16B 对齐），但写入与读取逻辑坐标 <code>(row, col)</code> 时映射到物理列 <code>col ^ row</code>（或按 16B 块异或），在零额外空间开销下保证按行、按列访问均满足无 Bank 冲突。</li>
+</ol>
+<blockquote>
+<p><strong>关键 <code>ncu</code> 诊断指标</strong>：<code>l1tex__data_bank_conflicts_pipe_lsu_mem_shared_op_ld.sum</code> 与 <code>..._op_st.sum</code>（理想值为 <code>0</code>）。</p>
+</blockquote>
+<hr>
+<h2 id="3-支柱三线程粗化thread-coarsening冗余分摊与寄存器权衡">3. 支柱三：线程粗化（Thread Coarsening）——冗余分摊与寄存器权衡</h2>
+<h3 id="31-线程粗化真正节省的是什么">3.1 线程粗化真正节省的是什么？</h3>
+<p>对于纯逐元素算子（如 <code>VecAdd</code>），元素间不存在任何数据共享，盲目粗化不仅没有数据复用红利，还可能降低并发度。线程粗化（粗化因子 $c$）在以下三类场景中才能释放巨大收益：</p>
+<ol>
+<li><strong>分摊共享分块加载（GEMM / Attention 寄存器分块）</strong>：若一个线程沿 $N$ 维粗化 $c$ 倍，计算 $C[\text{row}, \text{col}], C[\text{row}, \text{col}+T], \dots, C[\text{row}, \text{col}+(c-1)T]$，则加载进寄存器的一次 <code>As[ty][k]</code> 可以与 $c$ 个不同的 <code>Bs</code> 元素相乘，使 <code>As</code> 的 SMEM 带宽需求降低 $c$ 倍，同时在每个循环体内提供 $c$ 条相互独立的 FMA 指令（大幅提升 ILP）。</li>
+<li><strong>分摊 Halo 光环加载（Stencil / 卷积）</strong>：半径为 $R$ 的 1D Stencil 若每块处理 $B$ 个元素，Halo 冗余加载比例为 $\frac{2R}{B}$；将线程块粗化 $c$ 倍后冗余降至 $\frac{2R}{c B}$。</li>
+<li><strong>分摊 Prologue / Epilogue 与原子提交开销（直方图 / 归约）</strong>：每个 Block 都需要执行一次 <code>private_hist</code> 清零、两次 <code>__syncthreads()</code> 和一次全局 <code>atomicAdd</code> 提交；将 Grid 尺寸缩减 $c$ 倍后，全网格全局原子提交总量同步缩减 $c$ 倍！</li>
+</ol>
+<h3 id="32-剖析-coarseningcu-中的经典工程陷阱">3.2 剖析 <code>coarsening.cu</code> 中的经典工程陷阱</h3>
+<p>观察上游源码 <code>coarsening.cu</code> 第 16–23 行：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">VecAddCoarsened</span><span class="hljs-params">(<span class="hljs-type">float</span>* A, <span class="hljs-type">float</span>* B, <span class="hljs-type">float</span>* C)</span> </span>{
+    <span class="hljs-type">int</span> i = (blockIdx.x * blockDim.x + threadIdx.x) * <span class="hljs-number">2</span>;
+    <span class="hljs-keyword">if</span> (i &lt; N)     C[i]     = A[i]     + B[i];
+    <span class="hljs-keyword">if</span> (i + <span class="hljs-number">1</span> &lt; N) C[i + <span class="hljs-number">1</span>] = A[i + <span class="hljs-number">1</span>] + B[i + <span class="hljs-number">1</span>];
+}
+</code></pre>
+<p>如果把 <code>N</code> 放大到 $2^{24}$ 并直接用 <code>ncu</code> 剖析该写法，会发现一个极易踩中的反模式（Anti-pattern）：</p>
+<ul>
+<li><strong>陷阱</strong>：线程 <code>0, 1, 2, ...</code> 在执行第 20 行 <code>A[i]</code> 时，访问地址分别是 <code>A[0], A[2], A[4], ...</code>（<strong>步长为 2 的非合并访问</strong>！），紧接着执行第 22 行 <code>A[i+1]</code> 访问 <code>A[1], A[3], A[5], ...</code>（再次步长为 2）。尽管 L1 缓存可能命中第二次加载，但在 L1 压力大或未合并为 <code>LDG.E.64</code> 时，第一条指令就会触发 8 个 Sector（而非 4 个）。</li>
+<li><strong>正确做法 1（Warp-Strided / Grid-Strided 粗化）</strong>：让相邻线程在每一步始终保持步长为 1 的连续访问：</li>
+</ul>
+<pre><code class="hljs language-cpp"><span class="hljs-type">int</span> stride = gridDim.x * blockDim.x;
+<span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = blockIdx.x * blockDim.x + threadIdx.x; i &lt; N; i += stride) {
+    C[i] = A[i] + B[i];
+}
+</code></pre>
+<ul>
+<li><strong>正确做法 2（显式向量化 <code>float4</code> 粗化）</strong>：每线程用单条 128-bit 指令 <code>LDG.E.128</code> 读取 4 个连续 <code>float</code>（1 个 Warp 单条指令直接搬运 $32 \times 16 = 512\text{ B} = 16$ 个连续 Sector），同时降低指令发射条数（Instruction Fetch/Issue 压力降为 $1/4$）。</li>
+</ul>
+<h3 id="33-粗化因子-c-的倒-u-型权衡曲线">3.3 粗化因子 $c$ 的倒 U 型权衡曲线</h3>
+<p>粗化并非越大越好，随着 $c$ 增大：</p>
+<ul>
+<li><strong>正向收益</strong>：冗余访存减少、指令级并行度（ILP）提高、Block 调度与同步次数减少；</li>
+<li><strong>负向代价</strong>：
+<ol>
+<li><strong>并行度枯竭（Under-saturation / Wave Quantization）</strong>：若粗化后总 Block 数 $B_{\text{grid}} < N_{\text{SM}} \times B_{\text{active}}$，部分 SM 直接空转；即使略超整数波次（Wave），也会出现“尾部效应（Tail Effect）”。</li>
+<li><strong>寄存器压力陡增</strong>：粗化保存更多中间累加器 $\implies$ 每线程寄存器 $r(c)$ 上升 $\implies$ 跌落 SM 占用率悬崖，甚至超过 255 寄存器上限触发 <strong>Register Spilling（溢出至慢速 Local Memory / L1 / HBM）</strong>。</li>
+</ol>
+</li>
+</ul>
+<hr>
+<h2 id="4-支柱四sm-占用率occupancy四大硬件上限与-volkov-ilptlp-原理">4. 支柱四：SM 占用率（Occupancy）、四大硬件上限与 Volkov ILP/TLP 原理</h2>
+<h3 id="41-决定-sm-驻留-block-数的四大硬约束方程">4.1 决定 SM 驻留 Block 数的四大硬约束方程</h3>
+<p>单个 SM 上可并发驻留的活跃 Block 数 $B_{\text{active}}$ 由 4 个硬件天花板的<strong>最小值</strong>决定：</p>
+<p>\[B_{\text{active}} = \min\!\left(\left\lfloor\frac{T_{\max}}{T_b}\right\rfloor,\; B_{\max},\; \left\lfloor\frac{R_{\text{SM}}}{R_{\text{block}}(T_b, r)}\right\rfloor,\; \left\lfloor\frac{S_{\text{SM}}}{S_b}\right\rfloor\right)\]</p>
+<p>其中，以 <strong>NVIDIA H100 (sm_90)</strong> 为例：</p>
+<ul>
+<li>$T_{\max} = 2048$ 线程（$W_{\max} = 64$ Warps）；</li>
+<li>$B_{\max} = 32$ Blocks / SM；</li>
+<li>$R_{\text{SM}} = 65{,}536$ 个 32 位寄存器（单线程硬上限 255 regs）；</li>
+<li>$S_{\text{SM}} = 228\text{ KiB}$ 最大可配置共享内存（A100 为 $164\text{ KiB}$）。</li>
+</ul>
+<p>硬件按 <strong>Warp 分配粒度（256 regs/warp）</strong> 向上对齐每 Warp 的寄存器消耗，因此每 Block 实际占用的寄存器为：</p>
+<p>\[R_{\text{block}}(T_b, r) = \left\lceil\frac{T_b}{32}\right\rceil \times \left\lceil\frac{32 \cdot r}{256}\right\rceil \times 256\]</p>
+<p>活跃 Warp 数与理论占用率则为：</p>
+<p>\[W_{\text{active}} = B_{\text{active}} \cdot \left\lceil\frac{T_b}{32}\right\rceil, \qquad \text{Occupancy} = \frac{W_{\text{active}}}{W_{\max}}\]</p>
+<p>拖动下方交互式计算器的三个滑块（每 Block 线程数、每线程寄存器数、每 Block 共享内存），直接观察 H100 SM 的 4 项天花板如何触发<strong>占用率悬崖（Occupancy Cliff）</strong>：</p>
+<div data-widget="gm-occupancy"></div>
+<blockquote>
+<p><strong>交互实验建议</strong>：将“每 Block 线程数”设为 <code>256</code>、“共享内存”设为 <code>0 KiB”，然后把“每线程寄存器数”从 </code>32<code>逐步拖到</code>40<code>、</code>64<code>、</code>72<code>、</code>128<code>，观察活跃 Block 数如何呈阶梯状暴跌（从 </code>8 → 6 → 4 → 3 → 2<code>）；再把共享内存拖到 </code>120 KiB`，体验 SMEM 如何瞬间取代寄存器成为唯一瓶颈。</p>
+</blockquote>
+<h3 id="42-为什么-100-occupancy-往往不是最优解volkov-ilp-vs-tlp-定理">4.2 为什么 100% Occupancy 往往不是最优解？（Volkov ILP vs TLP 定理）</h3>
+<p>初学者最常见的误区是把 <code>cudaOccupancyMaxPotentialBlockSize</code> 给出的 100% Occupancy 当作最终目标。根据 <strong>利特尔法则（Little's Law）</strong>，要打满流水线吞吐 $X$，只需让在途独立操作数（Concurrency）满足：</p>
+<p>\[\text{In-flight Ops} = \text{TLP（活跃 Warp 数）} \times \text{ILP（每 Warp 独立在途指令数）} \ge \text{Latency} \times \text{Throughput}\]</p>
+<p>Vasily Volkov 在 GTC 经典报告 <em>Better Performance at Lower Occupancy</em> 中通过严格的微架构实验证明了 <strong>ILP vs TLP 权衡定理</strong>：</p>
+<ul>
+<li><strong>高 TLP / 低寄存器策略（100% Occupancy, $\le 32$ regs/thread）</strong>：单线程可用寄存器太少，无法在寄存器中缓存 $4\times 4$ 或 $8\times 8$ 输出累加块，被迫频繁读写 Shared Memory 或 Global Memory；虽然活跃 Warp 很多，但总访存指令数居高不下。</li>
+<li><strong>高 ILP / 适中占用率策略（25%–50% Occupancy, 128–255 regs/thread）</strong>：减少驻留 Warp 数量，把 65,536 个寄存器集中分配给更少的活跃线程。每个线程用寄存器同时持有多组独立的乘加累加器（高 ILP），既大幅压缩了 SMEM/GMEM 访问量，又仅凭少量活跃 Warp 叠加高 ILP 就足以完全掩盖 4–6 周期的 FMA 流水线延迟与异步搬运延迟！</li>
+</ul>
+<p>因此，生产级 cuBLAS / CUTLASS / FlashAttention 内核的典型实测占用率往往在 <strong>25%–50%</strong> 之间，却能跑出超过 90% 的硬件峰值算力；相反，像 <code>copyDataCoalesced</code> 这种几乎无数据复用、ILP 极低、受限于 HBM 延迟的纯访存内核，才确实需要较高的占用率（通常 $\ge 50\%$–$75\%$）来喂饱内存控制器。</p>
+<div class="callout"><p><strong>警惕 <code>ncu</code> 的 Occupancy 警告</strong>：当 <code>ncu</code> 报告 <code>Theoretical Occupancy = 25%</code> 或 <code>33%</code> 时，切勿反射性地加 <code>__launch_bounds__</code> 强行压低寄存器数。如果强行限制寄存器导致编译器生成 <code>LDL</code> / <code>STL</code> 指令（<code>ncu</code> 中 <code>lmem</code> 本地内存流量非零，即 <strong>Register Spilling</strong>），性能往往会断崖式崩塌。正确的判据是看 <strong>Stall Reasons</strong>：只有当 <code>smsp__warp_issue_stalled_long_scoreboard_per_warp_active</code> 居高不下、且计算与带宽均远未打满时，提升 Occupancy 才有价值。</p>
+</div>
+<hr>
+<h2 id="5-支柱五控制流分歧control-warp-divergence与-simt-谓词化机制">5. 支柱五：控制流分歧（Control / Warp Divergence）与 SIMT 谓词化机制</h2>
+<h3 id="51-simt-活动掩码串行化模型">5.1 SIMT 活动掩码串行化模型</h3>
+<p>在 SIMT 架构中，一个 Warp 的 32 条线程（Lanes）共享同一条指令发射通道。若一个 <code>if / else</code> 分支导致 Warp 内有 $n_1$ 个线程走 <code>then</code> 路径（耗时 $L_1$ 周期）、$n_2 = 32 - n_1$ 个线程走 <code>else</code> 路径（耗时 $L_2$ 周期），硬件必须按 <strong>Active Mask</strong> 分两次执行两条路径，因此：</p>
+<p>\[T_{\text{warp}} = L_1 + L_2, \qquad \text{有效 Lane 利用率} = \frac{n_1 L_1 + n_2 L_2}{32 (L_1 + L_2)}\]</p>
+<p>当 $n_1 = n_2 = 16$ 且 $L_1 = L_2$（如奇偶交替分支）时，Warp 的有效算力直接腰斩至 <strong>50%</strong>；若是 $k$ 路均衡 <code>switch</code> 分支，有效利用率将骤降至 $1/k$。</p>
+<blockquote>
+<p><strong>Volta+ 独立线程调度（ITS）说明</strong>：自 Volta 架构起，每个线程拥有独立的 PC 与调用栈，支持跨分支细粒度同步与前向进度保证（不再强制隐式在最近的后支配点重新收敛），但<strong>单周期每 Warp 仍只能发射一条指令</strong>——因此分支分歧导致的指令发射串行化开销依然存在，编译器通过 <code>BSSY</code>（设置收敛屏障）与 <code>BSYNC</code>（显式重收敛）指令管理分歧路径。</p>
+</blockquote>
+<h3 id="52-谓词化predication-vs-真实控制流分歧branch-divergence">5.2 谓词化（Predication） vs 真实控制流分歧（Branch Divergence）</h3>
+<p>剖析 <code>divergence.cu</code> 时必须区分两个经常被混淆的底层 SASS 机制：</p>
+<ol>
+<li><strong>短分支 → 编译器自动谓词化（If-Conversion / Predication）</strong>：
+对于 <code>divergence.cu</code> 中极短的 <code>if/else</code>（分支体内各只有 1 条指令），<code>nvcc -O3</code> 通常<strong>不会</strong>生成跳转指令 <code>BRA</code>，而是生成谓词寄存器比较 <code>ISETP</code> 配合带谓词前缀的指令或条件选择 <code>SEL</code>：</li>
+</ol>
+<pre><code class="hljs language-text">ISETP.EQ.AND P0, PT, R_mod, RZ, PT    ; P0 = (data[idx] % 2 == 0)
+@P0  IMAD.SHL.U32 R_res, R_val, 2, RZ ; 若 P0 为真，写入 val * 2
+@!P0 IADD3        R_res, R_val, 1, RZ ; 若 P0 为假，写入 val + 1
+</code></pre>
+<p>此时两条指令都被发射（不会发生分支跳转冲刷），但仍需占据 2 条指令发射槽；而无分支算术版 <code>isEven * (val * 2) + (!isEven) * (val + 1)</code> 反而引入了额外乘法与加法指令。<strong>结论</strong>：对极短分支，直接写干净的 <code>?:</code> 三元表达式或 <code>if/else</code> 让编译器生成 <code>SEL</code> 往往比手动构造乘法掩码更高效。
+2. <strong>长分支 / 含循环或访存的分支 → 真实 <code>BRA</code> 跳转分歧</strong>：
+当 <code>then</code> 与 <code>else</code> 各自包含数十条指令、复杂数学函数或条件访存时，编译器无法使用谓词化，必须发射 <code>BRA</code>。此时如果 Warp 内线程路径不一致，性能就会遭受真实的 $L_1 + L_2$ 串行惩罚。此时真正的治本方案是<strong>数据重排 / 排序分桶（Data Reordering / Warp-Uniform Partitioning）</strong>，让同一 Warp 的 32 个线程全走同一分支（例如在稀疏矩阵或变长序列推理中按长度排序后再打包成 Batch）。</p>
+<blockquote>
+<p><strong>关键 <code>ncu</code> 诊断指标</strong>：</p>
+<ul>
+<li><code>smsp__thread_inst_executed_per_inst_executed.ratio</code>：每条发射指令平均激活的活跃线程数（<strong>满分 32.0</strong>；若测得 <code>16.0</code>，说明平均每条指令有一半 Lane 被掩码屏蔽）。</li>
+<li><code>smsp__sass_average_branch_targets_threads_uniform.pct</code>：一致性分支比例（<strong>理想值 100%</strong>；数值越低说明真实分支分歧越严重）。</li>
+</ul>
+</blockquote>
+<hr>
+<h2 id="6-支柱六私有化privatization消除全局-l2-原子竞争">6. 支柱六：私有化（Privatization）——消除全局 L2 原子竞争</h2>
+<h3 id="61-从-on-全局串行竞争坍缩到-ob-cdot-k-块级提交">6.1 从 $O(N)$ 全局串行竞争坍缩到 $O(B \cdot K)$ 块级提交</h3>
+<p>在直方图统计（<code>upstream/lecture_008/privatization</code>）中，设输入数组长度为 $N$，直方图桶数为 $K$（<code>hist_size</code>），启动的线程块数为 $B$：</p>
+<ul>
+<li><strong>朴素实现 <code>histogram_update_naive</code></strong>：
+所有 $N$ 个线程直接对全局显存数组 <code>hist[]</code> 执行 <code>atomicAdd</code>。GPU 的全局原子操作在 <strong>L2 Cache 分区（L2 Slice）的原子单元</strong>上串行执行（Read-Modify-Write）。当输入数据存在热点（Skewed Distribution，例如大面积纯色像素或集中在少数 Token ID）时，全芯片上百个 SM、数万个并发线程同时轰击同一个 L2 缓存行，导致流水线完全锁死在单 L2 分区的 RMW 串行延迟上，有效吞吐可能暴跌 <strong>100× 以上</strong>。</li>
+<li><strong>共享内存私有化 <code>histogram_update_privatized</code></strong>：
+每个线程块在各自 SM 的片上共享内存中开辟一份独立的私有副本 <code>private_hist[K]</code>：
+<ol>
+<li><strong>阶段一（Zero-Init）</strong>：块内线程并行清零 <code>private_hist[0..K-1]</code>，共 $K$ 次 SMEM 写，随后 <code>__syncthreads()</code>。</li>
+<li><strong>阶段二（SMEM 私有累加）</strong>：所有 $N$ 次元素统计都在各 SM 局部的 Shared Memory 原子单元中完成。不同 SM 之间<strong>零竞争</strong>，且 SMEM 原子延迟远低于 L2 全局原子。</li>
+<li><strong>阶段三（Block-Level Commit）</strong>：第二次 <code>__syncthreads()</code> 后，每个 Block 仅需向全局 <code>hist[]</code> 提交 $K$ 次 <code>atomicAdd</code>（若过滤 <code>if (private_hist[i] &gt; 0)</code> 则更少）。</li>
+</ol>
+</li>
+</ul>
+<p>全局原子操作总次数的压缩比精确为：</p>
+<p>\[\text{Global Atomic Reduction Ratio} = \frac{N}{B \cdot K}\]</p>
+<h3 id="62-硬件数据流对比图naive-全局-l2-原子竞争-vs-smem-私有化聚合">6.2 硬件数据流对比图：Naive 全局 L2 原子竞争 vs SMEM 私有化聚合</h3>
+<pre><code class="hljs language-text">  [方案 A：Naive 全局原子操作 — O(N) 跨 SM 集中撞击同一 L2 分区]
+
+  SM 0 (Warps) ──┐
+  SM 1 (Warps) ──┼──► 全部 N 次 global atomicAdd ──► ┌───────────────────────────┐
+  SM 2 (Warps) ──┤      (热点 Bin 严重排队串行)        │ L2 Cache Slice (hist[k])  │
+  ...            │                                   │ 单行 RMW 锁死 · 高延迟瓶颈 │
+  SM 131       ──┘                                   └───────────────────────────┘
+
+
+  [方案 B：SMEM 私有化 — SM 内独立并行累加 + O(B·K) 块级低频提交]
+
+  SM 0: [Block 0] ──► atomicAdd ──► [SMEM private_hist_0[K]] ──┐
+  SM 1: [Block 1] ──► atomicAdd ──► [SMEM private_hist_1[K]] ──┼──► 仅 B·K 次 global atomicAdd
+  SM 2: [Block 2] ──► atomicAdd ──► [SMEM private_hist_2[K]] ──┤       ┌──────────────────────┐
+  ...               (零跨 SM 竞争，片上高并发)                   ├───►   │ L2 / HBM hist[0..K-1]│
+  SM 131:[Block B]──► atomicAdd ──► [SMEM private_hist_B[K]] ──┘       └──────────────────────┘
+</code></pre>
+<h3 id="63-私有化与线程粗化的乘数协同及边界条件">6.3 私有化与线程粗化的“乘数协同”及边界条件</h3>
+<p>注意公式 $\frac{N}{B \cdot K}$ 中的分母 $B$（启动的 Block 数）：</p>
+<ul>
+<li>如果按朴素映射 $B = \lceil N / T_b \rceil$（如 $T_b = 256, K = 256$），则 $B \cdot K = \frac{N}{256} \times 256 = N$！此时<strong>如果不结合线程粗化（Grid-Stride Loop），每个 Block 处理的数据量太少，全局原子提交次数 $B \cdot K$ 竟然没有减少</strong>！</li>
+<li>一旦结合 <strong>Grid-Stride 线程粗化</strong>，将网格固定为 $B = 2 \times N_{\text{SM}}$（如 H100 上 $B = 2 \times 132 = 264$ 个持久化 Block），则对于 $N = 2^{24} \approx 1.68\times 10^7$、$K = 256$：
+\[B \cdot K = 264 \times 256 = 67{,}584 \implies \text{全局原子流量锐减 } \frac{16{,}777{,}216}{67{,}584} \approx \mathbf{248\times}\text{！}\]</li>
+<li><strong>极致热点与大容量边界处理</strong>：
+<ul>
+<li><strong>块内超级热点（Intra-Block SMEM Contention）</strong>：如果同一个 Block 内所有线程都撞向同一个 <code>private_hist[0]</code>，SMEM 内部同样会发生原子冲突。高阶优化（CUB <code>DeviceHistogram</code> 策略）是在 SMEM 中为每个 Warp 甚至多个副本分配 $R$ 份 <code>private_hist</code>（按 <code>threadIdx.x % R</code> 分散写入），最后块内归约合并。</li>
+<li><strong>大桶数 $K$ 溢出 SMEM</strong>：当 $4K > S_{\text{SM}}$（如 $K = 10^6$）时，无法在 SMEM 放下整个私有副本，此时需退化为 <strong>L2 驻留分块 / 多遍范围切分（Multi-Pass Bin Partitioning）</strong> 或 <strong>基数排序 + 游程编码（Radix Sort + Run-Length Encode）</strong>。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h2 id="7-六大优化支柱-ncu-性能诊断矩阵总表">7. 六大优化支柱 <code>ncu</code> 性能诊断矩阵总表</h2>
+<p>下表将本讲 6 个优化支柱浓缩为一份可直接贴在工位旁对照 <code>ncu</code> 报告排查的<strong>定量诊断手册</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>优化支柱</th>
+<th>核心硬件瓶颈</th>
+<th>关键 <code>ncu</code> 性能计数器（Metric）</th>
+<th>健康目标 vs 异常告警信号</th>
+<th>工程修复策略</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>1. Memory Coalescing</strong></td>
+<td>跨步/非对齐访问引发 32B Sector 带宽浪费</td>
+<td><code>l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum</code> / <code>..._requests_..._ld.sum</code></td>
+<td><strong>健康</strong>：FP32 接近 <code>4.0</code>（FP16 接近 <code>2.0</code>）<br><strong>异常</strong>：<code>8.0</code>–<code>32.0</code>（50%–87.5% 带宽浪费）</td>
+<td>AoS 转 SoA；沿最内层连续维映射 <code>threadIdx.x</code>；使用 <code>float4</code> 对齐向量化；借 SMEM 转置后再写回</td>
+</tr>
+<tr>
+<td><strong>2. Shared Memory Tiling</strong></td>
+<td>低算术强度（反复从 HBM 读取相同数据）与 SMEM Bank 冲突</td>
+<td><code>dram__bytes_read.sum</code>（对比理论下界）<br><code>l1tex__data_bank_conflicts_pipe_lsu_mem_shared_op_ld.sum</code></td>
+<td><strong>健康</strong>：全局读流量降至 $O(1/T)$；Bank Conflict 为 <code>0</code><br><strong>异常</strong>：DRAM 带宽打满而 Compute SOL &lt; 10%；大量 Bank 冲突</td>
+<td>引入 $T \times T$ SMEM 分块与双 <code>__syncthreads()</code>；对列访问添加 <code>+1</code> Padding 或 XOR Swizzle</td>
+</tr>
+<tr>
+<td><strong>3. Thread Coarsening</strong></td>
+<td>冗余 Halo/Tile 加载、指令发射饱和、ILP 不足或过度粗化导致寄存器溢出</td>
+<td><code>smsp__inst_executed.sum</code><br><code>l1tex__t_sectors_pipe_lsu_mem_local_op_ld.sum</code>（Spilling）</td>
+<td><strong>健康</strong>：Local Memory 流量为 <code>0</code>；总发射指令数与全局读下降<br><strong>异常</strong>：<code>local_op_ld/st &gt; 0</code> 或活跃 SM 未填满</td>
+<td>采用 Grid-Stride / Warp-Strided 或 2D 寄存器分块粗化；严禁 <code>i = tid * c</code> 破坏合并性；调优粗化因子 $c$ 避开 Spilling</td>
+</tr>
+<tr>
+<td><strong>4. Occupancy</strong></td>
+<td>活跃 Warp 不足无法隐藏访存延迟，或触发 4 大 SM 资源悬崖</td>
+<td><code>sm__warps_active.avg.pct_of_peak_sustained_active</code><br><code>launch__occupancy_limit_{registers,shared_mem,blocks}</code></td>
+<td><strong>健康</strong>：访存密集型 $\ge 50\%$；计算/寄存器分块型 <code>25%–50%</code> 且算力逼近峰值<br><strong>异常</strong>：<code>stall_long_scoreboard</code> 极高且带宽/算力双低</td>
+<td>借助 <code>cudaOccupancyMaxPotentialBlockSize</code> 探测；调整 <code>blockSize</code> 为 128/256/512；必要时用 <code>__launch_bounds__</code> 避免仅超 1–2 个寄存器跌落悬崖</td>
+</tr>
+<tr>
+<td><strong>5. Control / Warp Divergence</strong></td>
+<td>Warp 内长分支引发 SIMT 活动掩码串行执行</td>
+<td><code>smsp__thread_inst_executed_per_inst_executed.ratio</code><br><code>smsp__sass_average_branch_targets_threads_uniform.pct</code></td>
+<td><strong>健康</strong>：平均活跃线程接近 <code>32.0</code>；一致分支接近 <code>100%</code><br><strong>异常</strong>：比值接近 <code>16.0</code> 或更低，且 <code>branch_uniform</code> 低</td>
+<td>短分支依赖编译器谓词化/三元 <code>SEL</code>；长分支按路径重排数据使分支在 Warp 边界对齐</td>
+</tr>
+<tr>
+<td><strong>6. Privatization</strong></td>
+<td>全芯片线程高并发 <code>atomicAdd</code> 撞击热点全局 L2 缓存行</td>
+<td><code>l1tex__t_sectors_pipe_lsu_mem_global_op_atom.sum</code><br><code>lts__t_sectors_op_atom.sum</code> / <code>stall_mio_throttle</code></td>
+<td><strong>健康</strong>：全局原子次数由 $O(N)$ 坍缩至 $O(B \cdot K)$<br><strong>异常</strong>：L2 原子队列长时间停顿，耗时随数据偏斜度剧增</td>
+<td>开辟每块独立 <code>extern __shared__</code> 私有副本 + Grid-Stride 粗化限制 $B$；热点极端时在 SMEM 内做多副本分散</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="8-深度推导与工程自测题">8. 深度推导与工程自测题</h2>
+<details class="problem-details"><summary>练习 1：Memory Coalescing 扇区放大定量计算（<code>coalesce.cu</code> 与 AoS vs SoA）</summary><div class="details-body"><p><strong>题目</strong>：
+在 <code>coalesce.cu</code> 中，<code>n = 1 &lt;&lt; 24</code>（$16{,}777{,}216$ 个 FP32 元素，基地址 128B 对齐），<code>blockSize = 128</code>。请计算：</p>
+<ol>
+<li><code>copyDataCoalesced</code> 与 <code>copyDataNonCoalesced</code> 在全局加载指令上的理论 <code>l1tex__t_requests_pipe_lsu_mem_global_op_ld.sum</code> 与 <code>l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum</code> 分别是多少？</li>
+<li>若将一个粒子结构体定义为 <code>struct Particle { float x, y, z, w, vx, vy, vz, vw; };</code>（32 字节），内核仅读取 <code>p[idx].x</code>，则每 Warp 请求触发多少个 32B Sector？有效带宽利用率是多少？将其重构为 SoA 后，HBM 读取流量下降几倍？</li>
+</ol>
+<p><strong>完整推导与解答</strong>：</p>
+<ol>
+<li>
+<p><strong>Warp 总请求数</strong>：总线程数为 $2^{24}$，每 Warp 32 线程，共发射全局加载 Warp 请求数：
+\[N_{\text{req}} = \frac{2^{24}}{32} = 2^{19} = 524{,}288\text{ requests}\]</p>
+<ul>
+<li><strong><code>copyDataCoalesced</code>（步长 $s=1$）</strong>：每个 Warp 连续读取 $32 \times 4 = 128\text{ B} = 4$ 个 32B Sector，故总扇区数：
+\[N_{\text{sec, coalesced}} = 4 \times 2^{19} = 2^{21} = 2{,}097{,}152\text{ sectors}\quad(\text{Sectors/Req} = 4.0,\;\text{总计 } 64\text{ MiB})\]</li>
+<li><strong><code>copyDataNonCoalesced</code>（步长 $s=2$）</strong>：每个 Warp 读取下标跨度 64 个 <code>float</code>（$256\text{ B}$），跨越 8 个 32B Sector，故总扇区数：
+\[N_{\text{sec, non-coalesced}} = 8 \times 2^{19} = 2^{22} = 4{,}194{,}304\text{ sectors}\quad(\text{Sectors/Req} = 8.0,\;\text{总计 } 128\text{ MiB})\]
+注：虽然当 <code>index &gt;= n/2</code> 时 <code>(index * 2) % n</code> 回绕到数组前半部分可能获得部分 L2 命中，但 L1/TEX 侧测得的全局加载 Sector 请求数依然严格翻倍（<code>8.0 sectors/request</code>）。</li>
+</ul>
+</li>
+<li>
+<p><strong>AoS（32B 结构体） vs SoA</strong>：</p>
+<ul>
+<li><code>sizeof(Particle) = 32 B</code>，因此相邻线程 <code>tid</code> 与 <code>tid + 1</code> 读取的 <code>p[tid].x</code> 与 <code>p[tid+1].x</code> 地址正好相隔 32 字节（步长 $s = 8$ 个 <code>float</code>）。</li>
+<li>一个 Warp 的 32 个线程恰好分别落入 <strong>32 个互不相同的 32B Sector</strong>，每次请求向内存子系统传输 $32 \times 32 = 1024\text{ B}$，而实际有用的 <code>x</code> 仅占 $32 \times 4 = 128\text{ B}$：
+\[\eta_{\text{AoS}} = \frac{128}{1024} = \mathbf{12.5\%}\]</li>
+<li>重构为 SoA（独立数组 <code>float *x, *y, ...</code>）后，每 Warp 仅需 <strong>4 个 32B Sector</strong>（$\eta_{\text{SoA}} = 100\%$），HBM 读取流量精确下降 <strong>$8\times$</strong>。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>练习 2：H100 SM 占用率悬崖与寄存器分配粒度计算</summary><div class="details-body"><p><strong>题目</strong>：
+在 NVIDIA H100 SM（最大 64 Warps / 2048 线程，32 Blocks，65,536 个 32 位寄存器，228 KiB SMEM；寄存器按每 Warp <strong>256 寄存器</strong>的粒度向上对齐）上运行一个 <code>blockDim.x = 256</code>（8 Warps/Block）、使用 <code>16 KiB</code> 共享内存的内核：</p>
+<ol>
+<li>当每线程寄存器数 $r = 64$ 时，每 SM 活跃 Block 数与理论占用率是多少？</li>
+<li>当你在内核中多加了几个临时变量，使 $r$ 从 <code>64</code> 涨到 <code>68</code> 时，每 SM 活跃 Block 数与理论占用率会跌至多少？为什么仅多 4 个寄存器会导致如此剧烈的跳变？</li>
+<li>结合 Volkov 的 ILP/TLP 原则，分析在什么情况下 $r = 72$ 的低占用率内核反而会比强行用 <code>--maxrregcount=32</code> 压到 100% 占用率的版本更快？</li>
+</ol>
+<p><strong>完整推导与解答</strong>：</p>
+<ol>
+<li>
+<p><strong>$r = 64$ 时的计算</strong>：</p>
+<ul>
+<li>每 Warp 需求寄存器：$32 \times 64 = 2048$（恰为 256 的整数倍，对齐后仍为 <code>2048</code>）。</li>
+<li>每 Block 需求寄存器：$8 \times 2048 = 16{,}384$。</li>
+<li>四个硬件天花板：
+<ul>
+<li>线程上限：$\lfloor 2048 / 256 \rfloor = 8$ Blocks</li>
+<li>Block 上限：$32$ Blocks</li>
+<li>寄存器上限：$\lfloor 65536 / 16384 \rfloor = \mathbf{4}$ Blocks</li>
+<li>SMEM 上限：$\lfloor 228 / 16 \rfloor = 14$ Blocks</li>
+</ul>
+</li>
+<li>最终 $B_{\text{active}} = \min(8, 32, 4, 14) = 4$ Blocks，活跃 Warp 数 $= 4 \times 8 = 32$ Warps，理论占用率 $= 32 / 64 = \mathbf{50.0\%}$。</li>
+</ul>
+</li>
+<li>
+<p><strong>$r = 68$ 时的占用率悬崖（Occupancy Cliff）</strong>：</p>
+<ul>
+<li>每 Warp 原始需求：$32 \times 68 = 2176$。</li>
+<li>按 256 粒度向上对齐：$\lceil 2176 / 256 \rceil \times 256 = 9 \times 256 = \mathbf{2304}$ regs/warp（相当于等效每线程占用 72 个寄存器！）。</li>
+<li>每 Block 消耗寄存器：$8 \times 2304 = 18{,}432$。</li>
+<li>寄存器上限骤降为：$\lfloor 65536 / 18432 \rfloor = \mathbf{3}$ Blocks。</li>
+<li>活跃 Warp 数降至 $3 \times 8 = 24$ Warps，理论占用率从 <code>50.0%</code> 瞬间跌至 $24 / 64 = \mathbf{37.5\%}$（损失了整整 25% 的并发 Warp 容量！）。</li>
+</ul>
+</li>
+<li>
+<p><strong>为何 $r = 72$（37.5% Occupancy）可能击败 <code>--maxrregcount=32</code>（100% Occupancy）</strong>：</p>
+<ul>
+<li>若该内核是一个计算密集型或高复用分块算子（如 $4\times 4$ 寄存器分块 GEMM），72 个寄存器可以让 16 个输出累加器及输入片段全部常驻寄存器文件，消除额外 SMEM 加载，同时在每个循环步提供 16 条独立 FMA（极高 ILP），仅需 24 个活跃 Warp（每 Warp Scheduler 6 个 Warp）即可完全掩盖 4 周期 FMA 延迟。</li>
+<li>反之，若强行通过 <code>--maxrregcount=32</code> 压低至 32 regs/thread 以换取 100% Occupancy，超出 32 个寄存器的活跃变量将被编译器<strong>溢出（Spill）到 Local Memory</strong>，在最内层循环中插入大量 <code>LDL</code>/<code>STL</code> 指令，彻底摧毁 L1 带宽与计算吞吐。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>练习 3：直方图私有化与 Grid-Stride 粗化的全局原子流量定量分析</summary><div class="details-body"><p><strong>题目</strong>：
+给定上游文件 <code>upstream/lecture_008/privatization</code> 中的 <code>histogram_update_naive</code> 与 <code>histogram_update_privatized</code>，假设输入数据规模 $N = 2^{25}$（$33{,}554{,}432$ 个整数），直方图桶数 $K = 256$（<code>int</code>，每桶 4B），线程块大小 $T_b = 256$，运行在 132 SM 的 H100 GPU 上：</p>
+<ol>
+<li>若直接按 <code>blocks = (N + 255) / 256</code> 启动 <code>histogram_update_privatized</code>，请计算全局 <code>atomicAdd(&amp;hist[i], ...)</code> 的总执行次数，并与 <code>histogram_update_naive</code> 对比——它真的减少了全局原子总数吗？为什么仍然比 Naive 快？</li>
+<li>若在 <code>histogram_update_privatized</code> 的阶段二改用 <strong>Grid-Stride 粗化循环</strong>，将启动网格固定为 <code>blocks = 4 * 132 = 528</code> 个 Block，请重新计算全局 <code>atomicAdd</code> 总次数与削减倍率。</li>
+<li>若直方图桶数扩大到 $K = 65{,}536$（需要 $256\text{ KiB}$），直接调用该内核会发生什么？应如何改造？</li>
+</ol>
+<p><strong>完整推导与解答</strong>：</p>
+<ol>
+<li>
+<p><strong>未粗化时的全局原子次数</strong>：</p>
+<ul>
+<li><code>blocks</code> $= 2^{25} / 256 = 131{,}072$ 个 Block。</li>
+<li><code>histogram_update_naive</code> 执行全局 <code>atomicAdd</code> 次数 $= N = 33{,}554{,}432$。</li>
+<li><code>histogram_update_privatized</code> 阶段三每个 Block 提交 $K = 256$ 次全局 <code>atomicAdd</code>，总次数 $= 131{,}072 \times 256 = \mathbf{33{,}554{,}432}$——<strong>总次数一模一样！</strong></li>
+<li>如果加上 <code>if (private_hist[i] &gt; 0)</code> 过滤（尤其是偏斜分布中许多桶为 0），次数才会明显下降；即使不加过滤，阶段三按 <code>i = 0..255</code> <strong>均匀分散</strong>提交到不同桶，也避免了阶段二热点数据下所有线程同时撞击同一全局 L2 缓存行的灾难性串行化，但这仍然白白浪费了大量可被消除的全局原子事务。</li>
+</ul>
+</li>
+<li>
+<p><strong>结合 Grid-Stride 粗化（<code>blocks = 528</code>）</strong>：</p>
+<ul>
+<li>每个 Block 在阶段二通过 <code>for (int i = idx; i &lt; data_size; i += gridDim.x * blockDim.x)</code> 连续消化 $33{,}554{,}432 / 528 = 63{,}550$ 个输入元素（全部累加在片上 SMEM 中）。</li>
+<li>阶段三全网格总全局 <code>atomicAdd</code> 次数仅为：
+\[B \cdot K = 528 \times 256 = \mathbf{135{,}168}\text{ 次}\]</li>
+<li>全局原子流量削减倍率：
+\[\frac{33{,}554{,}432}{135{,}168} = \mathbf{248.24\times}\]</li>
+<li>此时每 SM 驻留 4 个 Block（共 32 Warps = 50% Occupancy），且每 Block 动态共享内存仅 $256 \times 4 = 1\text{ KiB}$，既完全打满全部 132 个 SM 的 HBM 读取带宽，又几乎彻底抹平了全局原子提交的尾开销！</li>
+</ul>
+</li>
+<li>
+<p><strong>大桶数 $K = 65{,}536$ 的超限问题与改造</strong>：</p>
+<ul>
+<li>$65{,}536 \times 4\text{ B} = 256\text{ KiB}$，超过 H100 单 SM 最大共享内存上限（$228\text{ KiB}$），核函数启动将直接返回 <code>cudaErrorInvalidValue</code>（超过设备 <code>maxSharedMemoryPerBlockOptin</code>）。</li>
+<li><strong>工程改造方案</strong>：
+<ul>
+<li><strong>方案 A（Multi-Pass Bin Partitioning）</strong>：把 $[0, K)$ 切分为多个大小 $\le 32{,}768$（$128\text{ KiB}$）的桶区间，每遍仅统计落入当前区间的元素（需重读输入数组，适合 pass 数 $\le 4$）。</li>
+<li><strong>方案 B（L2-Resident Privatization / Radix Sort）</strong>：当 $K$ 极大（如百万级词表统计）时，SMEM 私有化不再适用，应改用全局基数排序（Radix Sort）后执行分段归约（Reduce-by-Key），将随机原子写转化为全合并的顺序流读写。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ol>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-005/"><span class="pager-dir">← 上一讲 (L05)</span><span class="pager-title">L05 CUDA Matmul 进阶</span></a>
+        <a class="pager-card next" href="../lecture-009/"><span class="pager-dir">下一讲 (L09) →</span><span class="pager-title">L09 Reductions 归约算子</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#0-全局视野6-大优化支柱在-gpu-硬件栈中的定位与排查优先级">0. 全局视野：6 大优化支柱在 GPU 硬件栈中的定位与排查优先级</a></li><li class="toc-h2"><a href="#1-支柱一全局内存合并访问memory-coalescing">1. 支柱一：全局内存合并访问（Memory Coalescing）</a></li><li class="toc-h3"><a href="#11-32b-sector-事务模型与带宽放大公式">1.1 32B Sector 事务模型与带宽放大公式</a></li><li class="toc-h3"><a href="#12-aos-vs-soa-与-row-major-vs-col-major-的工程选择">1.2 AoS vs SoA 与 Row-Major vs Col-Major 的工程选择</a></li><li class="toc-h2"><a href="#2-支柱二共享内存分块shared-memory-tiling与-bank-冲突代数">2. 支柱二：共享内存分块（Shared Memory Tiling）与 Bank 冲突代数</a></li><li class="toc-h3"><a href="#21-算术强度arithmetic-intensity的定量跃升">2.1 算术强度（Arithmetic Intensity）的定量跃升</a></li><li class="toc-h3"><a href="#22-shared-memory-bank-冲突的精确数论公式">2.2 Shared Memory Bank 冲突的精确数论公式</a></li><li class="toc-h2"><a href="#3-支柱三线程粗化thread-coarsening冗余分摊与寄存器权衡">3. 支柱三：线程粗化（Thread Coarsening）——冗余分摊与寄存器权衡</a></li><li class="toc-h3"><a href="#31-线程粗化真正节省的是什么">3.1 线程粗化真正节省的是什么？</a></li><li class="toc-h3"><a href="#32-剖析-coarseningcu-中的经典工程陷阱">3.2 剖析 coarsening.cu 中的经典工程陷阱</a></li><li class="toc-h3"><a href="#33-粗化因子-c-的倒-u-型权衡曲线">3.3 粗化因子 $c$ 的倒 U 型权衡曲线</a></li><li class="toc-h2"><a href="#4-支柱四sm-占用率occupancy四大硬件上限与-volkov-ilptlp-原理">4. 支柱四：SM 占用率（Occupancy）、四大硬件上限与 Volkov ILP/TLP 原理</a></li><li class="toc-h3"><a href="#41-决定-sm-驻留-block-数的四大硬约束方程">4.1 决定 SM 驻留 Block 数的四大硬约束方程</a></li><li class="toc-h3"><a href="#42-为什么-100-occupancy-往往不是最优解volkov-ilp-vs-tlp-定理">4.2 为什么 100% Occupancy 往往不是最优解？（Volkov ILP vs TLP 定理）</a></li><li class="toc-h2"><a href="#5-支柱五控制流分歧control-warp-divergence与-simt-谓词化机制">5. 支柱五：控制流分歧（Control / Warp Divergence）与 SIMT 谓词化机制</a></li><li class="toc-h3"><a href="#51-simt-活动掩码串行化模型">5.1 SIMT 活动掩码串行化模型</a></li><li class="toc-h3"><a href="#52-谓词化predication-vs-真实控制流分歧branch-divergence">5.2 谓词化（Predication） vs 真实控制流分歧（Branch Divergence）</a></li><li class="toc-h2"><a href="#6-支柱六私有化privatization消除全局-l2-原子竞争">6. 支柱六：私有化（Privatization）——消除全局 L2 原子竞争</a></li><li class="toc-h3"><a href="#61-从-on-全局串行竞争坍缩到-ob-cdot-k-块级提交">6.1 从 $O(N)$ 全局串行竞争坍缩到 $O(B \cdot K)$ 块级提交</a></li><li class="toc-h3"><a href="#62-硬件数据流对比图naive-全局-l2-原子竞争-vs-smem-私有化聚合">6.2 硬件数据流对比图：Naive 全局 L2 原子竞争 vs SMEM 私有化聚合</a></li><li class="toc-h3"><a href="#63-私有化与线程粗化的乘数协同及边界条件">6.3 私有化与线程粗化的“乘数协同”及边界条件</a></li><li class="toc-h2"><a href="#7-六大优化支柱-ncu-性能诊断矩阵总表">7. 六大优化支柱 ncu 性能诊断矩阵总表</a></li><li class="toc-h2"><a href="#8-深度推导与工程自测题">8. 深度推导与工程自测题</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

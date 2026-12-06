@@ -1,0 +1,1297 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 12: FlashAttention 原理与手写 CUDA 实现 · 完整讲义版 · GPU MODE</title>
+  <meta name="description" content="Thomas Viehmann · Online Softmax 分块推导、完整 CUDA 源码与寄存器溢出（Spilling）诊断" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>完整讲义版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lecture-012/" class="">交互精学版</a>
+        <a href="./" class="active">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_012" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link active" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L12 · 完整讲义版</div>
+        <h1 class="chapter-title">Lecture 12: FlashAttention 原理与手写 CUDA 实现</h1>
+        <p class="chapter-subtitle">Thomas Viehmann · Online Softmax 分块推导、完整 CUDA 源码与寄存器溢出（Spilling）诊断</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_012" target="_blank" rel="noopener">gpu-mode/lectures/lecture_012 ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lecture-012/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲由 PyTorch 核心开发者与 Thunder 联合创始人 <strong>Thomas Viehmann</strong> 主讲，围绕 <strong>FlashAttention-2 前向算法</strong>（Dao, 2023，<a href="https://arxiv.org/pdf/2307.08691">arXiv:2307.08691</a>）展开完整的端到端工程实现。课程依次使用 <strong>PyTorch、Numba CUDA 与原生 CUDA C++</strong> 三种方式从零实现隐藏维度 $d = 128$ 的分块注意力前向核函数（每个线程块负责外层循环的一次迭代），并在 NVIDIA A10G 上对比 PyTorch 内置 <code>scaled_dot_product_attention</code>（SDPA）与自定义核函数的性能，重点通过 PTX 汇编与 Nsight Compute（<code>ncu</code>）剖析<strong>寄存器溢出（Register Spilling）</strong>导致的性能断崖，最后演示如何借助 <strong>cuda-python</strong>（NVRTC + Driver API）与 <strong>Thunder</strong> 编译器将自定义 CUDA 核函数无缝接入 PyTorch 生态。</p>
+<hr>
+<h2 id="1-flashattention-2-前向算法概述">1. FlashAttention-2 前向算法概述</h2>
+<p>本讲实现对应 FlashAttention-2 论文中的 <strong>Algorithm 1（FlashAttention-2 forward pass）</strong>，涵盖以下四条技术主线：</p>
+<ol>
+<li><strong>三层渐进实现</strong>：依次通过 PyTorch（算法验证）、Numba CUDA（共享内存分块 $\to$ 寄存器分块）与原生 CUDA C++（<code>flash_attention.cu</code>）落地前向核函数；</li>
+<li><strong>核函数切分设计</strong>：固定特征维度 <code>d = 128</code>，令每个 CUDA Thread Block 执行外层 $Q$ 分块循环的一次迭代；</li>
+<li><strong>性能基准与寄存器溢出剖析</strong>：在小矩阵上展示自定义核函数与 PyTorch SDPA 的对比，并构造显式触发寄存器溢出的对照核函数（<code>flash_attention_spilling_from_registers.cu</code>），通过 PTX 与 Nsight Compute 定位 <code>.local</code> 内存溢出开销；</li>
+<li><strong>底层运行与编译器集成</strong>：使用 <a href="https://developer.nvidia.com/cuda-python">cuda-python</a> 在线编译与发射核函数，并通过 <a href="https://lightning.ai/docs/thunder/latest/">Thunder</a> 将自定义核函数注册为 <code>torch.nn.functional.scaled_dot_product_attention</code> 的后端实现。</li>
+</ol>
+<figure class="book-figure"><img src="../assets/images/l012_flash_attention_fwd.png" alt="FlashAttention-2 前向算法（Algorithm 1）：将 Q 分为 T_r 块、K/V 分为 T_c 块，在片上 SRAM 中完成 Q_i K_j^T 计算与在线 Softmax 累积" loading="lazy" /><figcaption>FlashAttention-2 前向算法（Algorithm 1）：将 Q 分为 T_r 块、K/V 分为 T_c 块，在片上 SRAM 中完成 Q_i K_j^T 计算与在线 Softmax 累积</figcaption></figure>
+<p>上图所示 <strong>Algorithm 1（FlashAttention-2 Forward Pass）</strong> 的完整步骤如下：</p>
+<ul>
+<li><strong>输入要求</strong>：位于 HBM 中的矩阵 $\mathbf{Q}, \mathbf{K}, \mathbf{V} \in \mathbb{R}^{N \times d}$，以及分块大小 $B_c, B_r$。</li>
+<li><strong>步骤 1</strong>：将 $\mathbf{Q}$ 划分为 $T_r = \lceil \frac{N}{B_r} \rceil$ 个大小为 $B_r \times d$ 的块 $\mathbf{Q}_1, \dots, \mathbf{Q}_{T_r}$；将 $\mathbf{K}, \mathbf{V}$ 各自划分为 $T_c = \lceil \frac{N}{B_c} \rceil$ 个大小为 $B_c \times d$ 的块 $\mathbf{K}_1, \dots, \mathbf{K}_{T_c}$ 与 $\mathbf{V}_1, \dots, \mathbf{V}_{T_c}$。</li>
+<li><strong>步骤 2</strong>：将输出 $\mathbf{O} \in \mathbb{R}^{N \times d}$ 划分为 $T_r$ 个大小为 $B_r \times d$ 的块 $\mathbf{O}_1, \dots, \mathbf{O}_{T_r}$，将 logsumexp 向量 $L$ 划分为 $T_r$ 个大小为 $B_r$ 的块 $L_1, \dots, L_{T_r}$。</li>
+<li><strong>步骤 3</strong>：外层循环 <code>for</code> $1 \le i \le T_r$：
+<ul>
+<li><strong>步骤 4</strong>：将 $\mathbf{Q}_i$ 从 HBM 加载到片上 SRAM。</li>
+<li><strong>步骤 5</strong>：在片上初始化 $\mathbf{O}_i^{(0)} = (0)_{B_r \times d} \in \mathbb{R}^{B_r \times d}$，$\ell_i^{(0)} = (0)_{B_r} \in \mathbb{R}^{B_r}$，$m_i^{(0)} = (-\infty)_{B_r} \in \mathbb{R}^{B_r}$。</li>
+<li><strong>步骤 6</strong>：内层循环 <code>for</code> $1 \le j \le T_c$：
+<ul>
+<li><strong>步骤 7</strong>：将 $\mathbf{K}_j, \mathbf{V}_j$ 从 HBM 加载到片上 SRAM。</li>
+<li><strong>步骤 8</strong>：在片上计算局部注意力得分 $\mathbf{S}_i^{(j)} = \mathbf{Q}_i \mathbf{K}_j^T \in \mathbb{R}^{B_r \times B_c}$（实际实现中乘以缩放因子 $1/\sqrt{d}$）。</li>
+<li><strong>步骤 9</strong>：在片上计算更新后的行最大值 $m_i^{(j)} = \max\big(m_i^{(j-1)}, \operatorname{rowmax}(\mathbf{S}_i^{(j)})\big) \in \mathbb{R}^{B_r}$、逐元素指数 $\tilde{\mathbf{P}}_i^{(j)} = \exp\big(\mathbf{S}_i^{(j)} - m_i^{(j)}\big) \in \mathbb{R}^{B_r \times B_c}$，以及缩放累加分母 $\ell_i^{(j)} = e^{m_i^{(j-1)} - m_i^{(j)}} \ell_i^{(j-1)} + \operatorname{rowsum}(\tilde{\mathbf{P}}_i^{(j)}) \in \mathbb{R}^{B_r}$。</li>
+<li><strong>步骤 10</strong>：在片上更新未归一化输出累积量（注：原论文图示排版将对角缩放因子写作 $\operatorname{diag}(e^{m_i^{(j-1)} - m_i^{(j)}})^{-1}$，实际数学含义与代码实现均为乘以衰减因子 $e^{m_i^{(j-1)} - m_i^{(j)}} \le 1$）：
+\[\mathbf{O}_i^{(j)} = \operatorname{diag}\!\left(e^{m_i^{(j-1)} - m_i^{(j)}}\right) \mathbf{O}_i^{(j-1)} + \tilde{\mathbf{P}}_i^{(j)} \mathbf{V}_j\]</li>
+</ul>
+</li>
+<li><strong>步骤 11</strong>：结束内层 <code>for</code> 循环。</li>
+<li><strong>步骤 12</strong>：在片上完成最终归一化 $\mathbf{O}_i = \operatorname{diag}(\ell_i^{(T_c)})^{-1} \mathbf{O}_i^{(T_c)}$。</li>
+<li><strong>步骤 13</strong>：在片上计算 logsumexp 统计量 $L_i = m_i^{(T_c)} + \log(\ell_i^{(T_c)})$。</li>
+<li><strong>步骤 14</strong>：将 $\mathbf{O}_i$ 写回 HBM，作为输出矩阵 $\mathbf{O}$ 的第 $i$ 块。</li>
+<li><strong>步骤 15</strong>：将 $L_i$ 写回 HBM，作为向量 $L$ 的第 $i$ 块。</li>
+</ul>
+</li>
+<li><strong>步骤 16</strong>：结束外层 <code>for</code> 循环。</li>
+<li><strong>步骤 17</strong>：返回输出矩阵 $\mathbf{O}$ 与 logsumexp 向量 $L$。</li>
+</ul>
+<hr>
+<h2 id="2-通用测试工具与基准数据构建utils">2. 通用测试工具与基准数据构建（<code>Utils</code>）</h2>
+<p>笔记本首先定义了四组测试序列长度组合 <code>TEST_DIMS</code>，以及动态拼接 CUDA 扩展模板的 <code>get_loaded_cuda_module</code>、数值误差断言函数 <code>check_close</code> 和参考答案生成函数 <code>get_test_tensors</code>（以 <code>torch.nn.functional.scaled_dot_product_attention</code> 与 <code>torch.logsumexp</code> 为真值基准）。</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> numba
+<span class="hljs-keyword">from</span> numba.cuda <span class="hljs-keyword">import</span> as_cuda_array <span class="hljs-keyword">as</span> ca
+<span class="hljs-keyword">from</span> pathlib <span class="hljs-keyword">import</span> Path
+<span class="hljs-keyword">import</span> math
+<span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> sys
+
+sys.path.insert(<span class="hljs-number">0</span>, <span class="hljs-string">&quot;..&quot;</span>)
+<span class="hljs-keyword">from</span> utils <span class="hljs-keyword">import</span> load_cuda, get_sig, print_cuda_info
+
+TEST_DIMS = [
+    (<span class="hljs-number">32</span>, <span class="hljs-number">32</span>),
+    (<span class="hljs-number">128</span>, <span class="hljs-number">64</span>),
+    (<span class="hljs-number">512</span>, <span class="hljs-number">512</span>),
+    (<span class="hljs-number">1024</span>, <span class="hljs-number">512</span>),
+]
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">get_loaded_cuda_module</span>(<span class="hljs-params">fname, verbose=<span class="hljs-literal">False</span></span>):
+    cuda_src_path = <span class="hljs-string">f&quot;./<span class="hljs-subst">{fname}</span>.cu&quot;</span>
+    torch_src_path = <span class="hljs-string">f&quot;./torch_extension_template.cu&quot;</span>
+    cuda_src = Path(cuda_src_path).read_text()
+    cuda_src += Path(torch_src_path).read_text()
+    cuda_src = cuda_src.replace(<span class="hljs-string">&quot;your_function_name&quot;</span>, fname)
+    cpp_src = get_sig(fname, cuda_src)
+    <span class="hljs-keyword">return</span> load_cuda(cuda_src, cpp_src, [fname], verbose=verbose)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">check_close</span>(<span class="hljs-params">O, O_expected, L=<span class="hljs-literal">None</span>, L_expected=<span class="hljs-literal">None</span>, atol=<span class="hljs-number">5</span>*<span class="hljs-number">1e-5</span></span>):
+    O_diff = (O - O_expected).<span class="hljs-built_in">abs</span>().<span class="hljs-built_in">max</span>()
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Max absolute difference:&quot;</span>)
+    <span class="hljs-keyword">if</span> atol:
+        <span class="hljs-keyword">assert</span> O_diff &lt; atol, <span class="hljs-string">f&quot;O diff too large: <span class="hljs-subst">{O_diff}</span> &gt; <span class="hljs-subst">{atol=}</span>&quot;</span>
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;O: &quot;</span>, O_diff)
+    <span class="hljs-keyword">if</span> L <span class="hljs-keyword">is</span> <span class="hljs-keyword">not</span> <span class="hljs-literal">None</span>:
+        L_diff = (L.squeeze() - L_expected).<span class="hljs-built_in">abs</span>().<span class="hljs-built_in">max</span>()
+        <span class="hljs-keyword">if</span> atol:
+            <span class="hljs-keyword">assert</span> L_diff &lt; atol, <span class="hljs-string">f&quot;L diff too large: <span class="hljs-subst">{L_diff}</span> &gt; <span class="hljs-subst">{atol=}</span>&quot;</span>
+        <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;L: &quot;</span>, L_diff)
+
+<span class="hljs-comment"># Test tensors</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">get_test_tensors</span>(<span class="hljs-params">N_inp, N_out, d</span>):
+    Q = torch.randn(N_out, d).contiguous().to(<span class="hljs-string">&quot;cuda&quot;</span>)
+    K = torch.randn(N_inp, d).contiguous().to(<span class="hljs-string">&quot;cuda&quot;</span>)
+    V = torch.randn(N_inp, d).contiguous().to(<span class="hljs-string">&quot;cuda&quot;</span>)
+    scaling = <span class="hljs-number">1.0</span> / math.sqrt(d)
+
+    <span class="hljs-comment"># Get expected O</span>
+    O_expected = torch.nn.functional.scaled_dot_product_attention(Q, K, V)
+    S = (Q @ K.T) * scaling  <span class="hljs-comment"># shape: (N_out, N_inp)</span>
+    L_expected = torch.logsumexp(S, dim=-<span class="hljs-number">1</span>)
+    <span class="hljs-keyword">return</span> Q, K, V, scaling, O_expected, L_expected
+
+<span class="hljs-comment"># Check test tensors</span>
+N_inp = <span class="hljs-number">512</span>
+N_out = <span class="hljs-number">512</span>
+d = <span class="hljs-number">128</span>
+
+Q, K, V, scaling, O_expected, L_expected = get_test_tensors(N_inp, N_out, d)
+check_close(O=torch.softmax(Q @ K.T * scaling, dim=-<span class="hljs-number">1</span>) @ V, O_expected=O_expected)
+</code></pre>
+<p>验证输出显示显式 <code>softmax(Q @ K.T * scaling) @ V</code> 与 PyTorch SDPA 的最大绝对误差仅为 <code>1.3411e-07</code>。</p>
+<hr>
+<h2 id="3-pytorch-分块参考实现torch">3. PyTorch 分块参考实现（<code>Torch</code>）</h2>
+<p>在编写 GPU 核函数之前，先用纯 PyTorch 忠实翻译 Algorithm 1 的双重分块循环（$B_r = 16, B_c = 16$），用于验证 Online Softmax 的递推逻辑与边界处理：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">flash_attention_torch</span>(<span class="hljs-params">Q, K, V, O, L, N_inp, N_out, d</span>) -&gt; <span class="hljs-literal">None</span>:
+    B_c = <span class="hljs-number">16</span>
+    B_r = <span class="hljs-number">16</span>
+    T_c = (N_inp + B_c - <span class="hljs-number">1</span>) // B_c
+    T_r = (N_out + B_r - <span class="hljs-number">1</span>) // B_r
+
+    scaling = <span class="hljs-number">1</span> / math.sqrt(d)
+
+    <span class="hljs-comment"># Q and O L split into T_r; K, V in T_c blocks</span>
+    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(T_r):
+        Q_i = Q[i * B_r : (i + <span class="hljs-number">1</span>) * B_r]
+        O_i = torch.zeros(B_r, d)
+        L_i = torch.zeros(B_r, <span class="hljs-number">1</span>)
+        m_i = torch.full((B_r, <span class="hljs-number">1</span>), -math.inf)
+        last_m_i = m_i
+        <span class="hljs-keyword">for</span> j <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(T_c):
+            K_j = K[j * B_c : (j + <span class="hljs-number">1</span>) * B_c]
+            V_j = V[j * B_c : (j + <span class="hljs-number">1</span>) * B_c]
+            S_i = scaling * (Q_i @ K_j.T)
+            m_i = torch.maximum(m_i, S_i.<span class="hljs-built_in">max</span>(dim=-<span class="hljs-number">1</span>, keepdim=<span class="hljs-literal">True</span>).values)
+            P_i = torch.exp(S_i - m_i)
+            L_i = torch.exp(last_m_i - m_i) * L_i + P_i.<span class="hljs-built_in">sum</span>(dim=-<span class="hljs-number">1</span>, keepdim=<span class="hljs-literal">True</span>)
+            O_i = torch.exp(last_m_i - m_i) * O_i + P_i @ V_j
+            last_m_i = m_i
+        O_i = (<span class="hljs-number">1.0</span> / L_i) * O_i
+        L_i = m_i + torch.log(L_i)
+        O[i * B_r : (i + <span class="hljs-number">1</span>) * B_r] = O_i
+        L[i * B_r : (i + <span class="hljs-number">1</span>) * B_r] = L_i
+</code></pre>
+<p>在 CPU 上运行分块参考实现并与 GPU 真值比对：</p>
+<pre><code class="hljs language-python">O_torch_loop = torch.zeros(N_out, d)
+L_torch_loop = torch.zeros(N_out, <span class="hljs-number">1</span>)
+
+flash_attention_torch(Q.to(<span class="hljs-string">&quot;cpu&quot;</span>), K.to(<span class="hljs-string">&quot;cpu&quot;</span>), V.to(<span class="hljs-string">&quot;cpu&quot;</span>), O_torch_loop, L_torch_loop, N_inp, N_out, d)
+
+check_close(
+    O_torch_loop.to(<span class="hljs-string">&quot;cuda&quot;</span>), 
+    O_expected,
+    L_torch_loop.to(<span class="hljs-string">&quot;cuda&quot;</span>),
+    L_expected
+)
+</code></pre>
+<p>实测误差：<code>O: 3.2783e-07</code>，<code>L: 9.5367e-07</code>，均远低于 <code>5e-5</code> 容差阈值。</p>
+<hr>
+<h2 id="4-numba-cuda-实现从全共享内存到寄存器分块">4. Numba CUDA 实现：从全共享内存到寄存器分块</h2>
+<p>Numba 阶段用于快速验证 GPU 线程协作与分块策略：<strong>线程块内的所有线程在每轮 <code>i, j</code> 循环中协作将 <code>Q_i</code>、<code>K_j</code>、<code>V_j</code> 搬入共享内存，随后各自计算并维护所属元素的 <code>l_i</code>、<code>m_i</code> 与 <code>O_i</code></strong>。</p>
+<h3 id="41-第一版所有中间数组均置于共享内存flashattentionnumbaallsmem">4.1 第一版：所有中间数组均置于共享内存（<code>flash_attention_numba_all_smem</code>）</h3>
+<p>第一版核函数仅启动单线程块（<code>grid = (1,)</code>，<code>tpb = (32, 16)</code>），将 <code>Q_i, K_j, V_j, S</code> 以及累积量 <code>l_i, m_i, O_i</code> 全部声明为 <code>numba.cuda.shared.array</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@numba.cuda.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">flash_attention_numba_all_smem</span>(<span class="hljs-params">Q, K, V, scaling: numba.float32, L, O, N_out, N_inp</span>):
+    B_c = <span class="hljs-number">16</span>
+    B_r = <span class="hljs-number">16</span>
+    T_c = (N_inp + B_c - <span class="hljs-number">1</span>) // B_c
+    T_r = (N_out + B_r - <span class="hljs-number">1</span>) // B_r
+    inp_dtype = K.dtype
+    tid_x = numba.cuda.threadIdx.x
+    tid_y = numba.cuda.threadIdx.y
+
+    Q_i = numba.cuda.shared.array((B_r, d), inp_dtype)
+    K_j = numba.cuda.shared.array((B_c, d), inp_dtype)
+    V_j = numba.cuda.shared.array((B_c, d), inp_dtype)
+    S = numba.cuda.shared.array((B_r, B_c), inp_dtype)
+    <span class="hljs-comment"># These can be in registers but wont fit too large</span>
+    l_i = numba.cuda.shared.array((B_r,), inp_dtype)
+    m_i = numba.cuda.shared.array((B_r,), inp_dtype)
+    O_i = numba.cuda.shared.array((B_r, d), inp_dtype)
+
+                 
+    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(T_r):
+        <span class="hljs-keyword">for</span> ii <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(tid_y, B_r, numba.cuda.blockDim.y):
+            <span class="hljs-keyword">for</span> dd <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(tid_x, d, numba.cuda.blockDim.x):
+                Q_i[ii, dd] = Q[ii + i * B_r, dd]
+                O_i[ii, dd] = <span class="hljs-number">0</span>
+            l_i[ii] = <span class="hljs-number">0</span>
+            m_i[ii] = -math.inf
+        numba.cuda.syncthreads()
+
+        <span class="hljs-keyword">for</span> j <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(T_c):
+            <span class="hljs-keyword">for</span> jj <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(tid_y, B_c, numba.cuda.blockDim.y):
+                <span class="hljs-keyword">for</span> dd <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(tid_x, d, numba.cuda.blockDim.x):
+                    K_j[jj, dd] = K[jj + j * B_c, dd]
+                    V_j[jj, dd] = V[jj + j * B_c, dd]
+
+            <span class="hljs-comment"># S[ii][jj] = scaling * (Q_i @ K_j.T)</span>
+            numba.cuda.syncthreads()
+            <span class="hljs-keyword">for</span> ii <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(tid_x, B_r, numba.cuda.blockDim.x):
+                <span class="hljs-keyword">for</span> jj <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(tid_y, B_c, numba.cuda.blockDim.y):
+                    S_ij = <span class="hljs-number">0</span>
+                    <span class="hljs-keyword">for</span> dd <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(d):
+                        S_ij += Q_i[ii, dd] * K_j[jj, dd]
+                    S_ij = scaling * S_ij
+                    S[ii][jj] = S_ij
+
+            numba.cuda.syncthreads()
+            <span class="hljs-keyword">for</span> ii <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(tid_y, B_r, numba.cuda.blockDim.y):
+                m = m_i[ii]
+                last_m = m
+                <span class="hljs-keyword">for</span> jj <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(B_c):
+                    m = <span class="hljs-built_in">max</span>(m, S[ii][jj])
+                m_i[ii] = m
+                l = math.exp(last_m - m) * l_i[ii]
+
+                <span class="hljs-keyword">for</span> dd <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(tid_x, d, numba.cuda.blockDim.x):
+                    O_i[ii, dd] *= math.exp(last_m - m)
+                <span class="hljs-keyword">for</span> jj <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(B_c):
+                    P_ij = math.exp(S[ii][jj] - m)
+                    l += P_ij
+                    <span class="hljs-keyword">for</span> dd <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(tid_x, d, numba.cuda.blockDim.x):
+                        O_i[ii, dd] += P_ij * V_j[jj, dd]
+                l_i[ii] = l
+                
+        <span class="hljs-keyword">for</span> ii <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(tid_y, B_r, numba.cuda.blockDim.y):  
+            <span class="hljs-keyword">for</span> dd <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(tid_x, d, numba.cuda.blockDim.x):
+                O[ii + i * B_r, dd] = O_i[ii, dd] / l_i[ii]
+            L[ii + i * B_r] = m_i[ii] + math.log(l_i[ii])
+        
+        numba.cuda.syncthreads()
+</code></pre>
+<p>测试脚本遍历全部四组 <code>TEST_DIMS</code>：</p>
+<pre><code class="hljs language-python">block_dim_x = <span class="hljs-number">32</span>
+block_dim_y = <span class="hljs-number">16</span>
+
+<span class="hljs-keyword">for</span> N_inp, N_out <span class="hljs-keyword">in</span> TEST_DIMS:
+
+    Q, K, V, scaling, O_expected, L_expected = get_test_tensors(N_inp, N_out, d)
+    O_all_smem = torch.zeros(N_out, d, device=<span class="hljs-string">&quot;cuda&quot;</span>).contiguous()
+    L_all_smem = torch.zeros(N_out, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    tpb = (block_dim_x, block_dim_y)
+    grid = (<span class="hljs-number">1</span>,)
+    flash_attention_numba_all_smem[grid, tpb](Q, K, V, scaling, L_all_smem, O_all_smem,  N_out, N_inp)
+    torch.cuda.synchronize()
+    check_close(
+        O_all_smem, 
+        O_expected,
+        L_all_smem,
+        L_expected,
+    )
+</code></pre>
+<p>四组尺寸的 <code>O</code> 最大绝对误差均为 <code>3.87e-07</code>～<code>4.77e-07</code>，<code>L</code> 最大绝对误差为 <code>4.77e-07</code>～<code>1.91e-06</code>（同时 Numba 发出 <code>Grid size 1 will likely result in GPU under-utilization due to low occupancy</code> 警告）。</p>
+<h3 id="42-第二版将-milioi-迁入寄存器并跨-block-并行化">4.2 第二版：将 <code>m_i</code>、<code>l_i</code>、<code>O_i</code> 迁入寄存器并跨 Block 并行化</h3>
+<p>先核算当前线程块内部的存储占用：</p>
+<ul>
+<li><strong>共享内存中的输入与得分块（FP32，每元素 4 字节）</strong>：<pre><code class="hljs language-text">Shar = (B_r * d * 4)   # Q_i  = 16 * 128 * 4 = 8,192 B
+     + (B_c * d * 4)   # K_j  = 16 * 128 * 4 = 8,192 B
+     + (B_c * d * 4)   # V_j  = 16 * 128 * 4 = 8,192 B
+     + (B_r * B_c * 4) # S    = 16 * 16  * 4 = 1,024 B
+     = 25,600 B ≈ 25 KB
+</code></pre>
+</li>
+<li><strong>当前置于共享内存的块级累积量（<code>m_i, l_i, O_i</code>）</strong>：<pre><code class="hljs language-text">Loc = 4 * (B_r + B_r + (B_r * d)) = 4 * (16 + 16 + 2048) = 8,320 B ≈ 8 KB
+</code></pre>
+</li>
+<li><strong>共享内存总占用</strong>：约 <strong>33 KB</strong>（单 SM 驻留 1 个 Block 可容纳）。</li>
+</ul>
+<p><strong>核心思路</strong>：将 <code>m_i</code>、<code>l_i</code>、<code>O_i</code> 从共享内存改为<strong>每线程私有（per-thread local）</strong>变量，使其驻留在速度最快的寄存器文件中。</p>
+<p><strong>潜在陷阱</strong>：如果直接把整块大小的数组声明为线程私有局部变量，总容量将达到：</p>
+<pre><code class="hljs language-text">Loc * 32 * 16 = 8,320 B * 512 ≈ 4 MB &gt; 256 KB（单个 SM 的寄存器文件容量上限）
+</code></pre>
+<p>这会直接触发灾难性的寄存器溢出（Spilling）。</p>
+<p><strong>分块优化</strong>：在线程块维度 <code>tpb = (32, 16)</code> 下，每个线程实际上仅负责：</p>
+<ul>
+<li><code>x</code> 方向的 <code>d // blockDim.x = 128 // 32 = 4</code> 列；</li>
+<li><code>y</code> 方向的 <code>B_r // blockDim.y = 16 // 16 = 1</code> 行。</li>
+</ul>
+<p>因此每个线程私有数组只需极小尺寸：</p>
+<pre><code class="hljs language-python">l_i = numba.cuda.local.array((<span class="hljs-number">1</span>,), inp_dtype)   <span class="hljs-comment"># 4 B</span>
+m_i = numba.cuda.local.array((<span class="hljs-number">1</span>,), inp_dtype)   <span class="hljs-comment"># 4 B</span>
+O_i = numba.cuda.local.array((<span class="hljs-number">4</span>,), inp_dtype)   <span class="hljs-comment"># 16 B</span>
+</code></pre>
+<p>每线程仅占用 <strong>24 B</strong>，整个线程块合计 $24 \times 32 \times 16 = 12\text{ KB} \ll 256\text{ KB}$，从而彻底消除寄存器压力与溢出。下方的 <code>flash_attention_numba</code> 同时将外层 <code>T_r</code> 循环并行化到 <code>grid = (T_r,)</code>，使每个 Block 只负责一个 <code>Q_i</code> 块（在后续性能章节中，则会通过 <code>./flash_attention_spilling_from_registers.cu</code> 展示把完整数组放入线程局部变量所带来的显著降速）。</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Note that we also parallelised the loops in `T_r`, </span>
+<span class="hljs-comment"># so that each block processes only one outer loop</span>
+<span class="hljs-comment"># and we run a grid of T_r size</span>
+
+block_dim_x = <span class="hljs-number">64</span>
+block_dim_y = <span class="hljs-number">8</span>
+B_r = <span class="hljs-number">8</span>
+B_c = <span class="hljs-number">64</span>
+d_over_dim_x = d // block_dim_x
+B_r_over_dim_y = B_r // block_dim_y
+
+<span class="hljs-meta">@numba.cuda.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">flash_attention_numba</span>(<span class="hljs-params">Q, K, V, scaling: numba.float32, L, O, N_out, N_inp</span>):
+    B_c = <span class="hljs-number">16</span>
+    B_r = <span class="hljs-number">8</span>
+    T_c = (N_inp + B_c - <span class="hljs-number">1</span>) // B_c
+    <span class="hljs-comment"># T_r = (N_out + B_r - 1) // B_r</span>
+    inp_dtype = K.dtype
+    tid_x = numba.cuda.threadIdx.x
+    tid_y = numba.cuda.threadIdx.y
+    dim_y = numba.cuda.blockDim.y
+    dim_x = numba.cuda.blockDim.x
+    block_id_x = numba.cuda.blockIdx.x
+    
+
+    Q_i = numba.cuda.shared.array((B_r, d), inp_dtype)
+    K_j = numba.cuda.shared.array((B_c, d), inp_dtype)
+    V_j = numba.cuda.shared.array((B_c, d), inp_dtype)
+    S = numba.cuda.shared.array((B_r, B_c), inp_dtype)
+
+    l_i = numba.cuda.local.array((B_r_over_dim_y,), inp_dtype)
+    m_i = numba.cuda.local.array((B_r_over_dim_y,), inp_dtype)
+    O_i = numba.cuda.local.array((B_r_over_dim_y, d_over_dim_x), inp_dtype)
+
+                 
+    <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(block_id_x, block_id_x+<span class="hljs-number">1</span>):
+        <span class="hljs-keyword">for</span> ii <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(tid_y, B_r, dim_y):
+            <span class="hljs-keyword">for</span> dd <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(tid_x, d, dim_x):
+                Q_i[ii, dd] = Q[ii + i * B_r, dd]
+
+        <span class="hljs-keyword">for</span> ii <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(B_r_over_dim_y):
+            <span class="hljs-keyword">for</span> dd <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(d_over_dim_x):
+                O_i[ii, dd] = <span class="hljs-number">0</span>
+            l_i[ii] = <span class="hljs-number">0</span>
+            m_i[ii] = -math.inf
+        
+        numba.cuda.syncthreads()
+        <span class="hljs-keyword">for</span> j <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(T_c):
+            <span class="hljs-keyword">for</span> jj <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(tid_y, B_c, dim_y):
+                <span class="hljs-keyword">for</span> dd <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(tid_x, d, dim_x):
+                    K_j[jj, dd] = K[jj + j * B_c, dd]
+                    V_j[jj, dd] = V[jj + j * B_c, dd]
+
+            <span class="hljs-comment"># S[ii][jj] = scaling * (Q_i @ K_j.T)</span>
+            numba.cuda.syncthreads()
+            <span class="hljs-keyword">for</span> ii <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(tid_x, B_r, dim_x):
+                <span class="hljs-keyword">for</span> jj <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(tid_y, B_c, dim_y):
+                    S_ij = <span class="hljs-number">0</span>
+                    <span class="hljs-keyword">for</span> dd <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(d):
+                        S_ij += Q_i[ii, dd] * K_j[jj, dd]
+                    S_ij = scaling * S_ij
+                    S[ii][jj] = S_ij
+
+            numba.cuda.syncthreads()
+            <span class="hljs-keyword">for</span> ii <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(B_r_over_dim_y):
+                m = m_i[ii]
+                last_m = m
+                <span class="hljs-keyword">for</span> jj <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(B_c):
+                    m = <span class="hljs-built_in">max</span>(m, S[ii * dim_y + tid_y][jj])
+                m_i[ii] = m
+                l = numba.float32(math.exp(last_m - m)) * l_i[ii]
+
+                <span class="hljs-keyword">for</span> dd <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(d_over_dim_x):
+                    O_i[ii, dd] *= numba.float32(math.exp(last_m - m))
+                <span class="hljs-keyword">for</span> jj <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(B_c):
+                    P_ij = numba.float32(math.exp(S[ii * dim_y + tid_y][jj] - m))
+                    l += P_ij
+                    <span class="hljs-keyword">for</span> dd <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(d_over_dim_x):
+                        O_i[ii, dd] += P_ij * V_j[jj, dd * dim_x + tid_x]
+                l_i[ii] = l
+                
+        <span class="hljs-keyword">for</span> ii <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(B_r_over_dim_y):  
+            <span class="hljs-keyword">for</span> dd <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(d_over_dim_x):
+                O[ii * dim_y + tid_y + i * B_r, dd * dim_x + tid_x] = O_i[ii, dd] / l_i[ii]
+            L[ii * dim_y + tid_y + i * B_r] = m_i[ii] + numba.float32(math.log(l_i[ii]))
+</code></pre>
+<p>运行验证：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">for</span> N_inp, N_out <span class="hljs-keyword">in</span> TEST_DIMS:
+    Q, K, V, scaling, O_expected, L_expected = get_test_tensors(N_inp, N_out, d)
+
+    O_all_smem = torch.zeros(N_out, d, device=<span class="hljs-string">&quot;cuda&quot;</span>).contiguous()
+    L_all_smem = torch.zeros(N_out, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    tpb = (block_dim_x, block_dim_y)
+    T_r = (N_out + B_r - <span class="hljs-number">1</span>) // B_r
+    grid = (T_r,)
+    flash_attention_numba[grid, tpb](Q, K, V, scaling, L_all_smem, O_all_smem,  N_out, N_inp)
+    check_close(
+        O_all_smem, 
+        O_expected,
+        L_all_smem,
+        L_expected,
+    )
+</code></pre>
+<p>全部四组尺寸通过数值一致性校验（<code>O</code> 最大误差 <code>3.35e-07</code>～<code>5.07e-07</code>，<code>L</code> 最大误差 <code>2.38e-07</code>～<code>1.91e-06</code>）。</p>
+<hr>
+<h2 id="5-原生-cuda-c-完整源码实现">5. 原生 CUDA C++ 完整源码实现</h2>
+<p>本节完整保留上游仓库 <code>upstream/lecture_012/</code> 中的全部四个 CUDA 源文件：<code>flash_attention.cu</code>（无溢出版本）、<code>flash_attention_spilling_from_registers.cu</code>（寄存器溢出对照版本）、<code>torch_extension_template.cu</code>（PyTorch C++ 扩展胶水模板）与 <code>main.cu</code>（用于 Nsight Compute 剖析的独立测试驱动程序）。</p>
+<h3 id="51-无寄存器溢出核函数upstreamlecture012flashattentioncu">5.1 无寄存器溢出核函数：<code>upstream/lecture_012/flash_attention.cu</code></h3>
+<p>该核函数将编译期常量配置为 <code>d = 128, B_r = 8, B_c = 32, block_dim_x = 128, block_dim_y = 8</code>，使每个线程私有的 <code>l_i</code>、<code>m_i</code>、<code>O_i</code> 数组维度收缩为 <code>1</code>（即 <code>d_over_bdx = 1</code>, <code>B_r_over_bdy = 1</code>），且每个 Block 仅处理 <code>i = bix</code> 对应的单个 $Q_i$ 块：</p>
+<pre><code class="hljs">constexpr int d = 128;
+constexpr int B_r = 8;
+constexpr int B_c = 32;
+constexpr int block_dim_x = 128;
+constexpr int block_dim_y = 8;
+constexpr int d_over_bdx = d / block_dim_x;
+constexpr int B_r_over_bdy = B_r / block_dim_y;
+
+
+extern &quot;C&quot; __global__ void flash_attention_k(
+    float *out, 
+    float *out_l, 
+    float *Q,
+    float *K, 
+    float *V, 
+    float scaling, 
+    int n, 
+    int T_r, 
+    int T_c
+) {
+    // Thread indices
+    int tid_x = threadIdx.x; 
+    int tid_y = threadIdx.y; 
+    int bdy = blockDim.y; 
+    int bdx = blockDim.x; 
+    int bix = blockIdx.x; 
+
+    // Shared memory buffers for Q, K, V blocks
+    __shared__ float Q_i[B_r][d];
+    __shared__ float K_j[B_c][d];
+    __shared__ float V_j[B_c][d];
+    __shared__ float S[B_r][B_c];
+
+    // Local accumulators per thread for output block
+    float l_i[B_r_over_bdy];
+    float m_i[B_r_over_bdy];
+    float O_i[B_r_over_bdy][d_over_bdx];
+
+    // Loop over only one tile block out of T_r blocks
+    for (int i = bix; i &lt; bix + 1; i++) {
+        // Load Q_i tile into shared mem
+        for (int ii = tid_y; ii &lt; B_r; ii += bdy) {
+            for (int dd = tid_x; dd &lt; d; dd += bdx) {
+                Q_i[ii][dd] = Q[(ii + i * B_r) * d + dd];
+            }
+        }
+        // Init O_i, l_i, m_i into registers
+        for (int ii = 0; ii &lt; B_r_over_bdy; ii ++) {
+            for (int dd = 0; dd &lt; d_over_bdx; dd ++) {
+                O_i[ii][dd] = 0.f;
+            }
+            l_i[ii] = 0.f;
+            m_i[ii] = 1e-30f;
+        }
+
+        for (int j = 0; j &lt; T_c; j++){
+            // Load K_j, V_j into shared memory
+            for (int jj = tid_y; jj &lt; B_c; jj += bdy) {
+                for (int dd = tid_x; dd &lt; d; dd += bdx) {
+                    K_j[jj][dd] = K[(jj + j * B_c) * d + dd];
+                    V_j[jj][dd] = V[(jj + j * B_c) * d + dd];
+                }
+            }
+            __syncthreads();
+            // S[ii][jj] = scaling * Q_i @ K_j.T
+            for (int ii = tid_x; ii &lt; B_r; ii += bdx) {
+                for (int jj = tid_y; jj &lt; B_c; jj += bdy) {
+                    float S_ij = 0.0f;
+                    for (int dd = 0; dd &lt; d; dd ++) {
+                        S_ij += Q_i[ii][dd] * K_j[jj][dd];
+                    }
+                    S_ij = scaling * S_ij;
+                    S[ii][jj] = S_ij;
+                }
+            }
+            __syncthreads();
+            for (int ii = 0; ii &lt; B_r_over_bdy; ii ++) {
+                // Get max m_i[ii]
+                float m = m_i[ii];
+                float last_m = m;
+                for (int jj = 0; jj &lt; B_c; jj++) {
+                    if (m &lt; S[ii * bdy + tid_y][jj]) {
+                        m = S[ii * bdy + tid_y][jj];
+                    }
+                }
+                m_i[ii] = m;
+                float l = expf(last_m - m) * l_i[ii];
+
+                // Scale O_i
+                for (int dd = 0; dd &lt; d_over_bdx; dd ++) {
+                    O_i[ii][dd] *= expf(last_m - m);
+                }
+                // Compute P_ij, add it to l and add P_ij*V_ij to O_i
+                for (int jj = 0; jj &lt; B_c; jj++) {
+                    float P_ij = expf(S[ii * bdy + tid_y][jj] - m);
+                    l += P_ij;
+                    for (int dd = 0; dd &lt; d_over_bdx; dd ++) {
+                        O_i[ii][dd] +=  P_ij * V_j[jj][dd * bdx + tid_x];
+                    }
+                }
+                l_i[ii] = l;
+            }
+        }
+        
+        // Write outputs to HBM
+        for (int ii = 0; ii &lt; B_r_over_bdy; ii ++) {
+            for (int dd = 0; dd &lt; d_over_bdx; dd ++) {
+                out[(ii * bdy + tid_y + i * B_r) * d + dd * bdx + tid_x] = O_i[ii][dd] / l_i[ii];
+            }
+            out_l[ii * bdy + tid_y + i * B_r] = m_i[ii] + logf(l_i[ii]);
+        }
+        __syncthreads();
+    }
+}
+</code></pre>
+<h3 id="52-寄存器溢出对照核函数upstreamlecture012flashattentionspillingfromregisterscu">5.2 寄存器溢出对照核函数：<code>upstream/lecture_012/flash_attention_spilling_from_registers.cu</code></h3>
+<p>该对照核函数在每个线程内部直接声明完整分块尺寸的局部数组 <code>l_i[16]</code>、<code>m_i[16]</code>、<code>O_i[16][128]</code>（合计 8,320 字节/线程），并通过动态线程索引 <code>ii = tid_y; ii &lt; B_r; ii += blockDim.y</code> 与 <code>dd = tid_x; dd &lt; d; dd += blockDim.x</code> 访问，同时由 <code>bix == 0</code> 的单线程块串行遍历全部 <code>T_r</code> 个块：</p>
+<pre><code class="hljs">constexpr int B_r = 16;
+constexpr int B_c = 16;
+constexpr int d = 128;
+constexpr int block_dim_x = 16;
+constexpr int block_dim_y = 16;
+
+
+extern &quot;C&quot; __global__ void flash_attention_spilling_from_registers_k(
+    float *out, 
+    float *out_l, 
+    float *Q,
+    float *K, 
+    float *V, 
+    float scaling, 
+    int n, 
+    int T_r, 
+    int T_c
+) {
+    // Thread indices
+    int tid_x = threadIdx.x;
+    int tid_y = threadIdx.y;
+    int bix = blockIdx.x; 
+
+    // Shared memory buffers for Q, K, V blocks
+    __shared__ float Q_i[B_r][d];       // 16 x 128
+    __shared__ float K_j[B_c][d];       // 16 x 128
+    __shared__ float V_j[B_c][d];       // 16 x 128
+    __shared__ float S[B_r][B_c];       //16 X 16
+
+    // Local accumulators per thread for output block
+    // !!! These will spill !!!
+    float l_i[B_r];
+    float m_i[B_r];
+    float O_i[B_r][d];
+
+    if (bix == 0) {
+    // Loop over output tile blocks (T_r)
+    for (int i = 0; i &lt; T_r; i++) {
+        // Init O_i, l_i, m_i into registers
+        // Load Q_i tile into shared mem
+        for (int ii = tid_y; ii &lt; B_r; ii += blockDim.y) {
+            for (int dd = tid_x; dd &lt; d; dd += blockDim.x) {
+                Q_i[ii][dd] = Q[(ii + i * B_r) * d + dd];
+                O_i[ii][dd] = 0;
+            }
+            l_i[ii] = 0.f;
+            m_i[ii] = -1e30f;
+        }
+        __syncthreads();
+
+        for (int j = 0; j &lt; T_c; j++){
+            // Load K_j, V_j into shared memory
+            for (int jj = tid_y; jj &lt; B_c; jj += blockDim.y) {
+                for (int dd = tid_x; dd &lt; d; dd += blockDim.x) {
+                    K_j[jj][dd] = K[(jj + j * B_c) * d + dd];
+                    V_j[jj][dd] = V[(jj + j * B_c) * d + dd];
+                }
+            }
+            __syncthreads();
+            // S[ii][jj] = scaling * Q_i @ K_j.T
+            for (int ii = tid_x; ii &lt; B_r; ii += blockDim.x) {
+                for (int jj = tid_y; jj &lt; B_c; jj += blockDim.y) {
+                    float S_ij = 0.0f;
+                    for (int dd = 0; dd &lt; d; dd ++) {
+                        S_ij += Q_i[ii][dd] * K_j[jj][dd];
+                    }
+                    S_ij = scaling * S_ij;
+                    S[ii][jj] = S_ij;
+                }
+            }
+            __syncthreads();
+            for (int ii = tid_y; ii &lt; B_r; ii += blockDim.y) {
+                float m = m_i[ii];
+                float last_m = m;
+                for (int jj = 0; jj &lt; B_c; jj++) {
+                    if (m &lt; S[ii][jj]) {
+                        m = S[ii][jj];
+                    }
+                }
+                m_i[ii] = m;
+                float l = exp(last_m - m) * l_i[ii];
+
+                for (int dd = tid_x; dd &lt; d; dd += blockDim.x) {
+                    O_i[ii][dd] *= exp(last_m - m);
+                }
+
+                for (int jj = 0; jj &lt; B_c; jj++) {
+                    float P_ij = exp(S[ii][jj] - m);
+                    l += P_ij;
+                    for (int dd = tid_x; dd &lt; d; dd += blockDim.x) {
+                        O_i[ii][dd] +=  P_ij * V_j[jj][dd];
+                    }
+                }
+                l_i[ii] = l;
+            }
+        }
+
+        for (int ii = tid_y; ii &lt; B_r; ii += blockDim.y) {
+            for (int dd = tid_x; dd &lt; d; dd += blockDim.x) {
+                out[(ii + i * B_r) * d + dd] = O_i[ii][dd] / l_i[ii];
+            }
+            out_l[ii + i * B_r] = m_i[ii] + log(l_i[ii]);
+        }
+        __syncthreads();
+    }
+}
+}
+</code></pre>
+<h3 id="53-pytorch-扩展封装模板upstreamlecture012torchextensiontemplatecu">5.3 PyTorch 扩展封装模板：<code>upstream/lecture_012/torch_extension_template.cu</code></h3>
+<p>笔记本的 <code>get_loaded_cuda_module()</code> 会将上述 <code>.cu</code> 核函数文件与下方的模板拼接，并将 <code>your_function_name</code> 替换为具体核函数名称，以便通过 PyTorch C++ 扩展（<code>load_inline</code>）即时编译调用：</p>
+<pre><code class="hljs">__host__ __device__ inline unsigned int cdiv(unsigned int a, unsigned int b) { return (a+b-1)/b; }
+
+
+std::tuple&lt;torch::Tensor, torch::Tensor&gt; your_function_name(torch::Tensor Q, torch::Tensor K, torch::Tensor V) {
+    int n = Q.size(0);
+    int n_inp = K.size(0);
+    int d = Q.size(1);
+    
+    assert (d == V.size(1) &amp;&amp; &quot;Size mismatch!&quot;);
+    assert (d == K.size(1) &amp;&amp; &quot;Size mismatch!&quot;);
+    assert (K.size(0) == V.size(0) &amp;&amp; &quot;Size mismatch!&quot;);
+    auto out = torch::zeros({n, d}, Q.options());
+    auto out_l = torch::zeros({n,}, Q.options());
+
+    float scaling = 1.0f / sqrt((float)d);
+
+    int T_r = cdiv(n, B_r);
+    int T_c = cdiv(n_inp, B_c);
+
+    dim3 blocks(T_r, 1);      
+    dim3 tpb(block_dim_x, block_dim_y); 
+    your_function_name_k&lt;&lt;&lt;blocks, tpb&gt;&gt;&gt;(
+        out.data_ptr&lt;float&gt;(),
+        out_l.data_ptr&lt;float&gt;(),
+        Q.data_ptr&lt;float&gt;(), 
+        K.data_ptr&lt;float&gt;(), 
+        V.data_ptr&lt;float&gt;(), 
+        scaling,
+        n,
+        T_r,
+        T_c
+    );
+    return std::make_tuple(out, out_l);
+}
+</code></pre>
+<h3 id="54-独立-c-剖析驱动程序upstreamlecture012maincu">5.4 独立 C++ 剖析驱动程序：<code>upstream/lecture_012/main.cu</code></h3>
+<p>用于配合 <code>nvcc</code> 与 Nsight Compute（<code>ncu ./test_attention</code>）对比两个核函数的硬件计数器指标：</p>
+<pre><code class="hljs">#include &lt;cstdio&gt;
+#include &lt;cmath&gt;
+#include &lt;cuda_runtime.h&gt;
+
+#define CUDA_CHECK(err) \
+    if (err != cudaSuccess) { \
+        fprintf(stderr, &quot;CUDA Error: %s (line %d)\n&quot;, cudaGetErrorString(err), __LINE__); \
+        exit(EXIT_FAILURE); \
+    }
+
+// Declare your kernels (must match your .cu definitions)
+extern &quot;C&quot; __global__ void flash_attention_spilling_from_registers_k(
+    float *out, 
+    float *out_l, 
+    float *Q,
+    float *K, 
+    float *V, 
+    float scaling, 
+    int n, 
+    int T_r, 
+    int T_c
+);
+
+extern &quot;C&quot; __global__ void flash_attention_k(
+    float *out, 
+    float *out_l, 
+    float *Q,
+    float *K, 
+    float *V, 
+    float scaling, 
+    int n, 
+    int T_r, 
+    int T_c
+);
+
+inline unsigned int cdiv(unsigned int a, unsigned int b) { return (a + b - 1) / b; }
+
+int main() {
+    // Problem sizes (small enough to test, big enough for profiling)
+    int n = 128;       // number of rows in Q
+    int n_inp = 128;   // number of rows in K and V
+    int d = 64;        // feature dimension
+
+    int B_r = 16;      // block tile rows
+    int B_c = 16;      // block tile cols
+    int block_dim_x = 32;
+    int block_dim_y = 16;
+
+    // Host allocations
+    size_t size_Q = n * d * sizeof(float);
+    size_t size_K = n_inp * d * sizeof(float);
+    size_t size_V = n_inp * d * sizeof(float);
+    size_t size_out = n * d * sizeof(float);
+    size_t size_out_l = n * sizeof(float);
+
+    float *h_Q = new float[n * d];
+    float *h_K = new float[n_inp * d];
+    float *h_V = new float[n_inp * d];
+
+    // Initialize with some data
+    for (int i = 0; i &lt; n * d; i++) h_Q[i] = static_cast&lt;float&gt;(i % 13) * 0.1f;
+    for (int i = 0; i &lt; n_inp * d; i++) {
+        h_K[i] = static_cast&lt;float&gt;((i % 7) * 0.2f);
+        h_V[i] = static_cast&lt;float&gt;((i % 5) * 0.3f);
+    }
+
+    // Device allocations
+    float *d_Q, *d_K, *d_V, *d_out, *d_out_l;
+    CUDA_CHECK(cudaMalloc(&amp;d_Q, size_Q));
+    CUDA_CHECK(cudaMalloc(&amp;d_K, size_K));
+    CUDA_CHECK(cudaMalloc(&amp;d_V, size_V));
+    CUDA_CHECK(cudaMalloc(&amp;d_out, size_out));
+    CUDA_CHECK(cudaMalloc(&amp;d_out_l, size_out_l));
+
+    // Copy data to device
+    CUDA_CHECK(cudaMemcpy(d_Q, h_Q, size_Q, cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemcpy(d_K, h_K, size_K, cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemcpy(d_V, h_V, size_V, cudaMemcpyHostToDevice));
+
+    float scaling = 1.0f / sqrtf(static_cast&lt;float&gt;(d));
+    int T_r = cdiv(n, B_r);
+    int T_c = cdiv(n_inp, B_c);
+
+    dim3 blocks(1, 1);
+    dim3 threads(block_dim_x, block_dim_y);
+
+    printf(&quot;Launching kernel...\n&quot;);
+
+    // Kernel launch
+    flash_attention_spilling_from_registers_k&lt;&lt;&lt;blocks, threads&gt;&gt;&gt;(
+        d_out, 
+        d_out_l,
+        d_Q, 
+        d_K, 
+        d_V, 
+        scaling,
+        n,
+        T_r,
+        T_c
+    );
+    CUDA_CHECK(cudaGetLastError());
+    CUDA_CHECK(cudaDeviceSynchronize());
+
+    printf(&quot;Kernel finished.\n&quot;);
+
+    printf(&quot;Launching kernel...\n&quot;);
+
+    // Kernel launch
+    flash_attention_k&lt;&lt;&lt;blocks, threads&gt;&gt;&gt;(
+        d_out, 
+        d_out_l,
+        d_Q, 
+        d_K, 
+        d_V, 
+        scaling,
+        n,
+        T_r,
+        T_c
+    );
+    CUDA_CHECK(cudaGetLastError());
+    CUDA_CHECK(cudaDeviceSynchronize());
+
+    printf(&quot;Kernel finished.\n&quot;);
+
+    // Cleanup
+    delete[] h_Q;
+    delete[] h_K;
+    delete[] h_V;
+    CUDA_CHECK(cudaFree(d_Q));
+    CUDA_CHECK(cudaFree(d_K));
+    CUDA_CHECK(cudaFree(d_V));
+    CUDA_CHECK(cudaFree(d_out));
+    CUDA_CHECK(cudaFree(d_out_l));
+
+    return 0;
+}
+</code></pre>
+<h3 id="55-在-notebook-中编译与校验-cuda-核函数">5.5 在 Notebook 中编译与校验 CUDA 核函数</h3>
+<pre><code class="hljs language-python">fname = <span class="hljs-string">&quot;flash_attention&quot;</span>
+module = get_loaded_cuda_module(fname)
+
+<span class="hljs-keyword">for</span> N_inp, N_out <span class="hljs-keyword">in</span> TEST_DIMS:
+    Q, K, V, _, O_expected, L_expected = get_test_tensors(N_inp, N_out, d)
+    O_move_registers, L_move_registers = <span class="hljs-built_in">getattr</span>(module, fname)(Q, K, V)
+    check_close(
+        O_move_registers, 
+        O_expected,
+        L_move_registers,
+        L_expected,
+    )
+</code></pre>
+<p>四组 <code>TEST_DIMS</code> 均通过校验（<code>O</code> 最大绝对误差 <code>4.47e-07</code>～<code>7.75e-07</code>，<code>L</code> 最大绝对误差 <code>4.77e-07</code>～<code>1.91e-06</code>）。同样加载并校验寄存器溢出对照版本：</p>
+<pre><code class="hljs language-python">fname_spill_from_registers = <span class="hljs-string">&quot;flash_attention_spilling_from_registers&quot;</span>
+module_spilling_from_registers = get_loaded_cuda_module(fname_spill_from_registers)
+O_cuda_spilling, L_cuda_spilling = <span class="hljs-built_in">getattr</span>(module_spilling_from_registers, fname_spill_from_registers)(Q, K, V)
+check_close(O_cuda_spilling, O_expected, L_cuda_spilling, L_expected)
+</code></pre>
+<p>校验输出：<code>O: 6.4075e-07</code>，<code>L: 1.9073e-06</code>。</p>
+<hr>
+<h2 id="6-性能基准测试与-ptx-nsight-compute-剖析">6. 性能基准测试与 PTX / Nsight Compute 剖析</h2>
+<p>笔记本在 <strong>NVIDIA A10G</strong>（PyTorch 2.6.0, CUDA 12.6, cuDNN 91001）上对标准注意力、PyTorch SDPA 各类后端、自定义无溢出核函数与寄存器溢出核函数进行了系统对比。</p>
+<h3 id="61-pytorch-sdpa-不同后端对比小矩阵-nout32-ninp32-d128">6.1 PyTorch SDPA 不同后端对比（小矩阵 <code>N_out=32, N_inp=32, d=128</code>）</h3>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Benchmark first the different backends for scaled_dot_product_attention</span>
+<span class="hljs-comment"># Note not much diference between different backends for a small tensor. </span>
+<span class="hljs-keyword">from</span> torch.nn.attention <span class="hljs-keyword">import</span> sdpa_kernel, SDPBackend
+N_out, N_inp = <span class="hljs-number">32</span>, <span class="hljs-number">32</span>
+Q, K, V, _, _, _ = get_test_tensors(N_inp=N_inp, N_out=N_out, d=d)
+Qhalf, Khalf, Vhalf = Q.to(torch.float16), K.to(torch.float16), V.to(torch.float16)
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">run_sdpa_with_backend</span>(<span class="hljs-params">Q, K, V, backend</span>):
+    <span class="hljs-keyword">with</span> sdpa_kernel(backends=backend):
+        torch.nn.functional.scaled_dot_product_attention(
+            Q.unsqueeze(<span class="hljs-number">0</span>).unsqueeze(<span class="hljs-number">0</span>), 
+            K.unsqueeze(<span class="hljs-number">0</span>).unsqueeze(<span class="hljs-number">0</span>), 
+            V.unsqueeze(<span class="hljs-number">0</span>).unsqueeze(<span class="hljs-number">0</span>),
+        )
+    torch.cuda.synchronize()
+<span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;\n\n**********\nDimensions: <span class="hljs-subst">{N_out=}</span>, <span class="hljs-subst">{N_inp=}</span>, <span class="hljs-subst">{d=}</span>&quot;</span>)
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;\nExplicit softmax(Q @ K.T * scaling) @ V&quot;</span>)
+%timeit torch.softmax(Q @ K.T * scaling, dim=-<span class="hljs-number">1</span>) @ V; torch.cuda.synchronize()
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;\nBackend: None&quot;</span>)
+%timeit torch.nn.functional.scaled_dot_product_attention(Q, K, V)
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;\nBackend: EFFICIENT_ATTENTION&quot;</span>)
+%timeit run_sdpa_with_backend(Q, K, V, backend=SDPBackend.EFFICIENT_ATTENTION)
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;\nBackend: FLASH_ATTENTION (f16)&quot;</span>)
+%timeit run_sdpa_with_backend(Qhalf, Khalf, Vhalf, backend=SDPBackend.FLASH_ATTENTION)
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;\nBackend: CUDNN_ATTENTION (f16)&quot;</span>)
+%timeit run_sdpa_with_backend(Qhalf, Khalf, Vhalf, backend=SDPBackend.CUDNN_ATTENTION)
+</code></pre>
+<p>NVIDIA A10G 实测结果（$N_{\text{out}} = 32, N_{\text{inp}} = 32, d = 128$）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>实现 / SDPA 后端</th>
+<th>数据类型</th>
+<th>实测耗时（<code>%timeit</code>）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>显式 <code>softmax(Q @ K.T * scaling) @ V</code></td>
+<td>FP32</td>
+<td><code>64.9 μs ± 227 ns</code></td>
+</tr>
+<tr>
+<td><code>scaled_dot_product_attention</code>（默认后端）</td>
+<td>FP32</td>
+<td><code>86.7 μs ± 176 ns</code></td>
+</tr>
+<tr>
+<td><code>SDPBackend.EFFICIENT_ATTENTION</code></td>
+<td>FP32</td>
+<td><code>69.1 μs ± 426 ns</code></td>
+</tr>
+<tr>
+<td><code>SDPBackend.FLASH_ATTENTION</code></td>
+<td>FP16</td>
+<td><code>70.4 μs ± 438 ns</code></td>
+</tr>
+<tr>
+<td><code>SDPBackend.CUDNN_ATTENTION</code></td>
+<td>FP16</td>
+<td><code>102 μs ± 34 μs</code></td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="62-pytorch-sdpa-vs-自定义核函数-vs-寄存器溢出版本">6.2 PyTorch SDPA vs 自定义核函数 vs 寄存器溢出版本</h3>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Check now run against </span>
+<span class="hljs-keyword">for</span> N_inp, N_out <span class="hljs-keyword">in</span> TEST_DIMS:
+    Q, K, V, _, _, _ = get_test_tensors(N_inp, N_out, d)
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;\n\n**********\nDimensions: <span class="hljs-subst">{N_out=}</span>, <span class="hljs-subst">{N_inp=}</span>, <span class="hljs-subst">{d=}</span>&quot;</span>)
+    torch.cuda.synchronize()
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;\n- Torch scaled_dot_product_attention&quot;</span>)
+    %timeit torch.nn.functional.scaled_dot_product_attention(Q, K, V); torch.cuda.synchronize()
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;\n- Custom Flash Attention&quot;</span>)
+    %timeit <span class="hljs-built_in">getattr</span>(module, fname)(Q, K, V); torch.cuda.synchronize()
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;\n- Custom Flash Attention: spill from registers&quot;</span>)
+    %timeit <span class="hljs-built_in">getattr</span>(module_spilling_from_registers, fname_spill_from_registers)(Q, K, V); torch.cuda.synchronize()
+</code></pre>
+<p>NVIDIA A10G 实测汇总表（$d = 128$，FP32）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>矩阵尺寸 $(N_{\text{out}}, N_{\text{inp}})$</th>
+<th>Torch SDPA</th>
+<th>自定义 <code>flash_attention</code></th>
+<th>自定义 <code>spilling_from_registers</code></th>
+<th>溢出相对无溢出降速倍数</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>(32, 32)</code></td>
+<td><code>110 μs ± 397 ns</code></td>
+<td><strong><code>40.1 μs ± 352 ns</code></strong></td>
+<td><code>313 μs ± 717 ns</code></td>
+<td><strong>7.8× 变慢</strong></td>
+</tr>
+<tr>
+<td><code>(64, 128)</code></td>
+<td><code>111 μs ± 657 ns</code></td>
+<td><strong><code>77.2 μs ± 374 ns</code></strong></td>
+<td><code>2.26 ms ± 1.2 μs</code></td>
+<td><strong>29.3× 变慢</strong></td>
+</tr>
+<tr>
+<td><code>(512, 512)</code></td>
+<td><strong><code>115 μs ± 507 ns</code></strong></td>
+<td><code>232 μs ± 739 ns</code></td>
+<td><code>70.7 ms ± 9.33 μs</code></td>
+<td><strong>304.7× 变慢</strong></td>
+</tr>
+<tr>
+<td><code>(512, 1024)</code></td>
+<td><strong><code>115 μs ± 623 ns</code></strong></td>
+<td><code>432 μs ± 713 ns</code></td>
+<td><code>141 ms ± 6.16 μs</code></td>
+<td><strong>326.4× 变慢</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>关键现象总结：</p>
+<ul>
+<li>在小张量尺寸（如 <code>32 × 32</code> 与 <code>64 × 128</code>）上，自定义核函数执行开销甚至低于 PyTorch SDPA（受启动与调度开销主导）；</li>
+<li>随着矩阵增大（<code>512 × 512</code> 及以上），教学版手写核函数因未充分利用 Tensor Core 与片上指令级并行而逐渐落后于高度优化的 PyTorch SDPA；</li>
+<li>寄存器溢出版本在所有尺寸下都显著慢于无溢出版本和 PyTorch SDPA。</li>
+</ul>
+<h3 id="63-ptx-汇编与-nsight-compute-寄存器溢出诊断">6.3 PTX 汇编与 Nsight Compute 寄存器溢出诊断</h3>
+<p>通过以下命令生成 PTX 汇编并使用 Nsight Compute 采集性能计数器：</p>
+<pre><code class="hljs language-bash"><span class="hljs-comment"># Get ptx files or use https://godbolt.org/</span>
+nvcc -<span class="hljs-built_in">ptx</span> flash_attention.cu -o flash_attention.ptx
+nvcc -<span class="hljs-built_in">ptx</span> flash_attention_spilling_from_registers.cu -o flash_attention_spilling_from_registers.ptx
+
+<span class="hljs-comment"># Get ncu metrics</span>
+nvcc -O3 -o test_attention main.cu flash_attention.cu flash_attention_spilling_from_registers.cu
+ncu ./test_attention
+</code></pre>
+<p><strong>PTX 对比</strong>：在溢出版本（<code>flash_attention_spilling_from_registers.cu</code>）编译产出的 PTX 中，可直接观察到编译器分配了一块 8,320 字节的局部内存（<code>.local</code>）：</p>
+<pre><code class="hljs">.local .align 16 .b8 	__local_depot0[8320];
+</code></pre>
+<p>这里的 <code>8320</code> 字节精确对应线程内声明的三个局部数组：</p>
+<pre><code class="hljs">float l_i[B_r];       // 16 * 4 = 64 B
+float m_i[B_r];       // 16 * 4 = 64 B
+float O_i[B_r][d];    // 16 * 128 * 4 = 8192 B
+                      // 合计 = 8320 B
+</code></pre>
+<p><strong>Nsight Compute 指标对比</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>指标（Metric）</th>
+<th>溢出核函数（<code>flash_attention_spilling_from_registers_k</code>）</th>
+<th>无溢出核函数（<code>flash_attention_k</code>）</th>
+<th>差异分析</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Duration（耗时）</strong></td>
+<td><strong>13.02 ms</strong></td>
+<td><strong>2.10 ms</strong></td>
+<td>溢出版本慢约 <strong>6×</strong></td>
+</tr>
+<tr>
+<td><strong>Compute (SM) Throughput</strong></td>
+<td><strong>0.26%</strong></td>
+<td><strong>1.20%</strong></td>
+<td>无溢出版本计算吞吐高约 <strong>5×</strong></td>
+</tr>
+<tr>
+<td><strong>L2 Cache Throughput</strong></td>
+<td><strong>1.71%</strong></td>
+<td><strong>0.56%</strong></td>
+<td>溢出版本触发大量 L2 缓存访问（<code>.local</code> 溢出流量）</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="7-使用-cuda-pythonnvrtc-driver-api编译与发射核函数">7. 使用 <code>cuda-python</code>（NVRTC + Driver API）编译与发射核函数</h2>
+<p>安装依赖：<code>conda install conda-forge::cuda-python</code>。以下完整代码展示如何在纯 Python 中绕过 PyTorch C++ 扩展编译链，直接调用 NVRTC 将 <code>flash_attention.cu</code> 编译为 PTX，并通过 CUDA Driver API（<code>cuModuleLoadData</code> / <code>cuLaunchKernel</code>）打包参数指针并启动核函数：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Create program</span>
+<span class="hljs-keyword">from</span> cuda <span class="hljs-keyword">import</span> cuda, nvrtc
+
+cuda_src_path = <span class="hljs-string">f&quot;./flash_attention.cu&quot;</span>
+cuda_src = Path(cuda_src_path).read_text()
+
+N_inp = <span class="hljs-number">32</span>
+N_out = <span class="hljs-number">32</span>
+d = <span class="hljs-number">128</span>
+B_r, B_c = <span class="hljs-number">8</span>, <span class="hljs-number">32</span>
+T_r = (N_out + B_r -<span class="hljs-number">1</span>) // B_r
+T_c = (N_inp + B_r -<span class="hljs-number">1</span>) // B_c
+Q, K, V, scale_factor, O_expected, L_expected = get_test_tensors(N_inp, N_out, d)
+
+err, prog = nvrtc.nvrtcCreateProgram(<span class="hljs-built_in">str</span>.encode(cuda_src), <span class="hljs-string">b&quot;flash_attention.cu&quot;</span>, <span class="hljs-number">0</span>, [], [])
+
+<span class="hljs-comment"># Compile program</span>
+<span class="hljs-built_in">min</span>, maj = torch.cuda.get_device_capability()
+opts = [
+    <span class="hljs-string">f&quot;--gpu-architecture=compute_<span class="hljs-subst">{<span class="hljs-built_in">min</span>}</span><span class="hljs-subst">{maj}</span>&quot;</span>.encode(), 
+    <span class="hljs-string">&quot;--device-as-default-execution-space&quot;</span>.encode(),
+    <span class="hljs-string">&quot;--std=c++14&quot;</span>.encode()]
+err, = nvrtc.nvrtcCompileProgram(prog, <span class="hljs-built_in">len</span>(opts), opts)
+
+<span class="hljs-built_in">print</span>(err)
+
+<span class="hljs-comment"># Get PTX from compilation</span>
+err, ptxSize = nvrtc.nvrtcGetPTXSize(prog)
+ptx = <span class="hljs-string">b&quot; &quot;</span> * ptxSize
+err, = nvrtc.nvrtcGetPTX(prog, ptx)
+<span class="hljs-built_in">print</span>(err)
+
+err, logSize = nvrtc.nvrtcGetProgramLogSize(prog)
+log = <span class="hljs-string">b&quot; &quot;</span> * logSize
+err, = nvrtc.nvrtcGetProgramLog(prog, log)
+<span class="hljs-built_in">print</span>(log.decode())
+<span class="hljs-comment"># print(ptx.decode())</span>
+
+<span class="hljs-comment"># Load PTX as module data and retrieve function</span>
+err, module = cuda.cuModuleLoadData(ptx)
+<span class="hljs-built_in">print</span>(err)
+err, kernel = cuda.cuModuleGetFunction(module, <span class="hljs-string">b&quot;flash_attention_k&quot;</span>)
+<span class="hljs-built_in">print</span>(err, kernel)
+
+<span class="hljs-comment"># Allocate tensors</span>
+<span class="hljs-comment"># S3 = torch.zeros(N_out, N_out, device=&quot;cuda&quot;)</span>
+O_cuda_py = torch.zeros(N_out, d, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+L_cuda_py = torch.zeros(N_out, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+
+<span class="hljs-comment"># To quote the official tutorial: (https://nvidia.github.io/cuda-python/overview.html)</span>
+<span class="hljs-comment"># The following code example is not intuitive</span>
+<span class="hljs-comment"># Subject to change in a future release</span>
+
+int_args = torch.tensor([<span class="hljs-number">0</span>, T_r, T_c], dtype=torch.int32)
+float_args = torch.tensor([scale_factor], dtype=torch.float32)
+ptr_args = torch.tensor([i.data_ptr() <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> (O_cuda_py, L_cuda_py, Q, K, V)], dtype=torch.uint64)
+
+args = torch.tensor([
+    *(i.data_ptr() <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> ptr_args),
+    *(i.data_ptr() <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> float_args),
+    *(i.data_ptr() <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> int_args)], dtype=torch.uint64)
+
+args
+</code></pre>
+<p>发射核函数并检验数值误差与耗时：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">fn</span>():
+    err = cuda.cuLaunchKernel(
+        kernel,
+        T_r,  <span class="hljs-comment"># grid x dim</span>
+        <span class="hljs-number">1</span>,  <span class="hljs-comment"># grid y dim</span>
+        <span class="hljs-number">1</span>,  <span class="hljs-comment"># grid z dim</span>
+        <span class="hljs-number">128</span>,  <span class="hljs-comment"># block x dim</span>
+        <span class="hljs-number">8</span>,  <span class="hljs-comment"># block y dim</span>
+        <span class="hljs-number">1</span>,  <span class="hljs-comment"># block z dim</span>
+        <span class="hljs-number">0</span>,  <span class="hljs-comment"># dynamic shared memory</span>
+        torch.cuda.current_stream().stream_id,  <span class="hljs-comment"># stream</span>
+        args.data_ptr(),  <span class="hljs-comment"># kernel arguments</span>
+        <span class="hljs-number">0</span>,  <span class="hljs-comment"># extra (ignore)</span>
+    )
+
+fn()
+
+(O_cuda_py - O_expected).<span class="hljs-built_in">abs</span>().<span class="hljs-built_in">max</span>()
+</code></pre>
+<pre><code class="hljs language-python"><span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;\n\n**********\nDimensions: <span class="hljs-subst">{N_out=}</span>, <span class="hljs-subst">{N_inp=}</span>, <span class="hljs-subst">{d=}</span>&quot;</span>)
+torch.cuda.synchronize()
+<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;\n- Custom Flash Attention: Cuda-python&quot;</span>)
+%timeit fn(); torch.cuda.synchronize()
+</code></pre>
+<p>实测结果：</p>
+<ul>
+<li>最大绝对误差：<code>tensor(4.9174e-07, device='cuda:0')</code>；</li>
+<li><code>N_out=32, N_inp=32, d=128</code> 实测耗时：<strong><code>28.3 μs ± 205 ns</code></strong>（较通过 PyTorch C++ 扩展调用时的 <code>40.1 μs</code> 进一步削减了约 <code>11.8 μs</code> 的框架调度与输出张量分配开销）。</li>
+</ul>
+<hr>
+<h2 id="8-借助-thunder-将自定义核函数接入-pytorch-sdpa">8. 借助 <code>Thunder</code> 将自定义核函数接入 PyTorch <code>SDPA</code></h2>
+<p><a href="https://lightning.ai/docs/thunder/latest/fundamentals/installation.html">Thunder</a> 允许以极简方式创建自定义 <code>OperatorExecutor</code>，将上述 <code>cuda-python</code> 启动的核函数注册为算子，并挂接到 <code>thunder.torch.scaled_dot_product_attention</code> 的执行变换（<code>execution_transform</code>）中：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> thunder
+
+attn_ex = thunder.extend.OperatorExecutor(<span class="hljs-string">&#x27;attn_ex&#x27;</span>, version=<span class="hljs-number">0.01</span>)
+thunder.add_default_executor(attn_ex)
+
+<span class="hljs-comment"># [attn_ex, attn_ex, sdpa, nvfuser]</span>
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">my_attn_impl</span>(<span class="hljs-params">query, key, value, scale</span>):
+    n_out, d = query.shape
+
+    <span class="hljs-comment"># S3 = torch.zeros(N_out, N_out, device=&quot;cuda&quot;)</span>
+    O3 = torch.zeros(N_out, d, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+    L3 = torch.zeros(N_out, device=<span class="hljs-string">&quot;cuda&quot;</span>)
+
+    B_c = <span class="hljs-number">16</span>
+    B_r = <span class="hljs-number">16</span>
+    T_c = (N_inp + B_c - <span class="hljs-number">1</span>) // B_c
+    T_r = (N_out + B_r - <span class="hljs-number">1</span>) // B_r
+
+    int_args = torch.tensor([N_out, T_r, T_c], dtype=torch.int32)
+    float_args = torch.tensor([scale_factor], dtype=torch.float32)
+    ptr_args = torch.tensor([i.data_ptr() <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> (O3, L3, key, query, value)], dtype=torch.uint64)
+
+    args = torch.tensor([
+        *(i.data_ptr() <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> ptr_args),
+        *(i.data_ptr() <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> float_args),
+        *(i.data_ptr() <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> int_args)], dtype=torch.uint64
+    )
+
+    err, _ = cuda.cuLaunchKernel(
+        kernel,
+        T_r,  <span class="hljs-comment"># grid x dim</span>
+        <span class="hljs-number">1</span>,  <span class="hljs-comment"># grid y dim</span>
+        <span class="hljs-number">1</span>,  <span class="hljs-comment"># grid z dim</span>
+        <span class="hljs-number">32</span>, <span class="hljs-comment"># block x dim</span>
+        <span class="hljs-number">32</span>, <span class="hljs-comment"># block y dim</span>
+        <span class="hljs-number">1</span>,  <span class="hljs-comment"># block z dim</span>
+        <span class="hljs-number">0</span>,  <span class="hljs-comment"># dynamic shared memory</span>
+        torch.cuda.current_stream().stream_id,  <span class="hljs-comment"># stream</span>
+        args.data_ptr(),  <span class="hljs-comment"># kernel arguments</span>
+        <span class="hljs-number">0</span>,  <span class="hljs-comment"># extra (ignore)</span>
+    )
+    <span class="hljs-keyword">assert</span> err == cuda.CUresult.CUDA_SUCCESS, err
+    <span class="hljs-keyword">return</span> O3, L3
+</code></pre>
+<p>定义算子元信息（<code>meta</code>）并注册到 <code>attn_ex</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment">## Register our implementation as an operator</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">my_attn_meta</span>(<span class="hljs-params">query, key, value, scale</span>):
+    <span class="hljs-keyword">return</span> thunder.TensorProxy(like=query), thunder.TensorProxy(like=query, shape=(query.shape[:-<span class="hljs-number">1</span>],))
+
+my_attn = attn_ex.register_operator(<span class="hljs-string">&#x27;my_attn&#x27;</span>, meta=my_attn_meta, fn=my_attn_impl)
+</code></pre>
+<p>编写适用条件检查器（<code>checker</code>）与图改写变换（<code>execution_transform</code>），挂载至 <code>thunder.torch.scaled_dot_product_attention</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">my_attn_checker</span>(<span class="hljs-params">query, key, value, attn_mask=<span class="hljs-literal">None</span>, dropout_p=<span class="hljs-number">0.0</span>, is_causal=<span class="hljs-literal">False</span>, scale=<span class="hljs-literal">None</span></span>):
+    <span class="hljs-keyword">if</span> attn_mask <span class="hljs-keyword">is</span> <span class="hljs-keyword">not</span> <span class="hljs-literal">None</span> <span class="hljs-keyword">or</span> dropout_p == <span class="hljs-number">0.0</span> <span class="hljs-keyword">or</span> is_causal:
+        <span class="hljs-keyword">return</span> <span class="hljs-literal">False</span>
+    <span class="hljs-keyword">if</span> <span class="hljs-built_in">len</span>(query.shape) &gt; <span class="hljs-number">2</span>:
+            <span class="hljs-keyword">return</span> (query.device.device_type == thunder.devices.DeviceType.CUDA <span class="hljs-keyword">and</span>
+                key.device == query.device <span class="hljs-keyword">and</span>
+                value.device == query.device)
+    <span class="hljs-keyword">return</span> <span class="hljs-literal">False</span>
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">my_attn_transform</span>(<span class="hljs-params">query, key, value, attn_masks=<span class="hljs-literal">None</span>, dropout_p=<span class="hljs-number">0.0</span>, is_causal=<span class="hljs-literal">False</span>, scale=<span class="hljs-literal">None</span></span>):
+    <span class="hljs-keyword">if</span> scale <span class="hljs-keyword">is</span> <span class="hljs-literal">None</span>:
+        scale = query.size(-<span class="hljs-number">1</span>) ** -<span class="hljs-number">0.5</span>
+    out = my_attn(query, key, value, scale)
+    <span class="hljs-keyword">return</span> out[<span class="hljs-number">0</span>]
+
+attn_ex.register_implementation(thunder.torch.scaled_dot_product_attention, checker=my_attn_checker,
+                                  execution_transform=my_attn_transform)
+</code></pre>
+<p>使用 <code>thunder.jit</code> 编译运行并打印最终执行图 Trace：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">test_fn</span>(<span class="hljs-params">query, key, value</span>):
+        <span class="hljs-keyword">return</span> torch.nn.functional.scaled_dot_product_attention(query, key, value, is_causal=<span class="hljs-literal">False</span>)
+
+jfn = thunder.jit(test_fn)
+
+<span class="hljs-built_in">print</span>((jfn(Q, K, V).to(<span class="hljs-string">&quot;cpu&quot;</span>) - test_fn(Q.to(<span class="hljs-string">&quot;cpu&quot;</span>), K.to(<span class="hljs-string">&quot;cpu&quot;</span>), V.to(<span class="hljs-string">&quot;cpu&quot;</span>))).<span class="hljs-built_in">abs</span>().<span class="hljs-built_in">max</span>())
+<span class="hljs-built_in">print</span>(thunder.last_traces(jfn)[-<span class="hljs-number">1</span>])
+</code></pre>
+<p>实测输出最大误差为 <code>tensor(5.6624e-07)</code>，打印的执行 Trace（此时由于 <code>my_attn_checker</code> 中 <code>dropout_p == 0.0</code> 及 <code>len(query.shape) &gt; 2</code> 返回 <code>False</code>，Thunder 自动回退至 <code>torch.nn.functional.scaled_dot_product_attention</code>）如下：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Constructed by Unwrap the actual return value</span>
+<span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> torch.nn.functional
+<span class="hljs-keyword">from</span> thunder.executors.torchex <span class="hljs-keyword">import</span> no_autocast
+
+<span class="hljs-meta">@torch.no_grad()</span>
+<span class="hljs-meta">@no_autocast</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">computation</span>(<span class="hljs-params">query, key, value</span>):
+  <span class="hljs-comment"># query: &quot;cuda:0 f32[32, 128]&quot;</span>
+  <span class="hljs-comment"># key: &quot;cuda:0 f32[32, 128]&quot;</span>
+  <span class="hljs-comment"># value: &quot;cuda:0 f32[32, 128]&quot;</span>
+  t41 = torch.nn.functional.scaled_dot_product_attention(query, key, value, <span class="hljs-literal">None</span>, <span class="hljs-number">0.0</span>, <span class="hljs-literal">False</span>, scale=<span class="hljs-literal">None</span>)
+  <span class="hljs-keyword">return</span> (t41,)
+</code></pre>
+<hr>
+<h2 id="9-实验硬件与软件环境cuda-info">9. 实验硬件与软件环境（<code>Cuda info</code>）</h2>
+<pre><code class="hljs language-python">print_cuda_info()
+</code></pre>
+<p>笔记本完整运行环境快照：</p>
+<ul>
+<li><strong>PyTorch</strong>：<code>2.6.0</code> | <strong>CUDA</strong>：<code>12.6</code> | <strong>cuDNN</strong>：<code>91001</code></li>
+<li><strong>GPU</strong>：<code>NVIDIA A10G</code>（23,028 MiB VRAM，Driver <code>550.163.01</code>，300 W TDP）</li>
+</ul>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-009/"><span class="pager-dir">← 上一讲 (L09)</span><span class="pager-title">L09 Reductions 归约算子</span></a>
+        <a class="pager-card next" href="../lecture-013/"><span class="pager-dir">下一讲 (L13) →</span><span class="pager-title">L13 Ring Attention</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-flashattention-2-前向算法概述">1. FlashAttention-2 前向算法概述</a></li><li class="toc-h2"><a href="#2-通用测试工具与基准数据构建utils">2. 通用测试工具与基准数据构建（Utils）</a></li><li class="toc-h2"><a href="#3-pytorch-分块参考实现torch">3. PyTorch 分块参考实现（Torch）</a></li><li class="toc-h2"><a href="#4-numba-cuda-实现从全共享内存到寄存器分块">4. Numba CUDA 实现：从全共享内存到寄存器分块</a></li><li class="toc-h3"><a href="#41-第一版所有中间数组均置于共享内存flashattentionnumbaallsmem">4.1 第一版：所有中间数组均置于共享内存（flash_attention_numba_all_smem）</a></li><li class="toc-h3"><a href="#42-第二版将-milioi-迁入寄存器并跨-block-并行化">4.2 第二版：将 m_i、l_i、O_i 迁入寄存器并跨 Block 并行化</a></li><li class="toc-h2"><a href="#5-原生-cuda-c-完整源码实现">5. 原生 CUDA C++ 完整源码实现</a></li><li class="toc-h3"><a href="#51-无寄存器溢出核函数upstreamlecture012flashattentioncu">5.1 无寄存器溢出核函数：upstream/lecture_012/flash_attention.cu</a></li><li class="toc-h3"><a href="#52-寄存器溢出对照核函数upstreamlecture012flashattentionspillingfromregisterscu">5.2 寄存器溢出对照核函数：upstream/lecture_012/flash_attention_spilling_from_registers.cu</a></li><li class="toc-h3"><a href="#53-pytorch-扩展封装模板upstreamlecture012torchextensiontemplatecu">5.3 PyTorch 扩展封装模板：upstream/lecture_012/torch_extension_template.cu</a></li><li class="toc-h3"><a href="#54-独立-c-剖析驱动程序upstreamlecture012maincu">5.4 独立 C++ 剖析驱动程序：upstream/lecture_012/main.cu</a></li><li class="toc-h3"><a href="#55-在-notebook-中编译与校验-cuda-核函数">5.5 在 Notebook 中编译与校验 CUDA 核函数</a></li><li class="toc-h2"><a href="#6-性能基准测试与-ptx-nsight-compute-剖析">6. 性能基准测试与 PTX / Nsight Compute 剖析</a></li><li class="toc-h3"><a href="#61-pytorch-sdpa-不同后端对比小矩阵-nout32-ninp32-d128">6.1 PyTorch SDPA 不同后端对比（小矩阵 N_out=32, N_inp=32, d=128）</a></li><li class="toc-h3"><a href="#62-pytorch-sdpa-vs-自定义核函数-vs-寄存器溢出版本">6.2 PyTorch SDPA vs 自定义核函数 vs 寄存器溢出版本</a></li><li class="toc-h3"><a href="#63-ptx-汇编与-nsight-compute-寄存器溢出诊断">6.3 PTX 汇编与 Nsight Compute 寄存器溢出诊断</a></li><li class="toc-h2"><a href="#7-使用-cuda-pythonnvrtc-driver-api编译与发射核函数">7. 使用 cuda-python（NVRTC + Driver API）编译与发射核函数</a></li><li class="toc-h2"><a href="#8-借助-thunder-将自定义核函数接入-pytorch-sdpa">8. 借助 Thunder 将自定义核函数接入 PyTorch SDPA</a></li><li class="toc-h2"><a href="#9-实验硬件与软件环境cuda-info">9. 实验硬件与软件环境（Cuda info）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/widgets.js"></script>
+</body>
+</html>

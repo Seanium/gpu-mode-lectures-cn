@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 25: AMD ROCm Composable Kernel (CK) 架构解析 · 完整讲义版 · GPU MODE</title>
+  <meta name="description" content="Haocong Wang · CDNA/MI300 MFMA 矩阵核心、CK 张量坐标变换（Tensor Descriptor）与融合算子设计" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>完整讲义版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lecture-025/" class="">交互精学版</a>
+        <a href="./" class="active">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_025" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link active" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L25 · 完整讲义版</div>
+        <h1 class="chapter-title">Lecture 25: AMD ROCm Composable Kernel (CK) 架构解析</h1>
+        <p class="chapter-subtitle">Haocong Wang · CDNA/MI300 MFMA 矩阵核心、CK 张量坐标变换（Tensor Descriptor）与融合算子设计</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_025" target="_blank" rel="noopener">gpu-mode/lectures/lecture_025 ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lecture-025/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲由 AMD Composable Kernel 团队代表 <strong>Haocong Wang</strong> 主讲（课件致谢 <strong>Chao Liu</strong>，演讲日期：2024 年 7 月 20 日），系统阐述了 AMD ROCm 生态的核心高性能算子模板库 <strong>Composable Kernel（CK）</strong> 及其新一代 <strong>CK-Tile</strong> 编程范式。课程从现代 AI GPU（以 AMD Instinct MI300 系列 CDNA3 架构为例）的硬件复杂性出发，依次剖析了 CK 的四层模板架构、<strong>张量坐标变换原语（Coordinate Transformation Primitives）</strong>、<strong>Tile 级编程模型（Tile Programming）</strong>、<strong>Pipeline/Policy 分离式核函数定制机制</strong>，以及 <strong>ROCm Flash-Attention</strong> 的片上存储映射与生产生态落地。</p>
+<blockquote>
+<p><strong>原始课程资源（来自 <code>upstream/lecture_025/README.md</code>）</strong></p>
+<ul>
+<li><strong>主讲人</strong>：Haocong Wang（AMD Composable Kernel Team，Courtesy: Chao Liu） · <strong>日期</strong>：2024 年 7 月 20 日</li>
+<li><strong>演讲视频</strong>：<a href="https://youtu.be/-732zELVbpU?si=0VQpIBJM2Ml8Cf6c">YouTube — GPU MODE Lecture 25: Speaking Composable Kernel</a></li>
+<li><strong>开源仓库</strong>：<a href="https://github.com/ROCm/composable_kernel">ROCm/composable_kernel</a></li>
+<li><strong>原始幻灯片</strong>：<code>AMD_ROCm_Speaking_Composable_Kernel_July_20_2024.pdf</code>（共 24 页）</li>
+<li><strong>课堂演示源码</strong>：<a href="https://github.com/ROCm/composable_kernel/blob/ck_tile_toy/example/91_tile_program/flash_attention_fwd_impl.hpp">flash_attention_fwd_impl.hpp (<code>ck_tile_toy/example/91_tile_program</code>)</a></li>
+</ul>
+</blockquote>
+<hr>
+<h2 id="1-课程议程与背景为何榨干-gpu-算力如此困难slides-14">1. 课程议程与背景：为何榨干 GPU 算力如此困难（Slides 1–4）</h2>
+<p>演讲围绕四个核心议题展开（Slide 2）：</p>
+<ol>
+<li><strong>高 GPU 利用率的工程挑战（High GPU utilization is Challenging）</strong>；</li>
+<li><strong>Composable Kernel（CK）核心设计哲学与抽象体系</strong>；</li>
+<li><strong>基于 Pipeline 与 Policy 的核函数定制机制（Kernel customization）</strong>；</li>
+<li><strong>ROCm Flash-Attention 架构解析与生态影响（Impact）</strong>。</li>
+</ol>
+<h3 id="11-amd-mi300-系列处理器微架构总览slide-3">1.1 AMD MI300 系列处理器微架构总览（Slide 3）</h3>
+<p>幻灯片第 3 页给出了 <strong>AMD Instinct MI300 Series Processor</strong> 的完整硬件系统框图，直观揭示了在现代 CDNA 架构 GPU 上编写高利用率算子所需面对的底层硬件层次：</p>
+<pre><code class="hljs language-text">+-----------------------+       MMIO ACCESS
+|       Host CPU        |------------------------+
+| Host Application      |                        |
+| Compute Driver        |                        v
++-----------+-----------+    +------------------------------------------------------------------------+
+            |                |                        MI300 Series Processor                          |
+            v                |                                                                        |
++-----------------------+    |  +----+  +-----------+  +---------------+     +---------------------+  |
+|     System Memory     |&lt;--&gt;|  |    |  |           |-&gt;|Command        |----&gt;| Ultra-Threaded      |  |
+| - Commands            |    |  |    |  |           |  |Processors     |     | Dispatch Processor  |  |
+| - Instructions/Consts |    |  |    |  |  L2 RW    |  +---------------+     +----------+----------+  |
+| - Inputs &amp; Outputs    |    |  |DMAs|  |  Cache    |        ^                          |             |
++-----------------------+    |  |    |  |           |        |        +-----------------+----------+  |
+                             |  | &amp;  |  +-----+-----+        |        |                 |          |  |
++-----------------------+    |  |Mem |        |              |        v                 v          v  |
+|    Device Memory *    |&lt;--&gt;|  |Ctrl|  +-----+-----+  +-----+-------------------------------------+  |
+| - Commands            |    |  |    |  |  L1 RW    |  | +---------------------------------------+ |  |
+| - Instructions/Consts |    |  |    |  |  Cache    |  | | Compute Unit (CU)                     | |  |
+| - Inputs &amp; Outputs    |    |  |    |  |           |  | | [LDS] [vGPR/vALU]x4 [sGPR/sALU] [PC]  | |  |
+| - Return Buffers      |    |  |    |  +-----+-----+  | +---------------------------------------+ |  |
+| - Private Data        |    |  |    |        |        | | Compute Unit (CU)  ...   [DPP Array]  | |  |
++-----------------------+    |  |    |  +-----+-----+  | | [LDS] [vGPR/vALU]x4 [sGPR/sALU] [PC]  | |  |
+                             |  |    |  |Global Wave|  | +---------------------------------------+ |  |
+                             |  |    |  |   Sync    |  | +------------------+  +-----------------+ |  |
+                             |  |    |  +-----------+  | |  Constant Cache  |  |Instruction Cache| |  |
+                             |  +----+                 | +------------------+  +-----------------+ |  |
+                             +------------------------------------------------------------------------+
+</code></pre>
+<p>从微架构视角拆解，AMD CDNA（计算数据中心架构，如 MI250/MI300）与 RDNA（图形/计算架构）的核心执行资源包括：</p>
+<ul>
+<li><strong>计算单元（Compute Unit, CU）与工作组处理器（Workgroup Processor, WGP）</strong>：每个 CU 内含 4 个独立 SIMD 执行单元，调度宽度为 <strong>Wavefront 64</strong>（CDNA 系列固定为 64 线程一个 Wavefront；RDNA 系列支持 Wave32/Wave64）。在 RDNA 及部分统一文档语境中也以 <strong>WGP</strong> 组织成对 CU 并共享片上资源。</li>
+<li><strong>多类型寄存器文件</strong>：
+<ul>
+<li><strong>VGPR（Vector General Purpose Registers）</strong>：每个线程独享的 32-bit 向量寄存器，供给 VALU（向量算术逻辑单元）与矩阵指令；</li>
+<li><strong>AGPR（Accumulator General Purpose Registers）</strong>：CDNA 架构专设的累加器寄存器文件，直接为矩阵核心累加器提供高带宽存储，缓解 VGPR 压力；</li>
+<li><strong>SGPR（Scalar General Purpose Registers）</strong>：整个 Wavefront 共享的标量寄存器，供给 SALU（标量 ALU）处理循环变量、基址指针与统一控制流。</li>
+</ul>
+</li>
+<li><strong>异构计算单元</strong>：除了常规 <strong>VALU</strong>（Vector ALU）与 <strong>SALU</strong>（Scalar ALU）外，还包含用于 Wavefront 内跨 Lane 数据交换的 <strong>DPP（Data Parallel Primitives）阵列</strong>，以及承担低精度矩阵乘累加（GEMM）核心算力的 <strong>Matrix Cores（MFMA / XDLOPS 指令引擎）</strong>。</li>
+<li><strong>多级存储层次</strong>：片外高带宽显存（Global Memory / HBM）→ 芯片级 <strong>L2 RW Cache</strong> → CU 级 <strong>L1 RW Cache</strong> → 软件显式管理的片上共享内存 <strong>LDS（Local Data Share）</strong> → 寄存器文件（VGPR / AGPR / SGPR），辅以只读 <strong>Constant Cache</strong> 与 <strong>Instruction Cache</strong>，以及 <strong>Global Wave Sync</strong> 与 <strong>Ultra-Threaded Dispatch Processor</strong>。</li>
+</ul>
+<h3 id="12-将自定义-ai-负载映射到-gpu-的三大核心挑战slide-4">1.2 将自定义 AI 负载映射到 GPU 的三大核心挑战（Slide 4）</h3>
+<p>将不断演进的自定义 AI 算子高效映射到上述硬件，面临三方面根本性挑战：</p>
+<ol>
+<li><strong>GPU 编程模型的高度复杂性（Complexity of GPU programming model）</strong>：
+<ul>
+<li>复杂的存储层次：Global Memory、Shared Memory（LDS）、Register File（VGPR/AGPR/SGPR）及多级缓存（L1/L2/Infinity Cache）；</li>
+<li>多样化的计算单元：VALU、DPP、Matrix Cores（MFMA）各有严苛的指令吞吐、数据排布与延迟隐藏约束；</li>
+<li>硬件架构快速迭代：每一代芯片（CDNA1 → CDNA2 → CDNA3 / RDNA3）的指令、带宽比与片上容量都在变化，普通开发者极难持续手工调优并榨干硬件峰值性能。</li>
+</ul>
+</li>
+<li><strong>高度可定制化的机器学习算法（Highly customizable algorithms）</strong>：
+<ul>
+<li>CNN 等算子涉及高维张量、非规则图像尺寸与复杂的多维索引映射（步长、空洞、填充、分组）；</li>
+<li>融合算子（Fused Kernels），典型如 <strong>Flash-Attention</strong>，需要在单个核函数内部无缝串联多个矩阵乘、归约（<code>rowmax</code>/<code>rowsum</code>）、逐元素变换与在线数值重缩放；</li>
+<li>机器学习算法快速演进，催生了大量非标准定制算子需求。</li>
+</ul>
+</li>
+<li><strong>开发者生产力瓶颈（Developer productivity）</strong>：
+<ul>
+<li>开发者迫切需要一套既支持快速原型迭代与自定义扩展，又能在 GPU 上交付厂商级（Vendor-optimized）极限性能的编程基础设施。</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h2 id="2-composable-kernelck架构与设计哲学slides-57">2. Composable Kernel（CK）架构与设计哲学（Slides 5–7）</h2>
+<h3 id="21-四层倒金字塔软件架构slide-5">2.1 四层倒金字塔软件架构（Slide 5）</h3>
+<p>Composable Kernel 通过严格分层的 C++ 模板体系，在<strong>硬件可移植性（Hardware Portability）</strong>、<strong>算子可扩展性（Operator Extendability）</strong>与<strong>极限性能挖掘（Extract More Performance）</strong>之间建立清晰的职责边界：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">层级（自顶向下）</th>
+<th style="text-align:left">模块名称</th>
+<th style="text-align:left">硬件依赖性</th>
+<th style="text-align:left">核心能力与定位</th>
+<th style="text-align:left">面向用户角色</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Layer 1（顶层）</strong></td>
+<td style="text-align:left"><strong>Client APIs</strong></td>
+<td style="text-align:left">Hardware Independent</td>
+<td style="text-align:left">提供预编译高性能核函数的 C++ API 及（规划中的）Python API</td>
+<td style="text-align:left">ML 系统专家（ML System Experts）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Layer 2</strong></td>
+<td style="text-align:left"><strong>Instantiated Kernels and Invokers</strong></td>
+<td style="text-align:left">Hardware Independent</td>
+<td style="text-align:left">实例化任意逐点激活/归约函数、任意数据类型（FP16/BF16/FP8/INT8/FP32）、任意张量内存布局</td>
+<td style="text-align:left">ML 系统专家 &amp; ML 内核专家</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Layer 3</strong></td>
+<td style="text-align:left"><strong>Templated Kernels and Invokers</strong></td>
+<td style="text-align:left">Mostly Hardware Independent</td>
+<td style="text-align:left">融合与非融合 ML 核函数模板（<code>Conv</code>/<code>GEMM</code>/<code>Reduction</code>、<code>Attention</code>、<code>GEMM/Conv + GEMM/Conv</code> 等）</td>
+<td style="text-align:left">ML 系统专家 &amp; ML 内核专家</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Layer 4（底层）</strong></td>
+<td style="text-align:left"><strong>Templated Tile Operators</strong></td>
+<td style="text-align:left">Hardware Dependent</td>
+<td style="text-align:left">最基础的 Tile 级模板算子原语（Tile 级 <code>GEMM</code> / <code>Reduction</code> / <code>Data Transfer</code>），直接对接底层硬件指令（MFMA、向量访存、LDS）</td>
+<td style="text-align:left">ML 内核专家（ML Kernel Experts）</td>
+</tr>
+</tbody>
+</table></div>
+<p>越往底层走，代码越贴近特定 AMDGPU 微架构以榨取更高性能；越往顶层走，接口越具硬件无关性与算子组合灵活性。</p>
+<h3 id="22-核心设计哲学slide-6">2.2 核心设计哲学（Slide 6）</h3>
+<p>CK 的设计遵循三大核心原则（<strong>3P 范式：Performance, Productivity &amp; Portability</strong>）：</p>
+<ul>
+<li><strong>系统化与自完备（Systematic &amp; Self-sufficient）</strong>：构建统一的编程范式，支持所有张量算子、表达所有底层优化技术，并对全部硬件细节进行系统抽象；</li>
+<li><strong>可组合与可复用（Composable &amp; Reusable coding components）</strong>：将算子拆解为正交的基础构件，通过编译期组合消除重复造轮子；</li>
+<li><strong>用户生产力与厂商级性能兼得</strong>：通过优化的分层 C++ 模板 API，让上层开发者直接复用 AMD 工程师深度调优的高性能底层代码。</li>
+</ul>
+<h3 id="23-ck-的两大核心抽象与算子自底向上组合树slide-7">2.3 CK 的两大核心抽象与算子自底向上组合树（Slide 7）</h3>
+<p>Slide 7 展示了 CK 如何仅凭<strong>三大底层 Tile 算子</strong>叠加<strong>张量坐标变换原语</strong>，自底向上构造出整个深度学习算子宇宙：</p>
+<pre><code class="hljs language-text">+------------------------------------------------------------------------------+
+|                            Fused Kernels (融合核函数)                         |
+|  GEMM/Conv + Pointwise | GEMM/Conv + Reduction | GEMM/Conv + GEMM/Conv | FMHA|
++------------------------------------------------------------------------------+
+               ^                       ^                        ^
++--------------+---------+ +-----------+----------+ +-----------+--------------+
+| N-d Tensor Contraction | | Pooling,             | | Im2Col/Col2Im, Permute,  |
+| Convolution            | | Normalization,Softmax| | Depth2Space, Swizzle,Bcast|
++--------------+---------+ +-----------+----------+ +-----------+--------------+
+               ^                       ^                        ^
++--------------+---------+ +-----------+----------+ +-----------+--------------+
+|          GEMM          | |      Reduction       | |    Tensor Copy/Atomic    |
++--------------+---------+ +-----------+----------+ +-----------+--------------+
+               \                       |                       /
+                \                      |                      /
++------------------------------------------------------------------------------+
+|              Tensor Coordinate Transformation Primitives (坐标变换原语)        |
++------------------------------------------------------------------------------+
+               ^                       ^                        ^
+   +-----------+-------+   +-----------+-------+    +-----------+-------+
+   | Tile Level &quot;GEMM&quot; |   |Tile Level &quot;Reduce&quot;|    |Tile Level&quot;Transfer&quot;|
+   |     Operator      |   |     Operator      |    |     Operator      |
+   +-------------------+   +-------------------+    +-------------------+
+</code></pre>
+<p>整个体系建立在两大正交支柱之上：</p>
+<ol>
+<li><strong>Coordinate Transformation Primitives（坐标变换原语）</strong>：在编译期完成多维逻辑索引到物理偏移的映射，从根本上<strong>降低算法复杂度</strong>（例如将高维卷积、带填充/空洞的图像视图、Swizzle 布局统一归约为标准 2D GEMM 与连续搬运）。</li>
+<li><strong>Tile Programming（Tile 级编程）</strong>：在块/分片粒度上暴露符合数学直觉的张量数据结构与算子接口，提供<strong>直观且高生产力的编程体验</strong>。</li>
+</ol>
+<hr>
+<h2 id="3-张量坐标变换原语coordinate-transformation-primitivesslides-89">3. 张量坐标变换原语（Coordinate Transformation Primitives）（Slides 8–9）</h2>
+<h3 id="31-三层坐标空间抽象与-ck-api-映射slide-8">3.1 三层坐标空间抽象与 CK API 映射（Slide 8）</h3>
+<p>CK 将任意张量在硬件存储器中的访问过程解耦为三个严格分离的坐标空间与两级映射函数：</p>
+<ol>
+<li><strong>变换后坐标空间 $W$（Transformed Coordinate Space $W$）</strong>：算法逻辑视角下的多维坐标 $\vec{w} = (w_0, w_1, \dots)$（例如 Implicit GEMM 中的 $(m_{\text{GEMM}}, k_{\text{GEMM}})$）。通过一系列可组合的<strong>坐标变换函数</strong> $\vec{x} = f(\vec{w})$ 映射到原始坐标空间。
+<ul>
+<li><strong>对应 CK API</strong>：
+<ul>
+<li><code>make_pad_transform()</code>：在指定维度左右添加零填充/越界保护；</li>
+<li><code>make_merge_transform()</code>：将多个维度展平合并为单一逻辑维度（用于将多维张量降维为矩阵的行/列）；</li>
+<li><code>make_unmerge_transform()</code>：将单一维度拆分为多个子维度（<code>Merge</code> 的逆向结构，常用于分块与线程映射）；</li>
+<li><code>make_embed_transform()</code>：按给定步长与空洞系数将多个维度线性嵌入到同一物理维度（如滑动窗口 $h_i = y \cdot d_h + h_o \cdot s_h$）；</li>
+<li><code>make_xor_transform()</code>：对坐标执行按位异或重排（Swizzle），用于消除 Shared Memory（LDS）的 Bank 冲突；</li>
+<li><code>make_passthrough_transform()</code>：恒等直通映射，保持维度不变；</li>
+<li><code>make_freeze_transform()</code>：将某维度固定为常量坐标（切片降维）。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>原始坐标空间 $X$（Naive Coordinate Space $X$）</strong>：张量在内存中自然排布的多维坐标 $\vec{x} = (x_0, x_1, x_2, \dots)$（例如 NHWC 图像张量）。通过线性步长<strong>地址函数</strong> $y = g(\vec{x})$ 映射到一维物理存储地址。
+<ul>
+<li><strong>对应 CK API</strong>：<code>make_naive_tensor_view&lt;&gt;()</code>，并显式绑定内存地址空间标签：
+<ul>
+<li><code>AddressSpaceEnum::Global</code>（HBM 全局显存）；</li>
+<li><code>AddressSpaceEnum::Lds</code>（片上 Local Data Share）；</li>
+<li><code>AddressSpaceEnum::Vgpr</code>（线程向量寄存器文件）。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>原始内存地址空间 $Y$（Raw Memory Coordinate Space $Y$）</strong>：物理一维线性偏移 $y$ 及其承载的数据元素（例如地址 <code>123..127</code> 存放 <code>1.0, 2.5, 1.3, 6.2, 2.1</code>，<code>234..236</code> 存放 <code>0.7, 1.3, 3.5</code>）。
+<ul>
+<li><strong>对应 CK API</strong>：指定访存写回语义：
+<ul>
+<li><code>InMemoryDataOperationEnum::Set</code>（直接覆写）；</li>
+<li><code>InMemoryDataOperationEnum::AtomicAdd</code>（原子累加，用于反向传播或 Split-K 归约）。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ol>
+<h3 id="32-实战案例基于坐标变换的-implicit-gemm-2d-卷积slide-9">3.2 实战案例：基于坐标变换的 Implicit GEMM 2D 卷积（Slide 9）</h3>
+<p>传统卷积常通过显式 <code>Im2Col</code> 在显存中展开一份巨大的冗余输入矩阵，消耗大量带宽与显存容量。利用 CK 的坐标变换原语，开发者只需构建一张<strong>有向无环变换图（Transformation DAG）</strong>，即可将 4D 图像张量 <code>(N, Hi, Wi, C)</code> 在零数据拷贝下直接“视作”一个 2D 矩阵 <code>(m_GEMM, k_GEMM)</code> 喂给通用 GEMM 内核。</p>
+<h4>Im2Col 变换有向图（Slide 9 左侧）</h4>
+<p>图中包含 13 个坐标节点（编号 <code>0</code> 至 <code>12</code>）与 7 个坐标变换算子（编号 <code>[0]</code> 至 <code>[6]</code>），坐标求值自顶向下（从逻辑 GEMM 坐标逐层映射到底层物理偏移）：</p>
+<pre><code class="hljs language-text">               (11) k_GEMM                      (12) m_GEMM
+              /     |     \                    /     |     \
+             +----[5] Merge----+          +---[6] Merge---+
+            /       |          \         /       |         \
+           /      (7) y       (9) x    (1) n   (8) ho     (10) wo
+          |         \         /          |       /         /
+          |          \       /           |      /         /
+          |        [3] Embed &lt;-----------+-----+         /
+          |           |                  |   [4] Embed &lt;-+
+          |        (5) hip               |      |
+          |           |                  |   (6) wip
+          |        [1] Pad               |      |
+          |           |                  |   [2] Pad
+          |        (3) hi                |      |
+          v           |                  |   (4) wi
+        (2) c         |                  |      |
+           \          |                 /      /
+            +---------+--[0] Embed-----+------+
+                            |
+                       (0) address
+</code></pre>
+<p>各变换节点含义如下：</p>
+<ul>
+<li><strong><code>[0] Embed</code>（底层 Naive View）</strong>：将 <code>(1) n, (2) c, (3) hi, (4) wi</code> 按 packed NHWC 步长映射到一维线性 <code>(0) address</code>；</li>
+<li><strong><code>[1] Pad</code> 与 <code>[2] Pad</code></strong>：将填充后空间维度 <code>(5) hip</code>、<code>(6) wip</code> 分别映射到原始图像维度 <code>(3) hi</code>、<code>(4) wi</code>，越界坐标在访存时自动置零；</li>
+<li><strong><code>[3] Embed</code> 与 <code>[4] Embed</code></strong>：根据卷积空洞率（Dilation）与步长（Stride），将卷积核空间坐标与输出空间坐标 <code>(7) y, (8) ho</code> 嵌入到 <code>(5) hip</code>，将 <code>(9) x, (10) wo</code> 嵌入到 <code>(6) wip</code>：
+\[h_{\text{ip}} = y \cdot \text{ConvDilationH} + h_o \cdot \text{ConvStrideH}, \quad w_{\text{ip}} = x \cdot \text{ConvDilationW} + w_o \cdot \text{ConvStrideW}\]</li>
+<li><strong><code>[5] Merge</code> 与 <code>[6] Merge</code></strong>：将 <code>(n, ho, wo)</code> 合并为矩阵行维度 <code>m_GEMM</code>（长度 $N \cdot H_o \cdot W_o$），将 <code>(y, x, c)</code> 合并为矩阵归约维度 <code>k_GEMM</code>（长度 $Y \cdot X \cdot C$）。</li>
+</ul>
+<h4>完整 C++ 实现代码（Slide 9 右侧逐行还原）</h4>
+<p>仅用 28 行声明式 C++ 模板代码即可完整表达上述 Im2Col 隐式卷积张量视图（第 17–18 行末尾原图边缘截断的标识符按上下文补全为 <code>ConvStrideH</code> / <code>ConvStrideW</code>）：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-type">const</span> <span class="hljs-keyword">auto</span> a_n_hi_wi_c = <span class="hljs-built_in">make_naive_tensor_view_packed</span>&lt;AddressSpaceEnum::Global&gt;(
+    p_a_img, <span class="hljs-built_in">make_tuple</span>(N, Hi, Wi, C), Number&lt;<span class="hljs-number">32</span>&gt;{});
+
+<span class="hljs-type">const</span> <span class="hljs-keyword">auto</span> a_n_hip_wip_c = <span class="hljs-built_in">transform_tensor_view</span>(
+    a_n_hi_wi_c,
+    <span class="hljs-built_in">make_tuple</span>(<span class="hljs-built_in">make_pass_through_transform</span>(N),
+               <span class="hljs-built_in">make_pad_transform</span>(Hi, InLeftPadH, InRightPadH),
+               <span class="hljs-built_in">make_pad_transform</span>(Wi, InLeftPadW, InRightPadW),
+               <span class="hljs-built_in">make_pass_through_transform</span>(C)),
+    <span class="hljs-built_in">make_tuple</span>(Sequence&lt;<span class="hljs-number">0</span>&gt;{}, Sequence&lt;<span class="hljs-number">1</span>&gt;{}, Sequence&lt;<span class="hljs-number">2</span>&gt;{}, Sequence&lt;<span class="hljs-number">3</span>&gt;{}),
+    <span class="hljs-built_in">make_tuple</span>(Sequence&lt;<span class="hljs-number">0</span>&gt;{}, Sequence&lt;<span class="hljs-number">1</span>&gt;{}, Sequence&lt;<span class="hljs-number">2</span>&gt;{}, Sequence&lt;<span class="hljs-number">3</span>&gt;{}));
+
+<span class="hljs-type">const</span> <span class="hljs-keyword">auto</span> a_n_y_ho_x_wo_c = <span class="hljs-built_in">transform_tensor_view</span>(
+    a_n_hip_wip_c,
+    <span class="hljs-built_in">make_tuple</span>(
+        <span class="hljs-built_in">make_pass_through_transform</span>(N),
+        <span class="hljs-built_in">make_embed_transform</span>(<span class="hljs-built_in">make_tuple</span>(Y, Ho), <span class="hljs-built_in">make_tuple</span>(ConvDilationH, ConvStrideH)),
+        <span class="hljs-built_in">make_embed_transform</span>(<span class="hljs-built_in">make_tuple</span>(X, Wo), <span class="hljs-built_in">make_tuple</span>(ConvDilationW, ConvStrideW)),
+        <span class="hljs-built_in">make_pass_through_transform</span>(C)),
+    <span class="hljs-built_in">make_tuple</span>(Sequence&lt;<span class="hljs-number">0</span>&gt;{}, Sequence&lt;<span class="hljs-number">1</span>&gt;{}, Sequence&lt;<span class="hljs-number">2</span>&gt;{}, Sequence&lt;<span class="hljs-number">3</span>&gt;{}),
+    <span class="hljs-built_in">make_tuple</span>(Sequence&lt;<span class="hljs-number">0</span>&gt;{}, Sequence&lt;<span class="hljs-number">1</span>, <span class="hljs-number">2</span>&gt;{}, Sequence&lt;<span class="hljs-number">3</span>, <span class="hljs-number">4</span>&gt;{}, Sequence&lt;<span class="hljs-number">5</span>&gt;{}));
+
+<span class="hljs-type">const</span> <span class="hljs-keyword">auto</span> src_gemmm_gemmk =
+    <span class="hljs-built_in">transform_tensor_view</span>(a_n_y_ho_x_wo_c,
+                          <span class="hljs-built_in">make_tuple</span>(<span class="hljs-built_in">make_merge_transform</span>(<span class="hljs-built_in">make_tuple</span>(N, Ho, Wo)),
+                                     <span class="hljs-built_in">make_merge_transform</span>(<span class="hljs-built_in">make_tuple</span>(Y, X, C))),
+                          <span class="hljs-built_in">make_tuple</span>(Sequence&lt;<span class="hljs-number">0</span>, <span class="hljs-number">2</span>, <span class="hljs-number">4</span>&gt;{}, Sequence&lt;<span class="hljs-number">1</span>, <span class="hljs-number">3</span>, <span class="hljs-number">5</span>&gt;{}),
+                          <span class="hljs-built_in">make_tuple</span>(Sequence&lt;<span class="hljs-number">0</span>&gt;{}, Sequence&lt;<span class="hljs-number">1</span>&gt;{}));
+</code></pre>
+<p>关键接口细节说明：</p>
+<ul>
+<li><code>Number&lt;32&gt;{}</code>（第 2 行）声明了向量化访存或末尾维度的静态对齐属性提示；</li>
+<li><code>transform_tensor_view(base_view, transforms, lower_dim_ids, upper_dim_ids)</code> 的后两个参数使用编译期整数序列 <code>Sequence&lt;...&gt;{}</code> 精确指定每个变换对应的下层维度索引与上层维度索引（例如第 27 行 <code>Sequence&lt;0, 2, 4&gt;{}</code> 对应 <code>(N, Ho, Wo)</code> 合并至上层第 <code>0</code> 维 <code>m_GEMM</code>，<code>Sequence&lt;1, 3, 5&gt;{}</code> 对应 <code>(Y, X, C)</code> 合并至上层第 <code>1</code> 维 <code>k_GEMM</code>）。</li>
+</ul>
+<hr>
+<h2 id="4-新一代-tile-编程范式ck-tile-programmingslides-1012">4. 新一代 Tile 编程范式（CK-Tile Programming）（Slides 10–12）</h2>
+<p>传统底层模板库（包括早期 CK Gridwise/Blockwise 代码）往往将线程索引计算、寄存器切片和硬件指令细节暴露在核函数主逻辑中。新一代 <strong>CK-Tile（Tile Programming）</strong> 旨在彻底解耦数学表达与底层执行映射。</p>
+<h3 id="41-设计目标核心决策与解决方案slide-10">4.1 设计目标、核心决策与解决方案（Slide 10）</h3>
+<ul>
+<li><strong>目标（Goal）</strong>：<strong>不妥协的生产力与性能（Non-compromised Productivity and Performance）</strong>
+<ul>
+<li>非 GPU 专家也能够写出功能正确的核函数；</li>
+<li>GPU 专家依然可以下探进行极致微架构超优化（Hyper-optimization）；</li>
+<li>核函数主逻辑代码实现<strong>架构无关（Architecture-Independent）</strong>。</li>
+</ul>
+</li>
+<li><strong>设计决策（Design decision）</strong>：
+<ul>
+<li>仅暴露 <strong>Tile 级接口</strong>（涵盖张量算子与张量操作数两方面）以隐藏 GPU 线程级复杂性；</li>
+<li>接口反映<strong>数学概念上的数据布局（conceptual data layout for math）</strong>，而非底层物理实现布局；</li>
+<li>保留表达所有底层硬件优化（双缓冲、Swizzle、MFMA 寄存器排布等）的完整能力。</li>
+</ul>
+</li>
+<li><strong>核心方案（Solution）</strong>：
+<ol>
+<li><strong>Distributed Tensor（分布式张量）</strong>：Tile 级视图数据结构，将分散在所有线程私有寄存器中的元素抽象为一个统一的逻辑 Tile，屏蔽私有地址空间的物理碎片化；</li>
+<li><strong>可复用的 Tile 级算子与 API 集合</strong>：如 <code>load_tile()</code>、<code>store_tile()</code>、<code>warp_gemm()</code>、<code>block_tile_reduce()</code>、<code>tile_elementwise_in/inout()</code>、<code>sweep_tile_span()</code>；</li>
+<li><strong>Policy（策略注入机制）</strong>：将硬件相关的分布编码、流水线调度与优化策略通过模板参数注入，而不污染算法代码。</li>
+</ol>
+</li>
+</ul>
+<h3 id="42-tile-数据流与存储层次映射slide-11">4.2 Tile 数据流与存储层次映射（Slide 11）</h3>
+<p>Slide 11 展示了在 GPU 的 <code>Grid → Block → Threads / Shared Memory (LDS, SRAM) / Per-Thread Register</code> 与 <code>Global Memory (DRAM)</code> 层次结构上，CK-Tile 如何仅用两个核心数据结构描述完整数据通路：</p>
+<ul>
+<li><strong><code>tile_window</code></strong>（窗口句柄，位于 Global Memory 或 Shared Memory/LDS）：指向全局显存或共享内存中某一块待访问的逻辑子张量区域；</li>
+<li><strong><code>static_distributed_tensor</code></strong>（静态分布式张量，驻留于块内所有线程的寄存器中）：每个线程只持有该逻辑 Tile 中分配给自己的寄存器子集，但编程模型将其呈现为完整的 Tile 对象。</li>
+</ul>
+<p>标准 GEMM/融合算子的数据流由一系列对称的 Tile 原语串联而成：</p>
+<pre><code class="hljs language-text">Global Memory (DRAM)                     Shared Memory (LDS)
+  [tile_window]                            [tile_window]
+        |                                    ^       |
+        | load_tile()           store_tile() |       | load_tile()
+        v                                    |       v
+ [static_distributed_tensor] ----------------+  [static_distributed_tensor]
+     (In all threads&#x27; registers)                        |         ^
+                                                        | warp_gemm()
+                                                        v         |
+Global Memory (DRAM)                     Shared Memory  [static_distributed_tensor]
+  [tile_window]                            [tile_window]       |
+        ^                                    ^       |         | store_tile()
+        | store_tile()           load_tile() |       +---------+
+        |                                    |
+ [static_distributed_tensor] &lt;---------------+
+</code></pre>
+<p>整个过程中，程序员无需手写任何 <code>threadIdx.x</code> 偏移计算或 Bank 冲突人工补齐逻辑——具体的线程到元素映射关系（<code>TileDistribution</code>）全部封装在 <code>static_distributed_tensor</code> 的编译期类型与 <code>Policy</code> 中。</p>
+<h3 id="43-实战示例基于-ck-tile-的-flashattention-前向传播slide-12">4.3 实战示例：基于 CK-Tile 的 FlashAttention 前向传播（Slide 12）</h3>
+<p>Slide 12 将 FlashAttention 的标准分块 Online Softmax 数学公式与 CK-Tile 实际 C++ 源码进行了逐行对照，直观印证了 Tile 级编程的表达力。</p>
+<h4>数学分块循环（Slide 12 左侧）</h4>
+<p>给定查询 $Q \in \mathbb{R}^{N \times d}$、键 $K^T \in \mathbb{R}^{d \times N}$、值 $V \in \mathbb{R}^{N \times d}$，在片上 SRAM（LDS）与寄存器上对 $K_j, V_j$ 分块循环执行（$1 \le j \le T_c$）：</p>
+<ol>
+<li>从 HBM 加载块 $K_j, V_j$ 至片上 SRAM；</li>
+<li>片上计算局部注意力打分矩阵：
+\[S_i^{(j)} = Q_i K_j^T \in \mathbb{R}^{B_r \times B_c}\]</li>
+<li>片上更新在线行最大值（Online Rowmax）：
+\[m_i^{(j)} = \max\left(m_i^{(j-1)}, \operatorname{rowmax}(S_i^{(j)})\right) \in \mathbb{R}^{B_r}\]</li>
+<li>计算数值稳定的局部未归一化权重：
+\[\tilde{P}_i^{(j)} = \exp\left(S_i^{(j)} - m_i^{(j)}\right) \in \mathbb{R}^{B_r \times B_c}\]</li>
+<li>更新在线指数和分母（Online Rowsum）：
+\[\ell_i^{(j)} = e^{m_i^{(j-1)} - m_i^{(j)}} \ell_i^{(j-1)} + \operatorname{rowsum}(\tilde{P}_i^{(j)}) \in \mathbb{R}^{B_r}\]</li>
+<li>片上重缩放并累加输出块 $O_i^{(j)}$（注：原幻灯片排版写为 $\operatorname{diag}(e^{m_i^{(j-1)} - m_i^{(j)}})^{-1} O_i^{(j-1)} + \tilde{P}_i^{(j)} V_j$；在数学上对旧累加器进行衰减重缩放的因子为 $\operatorname{diag}(e^{m_i^{(j-1)} - m_i^{(j)}})$，即 $\operatorname{diag}(e^{m_i^{(j)} - m_i^{(j-1)}})^{-1}$，详见精学版数值推导）。</li>
+</ol>
+<h4>CK-Tile 对应 C++ 核函数片段（Slide 12 右侧完整源码）</h4>
+<pre><code class="hljs language-cpp"><span class="hljs-comment">// Sacc{j} = Q * K{j}</span>
+<span class="hljs-type">const</span> <span class="hljs-keyword">auto</span> s_acc =
+    <span class="hljs-built_in">gemm0_pipeline</span>(q_dram_window, k_dram_window, K0 / kK0PerBlock, smem_ptr);
+
+<span class="hljs-comment">// S{j}</span>
+<span class="hljs-type">const</span> <span class="hljs-keyword">auto</span> s =
+    <span class="hljs-built_in">tile_elementwise_in</span>(type_convert&lt;SMPLComputeDataType, SaccDataType&gt;, s_acc);
+
+<span class="hljs-comment">// m_local = rowmax(S{j})</span>
+<span class="hljs-keyword">auto</span> m_local = <span class="hljs-built_in">block_tile_reduce</span>&lt;SMPLComputeDataType&gt;(
+    s, Sequence&lt;<span class="hljs-number">1</span>&gt;{}, f_max, NumericLimits&lt;SMPLComputeDataType&gt;::<span class="hljs-built_in">Lowest</span>());
+
+<span class="hljs-built_in">block_tile_reduce_sync</span>(m_local, f_max);
+
+<span class="hljs-comment">// m{j-1}</span>
+<span class="hljs-type">const</span> <span class="hljs-keyword">auto</span> m_old = m;
+
+<span class="hljs-comment">// m{j}</span>
+<span class="hljs-built_in">tile_elementwise_inout</span>(
+    [](<span class="hljs-keyword">auto</span>&amp; e0, <span class="hljs-keyword">auto</span> e1, <span class="hljs-keyword">auto</span> e2) { e0 = <span class="hljs-built_in">max</span>(e1, e2); }, m, m_old, m_local);
+
+<span class="hljs-comment">// Pcompute{j}</span>
+<span class="hljs-keyword">auto</span> p_compute =
+    <span class="hljs-built_in">make_static_distributed_tensor</span>&lt;SMPLComputeDataType&gt;(s.<span class="hljs-built_in">GetTileDistribution</span>());
+
+<span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">auto</span> p_spans = <span class="hljs-keyword">decltype</span>(p_compute)::<span class="hljs-built_in">GetDistributedSpans</span>();
+
+<span class="hljs-built_in">sweep_tile_span</span>(p_spans[I0], [&amp;](<span class="hljs-keyword">auto</span> idx0) {
+    <span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">auto</span> i_idx = <span class="hljs-built_in">make_tuple</span>(idx0);
+
+    <span class="hljs-built_in">sweep_tile_span</span>(p_spans[I1], [&amp;](<span class="hljs-keyword">auto</span> idx1) {
+        <span class="hljs-keyword">constexpr</span> <span class="hljs-keyword">auto</span> i_j_idx = <span class="hljs-built_in">make_tuple</span>(idx0, idx1);
+
+        <span class="hljs-built_in">p_compute</span>(i_j_idx) = math::<span class="hljs-built_in">exp</span>(s[i_j_idx] - m[i_idx]);
+    });
+});
+
+<span class="hljs-comment">// rowsum(Pcompute{j})</span>
+<span class="hljs-keyword">auto</span> rowsum_p = <span class="hljs-built_in">block_tile_reduce</span>&lt;SMPLComputeDataType&gt;(
+    p_compute, Sequence&lt;<span class="hljs-number">1</span>&gt;{}, f_sum, SMPLComputeDataType{<span class="hljs-number">0</span>});
+
+<span class="hljs-built_in">block_tile_reduce_sync</span>(rowsum_p, f_sum);
+</code></pre>
+<p>逐段解析代码与硬件行为的对应关系：</p>
+<ol>
+<li><strong><code>gemm0_pipeline(...)</code></strong>：直接调用可插拔的 GEMM 流水线计算 $S_{\text{acc}} = Q_i K_j^T$，返回结果 <code>s_acc</code> 是一个驻留在寄存器（AGPR/VGPR）中的 <code>static_distributed_tensor</code>；</li>
+<li><strong><code>tile_elementwise_in(...)</code></strong>：将累加器类型（如 <code>fp32</code>）转换为 Softmax 计算精度 <code>SMPLComputeDataType</code>；</li>
+<li><strong><code>block_tile_reduce(..., Sequence&lt;1&gt;{}, f_max, ...)</code> + <code>block_tile_reduce_sync(...)</code></strong>：沿第 <code>1</code> 维（即 $B_c$ 列方向）先做线程私有寄存器规约，再通过跨 Wavefront/LDS 同步归约得到完整的行最大值向量 <code>m_local</code>；</li>
+<li><strong><code>tile_elementwise_inout(...)</code></strong>：用 C++ Lambda 更新在线最大值 $m_i^{(j)} = \max(m_i^{(j-1)}, m_{\text{local}})$；</li>
+<li><strong><code>sweep_tile_span(...)</code></strong>：利用 <code>p_compute</code> 的编译期分布式跨度 <code>GetDistributedSpans()</code>，按逻辑二维索引 <code>(idx0, idx1)</code> 静态展开遍历本线程持有的全部寄存器元素，以一行直白公式 <code>math::exp(s[i_j_idx] - m[i_idx])</code> 完成广播减法与指数运算；</li>
+<li><strong><code>block_tile_reduce(..., f_sum, 0)</code> + <code>block_tile_reduce_sync</code></strong> 沿列维归约求出 $\operatorname{rowsum}(\tilde{P}_i^{(j)})$。</li>
+</ol>
+<hr>
+<h2 id="5-核函数定制化架构pipeline-与-policy-解耦slides-1317">5. 核函数定制化架构：Pipeline 与 Policy 解耦（Slides 13–17）</h2>
+<p>为了同时支持“开箱即用的厂商优化算子”和“用户高度自定义的融合算子与新硬件优化”，CK 将一个完整的 GPU 核函数拆解为五个正交模块（Slide 13）：</p>
+<pre><code class="hljs language-text">                                 +--------+
+                                 | Kernel |
+                                 +---+----+
+                          +----------+----------+
+                          v                     v
+                    +----------+           +----------+
+                    | Pipeline |           | Epilogue |
+                    +----+-----+           +----------+
+            +------------+-----------------------+
+            v            |                       v
+       +---------+       |                  +--------+
+       | Problem |       |                  | Policy |
+       +---------+       |                  +---+----+
+                +--------+--------+      +------+------------------+
+                v                 v      v                         v
+      +-----------------+ +--------------+ +----------------+ +-----------------+
+      | Vendor Optimized| |User Custom-  | | Vendor-defined | | User-customized |
+      | Tile Pipeline   | |ized Tile     | | Tile Pipeline  | | Tile Pipeline   |
+      |                 | |Pipeline      | | Optimization   | | Optimization    |
+      +--------+--------+ +------+-------+ +-------+--------+ +--------+--------+
+               |                 |                 |                   |
+               +--------+--------+                 +---------+---------+
+                        v                                    v
+             +---------------------+              +---------------------+
+             |  Tile Programming   |              |     Coordinate      |
+             |        API          |              |   Transformation    |
+             |                     |              |     Primitives      |
+             +---------------------+              +---------------------+
+</code></pre>
+<h3 id="51-核心组件职责定义slide-14">5.1 核心组件职责定义（Slide 14）</h3>
+<ul>
+<li><strong>Problem</strong>：描述数学问题的维度、数据类型、张量形状、Block/Tile 分块尺寸（BlockShape）等静态/动态规格；</li>
+<li><strong>Pipeline（流水线）</strong>：
+<ul>
+<li>负责组合数据搬运（Global ↔ LDS ↔ Register）与计算组件（GEMM / Reduction / Elementwise）；</li>
+<li>基于 <strong>Tile Programming API</strong> 实现，向用户提供直观、高生产力的编程接口；</li>
+<li>可选用 <strong>Vendor Optimized Tile Pipeline</strong>（厂商优化版）或 <strong>User Customized Tile Pipeline</strong>（用户自定义版）。</li>
+</ul>
+</li>
+<li><strong>Policy（优化策略）</strong>：
+<ul>
+<li>承载应用于特定 Pipeline 的底层微架构优化（例如线程-数据分布映射、向量化访存宽度、LDS Swizzle 模式、双缓冲与指令调度）；</li>
+<li>定义数据搬运与计算组件的具体实现配置；</li>
+<li>基于 <strong>Coordinate Transformation Primitives</strong> 隐藏复杂索引算术与硬件排布细节；</li>
+<li>同样区分 <strong>Vendor-defined</strong> 与 <strong>User-customized</strong> 两种策略。</li>
+</ul>
+</li>
+<li><strong>Epilogue（尾声算子）</strong>：处理主循环完成后的写回逻辑，如 Bias Add、激活函数、残差相加、类型转换或量化输出。</li>
+</ul>
+<h3 id="52-三级用户定制路径slides-1517">5.2 三级用户定制路径（Slides 15–17）</h3>
+<p>幻灯片第 15–17 页通过红/绿/黄三色路径清晰划定了不同层级开发者的切入点：</p>
+<ol>
+<li><strong>厂商优化内核路径（Vendor Optimized Kernel，Slide 15）</strong>：直接组合 <code>Problem</code> + <code>Vendor Optimized Tile Pipeline</code> + <code>Vendor-defined Policy</code> + <code>Epilogue</code>，零底层改动即可获得针对 Instinct GPU 深度调优的性能。</li>
+<li><strong>自定义新核函数路径（If you want to implement a new kernel，Slides 16–17 浅绿区）</strong>：用户编写自定义的 <code>Kernel</code>、<code>Pipeline</code>、<code>Epilogue</code> 及对应 <code>Policy</code>，调用底层统一的 <code>Tile Programming API</code> 表达全新融合算法（例如新型 Attention 变体或自定义算子融合）。</li>
+<li><strong>为既有核函数添加新优化（If you want to implement a new optimization to existing kernel，Slide 17 深绿区）</strong>：无需重写外层 <code>Kernel</code>/<code>Problem</code>/<code>Epilogue</code>，只需替换或继承 <code>User Customized Tile Pipeline</code> 与 <code>User-customized Tile Pipeline Optimization</code>（如自定义 LDS 布局或新型流水线预取策略）。</li>
+<li><strong>底层基础设施保障（Slide 17 黄色底座）</strong>：最底层的 <strong>Tile Programming API</strong> 与 <strong>Coordinate Transformation Primitives</strong> 由 AMDGPU 专家团队持续维护（<em>&quot;AMDGPU expert maintain help you programming without tear&quot;</em>），确保上层代码在不同架构演进下保持正确性与高性能。</li>
+</ol>
+<hr>
+<h2 id="6-rocm-flash-attention-片上执行架构slides-1819">6. ROCm Flash-Attention 片上执行架构（Slides 18–19）</h2>
+<p>Slide 19 结合 Dao 等人（2022）的经典 <strong>FlashAttention Algorithm 1</strong> 与 AMD GPU 的存储层次，展示了 ROCm CK Flash-Attention 在硬件上的并行划分与数据驻留策略。</p>
+<h3 id="61-flashattention-算法回顾slide-19-左侧">6.1 FlashAttention 算法回顾（Slide 19 左侧）</h3>
+<p>给定 HBM 中的矩阵 $Q, K, V \in \mathbb{R}^{N \times d}$ 及片上 SRAM 容量 $M$：</p>
+<ol>
+<li>设定分块大小 $B_c = \lceil \frac{M}{4d} \rceil$，$B_r = \min(\lceil \frac{M}{4d} \rceil, d)$；</li>
+<li>初始化 $O = (0)_{N \times d}$，$\ell = (0)_N$，$m = (-\infty)_N$；</li>
+<li>将 $Q, O$ 按行切分为 $T_r = \lceil \frac{N}{B_r} \rceil$ 块（大小 $B_r \times d$），将 $K, V$ 切分为 $T_c = \lceil \frac{N}{B_c} \rceil$ 块（大小 $B_c \times d$）；</li>
+<li>通过分块嵌套循环避免在 HBM 中物化 $N \times N$ 的注意力矩阵 $S$ 与 $P$，仅在片上计算局部块并维护 $(m_i, \ell_i, O_i)$ 的在线统计量，大幅削减 HBM 读写流量。</li>
+</ol>
+<h3 id="62-rocm-flash-attention-的硬件并行与存储驻留映射slide-19-右侧">6.2 ROCm Flash-Attention 的硬件并行与存储驻留映射（Slide 19 右侧）</h3>
+<p>为了适配 AMD GPU 的大量寄存器（VGPR/AGPR）与 LDS 结构，ROCm Flash-Attention 采用类似 FlashAttention-2 的<strong>外层按 $Q$ 行切分、内层遍历 $K/V$ 列块</strong>的调度结构：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">张量对象</th>
+<th style="text-align:left">硬件并行层次</th>
+<th style="text-align:left">存储层次迁移路径（对应 Slide 19 颜色图例）</th>
+<th style="text-align:left">工程动机</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>$Q$（Query 分块）</strong></td>
+<td style="text-align:left"><strong>Inter-WGP Parallelism</strong>（按行块分配给不同 WGP/Workgroup 并行计算）</td>
+<td style="text-align:left">HBM（绿：Load from HBM）→ <strong>Register（黄：全程驻留寄存器）</strong></td>
+<td style="text-align:left">每个 WGP 负责固定的 $B_r \times d$ 行块，一次读入后常驻寄存器，避免在 $K/V$ 内循环中反复读写</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>$K^T$（Key 转置分块）</strong></td>
+<td style="text-align:left"><strong>Intra-WGP Loop</strong>（同一 WGP 内顺序遍历 $T_c$ 个块）</td>
+<td style="text-align:left">HBM（绿）→ <strong>Shared Memory / LDS（蓝）</strong> → <strong>Register（黄）</strong></td>
+<td style="text-align:left">块内多个 Wavefront 共享同一块 $K^T$，经由 LDS 缓冲并配合双缓冲/预取喂给 MFMA 单元</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>$P = \operatorname{softmax}(S)$</strong></td>
+<td style="text-align:left"><strong>Intra-WGP Loop</strong></td>
+<td style="text-align:left"><strong>全程驻留 Register（黄）</strong>（无需写回 LDS 或 HBM）</td>
+<td style="text-align:left">$S = Q_i K_j^T$ 直接输出在累加寄存器中，就地完成 Online Softmax 转换，直接作为第二个 GEMM（$P V$）的左操作数</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>$V$（Value 分块）</strong></td>
+<td style="text-align:left"><strong>Intra-WGP Loop</strong></td>
+<td style="text-align:left">HBM（绿）→ <strong>Shared Memory / LDS（蓝）</strong> → <strong>Register（黄）</strong></td>
+<td style="text-align:left">经 LDS 重排后匹配第二次 MFMA（$P_i^{(j)} V_j$）的寄存器输入布局</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>$O$（Output 分块）</strong></td>
+<td style="text-align:left"><strong>Inter-WGP Parallelism</strong></td>
+<td style="text-align:left">在寄存器中跨 $K/V$ 块在线累加，仅在循环结束后一次性 <strong>Store to HBM（橙）</strong></td>
+<td style="text-align:left">将 HBM 写回次数降至每输出块仅 1 次，完全消除中间读写冲突与原子操作</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="7-开源生态影响与工业界落地slides-2021">7. 开源生态影响与工业界落地（Slides 20–21）</h2>
+<p>Slide 20 展示了 Composable Kernel 及 CK-Tile 在主流 AI 框架与云端推理/训练生态中的广泛集成：</p>
+<ol>
+<li><strong>PyTorch TorchInductor 原生后端</strong>：在 <code>pytorch/torch/_inductor/config.py</code> 中，<strong><code>CK</code></strong> 与 <code>ATen</code>、<code>Triton</code>、<code>CUTLASS</code>、<code>CPP</code> 并列成为 GEMM Autotune 候选后端（<code>CK: Composable Kernel templates and kernels (AMD Instinct GPUs only)</code>）。</li>
+<li><strong>FlashAttention-2 官方 ROCm 支持</strong>：通过 PR #1010（<em>Support AMD ROCm on FlashAttention 2</em>），将 <code>ROCm:ck_tile</code> 分支直接合入 <code>Dao-AILab:main</code>，使 FlashAttention-2 在 AMD Instinct GPU 上实现原生高性能支持。</li>
+<li><strong>Meta xFormers</strong>：提供基于 CK 的前向与反向多头注意力算子 <code>xformers.ops.fmha.ck.FwOp</code> 与 <code>xformers.ops.fmha.ck.BwOp</code>。</li>
+<li><strong>大规模 LLM 训练与推理</strong>：
+<ul>
+<li><strong>MosaicML</strong>（2023 年 6 月）：在 PyTorch 2.0 与 ROCm 5.4 上实现基于 AMD MI250 GPU 的零代码修改高性能 LLM 训练；</li>
+<li><strong>AMD Instinct MI300X 推理基准</strong>（Ian Ferreira 博客）：依托 CK/ROCm 算子栈在 MI300X 上达成业界领先的大模型推理吞吐表现；</li>
+<li><strong>AMD 官方技术博客</strong>（Liu Chao，2022 年 10 月）：展示如何仅用数行代码利用 CK 构建高效融合算子。</li>
+</ul>
+</li>
+<li><strong>跨平台推理引擎</strong>：
+<ul>
+<li><strong>Microsoft DirectML</strong>（2023 年 5 月）：AMD 联合微软优化 Stable Diffusion 推理性能；</li>
+<li><strong>ONNX Runtime</strong>（Tianlei Wu）：在 Azure 与 ONNX Runtime 中加速 Stable Diffusion 推理。</li>
+</ul>
+</li>
+</ol>
+<h3 id="官方参考文献与文档链接slide-21">官方参考文献与文档链接（Slide 21）</h3>
+<ol>
+<li>Dao, Tri, Daniel Y. Fu, Stefano Ermon, Atri Rudra, and Christopher Ré. <em>&quot;FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness.&quot;</em> arXiv:2205.14135, June 23, 2022.</li>
+<li><strong>Composable Kernel GitHub 仓库</strong>：<code>https://github.com/ROCm/composable_kernel</code></li>
+<li><strong>Composable Kernel 官方文档</strong>：<code>https://rocm.docs.amd.com/projects/composable_kernel/en/latest/</code></li>
+<li><strong>AMDGPU 架构编程手册</strong>：<code>https://gpuopen.com/amd-gpu-architecture-programming-documentation/</code></li>
+</ol>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-017/"><span class="pager-dir">← 上一讲 (L17)</span><span class="pager-title">L17 GPU 集合通信 (NCCL)</span></a>
+        <a class="pager-card next" href="../lecture-031/"><span class="pager-dir">下一讲 (L31) →</span><span class="pager-title">L31 Apple Metal 内核编程</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-课程议程与背景为何榨干-gpu-算力如此困难slides-14">1. 课程议程与背景：为何榨干 GPU 算力如此困难（Slides 1–4）</a></li><li class="toc-h3"><a href="#11-amd-mi300-系列处理器微架构总览slide-3">1.1 AMD MI300 系列处理器微架构总览（Slide 3）</a></li><li class="toc-h3"><a href="#12-将自定义-ai-负载映射到-gpu-的三大核心挑战slide-4">1.2 将自定义 AI 负载映射到 GPU 的三大核心挑战（Slide 4）</a></li><li class="toc-h2"><a href="#2-composable-kernelck架构与设计哲学slides-57">2. Composable Kernel（CK）架构与设计哲学（Slides 5–7）</a></li><li class="toc-h3"><a href="#21-四层倒金字塔软件架构slide-5">2.1 四层倒金字塔软件架构（Slide 5）</a></li><li class="toc-h3"><a href="#22-核心设计哲学slide-6">2.2 核心设计哲学（Slide 6）</a></li><li class="toc-h3"><a href="#23-ck-的两大核心抽象与算子自底向上组合树slide-7">2.3 CK 的两大核心抽象与算子自底向上组合树（Slide 7）</a></li><li class="toc-h2"><a href="#3-张量坐标变换原语coordinate-transformation-primitivesslides-89">3. 张量坐标变换原语（Coordinate Transformation Primitives）（Slides 8–9）</a></li><li class="toc-h3"><a href="#31-三层坐标空间抽象与-ck-api-映射slide-8">3.1 三层坐标空间抽象与 CK API 映射（Slide 8）</a></li><li class="toc-h3"><a href="#32-实战案例基于坐标变换的-implicit-gemm-2d-卷积slide-9">3.2 实战案例：基于坐标变换的 Implicit GEMM 2D 卷积（Slide 9）</a></li><li class="toc-h2"><a href="#4-新一代-tile-编程范式ck-tile-programmingslides-1012">4. 新一代 Tile 编程范式（CK-Tile Programming）（Slides 10–12）</a></li><li class="toc-h3"><a href="#41-设计目标核心决策与解决方案slide-10">4.1 设计目标、核心决策与解决方案（Slide 10）</a></li><li class="toc-h3"><a href="#42-tile-数据流与存储层次映射slide-11">4.2 Tile 数据流与存储层次映射（Slide 11）</a></li><li class="toc-h3"><a href="#43-实战示例基于-ck-tile-的-flashattention-前向传播slide-12">4.3 实战示例：基于 CK-Tile 的 FlashAttention 前向传播（Slide 12）</a></li><li class="toc-h2"><a href="#5-核函数定制化架构pipeline-与-policy-解耦slides-1317">5. 核函数定制化架构：Pipeline 与 Policy 解耦（Slides 13–17）</a></li><li class="toc-h3"><a href="#51-核心组件职责定义slide-14">5.1 核心组件职责定义（Slide 14）</a></li><li class="toc-h3"><a href="#52-三级用户定制路径slides-1517">5.2 三级用户定制路径（Slides 15–17）</a></li><li class="toc-h2"><a href="#6-rocm-flash-attention-片上执行架构slides-1819">6. ROCm Flash-Attention 片上执行架构（Slides 18–19）</a></li><li class="toc-h3"><a href="#61-flashattention-算法回顾slide-19-左侧">6.1 FlashAttention 算法回顾（Slide 19 左侧）</a></li><li class="toc-h3"><a href="#62-rocm-flash-attention-的硬件并行与存储驻留映射slide-19-右侧">6.2 ROCm Flash-Attention 的硬件并行与存储驻留映射（Slide 19 右侧）</a></li><li class="toc-h2"><a href="#7-开源生态影响与工业界落地slides-2021">7. 开源生态影响与工业界落地（Slides 20–21）</a></li><li class="toc-h3"><a href="#官方参考文献与文档链接slide-21">官方参考文献与文档链接（Slide 21）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/widgets.js"></script>
+</body>
+</html>

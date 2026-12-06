@@ -1,0 +1,774 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 30: 低比特量化训练（Quantized Training） · 完整讲义版 · GPU MODE</title>
+  <meta name="description" content="Thien Tran · INT8/FP8 前反向量化矩阵乘、动态缩放因子、梯度数值稳定性与 PyTorch 实战 Notebook" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>完整讲义版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lecture-030/" class="">交互精学版</a>
+        <a href="./" class="active">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_030" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link active" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L30 · 完整讲义版</div>
+        <h1 class="chapter-title">Lecture 30: 低比特量化训练（Quantized Training）</h1>
+        <p class="chapter-subtitle">Thien Tran · INT8/FP8 前反向量化矩阵乘、动态缩放因子、梯度数值稳定性与 PyTorch 实战 Notebook</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_030" target="_blank" rel="noopener">gpu-mode/lectures/lecture_030 ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lecture-030/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲（GPU MODE Lecture 30，2024 年 10 月 6 日）由 TorchAO 核心贡献者 <strong>Thien Tran</strong>（<code>gau-nernst</code>）主讲，系统梳理 <strong>低比特量化训练</strong>（Quantized Training / Low-bit Training）的完整技术版图。内容完整涵盖讲义 <code>[GPU-MODE] Quantized training (20241006).pdf</code>（全 26 页幻灯片）与配套实战笔记本 <code>[GPU_MODE]_Quantized_training.ipynb</code>（全 8 个可运行代码单元及执行输出），并结合 TorchAO 与 Triton 工程实践，完整展开低比特优化器、低比特仅权重训练与随机舍入、INT8/FP8 低比特混合精度矩阵乘、前反向三组 GEMM 转置轴对齐、以及 BitNet / Jetfire 等前沿架构。</p>
+<hr>
+<h2 id="一从后训练量化ptq到分布式量化训练全景slides-15">一、从后训练量化（PTQ）到分布式量化训练全景（Slides 1–5）</h2>
+<h3 id="11-后训练量化ptq回顾slide-2">1.1 后训练量化（PTQ）回顾（Slide 2）</h3>
+<p>在推理（Forward / Inference）场景下，后训练量化（Post-Training Quantization, PTQ）通常按量化对象与缩放因子确定时机分为三类范式：</p>
+<ul>
+<li><strong>仅权重量化（Weight-only quantization）</strong>：仅压缩静态权重（如 INT4 / NF4 / INT8）以降低 HBM 显存容量与访存带宽压力，计算前反量化至 FP16/BF16。</li>
+<li><strong>动态激活-权重量化（Dynamic activation–weight quantization）</strong>：权重离线量化，激活在推理时逐批次/逐 Token 在线统计缩放因子并量化，直接送入低比特 Tensor Core。</li>
+<li><strong>静态激活-权重量化（Static activation–weight quantization）</strong>：通过校准集预先确定激活与权重的缩放因子，省去运行时动态统计开销。</li>
+</ul>
+<h3 id="12-训练全链路与分布式显存通信剖析slides-35">1.2 训练全链路与分布式显存/通信剖析（Slides 3–5）</h3>
+<p>相比仅包含前向传播的推理过程，神经网络训练（尤其是大模型分布式训练）是一个由<strong>前向传播（Forward）$\to$ 反向传播（Backward）$\to$ 优化器更新（Optimizer step）</strong>构成的闭环，并在前向与反向阶段穿插着大量<strong>分布式集合通信（Distributed Collectives，如 FSDP 的 All-Gather、Reduce-Scatter 以及 DDP/TP 的 All-Reduce）</strong>：</p>
+<pre><code class="hljs language-text">                [Distributed Collectives]      [Distributed Collectives]
+                (如 FSDP All-Gather)           (如 Reduce-Scatter / All-Reduce)
+                           │                              │
+                           ▼                              ▼
+             ┌───────────────────────┐      ┌───────────────────────┐      ┌───────────────────────┐
+计算流水线： │   Forward / Inference │ ───▶ │       Backward        │ ───▶ │    Optimizer step     │
+             └───────────────────────┘      └───────────────────────┘      └───────────────────────┘
+
+显存占用时序（HBM Footprint Profile）：
+                             /\
+                           /    \   Gradients（反向阶段累积，优化器步后释放）
+                         /        \___
+                       / Activations  \___________
+                     /  (前向递增，反向逐步释放)    \
+             ┌─────────────────────────────────────────────────────────────────────────────────────┐
+             │                        Model parameters（常驻显存）                                  │
+             ├─────────────────────────────────────────────────────────────────────────────────────┤
+             │                        Optimizer state（常驻显存，通常占比最大）                      │
+             └─────────────────────────────────────────────────────────────────────────────────────┘
+</code></pre>
+<p>讲义明确指出，在完整训练栈中引入低比特量化的核心目标有两个（Slide 5）：</p>
+<ol>
+<li><strong>节省显存（Save memory）</strong>：压缩常驻的优化器状态、模型权重，以及前反向瞬时占用的激活与梯度，同时降低跨节点集合通信字节数。</li>
+<li><strong>加速训练（Faster — make GPUs go brrr）</strong>：利用现代 GPU 上吞吐远高于 FP16/BF16 的 INT8 / FP8 / INT4 / FP4 Tensor Core 加速核心矩阵乘法，并减少 HBM 访存带宽瓶颈。</li>
+</ol>
+<hr>
+<h2 id="二低比特优化器low-bit-optimizers-slides-611">二、低比特优化器（Low-bit Optimizers, Slides 6–11）</h2>
+<h3 id="21-优化器状态显存开销与代表工作slide-7">2.1 优化器状态显存开销与代表工作（Slide 7）</h3>
+<p>对于 Adam / AdamW 等自适应优化器，每个可训练参数都需要额外维护 <strong>一阶矩</strong>（动量 $m_t$）与 <strong>二阶矩</strong>（未中心化方差 $v_t$）两份状态张量。讲义引用了两篇里程碑论文：</p>
+<ul>
+<li><strong>8-bit Adam</strong>：Tim Dettmers, Mike Lewis, Sam Shleifer, Luke Zettlemoyer, <em>8-bit Optimizers via Block-wise Quantization</em>（Facebook AI Research / University of Washington, <a href="https://arxiv.org/abs/2110.02861"><code>arXiv:2110.02861</code></a>）。</li>
+<li><strong>4-bit Adam</strong>：Bingrui Li, Jianfei Chen, Jun Zhu, <em>Memory Efficient Optimizers with 4-bit States</em>（Tsinghua University, <a href="https://arxiv.org/abs/2309.01507"><code>arXiv:2309.01507</code></a>）。</li>
+</ul>
+<p>以一个 <strong>8B（80 亿）参数模型</strong>为例，Adam 优化器两份状态张量的显存占用对比如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">优化器精度</th>
+<th style="text-align:center">每参数状态字节数（2 份状态）</th>
+<th style="text-align:center">8B 模型优化器状态显存占用</th>
+<th style="text-align:center">相对 FP32 显存压缩比</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>FP32 Adam</strong></td>
+<td style="text-align:center">$2 \times 4 = 8\text{ B}$</td>
+<td style="text-align:center">$8 \times 2 \times 4 = \mathbf{64\text{ GB}}$</td>
+<td style="text-align:center">$1\times$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>BF16 Adam</strong></td>
+<td style="text-align:center">$2 \times 2 = 4\text{ B}$</td>
+<td style="text-align:center">$8 \times 2 \times 2 = \mathbf{32\text{ GB}}$</td>
+<td style="text-align:center">$2\times$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>8-bit Adam</strong></td>
+<td style="text-align:center">$2 \times 1 = 2\text{ B}$</td>
+<td style="text-align:center">$8 \times 2 \times 1 = \mathbf{16\text{ GB}}$</td>
+<td style="text-align:center">$4\times$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>4-bit Adam</strong></td>
+<td style="text-align:center">$2 \times 0.5 = 1\text{ B}$</td>
+<td style="text-align:center">$8 \times 2 \times 0.5 = \mathbf{8\text{ GB}}$</td>
+<td style="text-align:center">$8\times$</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="22-片上算子融合架构global-memory-vs-shared-memoryslides-811">2.2 片上算子融合架构：Global Memory vs Shared Memory（Slides 8–11）</h3>
+<p>在<strong>标准优化器</strong>（Slide 8）中，参数（Parameter）、梯度（Gradient）与优化器状态（Optimizer state）均从全局显存（Global Memory / HBM）读入优化器计算逻辑，再将更新后的参数与状态写回 HBM。</p>
+<p>而在<strong>低比特优化器</strong>（Slides 9–11）中，优化器状态以低比特压缩格式常驻 HBM，更新前后必须经过<strong>反量化（DQ: dequantize）</strong>与<strong>量化（Q: quantize）</strong>。为避免显存膨胀与额外带宽浪费，必须遵循严格的 GPU 存储层次融合约束：</p>
+<pre><code class="hljs language-text">      GLOBAL MEMORY (HBM)                         SHARED MEMORY / REGISTERS (On-chip SRAM)
+ ┌──────────────────────────┐             ┌──────────────────────────────────────────────────────┐
+ │   Parameter (读/写)       │ ──────────▶ │                                                      │
+ │                          │ ◀────────── │                                                      │
+ ├──────────────────────────┤             │                Optimizer Logic (FP32)                │
+ │   Gradient (只读)         │ ──────────▶ │   (e.g. AdamW 一阶/二阶矩更新与参数更新)               │
+ ├──────────────────────────┤             │                                                      │
+ │   Optimizer state        │ ──▶ [ DQ ] ▶│                                                      │
+ │   (quantized, 8b / 4b)   │ ◀── [  Q ] ◀│                                                      │
+ └──────────────────────────┘             └──────────────────────────────────────────────────────┘
+</code></pre>
+<p>Slide 11 总结了两条核心硬件实现准则：</p>
+<ol>
+<li><strong>绝不可在全局显存（Global Memory）中物化（materialize）反量化后的高精度张量</strong> $\to$ 必须在同一个 GPU 核函数内将 <code>DQ</code>（反量化）、优化器数学逻辑与 <code>Q</code>（重新量化）完全融合，使 FP32 中间态仅存活于片上寄存器或 Shared Memory 中。</li>
+<li><strong>融合量化必须使用较小的量化分组/分块尺寸（small quantization group-size / block-size）</strong>：由于 <code>Q</code> 需要在片上就地计算缩放因子（如块内 <code>absmax</code> 归约），若采用整个张量的 Tensor-wise scaling，就需要跨所有 SM 的全局同步与两次 HBM 扫描，破坏算子融合；采用小粒度分块（例如 256 或 2048 个元素为一块）后，单个 Thread Block（CTA）即可在片上独立完成归约、量化与写回。</li>
+</ol>
+<p><strong>TorchAO 实现参考（Slide 11）</strong>：</p>
+<ul>
+<li>优化器主入口：<a href="https://github.com/pytorch/ao/blob/main/torchao/prototype/low_bit_optim/adam.py"><code>torchao/prototype/low_bit_optim/adam.py</code></a></li>
+<li>8-bit 状态张量子类：<a href="https://github.com/pytorch/ao/blob/main/torchao/prototype/low_bit_optim/subclass_8bit.py"><code>torchao/prototype/low_bit_optim/subclass_8bit.py</code></a>，利用 PyTorch Tensor Subclass 机制拦截底层算子（如 <code>aten.lerp.Scalar</code>、<code>aten.copy_.default</code>），使 <code>torch.compile()</code> 能够自动将 <code>DQ</code>、优化器计算与 <code>Q</code> 融合为单个 Triton Kernel。</li>
+</ul>
+<hr>
+<h2 id="三低比特仅权重训练与随机舍入low-bit-weight-only-training-amp-stochastic-rounding-slides-1217">三、低比特仅权重训练与随机舍入（Low-bit Weight-Only Training &amp; Stochastic Rounding, Slides 12–17）</h2>
+<h3 id="31-问题提出与既有低比特训练范式回顾slides-1213">3.1 问题提出与既有低比特训练范式回顾（Slides 12–13）</h3>
+<p>核心问题：<strong>我们能否在不保留高精度主权重副本（master weights）的情况下，直接训练低比特量化权重？</strong></p>
+<p>Slide 13 回顾了三种常见的低比特权重训练方案：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">训练范式</th>
+<th style="text-align:left">权重存储与更新方式</th>
+<th style="text-align:left">局限性与特点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>FP16/BF16 混合精度训练（Mixed-Precision Training）</strong></td>
+<td style="text-align:left">动态将权重转换为 FP16/BF16 以利用 Tensor Core 计算；<strong>在优化器中保留一份 FP32 主权重执行权重更新</strong></td>
+<td style="text-align:left">精度无损，但 FP32 主权重带来额外显存占用（每参数 4 字节）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>QLoRA（<a href="https://arxiv.org/abs/2305.14314"><code>arXiv:2305.14314</code></a>）</strong></td>
+<td style="text-align:left">将预训练基础权重 $W \in \mathbb{R}^{d \times d}$ 量化为 <strong>NF4</strong> 并冻结不训练；仅在旁路训练高精度（FP32 或 BF16）低秩矩阵 $A = \mathcal{N}(0, \sigma^2) \in \mathbb{R}^{r \times d}$ 与 $B = 0 \in \mathbb{R}^{d \times r}$，前向输出 $h = W x + B A x$</td>
+<td style="text-align:left">极省显存、微调高效，但基础权重不可更新，属于参数高效微调（PEFT）而非全参数训练</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>纯 FP16/BF16 训练（Full FP16/BF16 Training）</strong></td>
+<td style="text-align:left">仅保留 FP16/BF16 权重，取消 FP32 主权重副本</td>
+<td style="text-align:left">直接更新低精度权重时会遭遇 <strong>权重更新下溢</strong>（Weight-update underflow）问题</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="32-权重更新下溢weight-update-underflow-slide-14">3.2 权重更新下溢（Weight-Update Underflow, Slide 14）</h3>
+<p>在迭代优化器更新步中，参数按如下规则演化：</p>
+<p>\[p_{t+1} = p_t - \underbrace{\mathrm{lr} \cdot \mathrm{Optim}(p_t, g_t, m_t, t)}_{\text{权重更新项可能发生下溢}}\]</p>
+<p>其中 $p$ 为模型参数，$g$ 为梯度，$m$ 为优化器状态，$t$ 为迭代步数，$\mathrm{lr}$ 为学习率。在深度神经网络训练中，单步更新量 $\Delta p = -\mathrm{lr} \cdot \mathrm{Optim}(\cdot)$ 通常比权重本身 $p_t$ 小 $3 \sim 5$ 个数量级。当权重直接以低比特格式存储并采用常规的 <strong>就近舍入</strong>（Round-to-Nearest）或截断时，微小更新量会完全落入当前表示网格的半步长以内而被吞噬。例如在 INT8 整数网格上：</p>
+<p>\[1 + 0.1 = 1\]</p>
+<p>即便连续累加 100 次 $+0.1$，权重依然停滞在 $1$，训练完全停摆。</p>
+<h3 id="33-随机舍入stochastic-rounding-sr-slide-15">3.3 随机舍入（Stochastic Rounding, SR, Slide 15）</h3>
+<p>为打破确定性舍入导致的微小更新截断，引入<strong>随机舍入（Stochastic Rounding, SR）</strong>。</p>
+<p><strong>定义</strong>：对于实数 $x \in [\lfloor x \rfloor, \lfloor x \rfloor + 1]$，以概率 $p = x - \lfloor x \rfloor$ 向上舍入至 $\lfloor x \rfloor + 1$，以概率 $1 - p = 1 - (x - \lfloor x \rfloor)$ 向下舍入至 $\lfloor x \rfloor$：</p>
+<p>\[\mathrm{SR}(x) = \begin{cases} \lfloor x \rfloor + 1, & \text{with probability } p = x - \lfloor x \rfloor \\ \lfloor x \rfloor, & \text{with probability } 1 - p = 1 - (x - \lfloor x \rfloor) \end{cases}\]</p>
+<p>由此可得随机舍入的严格<strong>无偏期望性质</strong>：</p>
+<p>\[\mathbb{E}[\mathrm{SR}(x)] = (\lfloor x \rfloor + 1)(x - \lfloor x \rfloor) + \lfloor x \rfloor (1 - x + \lfloor x \rfloor) = x\]</p>
+<p>几何直观（Slide 15 数轴示意）：点 $x$ 离哪一个离散网格点越近，就以越高的概率舍入到该网格点；但只要 $x > \lfloor x \rfloor$，就总存在非零概率向上跃迁一格：</p>
+<pre><code class="hljs language-text">               p = x - floor(x)             1 - p = floor(x) + 1 - x
+       ◀───────────────────────────────▶◀─────────────────────────▶
+  ─────┼─────────────┆─────────────────●──────────────────────────┼─────
+   floor(x)         中点               x                      floor(x)+1
+                     （x 更靠近 floor(x)+1，故向上舍入概率更大）
+</code></pre>
+<p>随机舍入带来两大关键收益：</p>
+<ol>
+<li><strong>彻底避免权重更新下溢</strong>：即使单步更新量远小于最低有效位（ULP），也能以正比于更新量的概率触发进位。</li>
+<li><strong>保证多步微小累加沿正确轨迹演化</strong>：在大数定律下，连续 $N$ 次微小更新的期望总增量与高精度累加完全一致。</li>
+</ol>
+<h3 id="34-torchao-int8-仅权重训练实现与客观评估slide-16">3.4 TorchAO INT8 仅权重训练实现与客观评估（Slide 16）</h3>
+<ul>
+<li>参考 PR 与代码：<a href="https://github.com/pytorch/ao/pull/644"><code>pytorch/ao#644</code></a>（覆盖 LLM 微调与预训练）、<a href="https://github.com/pytorch/ao/blob/main/torchao/prototype/quantized_training/int8.py"><code>torchao/prototype/quantized_training/int8.py</code></a>（包含自定义 <code>autograd.Function</code> 与随机舍入逻辑）。</li>
+<li><strong>作者的客观工程反思（Some thoughts）</strong>：
+<ul>
+<li>当前 INT8 仅权重训练的性价比仍不够理想：<strong>显存缩减幅度未达预期</strong>（部分原因在于按行缩放 row-wise scaling 与中间激活缓存开销）、<strong>量化/反量化额外开销导致训练变慢</strong>、且<strong>模型精度略低于基线</strong>。</li>
+<li>对于模型微调（fine-tuning）场景，<strong>QLoRA 方案更简洁实用</strong>。</li>
+</ul>
+</li>
+</ul>
+<h3 id="35-bf16-训练结合随机舍入bf16-training-w-stochastic-rounding-slide-17">3.5 BF16 训练结合随机舍入（BF16 Training w/ Stochastic Rounding, Slide 17）</h3>
+<p>相较 INT8 仅权重训练，<strong>纯 BF16 权重训练 + 随机舍入</strong>（省去 FP32 主权重，直接以 BF16 保存权重并在优化器写回时对 FP32 更新结果做 BF16 随机舍入）具备极高的工程实用价值：</p>
+<ul>
+<li>经典文献：<em>Revisiting BFloat16 Training</em>（<a href="https://arxiv.org/abs/2010.06192"><code>arXiv:2010.06192</code></a>）。</li>
+<li>开源实现参考：
+<ul>
+<li>Andrej Karpathy <code>llm.c</code> CUDA 内核：<a href="https://github.com/karpathy/llm.c/blob/7ecd8906afe6ed7a2b2cdb731c042f26d525b820/llmc/adamw.cuh#L19-L46"><code>lmc/adamw.cuh#L19-L46</code></a></li>
+<li>Thien Tran <code>quantized-training</code>：<a href="https://github.com/gau-nernst/quantized-training/blob/c42a7842ff6a9fe97bea54d00489e597600ae683/other_optim/bf16_sr.py#L108-L122"><code>other_optim/bf16_sr.py#L108-L122</code></a></li>
+</ul>
+</li>
+<li><strong>Llama 3.2-1B BitNet 实测曲线分析（Slide 17 底部三幅图表）</strong>：在 <code>Llama3.2-1B_pretrained_frozen-emb_bitnet_bs12x2048</code> 持续 250k 步训练对比中，启用 BF16 随机舍入（棕色曲线）与常规 BF16 舍入（绿色曲线）呈现显著差异：
+<ul>
+<li><strong><code>hellaswag_acc</code></strong>：BF16+SR 稳定攀升至约 $0.355$（约 190k 步），而常规 BF16 在约 150k 步后即停滞在 $\sim 0.338$ 附近不再提升。</li>
+<li><strong><code>loss</code></strong>：BF16+SR 持续下降至 $\sim 2.75\text{–}2.80$，常规 BF16 滞留在 $\sim 2.85\text{–}2.90$。</li>
+<li><strong><code>grad_norm</code></strong>：BF16+SR 的梯度范数从 $0.40$ 平滑衰减至 $\sim 0.11$；而常规 BF16 的梯度范数长期悬停在 $\sim 0.30$ 无法下降——这正是<strong>权重更新下溢</strong>的典型病征（权重被就近舍入锁死，导致损失曲面上的残差梯度始终无法通过参数移动得到消解）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h2 id="四低比特混合精度训练与缩放矩阵乘low-bit-mixed-precision-training-slides-1823">四、低比特混合精度训练与缩放矩阵乘（Low-bit Mixed-Precision Training, Slides 18–23）</h2>
+<h3 id="41-硬件算力动因四代-nvidia-gpu-tensor-core-峰值吞吐对比slide-19">4.1 硬件算力动因：四代 NVIDIA GPU Tensor Core 峰值吞吐对比（Slide 19）</h3>
+<p>要真正加速训练，必须将核心计算（线性层 GEMM）卸载至低比特 Tensor Core。Slide 19 汇总了 RTX 4090（Ada Lovelace）、A100（Ampere）、H100（Hopper）与 GB200（Blackwell）四代架构的稠密（Dense）峰值算力（括号内为相对同卡 BF16 的倍率）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">精度与算力单位</th>
+<th style="text-align:center">RTX 4090</th>
+<th style="text-align:center">A100</th>
+<th style="text-align:center">H100</th>
+<th style="text-align:center">GB200</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>BF16 TFLOPS</strong></td>
+<td style="text-align:center">$165.2$ ($1\times$)</td>
+<td style="text-align:center">$312$ ($1\times$)</td>
+<td style="text-align:center">$989.4$ ($1\times$)</td>
+<td style="text-align:center">$5{,}000$ ($1\times$)</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>INT8 TOPS</strong></td>
+<td style="text-align:center">$660.6$ ($\mathbf{4\times}$)</td>
+<td style="text-align:center">$624$ ($\mathbf{2\times}$)</td>
+<td style="text-align:center">$1{,}978.9$ ($\mathbf{2\times}$)</td>
+<td style="text-align:center">$10{,}000$ ($\mathbf{2\times}$)</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FP8 TFLOPS</strong></td>
+<td style="text-align:center">$330.3$ ($\mathbf{2\times}$)</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">$1{,}978.9$ ($\mathbf{2\times}$)</td>
+<td style="text-align:center">$10{,}000$ ($\mathbf{2\times}$)</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>INT4 TOPS</strong></td>
+<td style="text-align:center">$1{,}321.2$ ($\mathbf{8\times}$)</td>
+<td style="text-align:center">$1{,}248$ ($\mathbf{4\times}$)</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FP4 TFLOPS</strong></td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">$20{,}000$ ($\mathbf{4\times}$)</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>注：RTX 4090 上 INT8 相对 BF16 高达 $4\times$，是因为消费级 Ada 架构对 BF16/FP8（FP32 累加）Tensor Core 做了半速限流，而 INT8（INT32 累加）保留了满血吞吐。官方架构白皮书出处见 <a href="https://images.nvidia.com/aem-dam/Solutions/Data-Center/l4/nvidia-ada-gpu-architecture-whitepaper-V2.02.pdf">Ada Whitepaper</a>、<a href="https://images.nvidia.com/aem-dam/en-zz/Solutions/data-center/nvidia-ampere-architecture-whitepaper.pdf">Ampere Whitepaper</a>、<a href="https://resources.nvidia.com/en-us-tensor-core">Hopper Tensor Core</a>、<a href="https://resources.nvidia.com/en-us-blackwell-architecture/blackwell-architecture-technical-brief">Blackwell Technical Brief</a>。</p>
+</blockquote>
+<h3 id="42-缩放低比特矩阵乘scaled-low-bit-matmul-slide-20">4.2 缩放低比特矩阵乘（Scaled Low-bit Matmul, Slide 20）</h3>
+<p><strong>核心痛点</strong>：低比特数据类型的数值动态范围大幅缩窄，直接转型极易引发<strong>上溢（overflow）或下溢（underflow）</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">数据类型（dtype）</th>
+<th style="text-align:center">最小非零绝对值（<code>absmin</code>）</th>
+<th style="text-align:center">最大绝对值（<code>absmax</code>）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>INT8</strong></td>
+<td style="text-align:center">$1$</td>
+<td style="text-align:center">$127 / 128$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FP8 E4M3FN</strong></td>
+<td style="text-align:center">$2^{-9}$（最小次正规数）</td>
+<td style="text-align:center">$448$</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>解法——缩放矩阵乘（Scaled Matmul）</strong>：对于矩阵乘法 $(m, k) \times (k, n) = (m, n)$，<strong>在不改动矩阵乘核心内循环（K 维归约循环）的前提下</strong>，最简洁的硬件实现分为两步：</p>
+<ol>
+<li><strong>输入预缩放</strong>：将输入矩阵 $A, B$ 分别除以各自的缩放因子，映射到低比特有效动态范围内；</li>
+<li><strong>输出后缩放（Epilogue 反缩放）</strong>：在低比特 Tensor Core 完成高精度（FP32/INT32）累加后，将输出矩阵乘回对应缩放因子还原数值。</li>
+</ol>
+<p>Slide 20 展示了两种无需修改内循环的经典缩放粒度：</p>
+<ul>
+<li><strong>张量级缩放（Tensor-wise scaling，FP8 训练常用）</strong>：矩阵 $A$ 共用 1 个标量缩放因子 $s_A$，矩阵 $B$ 共用 1 个标量缩放因子 $s_B$，输出统一乘以 $s_A \cdot s_B$。</li>
+<li><strong>按行与按列缩放（Row-wise scaling &amp; Column-wise scaling，INT8 PTQ 与 INT8 混合精度训练常用）</strong>：左矩阵 $A_{(m,k)}$ 沿每一行（沿 $k$ 轴统计）分配 1 个缩放因子构成长度为 $m$ 的列向量 $s_A \in \mathbb{R}^{m \times 1}$；右矩阵 $B_{(k,n)}$ 沿每一列（沿 $k$ 轴统计）分配 1 个缩放因子构成长度为 $n$ 的行向量 $s_B \in \mathbb{R}^{1 \times n}$。输出在 Epilogue 中按外积 $(s_A \cdot s_B)$ 逐元素还原：
+\[(A B)_{i,j} = s_{A, i} \cdot s_{B, j} \sum_{t=1}^{k} \hat{A}_{i,t} \hat{B}_{t,j}\]</li>
+</ul>
+<h3 id="43-低比特混合精度训练总览slides-2122">4.3 低比特混合精度训练总览（Slides 21–22）</h3>
+<p>在 <strong>低比特混合精度训练</strong>（Low-bit Mixed-Precision Training）中，模型权重仍以高精度（通常为 FP32）维护；对于前向与反向传播中的每一次矩阵乘 $A @ B$，均动态将 $A$ 与 $B$ 量化至低精度执行 Tensor Core GEMM。不同精度的缩放策略对比如下（Slide 21）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">矩阵乘精度（Matmul dtype）</th>
+<th style="text-align:left">缩放策略（Scaling strategy）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>FP16</strong></td>
+<td style="text-align:left">前向传播不缩放；反向传播使用全局损失缩放（Loss scaling）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>BF16</strong></td>
+<td style="text-align:left">无需缩放（与 FP32 拥有相同的 8-bit 指数动态范围）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>FP8</strong></td>
+<td style="text-align:left">对 $A$ 与 $B$ 均采用张量级缩放（Tensor-wise scaling，亦可演进至 Delayed Scaling 或行级/块级动态缩放）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>INT8</strong></td>
+<td style="text-align:left">对左矩阵 $A$ 采用按行缩放（Row-wise scaling），对右矩阵 $B$ 采用按列缩放（Column-wise scaling）</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>TorchAO 工程实现与实测结果（Slide 22）</strong>：</p>
+<ul>
+<li>Triton 缩放 INT8 矩阵乘内核：<a href="https://github.com/pytorch/ao/blob/9e2a2536d56626e59618a8932e2d1e160f7f76ca/torchao/prototype/quantized_training/int8_mm.py#L54-L125"><code>torchao/prototype/quantized_training/int8_mm.py#L54-L125</code></a></li>
+<li>自定义混合精度 Autograd 函数：<a href="https://github.com/pytorch/ao/blob/9e2a2536d56626e59618a8932e2d1e160f7f76ca/torchao/prototype/quantized_training/int8_mixed_precision.py#L179-L219"><code>torchao/prototype/quantized_training/int8_mixed_precision.py#L179-L219</code></a></li>
+<li>吞吐与收敛实验报告：<a href="https://github.com/pytorch/ao/pull/748"><code>pytorch/ao#748</code></a></li>
+</ul>
+<h3 id="44-核心难题int8-仅权重量化-int8-矩阵乘的转置轴失配slide-23">4.4 核心难题：INT8 仅权重量化 + INT8 矩阵乘的转置轴失配（Slide 23）</h3>
+<p>能否将“低比特仅权重存储（省显存）”与“INT8 缩放矩阵乘（提算力）”直接叠加？Slide 23 揭示了一个深刻的线性代数与硬件布局冲突。</p>
+<p>考虑标准线性层（$X$ 为输入激活，$W$ 为权重，$Y$ 为输出，$G_Y, G_X, G_W$ 分别为损失对 $Y, X, W$ 的梯度；推导参考 <a href="https://web.eecs.umich.edu/~justincj/teaching/eecs442/notes/linear-backprop.html">Justin Johnson EECS 442 Notes</a>），前向与反向共包含 <strong>3 次 GEMM</strong>：</p>
+<p>\[\begin{aligned}
+\text{Forward:} \quad & Y = X \cdot W^T, & (m, n) &= (m, k) \times (k, n) \\
+\text{Backward (输入梯度):} \quad & G_X = G_Y \cdot W, & (m, k) &= (m, n) \times (n, k) \\
+\text{Backward (权重梯度):} \quad & G_W = G_Y^T \cdot X, & (n, k) &= (n, m) \times (m, k)
+\end{aligned}\]</p>
+<p><strong>轴向失配分析</strong>：</p>
+<ul>
+<li>在前向传播 $Y = X \cdot W^T$ 中，权重 $W$ 形状为 $(n, k)$，转置后的 $W^T$ 形状为 $(k, n)$。若权重以 <strong>Row-wise scaling</strong> 存储（即 $W$ 的每一行共享 1 个缩放因子，共 $n$ 个），则转置为 $W^T$ 后恰好等价于 <strong>Column-wise scaling</strong>（沿归约维 $k$ 共享同一个缩放因子），完美契合 $X \cdot W^T$ 的 Epilogue 缩放！</li>
+<li>然而，在反向传播 $G_X = G_Y \cdot W$ 中，$W_{(n, k)}$ 不再转置，其行维度 $n$ 变成了新的<strong>归约内维</strong>！此时 $W$ 原本的按行缩放因子（长度为 $n$）分布在了归约轴 $n$ 上，<strong>无法提到内循环求和号之外</strong>；同理，前向按行量化的输入激活 $X_{(m, k)}$ 在计算 $G_W = G_Y^T \cdot X$ 时，其行维 $m$ 也变成了归约内维！</li>
+</ul>
+<p>Slide 23 给出了三条关键工程推论：</p>
+<ol>
+<li><strong>张量级缩放（Tensor-wise scaling，如 FP8）不存在该转置轴失配问题</strong>（单个标量在转置前后完全不变）。</li>
+<li>对于按行/按列缩放，可以在反向前先<strong>反量化再沿另一轴重新量化</strong>，但会引入显著的额外 HBM 访存与计算开销。</li>
+<li><strong>QLoRA + FP8/INT8 matmul</strong> 是个特例：QLoRA 在矩阵乘之前本来就必须先将 NF4 基础权重反量化，因此在反量化后顺带沿目标轴量化（或融合至 Kernel）的边际开销相对可控。</li>
+</ol>
+<hr>
+<h2 id="五前沿低比特训练方法与开放研究方向slides-2426">五、前沿低比特训练方法与开放研究方向（Slides 24–26）</h2>
+<h3 id="51-bitnet-b158slide-24">5.1 BitNet b1.58（Slide 24）</h3>
+<p>论文：<em>The Era of 1-bit LLMs: All Large Language Models are in 1.58 Bits</em>（<a href="https://arxiv.org/abs/2402.17764"><code>arXiv:2402.17764</code></a>）。</p>
+<ul>
+<li><strong>权重量化</strong>：采用张量级绝对均值（tensor-wise abs-mean）缩放，将权重映射到三值集合 $\{-1, 0, +1\}$（每个权重信息熵约 $\log_2 3 \approx 1.58$ bit）。</li>
+<li><strong>激活量化</strong>：采用逐 Token（row-wise / per-token）绝对最大值（abs-max）缩放至 INT8。</li>
+<li><strong>训练加速与通信优化</strong>：原论文采用量化感知训练（QAT，以高精度模拟量化），但实际上可直接利用 <strong>INT8 Tensor Cores</strong> 执行三值权重与 INT8 激活的矩阵乘，并在 FSDP 分布式训练中仅通过 <strong>2-bit All-Gather</strong> 同步权重（参考实现：<a href="https://github.com/pytorch/ao/pull/930"><code>pytorch/ao#930</code></a>），且反向传播同样可以进一步低比特量化。</li>
+</ul>
+<h3 id="52-其他代表性前沿工作slide-25">5.2 其他代表性前沿工作（Slide 25）</h3>
+<ol>
+<li><strong><em>Pareto-Optimal Quantized ResNet Is Mostly 4-bit</strong></em>：
+<ul>
+<li>在<strong>相同参数量</strong>条件下，INT8 量化训练的 ResNet 精度甚至优于 BF16 ResNet；</li>
+<li>在 <strong>相同模型存储体积</strong>（MB/GB）约束下，INT4 量化 ResNet 达到帕累托最优。</li>
+</ul>
+</li>
+<li><strong><em>Binarized Neural Machine Translation</strong></em>：
+<ul>
+<li>早期面向机器翻译的二值化训练探索，直接启发了后续的 BitNet 系列架构。</li>
+</ul>
+</li>
+<li><strong><em>Jetfire: Efficient and Accurate Transformer Pretraining with INT8 Data Flow and Per-Block Quantization</strong></em>：
+<ul>
+<li>提出 <strong>Tile-wise / Per-Block 块级量化</strong>（缓解 INT8 异常值与转置失配），矩阵乘直接输出低比特量化结果（quantized matmul outputs），并配套实现 <strong>INT8 LayerNorm</strong> 与 <strong>INT8 GELU</strong>，打通端到端 INT8 数据流。</li>
+</ul>
+</li>
+</ol>
+<h3 id="53-总结与未来探索方向slide-26">5.3 总结与未来探索方向（Slide 26）</h3>
+<ul>
+<li><strong>训练提速首选路径</strong>：利用 <strong>INT8 / FP8 Tensor Cores</strong>；借助 <code>torch.compile()</code> 与 <strong>Triton</strong> 可以极低成本将其集成进 PyTorch 训练栈（例如 SwitchBack、TorchAO <code>Float8Linear</code> 等自定义 Autograd 钩子）。</li>
+<li><strong>随机舍入的广泛应用</strong>：在任何高精度 $\to$ 低精度的转型边界都能发挥稳定作用，包括未来值得探索的<strong>低比特 All-Reduce</strong> 梯度同步通信。</li>
+<li><strong>开放探索方向（Ideas to explore）</strong>：
+<ul>
+<li><strong>INT4 Tensor Cores 训练</strong>（需要基于 CUTLASS 编写定制内核）；</li>
+<li><strong>矩阵乘直接输出低比特激活</strong>，无缝衔接低比特融合非线性算子（<strong>low-bit RMSNorm / GELU / SiLU / SwiGLU</strong>），消除前反向中大量的 HBM 往返与反量化瓶颈。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h2 id="六配套实战-notebook-完整走读gpumodequantizedtrainingipynb">六、配套实战 Notebook 完整走读（<code>[GPU_MODE]_Quantized_training.ipynb</code>）</h2>
+<p>以下完整保留本讲配套 Colab Notebook 的全部 8 个可运行代码单元及其执行输出，并结合硬件数值机制进行逐段解析。</p>
+<h3 id="61-低比特-sgd-优化器状态实验cells-07">6.1 低比特 SGD 优化器状态实验（Cells 0–7）</h3>
+<p>Notebook 顶部引用了 PyTorch 官方 <a href="https://pytorch.org/docs/stable/generated/torch.optim.SGD.html"><code>torch.optim.SGD</code></a> 的带动量更新算法：</p>
+<p>\[\begin{aligned}
+b_t &= \mu \cdot b_{t-1} + g_t \\
+\theta_t &= \theta_{t-1} - \gamma \cdot b_t
+\end{aligned}\]</p>
+<p>其中 $b_t$ 为动量缓冲（<code>momentum_buffer</code>），$\mu$ 为动量系数（<code>momentum = 0.9</code>），$\gamma$ 为学习率（<code>lr = 1e-4</code>）。</p>
+<h4>实验 1：标准 FP32 SGD 基线（Cell 1）</h4>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">from</span> torch <span class="hljs-keyword">import</span> Tensor
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">sgd</span>(<span class="hljs-params">p: Tensor, grad: Tensor, momentum_buffer: Tensor, lr: <span class="hljs-built_in">float</span>, momentum: <span class="hljs-built_in">float</span></span>):
+    new_momentum_buffer = momentum_buffer * momentum + grad
+    new_p = p - lr * new_momentum_buffer
+
+    momentum_buffer.copy_(new_momentum_buffer)
+    p.copy_(new_p)
+
+lr = <span class="hljs-number">1e-4</span>
+momentum = <span class="hljs-number">0.9</span>
+
+torch.manual_seed(<span class="hljs-number">2024</span>)
+p = torch.randn(<span class="hljs-number">4</span>, <span class="hljs-number">4</span>)
+momentum_buffer = torch.randn(<span class="hljs-number">4</span>, <span class="hljs-number">4</span>)
+
+<span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">5</span>):
+    grad = torch.randn(<span class="hljs-number">4</span>, <span class="hljs-number">4</span>)
+    sgd(p, grad, momentum_buffer, lr, momentum)
+p
+</code></pre>
+<p>执行输出：</p>
+<pre><code class="hljs language-text">tensor([[-1.2276, -0.0069,  1.5427, -0.4662],
+        [ 0.2781, -0.2610,  0.6238, -1.1576],
+        [ 0.1165, -1.8872,  2.1816, -0.1922],
+        [ 0.5355, -0.8906, -0.3107,  0.7731]])
+</code></pre>
+<h4>实验 2：BF16 优化器状态 SGD（Cell 3）</h4>
+<p>将 <code>momentum_buffer</code> 存储为 BF16，计算时显式升格（upcast）至 FP32 以保持更新精度，写回时通过 <code>.copy_()</code> 隐式降格（downcast）回 BF16：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">sgd_bf16</span>(<span class="hljs-params">p: Tensor, grad: Tensor, momentum_buffer: Tensor, lr: <span class="hljs-built_in">float</span>, momentum: <span class="hljs-built_in">float</span></span>):
+    <span class="hljs-comment"># upcast to FP32 for accurate calculations</span>
+    new_momentum_buffer = momentum_buffer.<span class="hljs-built_in">float</span>() * momentum + grad
+    new_p = p - lr * new_momentum_buffer
+
+    momentum_buffer.copy_(new_momentum_buffer)  <span class="hljs-comment"># implicit downcast to BF16</span>
+    p.copy_(new_p)
+
+torch.manual_seed(<span class="hljs-number">2024</span>)
+p = torch.randn(<span class="hljs-number">4</span>, <span class="hljs-number">4</span>)
+grad = torch.randn(<span class="hljs-number">4</span>, <span class="hljs-number">4</span>)
+momentum_buffer = torch.randn(<span class="hljs-number">4</span>, <span class="hljs-number">4</span>).bfloat16()
+
+<span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">5</span>):
+    grad = torch.randn(<span class="hljs-number">4</span>, <span class="hljs-number">4</span>)
+    sgd_bf16(p, grad, momentum_buffer, lr, momentum)
+p
+</code></pre>
+<p>执行输出：</p>
+<pre><code class="hljs language-text">tensor([[-1.2275, -0.0075,  1.5428, -0.4662],
+        [ 0.2787, -0.2601,  0.6238, -1.1572],
+        [ 0.1170, -1.8873,  2.1821, -0.1927],
+        [ 0.5361, -0.8902, -0.3104,  0.7732]])
+</code></pre>
+<blockquote>
+<p>细节注记：实验 2/3/4 在进入 <code>for</code> 循环前额外执行了一次 <code>grad = torch.randn(4, 4)</code>，因此它们的 PRNG 序列相互完全一致（便于横向对比 BF16 / 未缩放 FP8 / 缩放 FP8 三者之间的数值偏差），而与实验 1 的 <code>momentum_buffer</code> 初值略有偏移。</p>
+</blockquote>
+<h4>实验 3：未缩放 FP8（E4M3FN）优化器状态 SGD（Cell 5）</h4>
+<p>直接以 <code>torch.float8_e4m3fn</code> 存储动量状态，不做动态缩放：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">sgd_fp8</span>(<span class="hljs-params">p: Tensor, grad: Tensor, momentum_buffer: Tensor, lr: <span class="hljs-built_in">float</span>, momentum: <span class="hljs-built_in">float</span></span>):
+    <span class="hljs-comment"># upcast to FP32 for accurate calculations</span>
+    new_momentum_buffer = momentum_buffer.<span class="hljs-built_in">float</span>() * momentum + grad
+    new_p = p - lr * new_momentum_buffer
+
+    momentum_buffer.copy_(new_momentum_buffer)  <span class="hljs-comment"># implicit downcast to FP8</span>
+    p.copy_(new_p)
+
+torch.manual_seed(<span class="hljs-number">2024</span>)
+p = torch.randn(<span class="hljs-number">4</span>, <span class="hljs-number">4</span>)
+grad = torch.randn(<span class="hljs-number">4</span>, <span class="hljs-number">4</span>)
+momentum_buffer = torch.randn(<span class="hljs-number">4</span>, <span class="hljs-number">4</span>).to(torch.float8_e4m3fn)
+
+<span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">5</span>):
+    grad = torch.randn(<span class="hljs-number">4</span>, <span class="hljs-number">4</span>)
+    sgd_fp8(p, grad, momentum_buffer, lr, momentum)
+p
+</code></pre>
+<p>执行输出：</p>
+<pre><code class="hljs language-text">tensor([[-1.2275, -0.0075,  1.5427, -0.4662],
+        [ 0.2787, -0.2601,  0.6238, -1.1572],
+        [ 0.1170, -1.8873,  2.1821, -0.1927],
+        [ 0.5361, -0.8902, -0.3104,  0.7732]])
+</code></pre>
+<h4>实验 4：带张量级缩放（Tensor-wise Scaling）的 FP8 优化器状态 SGD（Cell 7）</h4>
+<p>当动量幅值跨度变大或极小时，未缩放的 <code>float8_e4m3fn</code>（范围仅 $2^{-9} \sim 448$）极易溢出或下溢。引入 <code>quantize_fp8</code> 动态计算张量级缩放因子 <code>scale = x.abs().max() / torch.finfo(DTYPE).max</code> 并用 <code>.clip(1e-12)</code> 防止全零张量除零，更新时先乘回 <code>momentum_buffer_scale</code> 反量化至 FP32，计算完毕后再重新量化写回：</p>
+<pre><code class="hljs language-python">DTYPE = torch.float8_e4m3fn
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">quantize_fp8</span>(<span class="hljs-params">x: Tensor</span>):
+    scale = x.<span class="hljs-built_in">abs</span>().<span class="hljs-built_in">max</span>() / torch.finfo(DTYPE).<span class="hljs-built_in">max</span>
+    quantized_x = (x / scale.clip(<span class="hljs-number">1e-12</span>)).to(DTYPE)
+    <span class="hljs-keyword">return</span> quantized_x, scale
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">sgd_scaled_fp8</span>(<span class="hljs-params">
+    p: Tensor,
+    grad: Tensor,
+    momentum_buffer: Tensor,
+    momentum_buffer_scale: Tensor,
+    lr: <span class="hljs-built_in">float</span>,
+    momentum: <span class="hljs-built_in">float</span>,
+</span>):
+    <span class="hljs-comment"># upcast to FP32 for accurate calculations</span>
+    new_momentum_buffer = momentum_buffer.<span class="hljs-built_in">float</span>() * momentum_buffer_scale * momentum + grad
+    new_p = p - lr * new_momentum_buffer
+
+    new_momentum_buffer_quantized, new_momentum_buffer_scale = quantize_fp8(new_momentum_buffer)
+    momentum_buffer.copy_(new_momentum_buffer_quantized)
+    momentum_buffer_scale.copy_(new_momentum_buffer_scale)
+    p.copy_(new_p)
+
+torch.manual_seed(<span class="hljs-number">2024</span>)
+p = torch.randn(<span class="hljs-number">4</span>, <span class="hljs-number">4</span>)
+grad = torch.randn(<span class="hljs-number">4</span>, <span class="hljs-number">4</span>)
+momentum_buffer = torch.randn(<span class="hljs-number">4</span>, <span class="hljs-number">4</span>)
+momentum_buffer, momentum_buffer_scale = quantize_fp8(momentum_buffer)
+
+<span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">5</span>):
+    grad = torch.randn(<span class="hljs-number">4</span>, <span class="hljs-number">4</span>)
+    sgd_scaled_fp8(p, grad, momentum_buffer, momentum_buffer_scale, lr, momentum)
+p
+</code></pre>
+<p>执行输出：</p>
+<pre><code class="hljs language-text">tensor([[-1.2275, -0.0075,  1.5427, -0.4661],
+        [ 0.2787, -0.2602,  0.6238, -1.1573],
+        [ 0.1170, -1.8873,  2.1821, -0.1927],
+        [ 0.5361, -0.8902, -0.3104,  0.7731]])
+</code></pre>
+<p>在标准正态分布 $O(1)$ 幅值下，Scaled FP8 与 BF16 状态的 5 步更新误差在 $10^{-4}$ 量级以内；而在真实大模型训练中，Adam 二阶矩 $v_t$ 往往在 $10^{-10} \sim 10^{-4}$ 之间，此时若不采用带缩放的块级量化（Block-wise Scaling），未缩放 FP8 E4M3 会直接下溢归零。</p>
+<hr>
+<h3 id="62-int8-随机舍入实验cells-812">6.2 INT8 随机舍入实验（Cells 8–12）</h3>
+<h4>实验 5：INT8 确定性更新下溢（Cell 10）</h4>
+<p>对初值为 <code>10</code> 的 INT8 标量连续 100 次加上小数 <code>0.2</code>，每次写回 INT8 都会发生截断下溢：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
+
+<span class="hljs-comment"># INT8 + small fraction</span>
+
+x = torch.tensor(<span class="hljs-number">10</span>, dtype=torch.int8)
+N = <span class="hljs-number">100</span>
+<span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(N):
+    x.copy_(x + <span class="hljs-number">0.2</span>)
+
+<span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Expected output: <span class="hljs-subst">{<span class="hljs-number">10</span> + <span class="hljs-number">0.2</span> * N}</span>&quot;</span>)
+<span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Actual output: <span class="hljs-subst">{x}</span>&quot;</span>)
+</code></pre>
+<p>执行输出：</p>
+<pre><code class="hljs language-text">Expected output: 30.0
+Actual output: 10
+</code></pre>
+<h4>实验 6：INT8 随机舍入修复（Cell 12）</h4>
+<p>$x$ 以概率 $(x - \lfloor x \rfloor)$ 向上舍入至 $\lfloor x \rfloor + 1$，否则向下舍入至 $\lfloor x \rfloor$（原 Notebook 文本此处笔误写为 $\lfloor x \rfloor + 1$，代码中正确实现了 <code>x.floor()</code>）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">sr</span>(<span class="hljs-params">x: torch.Tensor</span>):
+    rand = torch.rand(x.shape, device=x.device)  <span class="hljs-comment"># get a random number [0,1)</span>
+    <span class="hljs-keyword">return</span> torch.where(rand &lt; x - x.floor(), x.floor() + <span class="hljs-number">1</span>, x.floor())
+
+x = torch.tensor(<span class="hljs-number">10</span>, dtype=torch.int8)
+N = <span class="hljs-number">100</span>
+<span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(N):
+    x.copy_(sr(x.<span class="hljs-built_in">float</span>() + <span class="hljs-number">0.2</span>))
+
+<span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Expected output: <span class="hljs-subst">{<span class="hljs-number">10</span> + <span class="hljs-number">0.2</span> * N}</span>&quot;</span>)
+<span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Actual output: <span class="hljs-subst">{x}</span>&quot;</span>)
+</code></pre>
+<p>执行输出：</p>
+<pre><code class="hljs language-text">Expected output: 30.0
+Actual output: 32
+</code></pre>
+<p>期望增量为 $100 \times 0.2 = 20$（最终期望 $30.0$），二项分布标准差 $\sqrt{100 \times 0.2 \times 0.8} = 4.0$，实测结果 <code>32</code> 精准落在期望附近，彻底消除了停滞下溢。</p>
+<hr>
+<h3 id="63-bf16-位级随机舍入实验cells-1315">6.3 BF16 位级随机舍入实验（Cells 13–15）</h3>
+<p><strong>硬件比特布局原理</strong>：BF16（1 位符号 + 8 位指数 + 7 位尾数）在二进制表示上等价于 <strong>FP32（1 位符号 + 8 位指数 + 23 位尾数）直接截断最低 16 位尾数</strong>：</p>
+<pre><code class="hljs language-text">FP32 (32 bits): [ S (1) | Exponent (8) | Mantissa high (7) | Mantissa low (16) ]
+                |&lt;─────────────── BF16 (16 bits) ─────────&gt;|&lt;── 截断的 16 位 ──&gt;|
+                |&lt;─────────────── 0xFFFF0000 ─────────────&gt;|&lt;──── 0x0000FFFF ──&gt;|
+</code></pre>
+<p>因此，从 FP32 向 BF16 执行随机舍入无需浮点取整操作，可以直接将 FP32 张量按位视图转换为 <code>int32</code>，对低 16 位尾数执行纯整数位运算！</p>
+<h4>实验 7：BF16 常规就近舍入（RNE）的 <code>256.0</code> 锁定陷阱（Cell 14）</h4>
+<pre><code class="hljs language-python">x = torch.tensor(<span class="hljs-number">200</span>, dtype=torch.bfloat16)
+N = <span class="hljs-number">100</span>
+<span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(N):
+    x.copy_(x + <span class="hljs-number">1</span>)
+
+<span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Expected output: <span class="hljs-subst">{<span class="hljs-number">200</span> + N}</span>&quot;</span>)
+<span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Actual output: <span class="hljs-subst">{x}</span>&quot;</span>)
+</code></pre>
+<p>执行输出：</p>
+<pre><code class="hljs language-text">Expected output: 300
+Actual output: 256.0
+</code></pre>
+<p><strong>硬件级原因</strong>：在区间 $[128, 256)$ 内，BF16 指数为 $2^7$，相邻可表示数的间距 $\mathrm{ULP} = 2^{7-7} = 1$，因此 $200 \to 201 \to \cdots \to 256$ 每步都能精确递增；一旦到达 $256 = 2^8$，指数进位导致间距倍增至 $\mathrm{ULP} = 2^{8-7} = 2$（下一个可表示数为 $258$）。此时 $256 + 1 = 257$ 恰好位于 $256$（偶尾数）与 $258$（奇尾数）的正中点，IEEE-754 <strong>向偶数舍入</strong>（Round-to-Nearest-Even, RNE）每一步都将其拉回 $256.0$，造成永久卡死！</p>
+<h4>实验 8：基于 <code>int32</code> 位操作的 BF16 随机舍入（Cell 15）</h4>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">bf16_sr</span>(<span class="hljs-params">x: torch.Tensor</span>):  <span class="hljs-comment"># x is FP32</span>
+    x_i32 = x.view(torch.int32)  <span class="hljs-comment"># cast to INT32 to do bit manipulation</span>
+    x_floor = x_i32 &amp; <span class="hljs-number">0xFFFF0000</span>  <span class="hljs-comment"># truncate the least significant 16 bits</span>
+
+    <span class="hljs-comment"># this will generate 31 random bits. we only need 16</span>
+    rand = torch.empty(x.shape, dtype=torch.int32).random_()
+    rand = rand &amp; <span class="hljs-number">0xFFFF</span>
+
+    out = torch.where(rand &lt; (x_i32 &amp; <span class="hljs-number">0xFFFF</span>), x_floor + <span class="hljs-number">0x10000</span>, x_floor)
+    <span class="hljs-keyword">return</span> out.view(torch.float32).bfloat16()
+
+x = torch.tensor(<span class="hljs-number">200</span>, dtype=torch.bfloat16)
+N = <span class="hljs-number">100</span>
+<span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(N):
+    x.copy_(bf16_sr(x.<span class="hljs-built_in">float</span>() + <span class="hljs-number">1</span>))
+
+<span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Expected output: <span class="hljs-subst">{<span class="hljs-number">200</span> + N}</span>&quot;</span>)
+<span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;Actual output: <span class="hljs-subst">{x}</span>&quot;</span>)
+</code></pre>
+<p>执行输出：</p>
+<pre><code class="hljs language-text">Expected output: 300
+Actual output: 300.0
+</code></pre>
+<p>当 <code>x = 256.0</code> 加上 <code>1.0</code> 时，FP32 数值 <code>257.0</code> 的低 16 位尾数恰好为 <code>0x8000</code>（即 $2^{15} / 2^{16} = 0.5$），于是 <code>rand &lt; 0x8000</code> 以严格 $50\%$ 的概率将尾数加 <code>0x10000</code>（进位至 <code>258.0</code>），以 $50\%$ 概率保持 <code>256.0</code>，最终在 100 步后无偏收敛到 <code>300.0</code>。</p>
+<hr>
+<h2 id="七工程扩展参照torchao-triton-缩放-int8-矩阵乘与自定义反向钩子对应-slides-2223">七、工程扩展参照：TorchAO / Triton 缩放 INT8 矩阵乘与自定义反向钩子（对应 Slides 22–23）</h2>
+<p>为了把讲义 Slide 22 指向的 TorchAO 原型代码（<code>int8_mm.py</code> 与 <code>int8_mixed_precision.py</code>）与前反向 3-GEMM 理论落地为可运行的工程直觉，下方给出其核心架构骨架（Triton 缩放 INT8 GEMM + PyTorch 自定义 <code>autograd.Function</code> 动态三矩阵乘钩子）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> triton
+<span class="hljs-keyword">import</span> triton.language <span class="hljs-keyword">as</span> tl
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">int8_scaled_mm_kernel</span>(<span class="hljs-params">
+    A_ptr, B_ptr, C_ptr,
+    scale_A_ptr, scale_B_ptr,
+    M, N, K,
+    stride_am, stride_ak,
+    stride_bk, stride_bn,
+    stride_cm, stride_cn,
+    BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr, BLOCK_K: tl.constexpr,
+</span>):
+    pid_m = tl.program_id(<span class="hljs-number">0</span>)
+    pid_n = tl.program_id(<span class="hljs-number">1</span>)
+    offs_m = pid_m * BLOCK_M + tl.arange(<span class="hljs-number">0</span>, BLOCK_M)
+    offs_n = pid_n * BLOCK_N + tl.arange(<span class="hljs-number">0</span>, BLOCK_N)
+    offs_k = tl.arange(<span class="hljs-number">0</span>, BLOCK_K)
+
+    <span class="hljs-comment"># 1. 内循环：纯 INT8 Tensor Core 点积 + INT32 累加，不引入任何缩放因子</span>
+    acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.int32)
+    <span class="hljs-keyword">for</span> k <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, K, BLOCK_K):
+        a = tl.load(A_ptr + offs_m[:, <span class="hljs-literal">None</span>] * stride_am + (k + offs_k[<span class="hljs-literal">None</span>, :]) * stride_ak,
+                    mask=(offs_m[:, <span class="hljs-literal">None</span>] &lt; M) &amp; (k + offs_k[<span class="hljs-literal">None</span>, :] &lt; K), other=<span class="hljs-number">0</span>)
+        b = tl.load(B_ptr + (k + offs_k[:, <span class="hljs-literal">None</span>]) * stride_bk + offs_n[<span class="hljs-literal">None</span>, :] * stride_bn,
+                    mask=(k + offs_k[:, <span class="hljs-literal">None</span>] &lt; K) &amp; (offs_n[<span class="hljs-literal">None</span>, :] &lt; N), other=<span class="hljs-number">0</span>)
+        acc += tl.dot(a, b, out_dtype=tl.int32)
+
+    <span class="hljs-comment"># 2. Epilogue：在写回前按 (Row-wise scale_A * Col-wise scale_B) 外积还原至 FP32/BF16</span>
+    s_a = tl.load(scale_A_ptr + offs_m, mask=offs_m &lt; M, other=<span class="hljs-number">1.0</span>)
+    s_b = tl.load(scale_B_ptr + offs_n, mask=offs_n &lt; N, other=<span class="hljs-number">1.0</span>)
+    out = acc.to(tl.float32) * (s_a[:, <span class="hljs-literal">None</span>] * s_b[<span class="hljs-literal">None</span>, :])
+    tl.store(C_ptr + offs_m[:, <span class="hljs-literal">None</span>] * stride_cm + offs_n[<span class="hljs-literal">None</span>, :] * stride_cn,
+             out.to(C_ptr.dtype.element_ty),
+             mask=(offs_m[:, <span class="hljs-literal">None</span>] &lt; M) &amp; (offs_n[<span class="hljs-literal">None</span>, :] &lt; N))
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">dynamic_quantize_rowwise_int8</span>(<span class="hljs-params">x: torch.Tensor</span>):
+    <span class="hljs-string">&quot;&quot;&quot;沿最后一维（即每行）动态量化为 INT8，返回 (x_q, scale_row)&quot;&quot;&quot;</span>
+    scale = x.<span class="hljs-built_in">abs</span>().amax(dim=-<span class="hljs-number">1</span>, keepdim=<span class="hljs-literal">True</span>).clamp(<span class="hljs-built_in">min</span>=<span class="hljs-number">1e-12</span>) / <span class="hljs-number">127.0</span>
+    x_q = (x / scale).<span class="hljs-built_in">round</span>().clamp(-<span class="hljs-number">127</span>, <span class="hljs-number">127</span>).to(torch.int8)
+    <span class="hljs-keyword">return</span> x_q, scale.squeeze(-<span class="hljs-number">1</span>)
+
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">Int8MixedPrecisionLinearFn</span>(torch.autograd.Function):
+    <span class="hljs-string">&quot;&quot;&quot;对应 Slide 22-23：前向与反向均动态按行/按列量化，解决转置轴失配&quot;&quot;&quot;</span>
+<span class="hljs-meta">    @staticmethod</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">ctx, x: torch.Tensor, w: torch.Tensor</span>):
+        ctx.save_for_backward(x, w)
+        <span class="hljs-comment"># Forward: Y = X @ W^T -&gt; X 按行量化 (m,k)，W 按行量化等价于 W^T 按列量化 (k,n)</span>
+        x_q, s_x = dynamic_quantize_rowwise_int8(x)
+        w_q, s_w = dynamic_quantize_rowwise_int8(w)
+        <span class="hljs-keyword">return</span> scaled_int8_mm(x_q, w_q.t(), s_x, s_w)
+
+<span class="hljs-meta">    @staticmethod</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">backward</span>(<span class="hljs-params">ctx, grad_y: torch.Tensor</span>):
+        x, w = ctx.saved_tensors
+        <span class="hljs-comment"># 1) G_X = G_Y @ W -&gt; G_Y 按行量化 (m,n)，W 需沿 n 轴（即 W^T 的行）重新按列量化！</span>
+        gy_q, s_gy = dynamic_quantize_rowwise_int8(grad_y)
+        wt_q, s_wt = dynamic_quantize_rowwise_int8(w.t().contiguous())
+        grad_x = scaled_int8_mm(gy_q, wt_q.t(), s_gy, s_wt)
+
+        <span class="hljs-comment"># 2) G_W = G_Y^T @ X -&gt; G_Y^T 按行量化 (n,m)，X 需沿 m 轴（即 X^T 的行）重新按列量化！</span>
+        gyt_q, s_gyt = dynamic_quantize_rowwise_int8(grad_y.t().contiguous())
+        xt_q, s_xt = dynamic_quantize_rowwise_int8(x.t().contiguous())
+        grad_w = scaled_int8_mm(gyt_q, xt_q.t(), s_gyt, s_xt)
+        <span class="hljs-keyword">return</span> grad_x, grad_w
+</code></pre>
+<p>上述骨架清晰呈现了量化训练的核心工程代价：<strong>尽管主 GEMM 享受了 $2\times \sim 4\times$ 的 Tensor Core 峰值算力，但每次前反向的动态 <code>amax</code> 统计、量化转型与显式转置（<code>.t().contiguous()</code>）都会引入额外的 HBM 访存开销</strong>。如何通过 Delayed Scaling、Block-wise 量化（如 Jetfire / DeepSeek-V3）以及算子融合最小化这部分开销，将在精学版中从数学与硬件架构层面展开彻底解剖。</p>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-011/"><span class="pager-dir">← 上一讲 (L11)</span><span class="pager-title">L11 Sparsity 2:4 稀疏加速</span></a>
+        <a class="pager-card next" href="../lecture-033/"><span class="pager-dir">下一讲 (L33) →</span><span class="pager-title">L33 BitBLAS 混合精度计算</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一从后训练量化ptq到分布式量化训练全景slides-15">一、从后训练量化（PTQ）到分布式量化训练全景（Slides 1–5）</a></li><li class="toc-h3"><a href="#11-后训练量化ptq回顾slide-2">1.1 后训练量化（PTQ）回顾（Slide 2）</a></li><li class="toc-h3"><a href="#12-训练全链路与分布式显存通信剖析slides-35">1.2 训练全链路与分布式显存/通信剖析（Slides 3–5）</a></li><li class="toc-h2"><a href="#二低比特优化器low-bit-optimizers-slides-611">二、低比特优化器（Low-bit Optimizers, Slides 6–11）</a></li><li class="toc-h3"><a href="#21-优化器状态显存开销与代表工作slide-7">2.1 优化器状态显存开销与代表工作（Slide 7）</a></li><li class="toc-h3"><a href="#22-片上算子融合架构global-memory-vs-shared-memoryslides-811">2.2 片上算子融合架构：Global Memory vs Shared Memory（Slides 8–11）</a></li><li class="toc-h2"><a href="#三低比特仅权重训练与随机舍入low-bit-weight-only-training-amp-stochastic-rounding-slides-1217">三、低比特仅权重训练与随机舍入（Low-bit Weight-Only Training &amp;amp; Stochastic Rounding, Slides 12–17）</a></li><li class="toc-h3"><a href="#31-问题提出与既有低比特训练范式回顾slides-1213">3.1 问题提出与既有低比特训练范式回顾（Slides 12–13）</a></li><li class="toc-h3"><a href="#32-权重更新下溢weight-update-underflow-slide-14">3.2 权重更新下溢（Weight-Update Underflow, Slide 14）</a></li><li class="toc-h3"><a href="#33-随机舍入stochastic-rounding-sr-slide-15">3.3 随机舍入（Stochastic Rounding, SR, Slide 15）</a></li><li class="toc-h3"><a href="#34-torchao-int8-仅权重训练实现与客观评估slide-16">3.4 TorchAO INT8 仅权重训练实现与客观评估（Slide 16）</a></li><li class="toc-h3"><a href="#35-bf16-训练结合随机舍入bf16-training-w-stochastic-rounding-slide-17">3.5 BF16 训练结合随机舍入（BF16 Training w/ Stochastic Rounding, Slide 17）</a></li><li class="toc-h2"><a href="#四低比特混合精度训练与缩放矩阵乘low-bit-mixed-precision-training-slides-1823">四、低比特混合精度训练与缩放矩阵乘（Low-bit Mixed-Precision Training, Slides 18–23）</a></li><li class="toc-h3"><a href="#41-硬件算力动因四代-nvidia-gpu-tensor-core-峰值吞吐对比slide-19">4.1 硬件算力动因：四代 NVIDIA GPU Tensor Core 峰值吞吐对比（Slide 19）</a></li><li class="toc-h3"><a href="#42-缩放低比特矩阵乘scaled-low-bit-matmul-slide-20">4.2 缩放低比特矩阵乘（Scaled Low-bit Matmul, Slide 20）</a></li><li class="toc-h3"><a href="#43-低比特混合精度训练总览slides-2122">4.3 低比特混合精度训练总览（Slides 21–22）</a></li><li class="toc-h3"><a href="#44-核心难题int8-仅权重量化-int8-矩阵乘的转置轴失配slide-23">4.4 核心难题：INT8 仅权重量化 + INT8 矩阵乘的转置轴失配（Slide 23）</a></li><li class="toc-h2"><a href="#五前沿低比特训练方法与开放研究方向slides-2426">五、前沿低比特训练方法与开放研究方向（Slides 24–26）</a></li><li class="toc-h3"><a href="#51-bitnet-b158slide-24">5.1 BitNet b1.58（Slide 24）</a></li><li class="toc-h3"><a href="#52-其他代表性前沿工作slide-25">5.2 其他代表性前沿工作（Slide 25）</a></li><li class="toc-h3"><a href="#53-总结与未来探索方向slide-26">5.3 总结与未来探索方向（Slide 26）</a></li><li class="toc-h2"><a href="#六配套实战-notebook-完整走读gpumodequantizedtrainingipynb">六、配套实战 Notebook 完整走读（[GPU_MODE]_Quantized_training.ipynb）</a></li><li class="toc-h3"><a href="#61-低比特-sgd-优化器状态实验cells-07">6.1 低比特 SGD 优化器状态实验（Cells 0–7）</a></li><li class="toc-h3"><a href="#62-int8-随机舍入实验cells-812">6.2 INT8 随机舍入实验（Cells 8–12）</a></li><li class="toc-h3"><a href="#63-bf16-位级随机舍入实验cells-1315">6.3 BF16 位级随机舍入实验（Cells 13–15）</a></li><li class="toc-h2"><a href="#七工程扩展参照torchao-triton-缩放-int8-矩阵乘与自定义反向钩子对应-slides-2223">七、工程扩展参照：TorchAO / Triton 缩放 INT8 矩阵乘与自定义反向钩子（对应 Slides 22–23）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/widgets.js"></script>
+</body>
+</html>

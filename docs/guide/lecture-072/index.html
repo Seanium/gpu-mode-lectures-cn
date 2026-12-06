@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 72: StreamingLLM 与高效长上下文大模型建模 · 交互精学版 · GPU MODE</title>
+  <meta name="description" content="Guangxuan Xiao · Attention Sink 现象机制、滚动 KV Cache、DuoAttention 与无限流式推理" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../lecture-072/" class="">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_072" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link active" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L72 · 交互精学版</div>
+        <h1 class="chapter-title">Lecture 72: StreamingLLM 与高效长上下文大模型建模</h1>
+        <p class="chapter-subtitle">Guangxuan Xiao · Attention Sink 现象机制、滚动 KV Cache、DuoAttention 与无限流式推理</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_072" target="_blank" rel="noopener">gpu-mode/lectures/lecture_072 ↗</a></span>
+          <span>·</span>
+          <a href="../../lecture-072/">切换至完整讲义版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本精学指南面向大模型推理系统工程师与底层核函数开发者，对 <strong>GPU MODE Lecture 72（Guangxuan Xiao: StreamingLLM &amp; Efficient Long-Context Modeling）</strong> 进行严格的数学推导、硬件访存建模与系统实现拆解。我们将从 Softmax 单纯形约束出发严格证明 <strong>Attention Sink</strong> 的成因与驱逐崩溃机制，完整推导 <strong>RoPE 缓存内位置重映射（Cache-Position Shifting）</strong> 的群同态旋转算子，并通过 H100 HBM3 屋顶线模型定量对比 <strong>Full Attention</strong>、<strong>StreamingLLM</strong> 与 <strong>DuoAttention</strong> 的显存占用与解码带宽收益。</p>
+<hr>
+<h2 id="一长上下文推理系统定位从计算墙到解码带宽墙">一、长上下文推理系统定位：从计算墙到解码带宽墙</h2>
+<p>在 GPU MODE 的长上下文专题脉络中，不同技术解决的是完全正交的硬件物理瓶颈：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">课程与技术</th>
+<th style="text-align:left">解决的核心硬件瓶颈</th>
+<th style="text-align:center">显存复杂度（序列长 $N$）</th>
+<th style="text-align:center">解码单步 HBM KV 读取量</th>
+<th style="text-align:center">能否精确检索任意历史位置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>L12 FlashAttention</strong></td>
+<td style="text-align:left">消除注意力分数矩阵 $N \times N$ 的 HBM 物化（Prefill 计算与中间激活墙）</td>
+<td style="text-align:center">$O(N)$（KV 仍全量保存）</td>
+<td style="text-align:center">$O(N)$</td>
+<td style="text-align:center">是</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L13 Ring Attention</strong></td>
+<td style="text-align:left">单卡 HBM 容量不足，将全量 KV 按序列维切分到多张 GPU 并隐藏通信</td>
+<td style="text-align:center">$O(N / P)$ 每卡</td>
+<td style="text-align:center">$O(N / P)$ 每卡</td>
+<td style="text-align:center">是</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L72 StreamingLLM</strong></td>
+<td style="text-align:left">单卡自回归解码的 KV 显存膨胀与超预训练窗口长度外推崩溃</td>
+<td style="text-align:center"><strong>$O(S + W) = O(1)$</strong></td>
+<td style="text-align:center"><strong>$O(S + W) = O(1)$</strong></td>
+<td style="text-align:center">否（中间已驱逐 token 不可检索）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>L72 DuoAttention</strong></td>
+<td style="text-align:left">按注意力头功能分化切分 Full KV（Retrieval Heads）与常驻窗口 KV（Streaming Heads）</td>
+<td style="text-align:center"><strong>$O(r N + (1-r)(S+W))$</strong></td>
+<td style="text-align:center"><strong>$O(r N + (1-r)(S+W))$</strong></td>
+<td style="text-align:center"><strong>是（无损保留长程检索精度）</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>自回归解码阶段每次仅输入 1 个新 token（$Q \in \mathbb{R}^{1 \times d}$），其算术强度极低（$\text{AI} \approx 1\text{–}2\text{ FLOP/byte}$，远低于 H100 FP16 屋顶线拐点 $\sim 295\text{ FLOP/byte}$），因此解码延迟几乎<strong>完全由从 HBM 读取模型权重与历史 KV Cache 的字节数决定</strong>。当序列长度 $N$ 达到数万至数百万 token 时，KV Cache 读取量迅速压倒模型权重读取量，成为决定 Token-to-Token 延迟（TPOT）与最大并发批大小（Batch Size）的第一瓶颈。</p>
+<hr>
+<h2 id="二形式化数学证明为什么标准-softmax-必然诱发-attention-sink">二、形式化数学证明：为什么标准 Softmax 必然诱发 Attention Sink？</h2>
+<h3 id="21-单纯形约束与零更新no-op最优化问题">2.1 单纯形约束与“零更新（No-Op）”最优化问题</h3>
+<p>考虑第 $l$ 层第 $h$ 个因果自注意力头在位置 $i$ 的前向计算。令未归一化注意力 logits 为 $s_{i,j} = \frac{q_i^\top k_j}{\sqrt{d}}$（$1 \le j \le i$），则注意力权重向量 $\boldsymbol{\alpha}_i = (\alpha_{i,1}, \dots, \alpha_{i,i})$ 必须严格落在概率单纯形 $\Delta^{i-1}$ 上：</p>
+<p>\[\alpha_{i,j} = \frac{\exp(s_{i,j})}{\sum_{m=1}^{i} \exp(s_{i,m})}, \qquad \sum_{j=1}^{i} \alpha_{i,j} = 1, \quad \alpha_{i,j} > 0\]</p>
+<p>注意力输出为值向量的凸组合 $o_i = \sum_{j=1}^{i} \alpha_{i,j} v_j$，随后经输出投影 $W_O$ 加回残差流 $x_i \leftarrow x_i + W_O o_i$。</p>
+<p>现在考虑一种在深层 Transformer 中极高频出现的场景（<strong>零相关性 / No-Op 状态</strong>）：对于当前查询 $q_i$，历史上下文中<strong>不存在任何需要融合的强相关特征</strong>，最优的注意力残差更新应接近零向量（$o_i^* \approx \mathbf{0}$）。然而，由于单纯形约束 $\sum_{j=1}^{i} \alpha_{i,j} = 1$ 禁止模型令所有 $\alpha_{i,j} = 0$，梯度下降被迫求解如下受限最小化问题：</p>
+<p>\[\min_{\boldsymbol{\alpha}_i \in \Delta^{i-1}} \left\| \sum_{j=1}^{i} \alpha_{i,j} v_j \right\|_2^2\]</p>
+<p>为了在不依赖具体输入内容的前提下稳定实现 $o_i \approx \mathbf{0}$，模型必须满足两个协同条件：</p>
+<ol>
+<li><strong>存在至少一个全局可见的锚点位置 $j_0$</strong>，其值向量范数被压制到接近零（$\|v_{j_0}\|_2 \approx 0$，或与残差投影零空间对齐 $W_O v_{j_0} \approx \mathbf{0}$）；</li>
+<li><strong>该锚点位置的键向量 $k_{j_0}$ 在特征空间中具有高幅值对齐方向</strong>，使得任意处于 No-Op 状态的查询 $q_i$ 都能轻易产生显著大于背景噪声的 logit（$q_i^\top k_{j_0} \gg q_i^\top k_j,\; \forall j \ne j_0$），从而将绝大部分概率质量（如 $70\%\text{–}95\%$）安全倾倒至位置 $j_0$。</li>
+</ol>
+<h3 id="22-因果可见性不对称性为什么必然收敛到序列起始-14-个-token">2.2 因果可见性不对称性：为什么必然收敛到序列起始 1–4 个 Token？</h3>
+<p>在长度为 $T$ 的自回归训练序列中，任意位置 $j \in \{1, \dots, T\}$ 被后续查询看到的概率（即参与梯度更新的因果可见频次比例）为：</p>
+<p>\[P(\text{token } j \text{ visible to } q_i) = \frac{T - j + 1}{T}\]</p>
+<ul>
+<li>位置 $j = 1$ 的可见率为 <strong>$100\%$</strong>，对所有 $i \in \{1, \dots, T\}$ 均可见；</li>
+<li>位置 $j = 2, 3, 4$ 的可见率同样逼近 $100\%$；</li>
+<li>中间位置（如 $j = T/2$）仅对后半段序列可见，且在不同样本中携带完全随机的语义内容。</li>
+</ul>
+<p>因此，在跨数万亿 token 的自回归预训练中，<strong>仅有起始位置 $j \in \{1, \dots, S\}$ 具备成为全局确定性汇聚点的几何前提</strong>。梯度下降会沿着以下正反馈闭环不断强化早期 token 的汇聚属性：</p>
+<p>\[\text{高因果可见率} \;\Longrightarrow\; \text{接收最多 No-Op 梯度压制 } \|v_{\text{sink}}\| \to 0 \;\Longrightarrow\; \text{进一步吸引更多查询抬高 } q^\top k_{\text{sink}} \;\Longrightarrow\; \text{形成巨大 Key 离群范数}\]</p>
+<p>这同时从数学上完美解释了 Slide 14 的核心实证结论：<strong>即使把序列最开头换成四个毫无语义的换行符 <code>&quot;\n\n\n\n&quot;</code>，只要它们占据位置 $0\text{–}3$，底层位置编码与深层投影权重依然会将其映射为有效的低范数 Value、高内积 Key 汇聚点</strong>，因此完全可以恢复困惑度——这是纯粹的<strong>位置-可见性机制</strong>，与词元语义无关。</p>
+<h3 id="23-定量推导驱逐-sink-token-为何导致-ppl-从-54-飙升至-5158">2.3 定量推导：驱逐 Sink Token 为何导致 PPL 从 5.4 飙升至 5158？</h3>
+<p>设第 $i$ 步在完整上下文下，Sink 集合 $\mathcal{S}$ 吸收的总注意力质量为 $p_S = \sum_{j \in \mathcal{S}} \alpha_{i,j} \in (0, 1)$，其余普通上下文集合 $\mathcal{R}$ 的总注意力质量为 $1 - p_S$。原始注意力输出可写为：</p>
+<p>\[o_i^{\text{orig}} = \underbrace{\sum_{j \in \mathcal{S}} \alpha_{i,j} v_j}_{\approx\,\mathbf{0}\ (\text{因 } \|v_j\| \approx 0)} + \sum_{j \in \mathcal{R}} \alpha_{i,j} v_j \approx \sum_{j \in \mathcal{R}} \alpha_{i,j} v_j\]</p>
+<p>当朴素滑动窗口（Window Attention）将 $\mathcal{S}$ 驱逐出 KV Cache 后，Softmax 分母 $Z_i = \sum_{m \in \mathcal{S} \cup \mathcal{R}} e^{s_{i,m}}$ 瞬间缩水为 $Z_i' = \sum_{m \in \mathcal{R}} e^{s_{i,m}} = (1 - p_S) Z_i$。于是剩余所有非 Sink token 的归一化权重被<strong>整体放大 $\frac{1}{1 - p_S}$ 倍</strong>：</p>
+<p>\[\alpha_{i,j}^{\text{evict}} = \frac{e^{s_{i,j}}}{Z_i'} = \frac{\alpha_{i,j}}{1 - p_S}, \qquad \forall j \in \mathcal{R}\]</p>
+<p>对应的注意力输出变为：</p>
+<p>\[o_i^{\text{evict}} = \sum_{j \in \mathcal{R}} \alpha_{i,j}^{\text{evict}} v_j = \frac{1}{1 - p_S} \sum_{j \in \mathcal{R}} \alpha_{i,j} v_j \approx \frac{1}{1 - p_S} o_i^{\text{orig}}\]</p>
+<p>一旦某个深层注意力头原本处于近似 No-Op 状态（例如 $p_S = 0.90$ 或 $0.95$），驱逐 Sink 会瞬间将其残差注入幅度<strong>强制放大 $10\times$ 至 $20\times$</strong>！原本被 Sink 吸收抑制掉的背景噪声值向量被成倍放大后注入残差流，逐层穿透 LayerNorm/RMSNorm 与 SwiGLU 非线性层，导致深层隐藏状态完全偏离训练分布，最终体现为困惑度从 <code>5.40</code> 垂直爆炸至 <code>5158</code>。</p>
+<h3 id="24-softmax-off-by-one-与专用可学习-sink-的数学等价性">2.4 Softmax-Off-By-One 与专用可学习 Sink 的数学等价性</h3>
+<p>若在预训练架构中为每个注意力头显式添加一个<strong>可学习标量 Sink Logit $s_0^{(l,h)}$</strong>（且其隐式对应值向量恒为 $v_0 = \mathbf{0}$，即 OpenAI GPT-OSS 的每头单 Sink 设计与 Softmax-off-by-one 的广义形式），则注意力计算改写为：</p>
+<p>\[\tilde{\alpha}_{i,j} = \frac{\exp(s_{i,j})}{\exp\!\big(s_0^{(l,h)}\big) + \sum_{m=1}^{i} \exp(s_{i,m})}, \qquad o_i = \sum_{j=1}^{i} \tilde{\alpha}_{i,j} v_j\]</p>
+<p>此时真实 token 上的注意力权重之和不再受限于等于 1，而是松弛为不等式约束：</p>
+<p>\[\sum_{j=1}^{i} \tilde{\alpha}_{i,j} = 1 - \frac{\exp(s_0^{(l,h)})}{\exp(s_0^{(l,h)}) + \sum_{m=1}^{i} \exp(s_{i,m})} \le 1\]</p>
+<div class="callout"><p><strong>系统与量化工程启示（为什么 GPT-OSS 与 Slide 21 强调 Sink 利于量化）</strong>：在未配备专用 Sink 的标准 Transformer 中，模型被迫把某些真实起始 token 的隐藏激活与 Key 向量推向极端的通道离群值（Massive Activations / Outlier Channels），以保证在任意查询下都能压过其他 token 的点积。这些高达正常值 $100\times$ 以上的离群值会严重拉大 INT8/FP8/INT4 量化时的动态范围（Dynamic Range），导致其余正常通道的量化步长过粗、精度大幅下降。引入独立的 <code>&lt;sink&gt;</code> token（Slide 21）或每头可学习标量 sink $s_0^{(l,h)}$（GPT-OSS，Slide 2）后，模型无需在真实激活张量中制造极端离群通道，从而同时收获<strong>单 Sink 流式稳定、训练收敛平滑与低比特量化误差锐减</strong>三重红利。</p>
+</div>
+<hr>
+<h2 id="三rope-缓存内位置重映射cache-position-shifting的严格推导">三、RoPE 缓存内位置重映射（Cache-Position Shifting）的严格推导</h2>
+<h3 id="31-rope-的-so2-分块旋转矩阵与相对距离恒等式">3.1 RoPE 的 $SO(2)$ 分块旋转矩阵与相对距离恒等式</h3>
+<p>对于隐藏维度为 $d$（偶数）的查询向量 $q$ 与键向量 $k$，旋转位置编码（RoPE）将相邻两维视作二维旋转平面，在绝对位置 $p$ 施加分块对角正交矩阵 $R_{\Theta, p} \in \mathbb{R}^{d \times d}$：</p>
+<p>\[R_{\Theta, p} = \mathrm{diag}\!\left(R_{\Theta, p}^{(0)},\; R_{\Theta, p}^{(1)},\; \dots,\; R_{\Theta, p}^{(d/2 - 1)}\right), \qquad R_{\Theta, p}^{(m)} = \begin{pmatrix} \cos(p\theta_m) & -\sin(p\theta_m) \\ \sin(p\theta_m) & \cos(p\theta_m) \end{pmatrix}\]</p>
+<p>其中角频率按几何级数衰减 $\theta_m = b^{-2m/d}$（Llama-2 中底数 $b = 10000$）。利用二维旋转群 $SO(2)$ 的正交性 $(R_{\Theta, p})^\top = R_{\Theta, -p}$ 与加法群同态性 $R_{\Theta, a} R_{\Theta, b} = R_{\Theta, a + b}$，查询与键的内积仅依赖于二者的<strong>相对位置差</strong>：</p>
+<p>\[\left(R_{\Theta, p_q} q\right)^\top \left(R_{\Theta, p_k} k\right) = q^\top R_{\Theta, p_q}^\top R_{\Theta, p_k} k = q^\top R_{\Theta, p_k - p_q} k\]</p>
+<h3 id="32-为什么保留原始全局位置会导致外推崩溃">3.2 为什么保留原始全局位置会导致外推崩溃？</h3>
+<p>假设模型预训练窗口为 $L_{\text{train}} = 4096$，StreamingLLM 缓存大小为 $L = S + W = 4 + 1020 = 1024$。如果在生成到第 $T = 100{,}000$ 个 token 时，依然按照<strong>原始文本全局位置</strong>编码：</p>
+<ul>
+<li>Sink token 的键位置为 $p_k \in \{0, 1, 2, 3\}$；</li>
+<li>当前查询位置为 $p_q = 100{,}000$；</li>
+<li>二者之间的相对位置差达到 $\Delta p = p_q - p_k = 100{,}000 \gg L_{\text{train}} = 4096$！</li>
+</ul>
+<p>对于低频旋转维度（$\theta_m \approx 10^{-4}$），$p \theta_m$ 在预训练期间从未超过 $4096 \times 10^{-4} \approx 0.41\text{ rad}$，而在 $T = 100{,}000$ 时旋转角跃升至 $10\text{ rad}$，彻底脱离训练期见过的相位分布（Out-of-Distribution Phase Extrapolation），导致查询 $q_T$ 无法再与 Sink Key 产生正确的内积对齐，即使 Sink KV 留在显存中也会失效。</p>
+<h3 id="33-两种等价的缓存内位置重分配实现pre-rope-vs-增量-post-rope-旋转">3.3 两种等价的缓存内位置重分配实现（Pre-RoPE vs 增量 Post-RoPE 旋转）</h3>
+<p>StreamingLLM 的解决方案是将注意力计算中的所有位置索引替换为<strong>缓存槽位索引</strong> $c \in \{0, 1, \dots, S + W - 1\}$：</p>
+<ul>
+<li>前 $S$ 个 Attention Sink 固定占据槽位 $c \in \{0, 1, \dots, S - 1\}$；</li>
+<li>最近 $W$ 个滑动窗口 token 始终占据连续槽位 $c \in \{S, S + 1, \dots, S + W - 1\}$；</li>
+<li>当前最新查询 $q_t$ 始终处于末尾槽位 $c_q = S + W - 1$（缓存未满时为 $t$）。</li>
+</ul>
+<p>于是对于任意无限长度 $T \to \infty$，任意一对 $(q, k)$ 的有效相对距离恒满足：</p>
+<p>\[0 \le c_q - c_k \le S + W - 1 \le L_{\text{train}}\]</p>
+<p>所有 RoPE 相位角 $100\%$ 严格锁定在预训练分布区间内！在推理引擎中，存在两种<strong>数学完全等价</strong>的 GPU 核函数实现路径：</p>
+<h4>实现路径 A：缓存 Pre-RoPE Key，前向按缓存索引实时旋转</h4>
+<p>在写入 KV Cache 时直接保存未施加 RoPE 的原始键张量 $k^{\text{raw}}$。每次解码步从缓存取出 $K^{\text{raw}} \in \mathbb{R}^{L \times d}$ 后，使用固定缓存位置表 <code>[0, 1, ..., L-1]</code> 施加旋转：</p>
+<p>\[\tilde{k}_c = R_{\Theta, c}\, k_c^{\text{raw}}, \qquad \tilde{q} = R_{\Theta, L-1}\, q^{\text{raw}}\]</p>
+<ul>
+<li><strong>优点</strong>：实现最直观（<code>mit-han-lab/streaming-llm</code> 官方 PyTorch 演示版采用此路径），对任意步长驱逐（如批量 prefill/驱逐）均无需额外维护状态。</li>
+<li><strong>缺点</strong>：每个解码步需对全部 $L$ 个缓存 Key 重新执行一次 RoPE 旋转（虽然可以融合进 FlashDecoding 的 SRAM 加载阶段实现零额外 HBM 写回，但会增加每步的 <code>cos/sin</code> 乘加指令数）。</li>
+</ul>
+<h4>实现路径 B：缓存 Post-RoPE Key + 驱逐时施加增量反向旋转（Group Homomorphism Shift）</h4>
+<p>利用 $SO(2)$ 的加法群同态性质：当缓存已满且有 $\Delta$ 个旧窗口 token 被驱逐（单步解码时 $\Delta = 1$）时，原本位于槽位 $c$ 的窗口 Key 移动至新槽位 $c - \Delta$，其新的旋转后键向量无需重算原始 $k^{\text{raw}}$，只需对已旋转的 $\tilde{k}_c$ 左乘一个<strong>常角反向旋转矩阵</strong> $R_{\Theta, -\Delta}$：</p>
+<p>\[\tilde{k}_{c - \Delta} = R_{\Theta, c - \Delta}\, k^{\text{raw}} = R_{\Theta, -\Delta} \left(R_{\Theta, c}\, k^{\text{raw}}\right) = R_{\Theta, -\Delta}\, \tilde{k}_c\]</p>
+<p>具体到每对二维分量 $(x_{2m}, x_{2m+1})$（以单步解码 $\Delta = 1$ 为例，其中 $\cos(-\theta_m) = \cos\theta_m$，$\sin(-\theta_m) = -\sin\theta_m$）：</p>
+<p>\[\begin{pmatrix} x'_{2m} \\ x'_{2m+1} \end{pmatrix} = \begin{pmatrix} \cos\theta_m & \sin\theta_m \\ -\sin\theta_m & \cos\theta_m \end{pmatrix} \begin{pmatrix} x_{2m} \\ x_{2m+1} \end{pmatrix}\]</p>
+<ul>
+<li><strong>Sink 槽位 $0 \dots S-1$ 完全不动</strong>（零访存、零算力开销）；</li>
+<li>仅对窗口内保留的 $W - 1$ 个 Key 执行一次原地（in-place）旋转或直接在读取时融合偏移；</li>
+<li><strong>更优的零修改环形缓冲区技巧（Logical Ring-Index Shift）</strong>：实际上在物理 HBM 中根本无需搬移或每步原地重写窗口 Key！只需让物理环形缓冲区中的窗口 Key 保留其写入时的单调递增逻辑位置 $p_{\text{write}}$（或者每累积 $M$ 步再执行一次批量重中心化归零 $R_{\Theta, -M}$），而仅将 Sink Key 的旋转位置按需动态对齐至 $p_{\text{write}}^{\text{head}} - S$，即可将每步修改量从 $O(W)$ 骤降至 <strong>$O(S) = O(4)$</strong>！</li>
+</ul>
+<blockquote>
+<p><strong>ALiBi 模型（如 MPT）对比</strong>：ALiBi 不对 $Q, K$ 施加任何旋转，仅在注意力分数矩阵上叠加线性相对距离偏置 $-m_h \cdot (c_q - c_k)$。因此 ALiBi 在 StreamingLLM 中天然支持零旋转的物理环形缓冲区，只需按缓存逻辑顺序生成偏置向量即可。</p>
+</blockquote>
+<hr>
+<h2 id="四硬件内存视图streamingllm-环形缓冲与-duoattention-头级切分架构">四、硬件内存视图：StreamingLLM 环形缓冲与 DuoAttention 头级切分架构</h2>
+<p>下面两幅硬件内存布局图直观展示了 StreamingLLM 的滚动 KV Cache 状态迁移机制，以及 DuoAttention 如何在 HBM 中分离 Retrieval Heads 与 Streaming Heads 以突破“流式 $\neq$ 无限上下文”的局限。</p>
+<pre><code class="hljs language-text">================================================================================
+图 1：StreamingLLM 滚动 KV Cache（S = 4 Sinks, W = 4 Recent Window, L = 8）
+================================================================================
+
+  生成 Token 9 时的逻辑序列视图（Token 4, 5 已被驱逐）：
+  Original Text Pos:   [ 0 ][ 1 ][ 2 ][ 3 ]   X  4, 5 (Evicted)  X   [ 6 ][ 7 ][ 8 ][ 9 ]
+                         |    |    |    |                              |    |    |    |
+                         v    v    v    v                              v    v    v    v
+  HBM Fixed KV Buffer: +----+----+----+----+-------------------------+----+----+----+----+
+  (Constant Size L=8)  | K0 | K1 | K2 | K3 |  (No physical gap!)     | K6 | K7 | K8 | K9 |
+                       | V0 | V1 | V2 | V3 |                         | V6 | V7 | V8 | V9 |
+                       +----+----+----+----+-------------------------+----+----+----+----+
+  Assigned Cache Pos:    0    1    2    3                              4    5    6    7
+                       |&lt;-- Fixed Sinks --&gt;|                         |&lt;-- Rolling Win --&gt;|
+                       |  (Never Evicted)  |                         | (Ring Write Ptr)  |
+
+  RoPE 相对距离检查（Query = Token 9，分配缓存位置 c_q = 7）：
+    - Query -&gt; Sink K0:   c_q - c_0 = 7 - 0 = 7   (&lt;= L_train，严格分布内！)
+    - Query -&gt; Recent K6: c_q - c_4 = 7 - 4 = 3   (保持局部 100% 精确相对距离！)
+    - 若使用原始位置:     p_q - p_0 = 9 - 0 = 9   (当 T = 100K 时将触发严重相位外推崩溃)
+
+
+================================================================================
+图 2：DuoAttention 异构注意力头 HBM 内存布局与解码带宽切分（以 r = 25% 为例）
+================================================================================
+
+  Transformer 层内所有 KV Heads（重排为连续两段，消除 Warp 分支发散）：
+
+  +----------------------------------------------------------------------------+
+  | [Group A] Retrieval Heads (r = 25% KV Heads, e.g., 2 / 8 KV Heads in GQA)  |
+  |   HBM 存储 Full KV Cache（长度 N = 128K，支持全局大海捞针精确检索）         |
+  |   Head 0: [K_0, K_1, K_2, ..............................., K_131071] (Full)|
+  |   Head 1: [K_0, K_1, K_2, ..............................., K_131071] (Full)|
+  +----------------------------------------------------------------------------+
+  | [Group B] Streaming Heads (1 - r = 75% KV Heads, e.g., 6 / 8 KV Heads)     |
+  |   HBM 仅存恒定 StreamingLLM KV（S = 4 Sinks + W = 256 Recent = 260）       |
+  |   Head 2: [Sinks 0..3 | Recent 256]  (O(1) 恒定显存，省去 99.8% KV 存储！) |
+  |   Head 3: [Sinks 0..3 | Recent 256]                                        |
+  |   ...                                                                      |
+  |   Head 7: [Sinks 0..3 | Recent 256]                                        |
+  +----------------------------------------------------------------------------+
+
+  单步自回归解码 HBM KV 读取量对比（N = 128K, S+W = 260）：
+    Full Attention : [################################################] 100.0%
+    DuoAttention   : [############|.]                                    25.15% (~4.0x 压缩)
+    StreamingLLM   : [.]                                                  0.20% (恒定 O(1))
+</code></pre>
+<div class="callout"><p><strong>GPU Kernel 工程落地细节（为什么必须对 KV Heads 做权重离线重排）</strong>：在 DuoAttention 识别出每一层哪些 KV 头是 Retrieval Head、哪些是 Streaming Head 之后，如果让两类头在内存维度中交错排布，CUDA FlashDecoding 核函数在调度 Thread Block 时就会面临严重的不规则索引和负载均衡难题。标准工程做法是在<strong>模型加载阶段离线重排 $W_Q, W_K, W_V, W_O$ 的头维度通道顺序</strong>（置换矩阵乘以权重，数学完全等价），将同一层的所有 Retrieval Heads 连续排列在前 $H_{\text{ret}}$ 个索引，将所有 Streaming Heads 连续排列在后 $H_{\text{str}}$ 个索引。这样推理时只需分别启动两次完全规整、无分支发散的 FlashAttention / FlashDecoding 核函数（分别读取 Full KV Pool 与 Streaming Ring Pool），再直接拼接输出即可。</p>
+</div>
+<hr>
+<h2 id="五定量系统分析kv-显存占用与-h100-解码带宽屋顶线模型">五、定量系统分析：KV 显存占用与 H100 解码带宽屋顶线模型</h2>
+<h3 id="51-通用-kv-cache-显存与单步解码读取带宽公式">5.1 通用 KV Cache 显存与单步解码读取带宽公式</h3>
+<p>设模型具有 $L_{\text{layer}}$ 层、每层 $H_{\text{kv}}$ 个 KV 头（MHA 时 $H_{\text{kv}} = H_q$；GQA 时 $H_{\text{kv}} \ll H_q$）、每头维度 $d_{\text{head}}$、KV 存储精度占 $b_{\text{kv}}$ 字节（FP16/BF16 为 2 bytes，FP8 为 1 byte）、批大小 $\mathrm{BS}$、上下文长度 $N$。定义单样本、单 token 跨全层的 KV 字节数为：</p>
+<p>\[\beta_{\text{kv}} = 2 \cdot L_{\text{layer}} \cdot H_{\text{kv}} \cdot d_{\text{head}} \cdot b_{\text{kv}}\]</p>
+<ul>
+<li><strong>Llama-2-7B（MHA）</strong>：$L_{\text{layer}}=32, H_{\text{kv}}=32, d_{\text{head}}=128, b_{\text{kv}}=2 \implies \beta_{\text{kv}} = 2 \times 32 \times 32 \times 128 \times 2 = 524{,}288\text{ B} = \mathbf{0.5\text{ MB/token}}$（与 Slide 10 完全吻合）。</li>
+<li><strong>Llama-3-8B（GQA 4:1）</strong>：$L_{\text{layer}}=32, H_{\text{kv}}=8, d_{\text{head}}=128, b_{\text{kv}}=2 \implies \beta_{\text{kv}} = \mathbf{0.125\text{ MB/token}}$（相比 MHA 缩小 $4\times$）。</li>
+</ul>
+<p>在此基础上，三种架构在序列长度 $N$ 下的总 KV Cache 显存占用与单步解码 KV 读取字节数分别为：</p>
+<ol>
+<li><strong>Full Attention</strong>：
+\[M_{\text{full}} = \mathrm{BS} \cdot N \cdot \beta_{\text{kv}}\]</li>
+<li><strong>StreamingLLM（$S$ 个 Sink + $W$ 个窗口）</strong>：
+\[M_{\text{stream}} = \mathrm{BS} \cdot (S + W) \cdot \beta_{\text{kv}} = O(1)\]</li>
+<li><strong>DuoAttention（Retrieval Heads 占比 $r \in (0, 1)$）</strong>：
+\[M_{\text{duo}} = \mathrm{BS} \cdot \Big[r N + (1 - r)(S + W)\Big] \cdot \beta_{\text{kv}}\]</li>
+</ol>
+<p>由此立即得到 DuoAttention 相对于 Full Attention 的<strong>精确 KV 显存与 KV 读取带宽压缩比</strong>：</p>
+<p>\[\rho(N, r) = \frac{M_{\text{duo}}}{M_{\text{full}}} = r + (1 - r)\frac{S + W}{N} \xrightarrow{\;N \gg S + W\;} r\]</p>
+<p>当 $r = 0.25$（25% Retrieval Heads + 75% Streaming Heads）、$S + W = 260$、$N = 128\text{K} = 131{,}072$ 时：</p>
+<p>\[\rho(128\text{K}, 0.25) = 0.25 + 0.75 \times \frac{260}{131072} \approx 0.2515 \implies \text{KV 显存与 KV 带宽缩减 }\mathbf{3.98\times}\]</p>
+<h3 id="52-h100-sxm580-gb-335-tbs实战定量对比">5.2 H100 SXM5（80 GB / 3.35 TB/s）实战定量对比</h3>
+<p>考虑在单张 <strong>NVIDIA H100 SXM5（80 GB HBM3，实测峰值带宽 $\text{BW} = 3.35\text{ TB/s}$）</strong> 上部署 <strong>Llama-3-8B（FP16 权重 $W_{\text{model}} \approx 16\text{ GB}$，$\beta_{\text{kv}} = 0.125\text{ MB/token}$）</strong>，服务并发批大小 $\mathrm{BS} = 4$、上下文长度 $N = 128\text{K}$（$131{,}072$ tokens），Streaming 窗口取 $S + W = 260$。</p>
+<p>单步解码的理论显存带宽下界延迟（Memory-Bound Lower Bound）为：</p>
+<p>\[t_{\text{decode}} \ge \frac{W_{\text{model}} + M_{\text{kv}}}{\text{BW}_{\text{HBM}}}\]</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">推理架构</th>
+<th style="text-align:center">$\mathrm{BS}=4, N=128\text{K}$ KV 显存</th>
+<th style="text-align:center">总显存（权重 16 GB + KV）</th>
+<th style="text-align:center">单卡 80 GB 能否容纳</th>
+<th style="text-align:center">单步理论最小延迟 $t_{\text{decode}}$</th>
+<th style="text-align:center">相对 Full 的解码加速</th>
+<th style="text-align:center">长程大海捞针检索</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Full Attention</strong></td>
+<td style="text-align:center"><strong>64.00 GB</strong></td>
+<td style="text-align:center"><strong>80.00 GB</strong></td>
+<td style="text-align:center">临界 OOM（无激活余量）</td>
+<td style="text-align:center">$\frac{16 + 64}{3.35} \approx \mathbf{23.88\text{ ms}}$</td>
+<td style="text-align:center">$1.00\times$</td>
+<td style="text-align:center">完整保留</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>DuoAttention（$r=25\%$）</strong></td>
+<td style="text-align:center"><strong>16.10 GB</strong></td>
+<td style="text-align:center"><strong>32.10 GB</strong></td>
+<td style="text-align:center">宽裕（可扩至 $\mathrm{BS} \ge 12$）</td>
+<td style="text-align:center">$\frac{16 + 16.10}{3.35} \approx \mathbf{9.58\text{ ms}}$</td>
+<td style="text-align:center"><strong>$2.49\times$（纯 KV 读加速 $3.98\times$）</strong></td>
+<td style="text-align:center"><strong>近乎无损</strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>StreamingLLM（$S+W=260$）</strong></td>
+<td style="text-align:center"><strong>0.127 GB</strong></td>
+<td style="text-align:center"><strong>16.13 GB</strong></td>
+<td style="text-align:center">极宽裕（可扩至 $\mathrm{BS} > 100$）</td>
+<td style="text-align:center">$\frac{16 + 0.13}{3.35} \approx \mathbf{4.81\text{ ms}}$</td>
+<td style="text-align:center"><strong>$4.96\times$（几乎贴合权重读取下界）</strong></td>
+<td style="text-align:center">仅限最近 256 tokens</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p><strong>关键系统洞察</strong>：当上下文继续拉长至 $N = 512\text{K}$ 或更大批次（$\mathrm{BS} = 8$）时，模型权重读取占比（16 GB）趋近于可忽略的小量，总解码延迟完全由 KV Cache 读取主导；此时 DuoAttention（$r = 25\%$）的端到端解码延迟加速比将从 $2.49\times$ 进一步逼近理论极限 <strong>$1/r = 4.0\times$</strong>，同时将单卡可承载的最大并发 Batch Size 扩大近 $4\times$！</p>
+</blockquote>
+<div class="callout"><p><strong>GQA 架构下的 DuoAttention 粒度约束</strong>：在采用分组查询注意力（GQA，如 Llama-3 的 32 个 Query Heads 共享 8 个 KV Heads）的模型中，DuoAttention 的 Retrieval / Streaming 判别门控 $\alpha_{l,h}$ <strong>必须定义在 KV Head 粒度（8 个门控）而非 Query Head 粒度（32 个门控）</strong>。原因在于：如果同一个 KV Head 组内的 4 个 Query Heads 中只要有 1 个是 Retrieval Head，该组对应的完整历史 KV 张量就必须常驻 HBM，其余 3 个 Query Heads 即使设为 Streaming Head 也无法节省任何 KV 显存（仅能省去少量点积计算）。因此以 KV Head 为原子单元进行优化与切分，才能确保显存压缩比严格等于 $r$。</p>
+</div>
+<hr>
+<h2 id="六深度推导与工程自测思考题">六、深度推导与工程自测思考题</h2>
+<details class="problem-details"><summary>思考题 1：Sink 驱逐后的激活误差放大倍数的严格定量推导</summary><div class="details-body"><p><strong>题目</strong>：
+假设某层注意力头在解码步 $t$ 对 4 个 Attention Sink 的总注意力权重为 $p_S = \sum_{j=0}^{3} \alpha_{t,j} = 0.85$，且 Sink token 的值向量极小，满足 $\left\|\sum_{j=0}^{3} \alpha_{t,j} v_j\right\|_2 = 0$。其余历史窗口 token 的加权输出向量为 $u = \sum_{j \in \mathcal{R}} \alpha_{t,j} v_j$（其中 $\|u\|_2 = 0.2$）。</p>
+<ol>
+<li>若朴素 Window Attention 突然驱逐了这 4 个 Sink token，试推导并计算驱逐后注意力输出 $o_t^{\text{evict}}$ 相对于原输出 $o_t^{\text{orig}}$ 的<strong>绝对误差</strong> $\|o_t^{\text{evict}} - o_t^{\text{orig}}\|_2$ 与<strong>相对放大倍数</strong>；</li>
+<li>若希望使用 GPT-OSS 风格的每头单标量可学习偏置 $s_0$（Softmax-off-by-one）来精确替代这 4 个 Sink token（使驱逐全部 4 个原始起始 token 后输出与 $o_t^{\text{orig}}$ 零误差相等），$s_0$ 需要满足什么数学关系？</li>
+</ol>
+<p><strong>参考解析</strong>：</p>
+<ol>
+<li>
+<p><strong>误差与放大倍数计算</strong>：</p>
+<ul>
+<li>原始输出：$o_t^{\text{orig}} = \mathbf{0} + u = u$，范数 $\|o_t^{\text{orig}}\|_2 = 0.2$。</li>
+<li>驱逐 4 个 Sink 后，Softmax 分母由 $Z$ 变为 $Z' = (1 - p_S) Z = 0.15 Z$。所有非 Sink 权重同比放大 $\frac{1}{1 - p_S} = \frac{1}{0.15} = \frac{20}{3} \approx \mathbf{6.67\times}$。</li>
+<li>因此驱逐后输出变为：
+\[o_t^{\text{evict}} = \frac{1}{1 - p_S} u = 6.67\, u\]</li>
+<li>相对放大倍数为 <strong>$6.67\times$</strong>；绝对误差向量范数为：
+\[\|o_t^{\text{evict}} - o_t^{\text{orig}}\|_2 = \left(\frac{1}{1 - p_S} - 1\right)\|u\|_2 = \frac{p_S}{1 - p_S}\|u\|_2 = \frac{0.85}{0.15} \times 0.2 \approx \mathbf{1.133}\]</li>
+<li>这相当于凭空向残差流注入了原信号 $5.67$ 倍的同向噪声放大分量；经过 32 层级联传播后，logits 分布彻底崩溃。</li>
+</ul>
+</li>
+<li>
+<p><strong>等效标量偏置 $s_0$ 的精确条件</strong>：
+要使 Softmax-off-by-one 的分母与保留 4 个 Sink 时的分母完全一致，需满足：
+\[\exp(s_0) = \sum_{j=0}^{3} \exp(s_{t,j}) \implies s_0 = \mathrm{LogSumExp}\!\left(s_{t,0}, s_{t,1}, s_{t,2}, s_{t,3}\right)\]
+当模型从头使用可学习标量 $s_0$ 预训练时，所有查询向量 $q_t$ 会学会将“无匹配背景内积”控制在显著低于常数 $s_0$ 的水平（$q_t^\top k_j / \sqrt{d} \ll s_0$），而当存在真正相关的强语义键时使其点积高于 $s_0$，从而完全摆脱对真实输入 token 位置 $0\dots 3$ 的依赖。</p>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>思考题 2：RoPE 缓存位置移位在 100K 长度下的相位分析与增量旋转核函数开销</summary><div class="details-body"><p><strong>题目</strong>：
+某 Llama-2-7B 模型（$L_{\text{train}} = 4096, d_{\text{head}} = 128, H_{\text{kv}} = 32, L_{\text{layer}} = 32$）使用 StreamingLLM 配置 $S = 4, W = 1020$（总缓存 $L = 1024$）进行连续流式生成。当生成到第 $T = 100{,}000$ 个 token 时：</p>
+<ol>
+<li>对比“保留原始全局位置”与“缓存内位置重映射”两种方案中，当前 Query 到第一个 Sink Key 的最大相对距离 $\Delta p_{\max}$，并计算最低频维度（$m = d/2 - 1 = 63, \theta_{63} = 10000^{-126/128} \approx 1.155 \times 10^{-4}$）的旋转相位角；</li>
+<li>若采用<strong>实现路径 B（驱逐 1 个 token 时对保留的 $W - 1 = 1019$ 个窗口 Key 执行原地增量旋转 $R_{\Theta, -1}$）</strong>，请计算单步解码执行该旋转所需的总 FLOPs 与 HBM 读写流量，并判断是否会成为性能瓶颈（以 H100 FP16 989 TFLOPS、3.35 TB/s 衡量）。</li>
+</ol>
+<p><strong>参考解析</strong>：</p>
+<ol>
+<li>
+<p><strong>最大相对距离与最低频相位角对比</strong>：</p>
+<ul>
+<li><strong>保留原始全局位置</strong>：$\Delta p_{\max}^{\text{orig}} = 100{,}000 - 0 = 100{,}000$（超出预训练窗口 $24.4\times$）。最低频维度相位角为 $\phi_{63}^{\text{orig}} = 100{,}000 \times 1.155 \times 10^{-4} \approx \mathbf{11.55\text{ rad}}$（旋转了近两整圈，完全处于训练未见过的相位区域，而训练期最大仅为 $4096 \times 1.155 \times 10^{-4} \approx 0.473\text{ rad}$）。</li>
+<li><strong>缓存内位置重映射</strong>：$\Delta p_{\max}^{\text{cache}} = (S + W - 1) - 0 = 1023$。最低频维度相位角为 $\phi_{63}^{\text{cache}} = 1023 \times 1.155 \times 10^{-4} \approx \mathbf{0.118\text{ rad}} < 0.473\text{ rad}$，严格处于预训练安全分布内，且即使 $T = 4{,}000{,}000$ 依然恒定为 $0.118\text{ rad}$！</li>
+</ul>
+</li>
+<li>
+<p><strong>路径 B 原地增量旋转的算力与显存带宽开销</strong>：</p>
+<ul>
+<li>每个二维平面执行一次 $2\times 2$ 旋转需 4 次乘法 + 2 次加减法 = <strong>6 FLOPs</strong>；每对 Key 向量有 $d_{\text{head}}/2 = 64$ 个平面，即每头每个 token 需 $64 \times 6 = 384\text{ FLOPs}$。</li>
+<li>全模型 32 层、32 个 KV 头、1019 个窗口 token（$\mathrm{BS}=1$）的总旋转计算量：
+\[\text{FLOPs}_{\text{shift}} = 32 \times 32 \times 1019 \times 384 \approx 4.01 \times 10^8\text{ FLOPs} = \mathbf{0.40\text{ GFLOPs}}\]
+在 H100 上算力耗时仅约 $0.4\text{ }\mu\text{s}$，完全可忽略。</li>
+<li>真正的代价在 <strong>HBM 读写流量</strong>（若未融合进注意力核函数，需要读出并写回 1019 个 FP16 Key）：
+\[\text{Bytes}_{\text{shift}} = 2\,(\text{read+write}) \times 32 \times 32 \times 1019 \times 128 \times 2\text{ B} \approx \mathbf{534\text{ MB}}\]
+在 3.35 TB/s 带宽下独立运行需额外耗时 $\approx 0.16\text{ ms}$（相比 Llama-2-7B FP16 权重读取耗时 $14\text{ GB} / 3.35\text{ TB/s} \approx 4.18\text{ ms}$ 约占 $3.8\%$）。</li>
+<li><strong>生产级优化结论</strong>：如果在 FlashDecoding 读取 Key 进入 SRAM/寄存器时直接融合动态旋转（或采用逻辑环形索引 + 仅在读取时旋转 4 个 Sink Key），可将该 $534\text{ MB}$ 额外 HBM 写回流量彻底降为 <strong>0 字节</strong>！</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>思考题 3：H100 推理容量规划——MHA vs GQA 与 DuoAttention 的最大并发 Batch Size 测算</summary><div class="details-body"><p><strong>题目</strong>：
+在单张 <strong>NVIDIA H100 80 GB</strong> 上部署 FP16 模型（预留 <strong>12 GB</strong> 显存给 PyTorch/CUDA Context、中间激活与碎片），目标上下文长度为 $N = 64\text{K}$（$65{,}536$ tokens），Streaming 窗口设为 $S + W = 1024$。
+分别计算以下两种模型在 <strong>Full Attention</strong>、<strong>DuoAttention（$r = 25\%$）</strong> 与 <strong>StreamingLLM</strong> 下的<strong>最大可承载并发批大小 $\mathrm{BS}_{\max}$</strong>：</p>
+<ul>
+<li>模型 A：<strong>Llama-2-7B</strong>（FP16 权重 14 GB，MHA：$\beta_{\text{kv}} = 0.5\text{ MB/token}$）；</li>
+<li>模型 B：<strong>Llama-3-8B</strong>（FP16 权重 16 GB，GQA：$\beta_{\text{kv}} = 0.125\text{ MB/token}$）。</li>
+</ul>
+<p><strong>参考解析</strong>：
+首先计算可用于 KV Cache 的净显存预算 $M_{\text{avail}} = 80 - 12 - W_{\text{model}}$：</p>
+<ul>
+<li>模型 A（Llama-2-7B）：$M_{\text{avail}}^{(A)} = 80 - 12 - 14 = \mathbf{54\text{ GB}}$；</li>
+<li>模型 B（Llama-3-8B）：$M_{\text{avail}}^{(B)} = 80 - 12 - 16 = \mathbf{52\text{ GB}}$。</li>
+</ul>
+<p>再计算单样本（$\mathrm{BS}=1$）在 $N = 64\text{K}$ 下的等效缓存长度 $N_{\text{eff}}$：</p>
+<ul>
+<li><strong>Full Attention</strong>：$N_{\text{eff}} = 65{,}536$；</li>
+<li><strong>DuoAttention（$r=0.25$）</strong>：$N_{\text{eff}} = 0.25 \times 65{,}536 + 0.75 \times 1024 = 16{,}384 + 768 = \mathbf{17{,}152}$（压缩比 $3.82\times$）；</li>
+<li><strong>StreamingLLM</strong>：$N_{\text{eff}} = \mathbf{1024}$（压缩比 $64\times$）。</li>
+</ul>
+<p>据此逐项计算单样本 KV 显存 $M_1 = N_{\text{eff}} \cdot \beta_{\text{kv}}$ 及 $\mathrm{BS}_{\max} = \lfloor M_{\text{avail}} / M_1 \rfloor$：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模型与配置</th>
+<th style="text-align:center">Full Attention ($N_{\text{eff}}=64\text{K}$)</th>
+<th style="text-align:center">DuoAttention ($r=25\%$, $N_{\text{eff}}=17.15\text{K}$)</th>
+<th style="text-align:center">StreamingLLM ($N_{\text{eff}}=1\text{K}$)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Llama-2-7B（MHA）</strong> 单样本 KV</td>
+<td style="text-align:center">$64\text{K} \times 0.5\text{ MB} = \mathbf{32.0\text{ GB}}$</td>
+<td style="text-align:center">$17.15\text{K} \times 0.5\text{ MB} = \mathbf{8.38\text{ GB}}$</td>
+<td style="text-align:center">$1\text{K} \times 0.5\text{ MB} = \mathbf{0.50\text{ GB}}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Llama-2-7B（MHA）</strong> $\mathrm{BS}_{\max}$</td>
+<td style="text-align:center">$\lfloor 54 / 32.0 \rfloor = \mathbf{1}$</td>
+<td style="text-align:center">$\lfloor 54 / 8.38 \rfloor = \mathbf{6}$ （<strong>$6\times$ 并发</strong>）</td>
+<td style="text-align:center">$\lfloor 54 / 0.50 \rfloor = \mathbf{108}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Llama-3-8B（GQA）</strong> 单样本 KV</td>
+<td style="text-align:center">$64\text{K} \times 0.125\text{ MB} = \mathbf{8.0\text{ GB}}$</td>
+<td style="text-align:center">$17.15\text{K} \times 0.125\text{ MB} = \mathbf{2.09\text{ GB}}$</td>
+<td style="text-align:center">$1\text{K} \times 0.125\text{ MB} = \mathbf{0.125\text{ GB}}$</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Llama-3-8B（GQA）</strong> $\mathrm{BS}_{\max}$</td>
+<td style="text-align:center">$\lfloor 52 / 8.0 \rfloor = \mathbf{6}$</td>
+<td style="text-align:center">$\lfloor 52 / 2.09 \rfloor = \mathbf{24}$ （<strong>$4\times$ 并发</strong>）</td>
+<td style="text-align:center">$\lfloor 52 / 0.125 \rfloor = \mathbf{416}$</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>架构协同结论</strong>：GQA（$4\times$ 静态头压缩）与 DuoAttention（$\sim 3.8\times$ 动态头功能稀疏化）<strong>完全正交且乘性叠加</strong>——二者结合使 64K 长上下文单样本 KV 占用从 Llama-2-7B Full Attention 的 <strong>32.0 GB</strong> 一路压缩至 Llama-3-8B DuoAttention 的 <strong>2.09 GB</strong>（总计 <strong>$15.3\times$ 显存压缩</strong>），单卡并发吞吐能力实现了质的飞跃。</p>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-036/"><span class="pager-dir">← 上一讲 (L36)</span><span class="pager-title">L36 CUTLASS & FlashAttention-3</span></a>
+        <a class="pager-card next" href="../lecture-074/"><span class="pager-dir">下一讲 (L74) →</span><span class="pager-title">L74 位置编码与 PaTH Attention</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一长上下文推理系统定位从计算墙到解码带宽墙">一、长上下文推理系统定位：从计算墙到解码带宽墙</a></li><li class="toc-h2"><a href="#二形式化数学证明为什么标准-softmax-必然诱发-attention-sink">二、形式化数学证明：为什么标准 Softmax 必然诱发 Attention Sink？</a></li><li class="toc-h3"><a href="#21-单纯形约束与零更新no-op最优化问题">2.1 单纯形约束与“零更新（No-Op）”最优化问题</a></li><li class="toc-h3"><a href="#22-因果可见性不对称性为什么必然收敛到序列起始-14-个-token">2.2 因果可见性不对称性：为什么必然收敛到序列起始 1–4 个 Token？</a></li><li class="toc-h3"><a href="#23-定量推导驱逐-sink-token-为何导致-ppl-从-54-飙升至-5158">2.3 定量推导：驱逐 Sink Token 为何导致 PPL 从 5.4 飙升至 5158？</a></li><li class="toc-h3"><a href="#24-softmax-off-by-one-与专用可学习-sink-的数学等价性">2.4 Softmax-Off-By-One 与专用可学习 Sink 的数学等价性</a></li><li class="toc-h2"><a href="#三rope-缓存内位置重映射cache-position-shifting的严格推导">三、RoPE 缓存内位置重映射（Cache-Position Shifting）的严格推导</a></li><li class="toc-h3"><a href="#31-rope-的-so2-分块旋转矩阵与相对距离恒等式">3.1 RoPE 的 $SO(2)$ 分块旋转矩阵与相对距离恒等式</a></li><li class="toc-h3"><a href="#32-为什么保留原始全局位置会导致外推崩溃">3.2 为什么保留原始全局位置会导致外推崩溃？</a></li><li class="toc-h3"><a href="#33-两种等价的缓存内位置重分配实现pre-rope-vs-增量-post-rope-旋转">3.3 两种等价的缓存内位置重分配实现（Pre-RoPE vs 增量 Post-RoPE 旋转）</a></li><li class="toc-h2"><a href="#四硬件内存视图streamingllm-环形缓冲与-duoattention-头级切分架构">四、硬件内存视图：StreamingLLM 环形缓冲与 DuoAttention 头级切分架构</a></li><li class="toc-h2"><a href="#五定量系统分析kv-显存占用与-h100-解码带宽屋顶线模型">五、定量系统分析：KV 显存占用与 H100 解码带宽屋顶线模型</a></li><li class="toc-h3"><a href="#51-通用-kv-cache-显存与单步解码读取带宽公式">5.1 通用 KV Cache 显存与单步解码读取带宽公式</a></li><li class="toc-h3"><a href="#52-h100-sxm580-gb-335-tbs实战定量对比">5.2 H100 SXM5（80 GB / 3.35 TB/s）实战定量对比</a></li><li class="toc-h2"><a href="#六深度推导与工程自测思考题">六、深度推导与工程自测思考题</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 72: StreamingLLM 与高效长上下文大模型建模 · 完整讲义版 · GPU MODE</title>
+  <meta name="description" content="Guangxuan Xiao · Attention Sink 现象机制、滚动 KV Cache、DuoAttention 与无限流式推理" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>完整讲义版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lecture-072/" class="">交互精学版</a>
+        <a href="./" class="active">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_072" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link active" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L72 · 完整讲义版</div>
+        <h1 class="chapter-title">Lecture 72: StreamingLLM 与高效长上下文大模型建模</h1>
+        <p class="chapter-subtitle">Guangxuan Xiao · Attention Sink 现象机制、滚动 KV Cache、DuoAttention 与无限流式推理</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_072" target="_blank" rel="noopener">gpu-mode/lectures/lecture_072 ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lecture-072/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲由 <strong>Guangxuan Xiao（肖光轩，MIT Han Lab）</strong> 在 <strong>GPU MODE Lecture 72（ScaleML 系列）</strong> 主讲，主题为 <strong>StreamingLLM 与高效长上下文大模型建模（Efficient Streaming Language Models with Attention Sinks）</strong>，原始工作由 MIT（Guangxuan Xiao、Song Han）、Meta AI（Yuandong Tian、Mike Lewis）与 CMU（Beidi Chen）合作完成（ICLR 2024）。课程完整剖析了大语言模型在流式部署与超长上下文推理中的核心瓶颈——解码阶段 KV Cache 的显存膨胀与长度外推失效，揭示了朴素滑动窗口注意力（Window Attention）在驱逐初始 token 时发生灾难性崩溃的根因——<strong>注意力汇聚</strong>（Attention Sink）现象，并系统阐述了 <strong>StreamingLLM</strong> 滚动 KV Cache 架构、缓存内相对位置编码重映射（RoPE / ALiBi）、专用可学习 <code>&lt;sink&gt;</code> 预训练 token（及其在 OpenAI GPT-OSS 中的工程落地），以及针对“流式推理 $\neq$ 无限上下文”这一本质局限提出的 <strong>DuoAttention</strong>（Retrieval Heads 与 Streaming Heads 分离架构）。</p>
+<hr>
+<h2 id="一课程背景工业界演进与流式部署挑战slides-16">一、课程背景、工业界演进与流式部署挑战（Slides 1–6）</h2>
+<h3 id="11-论文脉络与工业界落地gpt-oss-中的-attention-sinksslides-12">1.1 论文脉络与工业界落地：GPT-OSS 中的 Attention Sinks（Slides 1–2）</h3>
+<p>本讲核心内容基于论文 <em>Efficient Streaming Language Models with Attention Sinks</em>（Guangxuan Xiao, Yuandong Tian, Beidi Chen, Song Han, Mike Lewis）。在开篇中，讲者特别展示了 Attention Sink 机制在最新开源前沿大模型中的直接架构级采纳——<strong>OpenAI GPT-OSS</strong>（引自 <em>GPT-OSS Model Card, OpenAI</em>）：</p>
+<ul>
+<li><strong>每头一个可学习注意力汇聚点（One Learnable Attention Sink per Attention Head）</strong>：GPT-OSS 在架构设计上为每一个注意力头显式引入了一个可学习的 attention sink 参数，使模型在当前 query 与历史上下文均无强语义关联时，能够合法地“对所有历史 token 均不分配注意力（pay no attention to any tokens）”。</li>
+<li><strong>训练收敛与量化收益</strong>：在预训练阶段引入专用 attention sink 不仅消除了对序列起始真实 token 的隐式劫持，还能显著<strong>稳定模型训练收敛过程</strong>，同时抑制早期 token 激活值与键向量中出现的极端离群值（outliers），从而<strong>使模型更易于低比特量化（easier to quantize）</strong>。</li>
+</ul>
+<h3 id="12-流式应用场景与两大核心瓶颈slides-36">1.2 流式应用场景与两大核心瓶颈（Slides 3–6）</h3>
+<p>在生产环境中，大语言模型面临大量<strong>流式长周期交互</strong>（Streaming Applications）需求，例如多轮持续对话系统、常驻型代码/终端智能体（Agent）、实时日志与文档流解析以及长会话助手（Slide 3–4；社区代表性复现库如 <code>https://github.com/tomaarsen/attention_sinks</code>）。此类场景要求模型在几乎无界（potentially infinite）的 token 流上保持低延迟与稳定的生成质量，但直接部署现有主流 LLM 会立即遭遇两大系统与算法瓶颈（Slides 4–6）：</p>
+<ol>
+<li><strong>解码阶段的巨额显存消耗（Extensive Memory Consumption during Decoding）</strong>：自回归解码需在 GPU 显存中持续缓存所有历史 token 的 Key/Value 状态（KV Cache），显存占用随序列长度线性增长，迅速耗尽单卡 HBM 容量并将解码彻底锁死在显存带宽瓶颈。</li>
+<li><strong>无法泛化至超过预训练窗口的更长序列（Inability to Generalize to Longer Text Sequences）</strong>：主流 LLM 均在有限长度上下文（如 Llama-2 的 4K token）上预训练；一旦输入序列超过预训练窗口，位置编码外推失真叠加注意力分布熵增，导致困惑度（Perplexity, PPL）瞬间飙升、输出退化为乱码。</li>
+</ol>
+<hr>
+<h2 id="二长上下文推理的核心瓶颈kv-cache-显存膨胀定量测算slides-710">二、长上下文推理的核心瓶颈：KV Cache 显存膨胀定量测算（Slides 7–10）</h2>
+<h3 id="21-gpt-风格自回归解码与-kv-cache-机制slides-79">2.1 GPT 风格自回归解码与 KV Cache 机制（Slides 7–9）</h3>
+<p>在 GPT 风格的仅解码器（Decoder-only）Transformer 推理中，生成第 $t$ 个 token 时，注意力模块仅需计算当前查询向量 $q_t$ 与历史所有位置键、值向量 $(K_{1:t}, V_{1:t})$ 的交互：</p>
+<p>\[\mathrm{Attention}(q_t, K_{1:t}, V_{1:t}) = \mathrm{Softmax}\!\left(\frac{q_t K_{1:t}^\top}{\sqrt{d_k}}\right) V_{1:t}\]</p>
+<p>为避免每生成一个新 token 都重新计算历史 $t-1$ 个 token 的 $K, V$ 投影矩阵，推理引擎将所有历史层的 $K$ 与 $V$ 张量常驻保存在显存中，即 <strong>KV Cache</strong>（Slides 7–9 图示分别引自 AWS Neuron 文档 <code>transformers-neuronx/generative-llm-inference-with-neuron.html</code> 与 João Lages 博客 <code>medium.com/@joaolages/kv-caching-explained-276520203249</code>）。在解码阶段，每次前向传播只需处理当前 1 个 query token，但必须从 HBM 中读取全部历史 KV Cache。</p>
+<h3 id="22-llama-2-7b-的-kv-cache-显存公式与实测对比slide-10">2.2 Llama-2-7B 的 KV Cache 显存公式与实测对比（Slide 10）</h3>
+<p>以采用标准多头注意力（MHA）的 <strong>Llama-2-7B</strong>（32 层、32 个 KV 头、每头维度 $d_{\text{head}} = 128$、FP16 半精度占 2 bytes）为例，其 KV Cache 总显存占用为：</p>
+<p>\[\text{KV Cache Size} = \underbrace{\mathrm{BS}}_{\text{batch size}} \times \underbrace{32}_{\text{layers}} \times \underbrace{32}_{\text{kv-heads}} \times \underbrace{128}_{d_{\text{head}}} \times \underbrace{N}_{\text{length}} \times \underbrace{2}_{K \& V} \times \underbrace{2\text{ bytes}}_{\text{FP16}} = 0.5\text{ MB} \times \mathrm{BS} \times N\]</p>
+<p>当批大小 $\mathrm{BS} = 4$ 时，KV Cache 显存随序列长度 $N$ 的增长如下表所示（Llama-2-7B FP16 模型权重本身约为 <strong>14 GB</strong>）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">序列长度 $N$</th>
+<th style="text-align:center">单样本 KV Cache（$\mathrm{BS}=1$）</th>
+<th style="text-align:center">$\mathrm{BS}=4$ 时 KV Cache 总显存</th>
+<th style="text-align:center">相对于 FP16 模型权重（~14 GB）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><strong>1K</strong>（1,024）</td>
+<td style="text-align:center">0.5 GB</td>
+<td style="text-align:center"><strong>2 GB</strong></td>
+<td style="text-align:center">$0.14\times$</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>2K</strong>（2,048）</td>
+<td style="text-align:center">1.0 GB</td>
+<td style="text-align:center"><strong>4 GB</strong></td>
+<td style="text-align:center">$0.29\times$</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>4K</strong>（4,096）</td>
+<td style="text-align:center">2.0 GB</td>
+<td style="text-align:center"><strong>8 GB</strong></td>
+<td style="text-align:center">$0.57\times$</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>8K</strong>（8,192）</td>
+<td style="text-align:center">4.0 GB</td>
+<td style="text-align:center"><strong>16 GB</strong></td>
+<td style="text-align:center"><strong>$1.14\times$（已超过模型权重）</strong></td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>16K</strong>（16,384）</td>
+<td style="text-align:center">8.0 GB</td>
+<td style="text-align:center"><strong>32 GB</strong></td>
+<td style="text-align:center">$2.29\times$</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>32K</strong>（32,768）</td>
+<td style="text-align:center">16.0 GB</td>
+<td style="text-align:center"><strong>64 GB</strong></td>
+<td style="text-align:center"><strong>$4.57\times$（接近单张 A100/H100 80GB 显存上限）</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>在 $N = 32\text{K}, \mathrm{BS} = 4$ 条件下，精确计算为：</p>
+<p>\[4 \times 32 \times 32 \times 128 \times 32768 \times 2 \times 2\text{ bytes} = 64\text{ GB}\]</p>
+<p>可见在长上下文并发推理中，<strong>KV Cache 显存占用极快地超越模型参数本身</strong>，成为限制最大上下文长度与服务吞吐量的绝对瓶颈。</p>
+<hr>
+<h2 id="三朴素滑动窗口注意力的失效与其他基线方法的困境slides-1112">三、朴素滑动窗口注意力的失效与其他基线方法的困境（Slides 11–12）</h2>
+<h3 id="31-窗口注意力window-attention的灾难性崩溃slide-11">3.1 窗口注意力（Window Attention）的灾难性崩溃（Slide 11）</h3>
+<p>面对无界增长的 KV Cache，最直接的工程思路是<strong>窗口注意力（Window Attention）</strong>：仅在缓存中保留最近 $L$ 个 token 的 Key-Value 状态，并将更早的 $T - L$ 个历史 token 逐一驱逐（evict）。</p>
+<ul>
+<li><strong>时间与显存优势</strong>：总计算复杂度降至 $O(TL)$，显存占用恒定为 $O(L)$。</li>
+<li><strong>致命缺陷</strong>：一旦输入文本长度超过缓存容量 $L$——<strong>精确地说，就在最开始的初始 token 被驱逐出缓存的那一刻</strong>——模型语言建模能力立刻彻底崩溃，困惑度从正常的 $\sim 5.4$ 飙升至 <strong><code>PPL: 5158</code></strong>。</li>
+</ul>
+<h3 id="32-三种常规长序列注意力基线对比slide-12">3.2 三种常规长序列注意力基线对比（Slide 12）</h3>
+<p>Slide 12 系统对比了 StreamingLLM 之前处理长文本流的三类基线方法（设总序列长度为 $T$，滑动窗口大小为 $L$）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">方法</th>
+<th style="text-align:left">缓存与计算策略</th>
+<th style="text-align:center">计算复杂度</th>
+<th style="text-align:center">长文本困惑度（PPL）</th>
+<th style="text-align:left">核心缺陷</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Dense Attention（稠密全注意力）</strong></td>
+<td style="text-align:left">缓存全部 $T$ 个历史 token，不做驱逐</td>
+<td style="text-align:center">$O(T^2)$</td>
+<td style="text-align:center"><strong>5641</strong></td>
+<td style="text-align:left">显存与算力随 $T$ 失控增长；一旦超过预训练窗口长度，位置编码外推失效导致性能崩溃</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Window Attention（朴素窗口注意力）</strong></td>
+<td style="text-align:left">仅缓存最近 $L$ 个 token，直接驱逐最早的 $T - L$ 个 token</td>
+<td style="text-align:center">$O(TL)$</td>
+<td style="text-align:center"><strong>5158</strong></td>
+<td style="text-align:left">初始 token 一旦被驱逐，模型立即崩溃</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Sliding Window w/ Re-computation（带重计算的滑动窗口）</strong></td>
+<td style="text-align:left">截断更早历史，但<strong>每来一个新 token，都从头重新计算最近 $L$ 个 token 的完整 KV Cache</strong></td>
+<td style="text-align:center">$O(TL^2)$</td>
+<td style="text-align:center"><strong>5.43</strong></td>
+<td style="text-align:left">困惑度稳定可用（因每次重算都将当前窗口起点置于位置 0），但每步解码均需 $O(L^2)$ 重计算，延迟极高、完全无法用于实时推理</td>
+</tr>
+</tbody>
+</table></div>
+<p>这组对比揭示了一个关键线索：为什么“带重计算的滑动窗口”能保持 <code>PPL = 5.43</code>，而“复用缓存的窗口注意力”却在相同窗口大小下崩溃到 <code>PPL = 5158</code>？二者在信息内容上几乎一致，唯一的核心差异在于<strong>初始位置 token 的 KV 状态是否被保留或重构</strong>。</p>
+<hr>
+<h2 id="四注意力汇聚attention-sink现象的发现与根因剖析slides-1314">四、“注意力汇聚（Attention Sink）”现象的发现与根因剖析（Slides 13–14）</h2>
+<h3 id="41-现象观察初始-token-的异常高注意力权重slide-13">4.1 现象观察：初始 Token 的异常高注意力权重（Slide 13）</h3>
+<p>通过可视化 Llama-2 等自回归 Transformer 各个层与各个注意力头的注意力分数矩阵（Attention Map），作者发现了一个极为普遍且反直觉的现象（Slide 13）：</p>
+<ul>
+<li><strong>第 0–1 层（最底层）</strong>：注意力主要呈现典型的局部对角线结构（局部上下文依赖）。</li>
+<li><strong>第 2 层及所有更深层</strong>：无论当前生成到序列中的哪一个位置，绝大多数注意力头都会将<strong>极高比例的注意力权重持续集中在序列最开头的 1–4 个初始 token 上</strong>，即便这些初始 token 在语义上毫无重要性（如起始符 <code>&lt;s&gt;</code>、标点、冠词或无关前文）。</li>
+<li><strong>定义</strong>：作者将这种<strong>无论与当前查询语义是否相关，都成比例地吸纳大量注意力权重的 token</strong> 命名为 <strong>注意力汇聚点（Attention Sink）</strong>。</li>
+</ul>
+<p>而朴素 Window Attention 在序列长度超过 $L$ 时，最先驱逐出 KV Cache 的恰好就是位于序列起点的 Attention Sink token，从而瞬间破坏了深层所有注意力头的数值平衡。</p>
+<h3 id="42-根因机制与位置-vs-语义控制变量实验slide-14">4.2 根因机制与“位置 vs 语义”控制变量实验（Slide 14）</h3>
+<p>Attention Sink 的产生并非偶然，而是由自回归 Transformer 的两个底层数学与架构机制共同决定的：</p>
+<ol>
+<li><strong>SoftMax 归一化约束（Normalization Constraint）</strong>：标准注意力使用 SoftMax 计算权重：
+\[\mathrm{SoftMax}(x)_i = \frac{e^{x_i}}{\sum_{j=1}^{t} e^{x_j}}, \quad \sum_{j=1}^{t} \alpha_{t,j} = 1\]
+该约束强制要求当前 token 对所有可见上下文 token 的注意力权重之和<strong>必须严格等于 1</strong>。当某个注意力头在当前步骤不需要从上下文中聚合任何强语义特征（即逻辑上需要执行“空操作 / no-op”）时，多余的注意力概率质量无处可去，必须被“倾倒（dump）”到某些固定 token 上。</li>
+<li><strong>自回归因果掩码下的绝对可见性优势（Autoregressive Visibility Advantage）</strong>：在因果语言模型（Autoregressive LM）的训练过程中，序列最开头的初始 token 是<strong>唯一对后续所有位置 token 均保持可见</strong>的位置（位置 0 对 $100\%$ 的后续 token 可见，而位置 $j$ 仅对 $(T-j)/T$ 的后续 token 可见）。因此，梯度下降在亿级训练样本上自发收敛出一个全局共识：将初始 token 训练为所有注意力头共享的“注意力垃圾桶 / 零输出汇聚点”。</li>
+</ol>
+<p>为验证初始 token 的关键作用究竟源于其<strong>绝对位置（Position）</strong>还是<strong>文本语义（Semantics）</strong>，作者设计了简洁的消融实验（Slide 14）：</p>
+<ul>
+<li><strong>控制变量实验</strong>：在输入文本的最前面人为拼接四个完全没有语义的换行符 token（<code>&quot;\n&quot;</code>, <code>&quot;\n&quot;</code>, <code>&quot;\n&quot;</code>, <code>&quot;\n&quot;</code>），并在滚动解码时始终保留这四个换行符的 KV 状态。</li>
+<li><strong>实验结果</strong>：模型在长文本上的困惑度被完全恢复，与保留真实句首 token 效果一致！</li>
+<li><strong>核心结论</strong>：Attention Sink 的形成机制<strong>完全取决于位置（Position）而非语义（Semantics）</strong>。</li>
+</ul>
+<hr>
+<h2 id="五streamingllm基于-attention-sink-的无限流式推理架构slides-1516">五、StreamingLLM：基于 Attention Sink 的无限流式推理架构（Slides 15–16）</h2>
+<h3 id="51-滚动-kv-cache-架构设计slide-15">5.1 滚动 KV Cache 架构设计（Slide 15）</h3>
+<p><strong>StreamingLLM</strong> 的设计目标是：<strong>使原本在有限窗口长度上预训练的 LLM，无需任何微调或重训练（training-free），即可在恒定显存与 $O(TL)$ 复杂度下稳定处理无限长度文本流</strong>。</p>
+<p>其核心数据结构极其简洁——将固定容量的 KV Cache 划分为两个逻辑区间：</p>
+<p>\[\text{StreamingLLM KV Cache} = \underbrace{\big[\,\text{Attention Sinks}\ (S\text{ tokens})\,\big]}_{\text{常驻初始位置 } 0 \dots S-1} \;\oplus\; \underbrace{\big[\,\text{Rolling Sliding Window}\ (W\text{ tokens})\,\big]}_{\text{最近 } W \text{ 个 token 的滚动窗口}}\]</p>
+<p>总缓存大小固定为 $L = S + W$（通常取 $S = 4$）。当有新 token 到来且缓存已满时，<strong>保留前 $S$ 个 Attention Sink 的 KV 状态永不驱逐，仅从滑动窗口最左端驱逐最旧的中间 token</strong>。以缓存大小 $L = 8$（$S = 4$ 个 Sink + $W = 4$ 个窗口 token）为例（Slide 15）：</p>
+<ul>
+<li><strong>生成 Token 7</strong>：缓存内容为 <code>[0, 1, 2, 3]</code>（Sinks） + <code>[4, 5, 6, 7]</code>（Recent Window）；</li>
+<li><strong>生成 Token 8</strong>：驱逐 Token <code>4</code>，缓存更新为 <code>[0, 1, 2, 3]</code> + <code>[5, 6, 7, 8]</code>；</li>
+<li><strong>生成 Token 9</strong>：驱逐 Token <code>4, 5</code>，缓存更新为 <code>[0, 1, 2, 3]</code> + <code>[6, 7, 8, 9]</code>。</li>
+</ul>
+<p>在相同长文本评测中，StreamingLLM 以 $O(TL)$ 复杂度实现了 <strong><code>PPL: 5.40</code></strong>，不仅彻底消除了 Window Attention（<code>5158</code>）与 Dense Attention（<code>5641</code>）的崩溃，甚至略优于代价高昂的带重计算滑动窗口基线（<code>5.43</code>）。</p>
+<h3 id="52-缓存内相对位置编码重分配positional-encoding-assignmentslide-16">5.2 缓存内相对位置编码重分配（Positional Encoding Assignment，Slide 16）</h3>
+<p>仅仅保留 Sink token 的 KV 还不够。如果继续使用 token 在<strong>原始文本中的绝对位置索引</strong>来计算位置编码，当生成到第 9 个 token（乃至第 $100{,}000$ 个 token）时，Sink token（位置 0–3）与新生成 token（位置 9 或 $100{,}000$）之间会出现巨大的位置空洞，最终突破预训练窗口导致 RoPE / ALiBi 位置编码外推失效。</p>
+<p>StreamingLLM 的第二条核心设计原则是（Slide 16）：</p>
+<blockquote>
+<p><strong>使用 token 在 KV Cache 中的当前槽位索引（Cache Positions），而非其在原始文本中的绝对位置（Original Text Positions），来赋予位置编码。</strong></p>
+</blockquote>
+<p>以上述生成 Token 9 时的缓存状态为例：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">缓存槽位分类</th>
+<th style="text-align:center">Attention Sinks（4 个）</th>
+<th style="text-align:center">已驱逐历史（不在缓存中）</th>
+<th style="text-align:center">Rolling KV Cache 滑动窗口（4 个）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>原始文本位置（Original）</strong></td>
+<td style="text-align:center"><code>0, 1, 2, 3</code></td>
+<td style="text-align:center"><s><code>4, 5</code></s></td>
+<td style="text-align:center"><code>6, 7, 8, 9</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>分配的缓存位置（Assigned）</strong></td>
+<td style="text-align:center"><strong><code>0, 1, 2, 3</code></strong></td>
+<td style="text-align:center">—</td>
+<td style="text-align:center"><strong><code>4, 5, 6, 7</code></strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>工程实现要点：</p>
+<ul>
+<li><strong>RoPE 模型（Llama-2、Falcon、Pythia 等）</strong>：在 KV Cache 中保存<strong>未施加 RoPE 旋转之前的原始 Key（pre-RoPE Keys）</strong>，在每步注意力计算时按当前缓存位置 <code>[0, 1, ..., L-1]</code> 动态施加旋转编码；或者在驱逐 $\Delta$ 个 token 时，利用旋转矩阵的群同态性质对保留的窗口 Key 执行一次 $-\Delta$ 偏移的增量旋转（Sink 的位置固定为 <code>0..3</code> 无需旋转）。</li>
+<li><strong>ALiBi 模型（MPT 等）</strong>：直接基于缓存槽位索引计算线性距离偏置 $-m \cdot (c_q - c_k)$，无需修改 Key 张量本身。</li>
+</ul>
+<p>下面给出与官方代码库 <code>mit-han-lab/streaming-llm</code> 一致的核心滚动 KV Cache 驱逐与切片逻辑（Python / PyTorch 参考实现）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">slice2d</span>(<span class="hljs-params">x: torch.Tensor, start: <span class="hljs-built_in">int</span>, end: <span class="hljs-built_in">int</span></span>) -&gt; torch.Tensor:
+    <span class="hljs-keyword">return</span> x[:, :, start:end, ...]
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">StartRecentKVCache</span>:
+    <span class="hljs-string">&quot;&quot;&quot;StreamingLLM 滚动 KV Cache 管理器（[Start Sinks] + [Recent Window]）&quot;&quot;&quot;</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, start_size: <span class="hljs-built_in">int</span> = <span class="hljs-number">4</span>, recent_size: <span class="hljs-built_in">int</span> = <span class="hljs-number">512</span>, k_seq_dim: <span class="hljs-built_in">int</span> = <span class="hljs-number">2</span>, v_seq_dim: <span class="hljs-built_in">int</span> = <span class="hljs-number">2</span></span>):
+        <span class="hljs-variable language_">self</span>.start_size = start_size
+        <span class="hljs-variable language_">self</span>.recent_size = recent_size
+        <span class="hljs-variable language_">self</span>.cache_size = start_size + recent_size
+        <span class="hljs-variable language_">self</span>.k_seq_dim = k_seq_dim
+        <span class="hljs-variable language_">self</span>.v_seq_dim = v_seq_dim
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__call__</span>(<span class="hljs-params">self, past_key_values</span>):
+        <span class="hljs-keyword">if</span> past_key_values <span class="hljs-keyword">is</span> <span class="hljs-literal">None</span>:
+            <span class="hljs-keyword">return</span> <span class="hljs-literal">None</span>
+        seq_len = past_key_values[<span class="hljs-number">0</span>][<span class="hljs-number">0</span>].size(<span class="hljs-variable language_">self</span>.k_seq_dim)
+        <span class="hljs-keyword">if</span> seq_len &lt;= <span class="hljs-variable language_">self</span>.cache_size:
+            <span class="hljs-keyword">return</span> past_key_values
+        <span class="hljs-comment"># 仅保留前 start_size 个 Attention Sink 与末尾 recent_size 个最新 token</span>
+        <span class="hljs-keyword">return</span> [
+            [
+                torch.cat(
+                    [
+                        slice2d(k, <span class="hljs-number">0</span>, <span class="hljs-variable language_">self</span>.start_size),
+                        slice2d(k, seq_len - <span class="hljs-variable language_">self</span>.recent_size, seq_len),
+                    ],
+                    dim=<span class="hljs-variable language_">self</span>.k_seq_dim,
+                ),
+                torch.cat(
+                    [
+                        slice2d(v, <span class="hljs-number">0</span>, <span class="hljs-variable language_">self</span>.start_size),
+                        slice2d(v, seq_len - <span class="hljs-variable language_">self</span>.recent_size, seq_len),
+                    ],
+                    dim=<span class="hljs-variable language_">self</span>.v_seq_dim,
+                ),
+            ]
+            <span class="hljs-keyword">for</span> k, v <span class="hljs-keyword">in</span> past_key_values
+        ]
+</code></pre>
+<blockquote>
+<p><strong>工程细节说明</strong>：在上述 <code>StartRecentKVCache</code> 配合 RoPE 位置移位使用时，HuggingFace Llama 实现需将 <code>apply_rotary_pos_emb</code> 拆分——Query 使用当前缓存末尾位置 <code>c_q = seq_len - 1</code> 旋转，而 Key 在写入缓存前保持未旋转状态（或于驱逐时对 <code>recent</code> 段 Key 施加 $R_{\Theta, -\Delta}$ 旋转），确保任意时刻缓存内所有 Key 的有效位置严格连续分布在 <code>[0, 1, ..., cache_size - 1]</code>。</p>
+</blockquote>
+<hr>
+<h2 id="六实验评测400-万-token-流式稳定性加速比与消融研究slides-1720">六、实验评测：400 万 Token 流式稳定性、加速比与消融研究（Slides 17–20）</h2>
+<h3 id="61-流式语言建模性能对比slide-17">6.1 流式语言建模性能对比（Slide 17）</h3>
+<p>在长文本流式语言建模基准上，对四种方法进行系统横向评测：</p>
+<ul>
+<li><strong>Dense Attention</strong>：在输入长度不超过预训练窗口（如 4K）时表现正常，但一旦超过预训练窗口长度，困惑度急剧发散崩溃。</li>
+<li><strong>Window Attention</strong>：在输入长度超过缓存大小 $L$（即初始 token 被驱逐的瞬间），困惑度立即垂直飙升至数千量级。</li>
+<li><strong>Sliding Window w/ Re-computation</strong>：困惑度全程保持平稳低值，作为质量参考上界（oracle baseline）。</li>
+<li><strong>StreamingLLM</strong>：困惑度曲线全程平稳，与代价高昂的“带重计算滑动窗口”高度重合，无任何性能退化。</li>
+</ul>
+<h3 id="62-400-万-token-超长流式语言建模slide-18">6.2 400 万+ Token 超长流式语言建模（Slide 18）</h3>
+<p>作者进一步在极具挑战性的 <strong>400 万（4M）token</strong> 超长文本流上测试了涵盖不同位置编码与架构家族的四大开源模型：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模型家族</th>
+<th style="text-align:center">位置编码机制</th>
+<th style="text-align:center">预训练窗口长度</th>
+<th style="text-align:left">StreamingLLM 4M Token 评测表现</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Llama-2</strong>（7B / 13B / 70B）</td>
+<td style="text-align:center">RoPE</td>
+<td style="text-align:center">4K</td>
+<td style="text-align:left">在 4M token 全程保持低且平稳的困惑度，零崩溃</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>MPT</strong>（7B / 30B）</td>
+<td style="text-align:center">ALiBi</td>
+<td style="text-align:center">2K / 8K</td>
+<td style="text-align:left">无需重训练，缓存内 ALiBi 位置分配即可稳定运行至 4M token</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Falcon</strong>（7B / 40B）</td>
+<td style="text-align:center">RoPE（MQA/GQA）</td>
+<td style="text-align:center">2K</td>
+<td style="text-align:left">跨百万级 token 持续稳定生成</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Pythia</strong>（2.8B / 6.9B / 12B）</td>
+<td style="text-align:center">RoPE（Parallel Attn）</td>
+<td style="text-align:center">2K</td>
+<td style="text-align:left">在 4M token 上保持稳定流式建模能力</td>
+</tr>
+</tbody>
+</table></div>
+<p>这证明了 Attention Sink 与缓存内位置重分配机制具有<strong>跨架构、跨位置编码（RoPE 与 ALiBi 均适用）的普适性</strong>。</p>
+<h3 id="63-解码延迟与吞吐效率高达-222times-加速slide-19">6.3 解码延迟与吞吐效率：高达 $22.2\times$ 加速（Slide 19）</h3>
+<p>以唯一能维持正常困惑度的基线方法——<strong>带重计算的滑动窗口</strong>（Sliding Window w/ Re-computation）为参照：</p>
+<ul>
+<li>该基线由于每个解码步都必须对窗口内 $L$ 个 token 重新执行二次复杂度的前向传播（$O(L^2)$ 每步，总计 $O(TL^2)$），延迟随窗口大小 $L$ 急剧恶化。</li>
+<li><strong>StreamingLLM</strong> 复用滚动 KV Cache，每步仅执行单 token $O(L)$ 解码注意力，在长窗口配置下实现了相对于重计算基线最高达 <strong>$22.2\times$ 的端到端解码加速比</strong>，使 LLM 在实时流式交互系统中的低延迟部署成为现实。</li>
+</ul>
+<h3 id="64-消融实验需要多少个-attention-sinkslide-20">6.4 消融实验：需要多少个 Attention Sink？（Slide 20）</h3>
+<p>Slide 20 探究了需要保留的初始 Attention Sink 数量 $S \in \{0, 1, 2, 4, 8\}$ 对模型困惑度的恢复效果：</p>
+<ul>
+<li>$S = 0$（退化为朴素 Window Attention）：模型彻底崩溃；</li>
+<li>$S = 1$：仅保留 1 个初始 token 即可大幅拉回困惑度，但与理想基线仍有微小差距（因现成预训练模型往往将剩余注意力分散在开头的多个 token 上）；</li>
+<li><strong>$S = 4$</strong>：跨模型家族的消融曲线一致表明，<strong>保留 4 个初始 Attention Sink 通常已完全足够</strong>，困惑度完全收敛至最优水平，继续增加 Sink 数量几乎不再带来额外增益。</li>
+</ul>
+<hr>
+<h2 id="七专用可学习-sink-预训练与跨架构普适性slides-2122">七、专用可学习 Sink 预训练与跨架构普适性（Slides 21–22）</h2>
+<h3 id="71-带专用-ltsinkgt-token-的从头预训练slide-21">7.1 带专用 <code>&lt;sink&gt;</code> Token 的从头预训练（Slide 21）</h3>
+<p>针对消融实验中的问题——<em>“为什么现成预训练 LLM 需要 4 个 attention sinks？我们能否在预训练阶段就让模型只需要 1 个 attention sink？”</em>——作者给出了肯定回答：</p>
+<ul>
+<li><strong>方法</strong>：在预训练阶段，为每一个训练样本序列的最前端插入一个<strong>额外的可学习专用占位 token（Dedicated Learnable <code>&lt;sink&gt;</code> Token）</strong>。由于该 token 出现在 $100\%$ 训练样本的起始位置且不携带样本语义，模型在优化过程中会自动将所有冗余注意力质量精确汇聚到这唯一一个 token 上。</li>
+<li><strong>效果</strong>：使用专用 <code>&lt;sink&gt;</code> token 预训练得到的模型，在流式推理部署时<strong>仅需保留这 1 个 sink token</strong>（而非普通预训练模型所需的 4 个），即可完全维持流式困惑度稳定，同时如 Slide 2 所述（GPT-OSS），单头专用 Sink 还能显著改善训练收敛与低比特量化友好度。</li>
+</ul>
+<h3 id="72-编码器架构中的-attention-sinksvit-与-bertslide-22">7.2 编码器架构中的 Attention Sinks：ViT 与 BERT（Slide 22）</h3>
+<p>Attention Sink 并非因果解码器 LLM 所独有，而是所有基于 SoftMax 的 Transformer 架构的共性现象（Slide 22）：</p>
+<ul>
+<li><strong>ViT（Vision Transformer）——《Vision Transformers Need Registers》</strong>：在视觉 Transformer 中，注意力汇聚现象表现为模型自发劫持图像中<strong>低语义信息的背景像素 patch</strong>（background pixels）作为全局信息暂存区与冗余注意力倾倒点，导致特征图出现高范数伪影（artifacts）；通过在输入序列中显式添加无位置语义的 <strong>Register Tokens</strong>，可以彻底消除背景伪影并提升下游密集预测性能。</li>
+<li><strong>BERT（双向编码器语言模型）</strong>：在 BERT 中，由于每个输入样本末尾都固定存在分隔符 <strong><code>[SEP]</code></strong> token，绝大多数深层注意力头会将大量无关注意力集中倾倒在句尾的 <code>[SEP]</code> token 上（与因果模型选择句首 token 的对称机制一致，都是选择全局必现的固定位置锚点）。</li>
+</ul>
+<hr>
+<h2 id="八streamingllm-的本质边界与演进方向duoattentionslide-2324">八、StreamingLLM 的本质边界与演进方向：DuoAttention（Slide 23–24）</h2>
+<h3 id="81-本质局限持续对话-neq-无限上下文slide-23">8.1 本质局限：持续对话 $\neq$ 无限上下文（Slide 23）</h3>
+<p>在 Slide 23 中，讲者坦诚且精准地界定了 StreamingLLM 的能力边界：</p>
+<blockquote>
+<p><strong>Non-stop chatting $\neq$ Infinite context（不间断持续对话 $\neq$ 真正的无限上下文记忆）。</strong>
+一旦历史 token 被驱逐出滚动 KV Cache，模型将<strong>彻底无法再对其执行注意力检索</strong>。</p>
+</blockquote>
+<p>因此，StreamingLLM 擅长<strong>局部依赖主导的无限流式生成</strong>（如长周期闲聊、实时流式摘要、局部上下文续写），但在需要精确回忆数万乃至数百万 token 之前细节的任务——例如<strong>大海捞针（Needle-in-a-Haystack / Passkey Retrieval）</strong>、超长代码库跨文件精确引用、长文档多跳问答——中，单纯丢弃中间 KV 会导致长程记忆丢失。</p>
+<h3 id="82-架构破局duoattentionretrieval-heads-vs-streaming-heads">8.2 架构破局：DuoAttention（Retrieval Heads vs. Streaming Heads）</h3>
+<p>针对 Slide 23 提出的核心问题——<em>“How to solve this issue?”</em>——Guangxuan Xiao 及其 MIT Han Lab 团队进一步提出了 <strong>DuoAttention</strong>（ICLR 2025），在保留 StreamingLLM 极致推理效率的同时，恢复了真正的长上下文全局精确检索能力：</p>
+<ol>
+<li><strong>核心机制发现（注意力头的高度功能分化）</strong>：在经过长上下文训练的大模型中，并非所有注意力头都承担长程检索任务。绝大多数注意力头实际上只需关注初始 Attention Sink 与局部近期窗口，只有一小部分关键注意力头负责跨超长距离提取精确信息：
+<ul>
+<li><strong>检索头（Retrieval Heads）</strong>：比例通常仅占总头数的 <strong>$25\%\text{–}50\%$</strong>（在部分模型如 Llama-3 上甚至低至 $25\%$），必须保留<strong>完整历史 KV Cache</strong>（Full KV）以支撑长程依赖与大海捞针检索。</li>
+<li><strong>流式头（Streaming Heads）</strong>：占其余 <strong>$50\%\text{–}75\%$</strong> 的大多数头，仅需采用 <strong>StreamingLLM 的恒定大小 KV Cache（<code>[Attention Sinks] + [Recent Window]</code>）</strong>，即可无损维持模型输出分布。</li>
+</ul>
+</li>
+<li><strong>基于优化的自动化头识别算法（Optimization-based Head Identification）</strong>：
+<ul>
+<li>相比启发式扫描注意力分数，DuoAttention 为每个层 $l$ 的每个 KV 头 $h$ 引入一个可微门控标量 $\alpha_{l,h} \in [0, 1]$，在推理计算中线性插值全注意力输出与流式注意力输出：
+\[\mathrm{Attn}_{l,h}^{\text{duo}} = \alpha_{l,h} \cdot \mathrm{FullAttn}_{l,h} + (1 - \alpha_{l,h}) \cdot \mathrm{StreamingAttn}_{l,h}\]</li>
+<li><strong>冻结全部模型权重</strong>，仅在合成的<strong>长上下文密钥检索</strong>（Synthetic Passkey Retrieval）数据上优化门控参数 $\alpha_{l,h}$，目标函数由“与原始 Full Attention 隐藏状态的 $L_2$ 蒸馏损失”和“促使尽可能多头变为 Streaming Head 的 $L_1$ 稀疏正则项”组成：
+\[\mathcal{L}(\boldsymbol{\alpha}) = \mathcal{L}_{\text{distill}}(\boldsymbol{\alpha}) + \lambda \sum_{l,h} |\alpha_{l,h}|\]</li>
+<li>训练仅需极少算力（单节点短时间即可完成），最终按阈值将 $\alpha_{l,h}$ 二值化，高分头划为 Retrieval Heads，低分头划为 Streaming Heads。</li>
+</ul>
+</li>
+<li><strong>系统级收益（显存、解码带宽与预填充）</strong>：
+<ul>
+<li><strong>KV Cache 显存与解码带宽锐减</strong>：对于占比 $75\%$ 的 Streaming Heads，其 KV 显存占用恒定为 $O(1)$；随着序列长度增长，总体 KV Cache 显存占用与解码阶段的 HBM 读取流量直接缩减至接近 Retrieval Head 比例 $r$（例如 $r \approx 25\%$ 时实现约 <strong>$3\text{–}4\times$ 的显存压缩与解码加速</strong>，结合 8-bit 权重与 4-bit KV 量化甚至可在单张 A100 80GB 上无损推理高达 <strong>3.3M token</strong> 的超长上下文）。</li>
+<li><strong>分块预填充（Chunked Prefill）</strong>：Streaming Heads 在预填充阶段无需保留全部中间块 KV，大幅降低了超长 Prompt 预填充期的峰值激活与 KV 显存占用。</li>
+<li><strong>精度几乎无损</strong>：在 RULER、LongBench 与 Needle-in-a-Haystack 等长程检索基准上，DuoAttention 的表现几乎与 Full Attention 持平，彻底打通了“高吞吐低显存”与“长程精确记忆”的工程权衡。</li>
+</ul>
+</li>
+</ol>
+<h3 id="83-课程官方资源汇总slide-24">8.3 课程官方资源汇总（Slide 24）</h3>
+<ul>
+<li><strong>原始论文</strong>：<a href="https://arxiv.org/abs/2309.17453">Efficient Streaming Language Models with Attention Sinks (arXiv:2309.17453)</a></li>
+<li><strong>开源代码仓库</strong>：<code>https://github.com/mit-han-lab/streaming-llm</code>（以及后续 DuoAttention 仓库 <code>https://github.com/mit-han-lab/duo-attention</code>）</li>
+<li><strong>实时流式演示视频</strong>：<code>https://youtu.be/UgDcZ3rvRPg</code></li>
+<li><strong>MIT Han Lab 官方技术博客</strong>：<code>https://hanlab.mit.edu/blog/streamingllm</code></li>
+</ul>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-036/"><span class="pager-dir">← 上一讲 (L36)</span><span class="pager-title">L36 CUTLASS & FlashAttention-3</span></a>
+        <a class="pager-card next" href="../lecture-074/"><span class="pager-dir">下一讲 (L74) →</span><span class="pager-title">L74 位置编码与 PaTH Attention</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一课程背景工业界演进与流式部署挑战slides-16">一、课程背景、工业界演进与流式部署挑战（Slides 1–6）</a></li><li class="toc-h3"><a href="#11-论文脉络与工业界落地gpt-oss-中的-attention-sinksslides-12">1.1 论文脉络与工业界落地：GPT-OSS 中的 Attention Sinks（Slides 1–2）</a></li><li class="toc-h3"><a href="#12-流式应用场景与两大核心瓶颈slides-36">1.2 流式应用场景与两大核心瓶颈（Slides 3–6）</a></li><li class="toc-h2"><a href="#二长上下文推理的核心瓶颈kv-cache-显存膨胀定量测算slides-710">二、长上下文推理的核心瓶颈：KV Cache 显存膨胀定量测算（Slides 7–10）</a></li><li class="toc-h3"><a href="#21-gpt-风格自回归解码与-kv-cache-机制slides-79">2.1 GPT 风格自回归解码与 KV Cache 机制（Slides 7–9）</a></li><li class="toc-h3"><a href="#22-llama-2-7b-的-kv-cache-显存公式与实测对比slide-10">2.2 Llama-2-7B 的 KV Cache 显存公式与实测对比（Slide 10）</a></li><li class="toc-h2"><a href="#三朴素滑动窗口注意力的失效与其他基线方法的困境slides-1112">三、朴素滑动窗口注意力的失效与其他基线方法的困境（Slides 11–12）</a></li><li class="toc-h3"><a href="#31-窗口注意力window-attention的灾难性崩溃slide-11">3.1 窗口注意力（Window Attention）的灾难性崩溃（Slide 11）</a></li><li class="toc-h3"><a href="#32-三种常规长序列注意力基线对比slide-12">3.2 三种常规长序列注意力基线对比（Slide 12）</a></li><li class="toc-h2"><a href="#四注意力汇聚attention-sink现象的发现与根因剖析slides-1314">四、“注意力汇聚（Attention Sink）”现象的发现与根因剖析（Slides 13–14）</a></li><li class="toc-h3"><a href="#41-现象观察初始-token-的异常高注意力权重slide-13">4.1 现象观察：初始 Token 的异常高注意力权重（Slide 13）</a></li><li class="toc-h3"><a href="#42-根因机制与位置-vs-语义控制变量实验slide-14">4.2 根因机制与“位置 vs 语义”控制变量实验（Slide 14）</a></li><li class="toc-h2"><a href="#五streamingllm基于-attention-sink-的无限流式推理架构slides-1516">五、StreamingLLM：基于 Attention Sink 的无限流式推理架构（Slides 15–16）</a></li><li class="toc-h3"><a href="#51-滚动-kv-cache-架构设计slide-15">5.1 滚动 KV Cache 架构设计（Slide 15）</a></li><li class="toc-h3"><a href="#52-缓存内相对位置编码重分配positional-encoding-assignmentslide-16">5.2 缓存内相对位置编码重分配（Positional Encoding Assignment，Slide 16）</a></li><li class="toc-h2"><a href="#六实验评测400-万-token-流式稳定性加速比与消融研究slides-1720">六、实验评测：400 万 Token 流式稳定性、加速比与消融研究（Slides 17–20）</a></li><li class="toc-h3"><a href="#61-流式语言建模性能对比slide-17">6.1 流式语言建模性能对比（Slide 17）</a></li><li class="toc-h3"><a href="#62-400-万-token-超长流式语言建模slide-18">6.2 400 万+ Token 超长流式语言建模（Slide 18）</a></li><li class="toc-h3"><a href="#63-解码延迟与吞吐效率高达-222times-加速slide-19">6.3 解码延迟与吞吐效率：高达 $22.2\times$ 加速（Slide 19）</a></li><li class="toc-h3"><a href="#64-消融实验需要多少个-attention-sinkslide-20">6.4 消融实验：需要多少个 Attention Sink？（Slide 20）</a></li><li class="toc-h2"><a href="#七专用可学习-sink-预训练与跨架构普适性slides-2122">七、专用可学习 Sink 预训练与跨架构普适性（Slides 21–22）</a></li><li class="toc-h3"><a href="#71-带专用-ltsinkgt-token-的从头预训练slide-21">7.1 带专用 &amp;lt;sink&amp;gt; Token 的从头预训练（Slide 21）</a></li><li class="toc-h3"><a href="#72-编码器架构中的-attention-sinksvit-与-bertslide-22">7.2 编码器架构中的 Attention Sinks：ViT 与 BERT（Slide 22）</a></li><li class="toc-h2"><a href="#八streamingllm-的本质边界与演进方向duoattentionslide-2324">八、StreamingLLM 的本质边界与演进方向：DuoAttention（Slide 23–24）</a></li><li class="toc-h3"><a href="#81-本质局限持续对话-neq-无限上下文slide-23">8.1 本质局限：持续对话 $\neq$ 无限上下文（Slide 23）</a></li><li class="toc-h3"><a href="#82-架构破局duoattentionretrieval-heads-vs-streaming-heads">8.2 架构破局：DuoAttention（Retrieval Heads vs. Streaming Heads）</a></li><li class="toc-h3"><a href="#83-课程官方资源汇总slide-24">8.3 课程官方资源汇总（Slide 24）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/widgets.js"></script>
+</body>
+</html>

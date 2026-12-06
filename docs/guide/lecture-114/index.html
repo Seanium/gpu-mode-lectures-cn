@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 114: PyCuTe — Python 中的 CuTe 代数与原语 · 交互精学版 · GPU MODE</title>
+  <meta name="description" content="Cris Cecka · PyCuTe 语义模型、布局可视化与推导、零开销元编程与动态/静态混合表达" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../lecture-114/" class="">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_114" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link active" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L114 · 交互精学版</div>
+        <h1 class="chapter-title">Lecture 114: PyCuTe — Python 中的 CuTe 代数与原语</h1>
+        <p class="chapter-subtitle">Cris Cecka · PyCuTe 语义模型、布局可视化与推导、零开销元编程与动态/静态混合表达</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_114" target="_blank" rel="noopener">gpu-mode/lectures/lecture_114 ↗</a></span>
+          <span>·</span>
+          <a href="../../lecture-114/">切换至完整讲义版 →</a>
+        </div>
+      </header>
+      <article class="prose"><blockquote>
+<p>本精学指南对应 <strong>GPU MODE Lecture 114: PyCuTe（Cris Cecka）</strong>。本讲从 <code>github.com/NVlabs/CuTe</code> 与论文 <code>arXiv:2603.02298</code> 出发，用纯 Python 可执行代数重塑了张量元编程，揭示了 <strong>Coordinate Strides</strong> 如何补全 <code>Tiler</code> 与 <code>TVLayout</code> 的闭环，并给出了将 <code>Swizzle&lt;B,M,S&gt;</code> 彻底纳入 $\mathbb{F}_2$ 线性代数框架的统一理论。</p>
+</blockquote>
+<div data-widget="gm-cute-layout"></div>
+<hr>
+<h2 id="1-pycute-的工程定位可执行规范与验证沙箱">1. PyCuTe 的工程定位：可执行规范与验证沙箱</h2>
+<p>在 C++ CuTe 时代，哪怕微小的布局代数变换都依赖深层模板递归与 <code>constexpr</code> 实例化；一次复杂的 TMA + WGMMA Swizzle 布局推导错误往往表现为数千行的模板报错，或运行期静默的 Bank Conflict / 越界写回。<strong>PyCuTe</strong> 将同一套数学体系提取为不足千行、无模板噪音的纯 Python 参考实现，并在现代 GPU 编译栈中扮演三重角色：</p>
+<ol>
+<li><strong>可执行数学规范</strong>：将 $\mathbb{Z}$-半模布局、$\mathbb{F}_2$ 二值步长、Coordinate Strides 与 <code>COPY</code> 四阶段算法固化为可直接单步调试与形式化断言的真理源。</li>
+<li><strong>零成本硬件沙箱</strong>：在编写任何一行 CUDA / PTX / CuTeDSL 代码前，用 <code>print_layout</code>、<code>crd2idx</code> 与 Python 断言即可穷举验证每个线程（<code>tid</code>）访问的 Global Sector 与 Shared Memory Bank 编号。</li>
+<li><strong>追踪编译期的零拷贝元编程底座</strong>：由于 <strong>CuTeDSL</strong> 是 Tracing Compiler，追踪期完整的 Python 解释器在线，PyCuTe 仅需十余行适配器即可对 <code>cute.Tensor</code> 执行零开销编译期布局化简（<code>cutlass.Constexpr</code> 折叠为立即数，<code>cutlass.Int32</code> 保留符号推导）。</li>
+</ol>
+<h3 id="pycute-vs-c-cute-vs-cutedsl-三层定位对比">PyCuTe vs. C++ CuTe vs. CuTeDSL 三层定位对比</h3>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">维度</th>
+<th style="text-align:left">PyCuTe (<code>NVlabs/CuTe</code>)</th>
+<th style="text-align:left">C++ CuTe (<code>CUTLASS 3.x</code>)</th>
+<th style="text-align:left">CuTeDSL (<code>CUTLASS 4.x</code>)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>核心形态</strong></td>
+<td style="text-align:left">纯 Python 可执行规范与代数原型库</td>
+<td style="text-align:left">C++17/20 头文件模板元编程库</td>
+<td style="text-align:left">基于 Python Tracing → MLIR/NVVM 的 JIT 编译器</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>编译 / 求值延迟</strong></td>
+<td style="text-align:left">毫秒级（Host/Trace 期即时求值）</td>
+<td style="text-align:left">十秒至数分钟（重度模板实例化）</td>
+<td style="text-align:left">$< 1\text{ s}$ 级别 JIT 编译</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>核心能力重点</strong></td>
+<td style="text-align:left">全新代数原型（<code>F2</code> 步长、<code>ArithTuple</code>、<code>EinFold</code>、SMEM Solver）</td>
+<td style="text-align:left">生产级主机/设备静态融合内核（与 C++ 项目紧耦合）</td>
+<td style="text-align:left">Hopper / Blackwell 原生硬件发射（TMA / WGMMA / <code>tcgen05</code>）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>混合整数支持</strong></td>
+<td style="text-align:left"><code>int</code> / <code>sympy.Expr</code> / <code>cute.Int32</code> 无缝共存</td>
+<td style="text-align:left"><code>cute::Int&lt;N&gt;</code> 静态整型 vs <code>int</code> 动态整型</td>
+<td style="text-align:left"><code>cutlass.Constexpr</code> 折叠 vs <code>cutlass.Int32</code> SSA 降级</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>硬件指令生成</strong></td>
+<td style="text-align:left">不直接生成 PTX；作为分析/调度输入驱动 DSL</td>
+<td style="text-align:left">通过 <code>Copy_Atom</code> / <code>MMA_Atom</code> 发射 PTX/SASS</td>
+<td style="text-align:left">MLIR CuTe Dialect 直接降级为 PTX/CUBIN</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>最佳工程用法</strong></td>
+<td style="text-align:left">硬件布局验证、算法求解器研发、教学与 Agent 校验</td>
+<td style="text-align:left">C++ 底层算子库（FlashAttention / CUTLASS）</td>
+<td style="text-align:left">Python 一站式核函数原型与竞赛/生产高阶调优</td>
+</tr>
+</tbody>
+</table></div>
+<pre><code class="hljs language-text">  [1. PyCuTe 交互设计 &amp; 验证沙箱 (Python)]
+     ├─ 构造 Memory Layout (L), Tiling (T), TV-Layout (TV)
+     ├─ 代数变换: gcd / nullspace / complement / right_inverse / composition
+     └─ 断言校验: Sector 合并率 == 100%, Bank Conflict == 0, WAW == False
+            │
+            ├──(Tracing 编译期无缝接入: from_dsl / to_dsl)──▶ [2. CuTeDSL @cute.kernel]
+            │                                                       ├─ Constexpr -&gt; 常量折叠
+            │                                                       └─ Int32 -&gt; MLIR SSA 乘法
+            │
+            └──(声明 Trace/Compile 边界)─────────────────────▶ [3. cuda.lang AST 编译器]
+                                                                    └─ 降级 NVVM -&gt; PTX -&gt; SASS
+</code></pre>
+<hr>
+<h2 id="2-约-150-行纯-python-把握-cute-核心代数递归规则">2. 约 150 行纯 Python 把握 CuTe 核心代数递归规则</h2>
+<p>理解 CuTe C++ 最困难的地方在于其模板特化往往掩盖了递归不变量；PyCuTe 用极简结构揭示了四大核心算子背后的机械规则。</p>
+<h3 id="21-coalesce正规化合并的相邻模态折叠律">2.1 <code>coalesce</code>（正规化合并）的相邻模态折叠律</h3>
+<p>给定任意嵌套布局 $L = S : D$，首先按反字典序（colex）将其展平为有序一维原子列表 $[(s_0, d_0), (s_1, d_1), \dots, (s_{k-1}, d_{k-1})]$，随后从左向右逐对扫描相邻二元组 $(s_i, d_i)$ 与 $(s_{i+1}, d_{i+1})$，仅凭三条规则折叠：</p>
+<ol>
+<li><strong>忽略单位维度</strong>：若 $s_i = 1$（或当前与步幅无关），直接丢弃该模式（除非全布局仅剩 $1:0$）。</li>
+<li><strong>连续同距可合并</strong>：若满足 <strong>$d_{i+1} = s_i \cdot d_i$</strong>（或双 $0$ 步幅广播），则线性映射等价于单个步幅更长的模式：
+\[(s_i, d_i) + (s_{i+1}, s_i d_i) \implies (s_i s_{i+1}, d_i)\]</li>
+<li><strong>保留断层</strong>：否则保持边界分割，将 $(s_i, d_i)$ 推入结果序列。</li>
+</ol>
+<h3 id="22-complement陪集补集的排序增量扫描律">2.2 <code>complement</code>（陪集补集）的排序增量扫描律</h3>
+<p>给定布局 $A = S : D$（假设非广播，$d_i > 0$）与目标全域上界 $M$：</p>
+<ol>
+<li>将有效原子按<strong>步幅 $d_i$ 升序排列</strong>，得到 $[(s_{\pi(0)}, d_{\pi(0)}), \dots]$；</li>
+<li>维护当前已覆盖跨距指针 $\text{curr} = 1$，依次扫描：
+<ul>
+<li>若间隙 $g_k = d_{\pi(k)} / \text{curr} > 1$（必须整除，否则非可处理），产生一个补集模态 $(g_k, \text{curr})$ 填补陪集空洞；</li>
+<li>更新 $\text{curr} \leftarrow s_{\pi(k)} \cdot d_{\pi(k)}$；</li>
+</ul>
+</li>
+<li>扫描完成后，若 $\text{curr} < M$，追加尾模态 $(\lceil M / \text{curr} \rceil, \text{curr})$ 撑满全域上界 $M$。</li>
+</ol>
+<h3 id="23-composition-a-circ-b-的模态配额消费机制">2.3 <code>composition</code> ($A \circ B$) 的模态配额消费机制</h3>
+<p>当计算 $A \circ B$（要求先以 $B$ 为协调者对模态做左分配律展开 $A \circ (B_0, B_1) = (A \circ B_0, A \circ B_1)$，从而只需考虑 <strong>$B = (N : r)$ 为单模态一维整数布局</strong>的情况）时：</p>
+<ol>
+<li>维护剩余消费长度 $N_{\text{rem}} = N$ 与当前起始跳过步幅 $r_{\text{rem}} = r$；</li>
+<li>依次扫描 $A$ 的展平原子 $(s_i, d_i)$：
+<ul>
+<li><strong>完全跳过</strong>：若 $r_{\text{rem}} \ge s_i$ 且整除，则 $B$ 的起始步幅跨过了当前模态，$r_{\text{rem}} \leftarrow r_{\text{rem}} / s_i$；</li>
+<li><strong>部分裁剪起步 + 消费长度</strong>：否则当前模态偏移为 $r_{\text{rem}}$（若 $r_{\text{rem}} \neq 1$ 则新步幅为 $r_{\text{rem}} d_i$），剩余可用长度为 $s'_i = s_i / r_{\text{rem}}$；取消费量 $c_i = \min(s'_i, N_{\text{rem}})$（要求整除保证可容许性），产出原子 <strong>$(c_i, r_{\text{rem}} d_i)$</strong>，更新 $N_{\text{rem}} \leftarrow N_{\text{rem}} / c_i$、$r_{\text{rem}} \leftarrow 1$；</li>
+</ul>
+</li>
+<li>若最终仍余 $N_{\text{rem}} > 1$，以最后一个非零步幅按 $(N_{\text{rem}}, \text{last\_stride} \cdot s_{\text{last}})$ 外延补齐。</li>
+</ol>
+<pre><code class="hljs language-python"><span class="hljs-comment"># PyCuTe 风格极简递归参考骨架（展示整数模式下核心不变量）</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">crd2idx</span>(<span class="hljs-params">crd, shape, stride</span>):
+    <span class="hljs-keyword">if</span> <span class="hljs-built_in">isinstance</span>(shape, <span class="hljs-built_in">int</span>):
+        <span class="hljs-keyword">return</span> crd * stride
+    <span class="hljs-keyword">if</span> <span class="hljs-built_in">isinstance</span>(crd, <span class="hljs-built_in">int</span>):
+        <span class="hljs-comment"># 将平坦线性坐标逐级按反字典序 (colex) 拆分为多维坐标并累加内积</span>
+        acc, idx = <span class="hljs-number">0</span>, crd
+        <span class="hljs-keyword">for</span> s, d <span class="hljs-keyword">in</span> <span class="hljs-built_in">zip</span>(shape, stride):
+            sz = size(s)
+            acc += crd2idx(idx % sz, s, d)
+            idx //= sz
+        <span class="hljs-keyword">return</span> acc
+    <span class="hljs-keyword">return</span> <span class="hljs-built_in">sum</span>(crd2idx(c, s, d) <span class="hljs-keyword">for</span> c, s, d <span class="hljs-keyword">in</span> <span class="hljs-built_in">zip</span>(crd, shape, stride))
+</code></pre>
+<hr>
+<h2 id="3-通用-copy-的四阶段代数优化与-coordinate-strides-闭环">3. 通用 <code>COPY</code> 的四阶段代数优化与 <code>Coordinate Strides</code> 闭环</h2>
+<h3 id="31-copy-四阶段流水线推导">3.1 <code>COPY</code> 四阶段流水线推导</h3>
+<p>传统手工编写 GPU Copy 需要分别手算向量宽度、越界掩码与并行划分。PyCuTe 的泛型 <code>COPY</code> 证明：给定源张量 $S$（布局 $L_S$）与目标张量 $D$（布局 $L_D$），<strong>只要对其迭代空间同时右复合同一个双射置换 $P$，拷贝语义绝对不变</strong>（$D[L_D(P(j))] \leftarrow S[L_S(P(j))]$）。通过四个纯代数阶段串联求解最优 $P$：</p>
+<ol>
+<li><strong>阶段 1 · 最大公共定义域（<code>greatest_common_domain</code>）</strong>：若 $L_S$ 与 $L_D$ 形状嵌套兼容或共享前缀分块，提取两者都能无损正交切分的最大公共形状 <code>Compat</code>，分离出 <code>(Compat, Incompat)</code>。</li>
+<li><strong>阶段 2 · 零空间消除与 WAW 数据竞争静态判决（<code>nullspace</code>）</strong>：求解步幅为 <code>0</code> 的广播模态（$\text{nullspace}(L) = \{c \mid L(c) = 0\}$），并检查真值表：
+<ul>
+<li>若 $\text{DstNull}$ 覆盖的区域在 $\text{SrcNull}$ 中同样步幅为 <code>0</code>（多对一读相同值写同一个地址），可静默折叠为 1 次拷贝（<code>Accept</code>）；</li>
+<li>若 $\text{DstNull}$ 步幅为 <code>0</code> 而源布局对应模态步幅 $X \neq 0$，说明<strong>多个不同源数据将竞写同一个目标槽位（Write-After-Write Data Race）</strong>，在编译/分析阶段直接静态报错 <code>Reject</code>！</li>
+</ul>
+</li>
+<li><strong>阶段 3 · 向量化提取（<code>right_inverse</code>）</strong>：寻找使某一侧化简为物理连续布局 $V:1$ 的置换 $P = L^{-1}_R$，对两端同时应用 $P$ 后取两者的最大公共连续向量长度 $V_{\text{vec}}$，例如 128-bit <code>float4</code> / <code>uint4</code> 指令宽度。</li>
+<li><strong>阶段 4 · 分发与并行化（Dispatch）</strong>：张量已被代数重构为 <code>((V_vec : 1), (Rest))</code> 规范型——Mode-0 直接对应单条硬件向量指令，Mode-1 切分映射给线程束（Warp）或线程块循环。</li>
+</ol>
+<h3 id="32-coordinate-strides-如何补全-tiler-与-tvlayout-的闭环">3.2 <code>Coordinate Strides</code> 如何补全 <code>Tiler</code> 与 <code>TVLayout</code> 的闭环</h3>
+<p>在早期仅使用整数步幅时，执行 <code>Tiler = (8, 8)</code> 切分后紧接着再用 <code>TVLayout = ((4, 8), 2) : ((16, 1), 8)</code> 做线程-值划分会暴露严重缺口：<strong>整数步幅（如 <code>16</code>、<code>8</code>）与具体 Tile 宽度绑定，且 <code>composition(Shape, Layout)</code> 与形状的补集无法直接表达为整数布局</strong>。</p>
+<p>PyCuTe 引入 <strong>坐标步幅（Coordinate Strides, <code>ArithTuple</code>）</strong>——让 <code>StrideScalar</code> 支持与整型坐标乘（<code>*</code>）以及与其他步幅标量相加（<code>+</code>）：</p>
+<ul>
+<li>用基向量形式 <code>i@k</code> 表示第 <code>k</code> 维单位坐标分量的 <code>i</code> 倍增量（例如 <code>2@1</code> 即第二维步进 <code>2</code>）；</li>
+<li>上述 <code>TVLayout</code> 改写为坐标步幅布局：
+\[\text{TVLayout}_{\text{coord}} = ((4, 8), 2) : ((2@1, 1@0), 1@1)\]
+它只输出精确的二维相对坐标 <code>(m_rel, n_rel)</code>，完全解耦了对底层主序或物理矩阵步长 $M, N$ 的依赖！</li>
+<li>进一步推广，<strong>Shape 本身等价于一种坐标步幅布局</strong>（<code>idx2crd</code> 映射），不仅能与任何物理张量或 <code>identity_tensor</code> 复合以零手工索引生成 <strong>边界 Predication 坐标</strong>，更能直接驱动只接收多维张量坐标（而非字节指针）的 <strong>Hopper/Blackwell TMA</strong> 指令。</li>
+</ul>
+<hr>
+<h2 id="4-swizzle-的演化终点pisl-pdsl-到-mathbbf2-步长与线性布局同构">4. <code>Swizzle</code> 的演化终点：PISL / PDSL 到 $\mathbb{F}_2$ 步长与线性布局同构</h2>
+<p>为彻底消除 Shared Memory 32-Bank 冲突，CuTe 演化出三代 <code>Swizzle</code> 模型，直至 PyCuTe 用有限域 $\mathbb{F}_2$ 将其完全代数统一：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">演化阶段</th>
+<th style="text-align:left">数学形式</th>
+<th style="text-align:left">优势</th>
+<th style="text-align:left">代数缺陷与硬件约束</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>第一代：PISL</strong>（位置无关 Swizzle）</td>
+<td style="text-align:left">$\text{Ptr} \circ (\text{Swizzle}\langle B,M,S\rangle \circ \text{Offset} \circ L)$</td>
+<td style="text-align:left">支持分块、切片与模式重排，独立于 SMEM 基址</td>
+<td style="text-align:left">丧失 <code>complement</code>（无法做右除/左乘），缺乏一般逆布局</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>第二代：PDSL</strong>（位置相关 Swizzle）</td>
+<td style="text-align:left">$(\text{Swizzle}\langle B,M,S\rangle \circ \text{Ptr}) \circ L$</td>
+<td style="text-align:left">布局回归标准整型布局，<strong>描述符硬件指令（Hopper TMA/WGMMA）原生支持</strong></td>
+<td style="text-align:left">需硬件基址满足 $\ge 2^{B+M+S}$ 对齐以使 $\text{Swizzle}$ 与 $\text{Ptr}$ 可交换</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>第三代：$\mathbb{F}_2$ 步长布局（PyCuTe 统一）</strong></td>
+<td style="text-align:left">直接在 <code>Stride</code> 中使用 <code>F2(mask)</code> 掩码，通过按位异或组合：$\bigoplus_i c_i \odot_{\mathbb{F}_2} d_i$</td>
+<td style="text-align:left"><strong>无需 <code>ComposedLayout</code> 特例</strong>；<code>coalesce</code>、<strong>矩阵求逆（<code>right_inverse</code>）</strong>、布局转换推导全部原生可用</td>
+<td style="text-align:left">仅要求 2 的幂模式匹配 $\mathbb{F}_2$ 基；与 Triton <strong>Linear Layouts</strong> 严格同构（及 BCP/BMMC 映射类）</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="mathbbf2-步长的线性代数本质">$\mathbb{F}_2$ 步长的线性代数本质</h3>
+<p>当一个 <code>F2</code> 步长列向量 $f_k$ 与二进制坐标位 $\text{bit}_i(c)$ 结合时，线性组合退化为按位异或（XOR）：</p>
+<ul>
+<li>普通物理步长 $2^k$ 对应单比特独热向量 <code>F2(1 &lt;&lt; k)</code>；</li>
+<li>经典 8-Bank / 32-Bank Swizzle 行模态仅需将高位行比特与低位列比特叠加，写成 <code>F2((1 &lt;&lt; r_bit) | (1 &lt;&lt; c_bit))</code>（例如 Slide 88 中的 <code>f1, f2, f5, f10</code>）。</li>
+<li>整个多维坐标 $\to$ 物理偏移映射就是一座定义在 $\mathbb{F}_2^{n \times m}$ 上的<strong>半线性二元矩阵乘法 $y = A x \pmod 2$</strong>，因此求解两个寄存器/共享内存布局之间的零冲突映射或逆映射（<code>right_inverse</code>），等价于高斯消元求 $\mathbb{F}_2$ 矩阵的逆 $A^{-1}$！</li>
+</ul>
+<div class="callout"><p><strong>混合步长与工程边界意识</strong>：PyCuTe 的抽象步长框架（<code>Bring Your Own Stride</code>）使整数步长 $\mathbb{Z}$、符号步长 <code>sympy.Expr</code>、坐标步幅 <code>ArithTuple</code> 与有限域 $\mathbb{F}_2$ 步长可以在 <code>Product</code> 类型中混合共存，但不同代数域的步长不能直接相加，且一般的 <code>ComposedLayout</code> 在右除与补集上仍存在理论边界——因此 <strong>左侧分块/切片（LHS Divide / Composition）始终安全可用</strong>，而跨代 <code>Swizzle</code> 基址对齐（PISL $\leftrightarrow$ PDSL 交换条件）必须由工程断言保底。</p>
+</div>
+<hr>
+<h2 id="5-在-pycute-中直接验证真实-gpu-硬件布局零-cuda-代码沙箱">5. 在 PyCuTe 中直接验证真实 GPU 硬件布局（零 CUDA 代码沙箱）</h2>
+<p>下面三段可直接在本地 Python 运行（不依赖 GPU 驱动与 <code>nvcc</code>）的 PyCuTe 验证范式，完整对应 Slide 3 提及的 <code>COPY</code>、<code>SMEM Solver</code> 与 <code>GEMM</code> 硬件检查流程。</p>
+<h3 id="验证-1128-线程-float4-tiledcopy-全局内存-100-32b-合并访存校验">验证 1：128 线程 <code>float4</code> <code>TiledCopy</code> 全局内存 100% 32B 合并访存校验</h3>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> pycute <span class="hljs-keyword">as</span> pc  <span class="hljs-comment"># pip install / PYTHONPATH 指向 NVlabs/CuTe</span>
+
+<span class="hljs-comment"># 目标矩阵分块为 (M=128, K=32) FP16，Row-Major 物理布局</span>
+L_gmem = pc.Layout((<span class="hljs-number">128</span>, <span class="hljs-number">32</span>), (<span class="hljs-number">32</span>, <span class="hljs-number">1</span>))
+<span class="hljs-comment"># 128 个线程采用 (32, 4) 网格组织，每线程负责 1 个 float4 (8 个 FP16) 连续列块</span>
+<span class="hljs-comment"># TV_Layout: (ThrIdx=128, ValIdx=8) -&gt; 坐标 (m, k)</span>
+TV_copy = pc.Layout(((<span class="hljs-number">32</span>, <span class="hljs-number">4</span>), <span class="hljs-number">8</span>), ((<span class="hljs-number">32</span>, <span class="hljs-number">8</span>), <span class="hljs-number">1</span>))  <span class="hljs-comment"># 按行切分: 每4线程覆盖一行32个FP16</span>
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">verify_32b_coalesced_load</span>():
+    <span class="hljs-comment"># L o TV : (tid, vid) -&gt; 内存元素偏移</span>
+    access = pc.composition(L_gmem, TV_copy)
+    <span class="hljs-keyword">for</span> warp <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">4</span>):
+        sectors = <span class="hljs-built_in">set</span>()
+        <span class="hljs-keyword">for</span> lane <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">32</span>):
+            tid = warp * <span class="hljs-number">32</span> + lane
+            <span class="hljs-comment"># 每元素 2B，32B Sector 对齐即 byte_offset // 32 == elem_offset // 16</span>
+            <span class="hljs-keyword">for</span> vid <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">8</span>):
+                elem_idx = access(tid, vid)
+                sectors.add(elem_idx // <span class="hljs-number">16</span>)
+        <span class="hljs-comment"># 1 个 Warp (32 线程 × 16B = 512B) 理想恰好命中 512B / 32B = 16 个连续 Sector</span>
+        <span class="hljs-keyword">assert</span> <span class="hljs-built_in">len</span>(sectors) == <span class="hljs-number">16</span>, <span class="hljs-string">f&quot;Warp <span class="hljs-subst">{warp}</span> coalescing failed: <span class="hljs-subst">{<span class="hljs-built_in">len</span>(sectors)}</span> sectors&quot;</span>
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;PASS: Global 128-bit TiledCopy 达到 100% 32B Sector 合并率！&quot;</span>)
+</code></pre>
+<h3 id="验证-2校验-swizzlelt333gt-在行写入与-ldmatrix-列读取上的-0-bank-conflict">验证 2：校验 <code>Swizzle&lt;3,3,3&gt;</code> 在行写入与 <code>ldmatrix</code> 列读取上的 0 Bank Conflict</h3>
+<pre><code class="hljs language-python"><span class="hljs-comment"># (8, 64) FP16 SMEM Tile, Row-Major: (8, 64):(64, 1)</span>
+<span class="hljs-comment"># Swizzle(3, 3, 3): 将 bits [8:6] (row 0..7 * 64) 异或到 bits [5:3] (col 中的 bank 组)</span>
+swz = pc.Swizzle(<span class="hljs-number">3</span>, <span class="hljs-number">3</span>, <span class="hljs-number">3</span>)
+L_smem = pc.ComposedLayout(swz, <span class="hljs-number">0</span>, pc.Layout((<span class="hljs-number">8</span>, <span class="hljs-number">64</span>), (<span class="hljs-number">64</span>, <span class="hljs-number">1</span>)))
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">elem_to_bank</span>(<span class="hljs-params">elem_idx</span>):
+    <span class="hljs-comment"># 每个 Bank 宽 4 Bytes = 2 个 FP16 元素，共 32 Banks</span>
+    <span class="hljs-keyword">return</span> (elem_idx // <span class="hljs-number">2</span>) % <span class="hljs-number">32</span>
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">verify_zero_bank_conflict</span>():
+    <span class="hljs-comment"># (a) 写入校验：同一步中 8 线程沿某一行连续各读 16B (8 FP16 = 4 Banks)</span>
+    <span class="hljs-comment"># 若 8 线程同批写不同行的同列（最坏列访问模式），检测 8 个 rows 的 bank 是否互异</span>
+    <span class="hljs-keyword">for</span> col_vec <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">8</span>):  <span class="hljs-comment"># 64 列 / 8 元素向量 = 8 组</span>
+        banks = <span class="hljs-built_in">set</span>()
+        <span class="hljs-keyword">for</span> r <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">8</span>):
+            elem_idx = L_smem(r, col_vec * <span class="hljs-number">8</span>)
+            banks.add(elem_to_bank(elem_idx))
+        <span class="hljs-keyword">assert</span> <span class="hljs-built_in">len</span>(banks) == <span class="hljs-number">8</span>, <span class="hljs-string">f&quot;Column broadcast/stride conflict at col_vec=<span class="hljs-subst">{col_vec}</span>&quot;</span>
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;PASS: Swizzle(3,3,3) 行写入与跨行同列读取 0-way Bank Conflict！&quot;</span>)
+</code></pre>
+<h3 id="验证-3校验-ampere-mmam16n8k16-c-累加器-寄存器-值分区映射">验证 3：校验 Ampere <code>mma.m16n8k16</code> (<code>C</code> 累加器) 寄存器-值分区映射</h3>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Ampere sm_80 MMA m16n8k16 FP32 累加器 C (M=16, N=8) 真实硬件 TV 布局：</span>
+<span class="hljs-comment"># 32 线程 = (4, 8) (4组 × 每组8行? 实际每4线程处理1行8列中的4对!)</span>
+<span class="hljs-comment"># 精确标准定义：</span>
+<span class="hljs-comment"># ThrID = (4, 8):(1, 4) -&gt; 32 线程</span>
+<span class="hljs-comment"># CLayout: (T=(4,8), V=(2,2)) -&gt; (M=16, N=8)</span>
+<span class="hljs-comment"># 步幅 (M 增量 = 1, N 增量 = 16):</span>
+<span class="hljs-comment"># lane % 4 负责 cols (2*(lane%4), 2*(lane%4)+1); lane // 4 负责 rows (lane//4, lane//4 + 8)</span>
+<span class="hljs-comment"># 每线程持有 4 个元素: v=0,1 对应同组 2 列；v=2,3 跨 +8 行</span>
+TV_mma_C = pc.Layout(((<span class="hljs-number">4</span>, <span class="hljs-number">8</span>), (<span class="hljs-number">2</span>, <span class="hljs-number">2</span>)), ((<span class="hljs-number">32</span>, <span class="hljs-number">1</span>), (<span class="hljs-number">16</span>, <span class="hljs-number">8</span>)))
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">verify_mma_c_partition</span>():
+    visited = <span class="hljs-built_in">set</span>()
+    <span class="hljs-keyword">for</span> tid <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">32</span>):
+        <span class="hljs-keyword">for</span> vid <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">4</span>):
+            lin = TV_mma_C(tid, vid)  <span class="hljs-comment"># 0..127 (Col-Major 16x8 线性坐标)</span>
+            m, n = lin % <span class="hljs-number">16</span>, lin // <span class="hljs-number">16</span>
+            visited.add((m, n))
+    <span class="hljs-keyword">assert</span> <span class="hljs-built_in">len</span>(visited) == <span class="hljs-number">16</span> * <span class="hljs-number">8</span>, <span class="hljs-string">f&quot;Coverage mismatch: <span class="hljs-subst">{<span class="hljs-built_in">len</span>(visited)}</span>&quot;</span>
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;PASS: mma.m16n8k16 累加器 32 线程 × 4 寄存器精确双射覆盖 16x8 = 128 元素！&quot;</span>)
+</code></pre>
+<hr>
+<div class="callout"><p><strong>核心工程原则汇总</strong>：</p>
+<ul>
+  <li><strong>不要把复杂度留在运行时索引里</strong>：无论张量被多层 Tiling、Permutation、Broadcast 或 `im2col` 变换得多么曲折，一旦表达为静态 Shape/Stride 的 CuTe 布局复合，$L \circ TV$ 在追踪或模板展开期即折叠为单一基址加常量偏移。</li>
+  <li><strong>用代数校验取代目视排查</strong>：在引入 Blackwell 2-CTA MMA 或 `tcgen05` TMEM 复杂布局时，先在 PyCuTe 中校验覆盖性（`size == len(visited)`）、双射性与 Bank/Sector 分布，再降级到 CuTeDSL 或 C++。</li>
+</ul></div>
+<hr>
+<h2 id="6-实战思考与验证题">6. 实战思考与验证题</h2>
+<details class="problem-details"><summary>思考题 1：如何用 PyCuTe 推理一段 1D 拷贝是否满足「无 WAW 数据竞争」与「128-bit 向量化条件」？</summary><div class="details-body"><p><strong>题目</strong>：设目标张量布局 $L_D = ((2, 4), 8) : ((0, 8), 1)$，源张量布局分别考虑两种情况：</p>
+<ol>
+<li>情形 A：$L_{S1} = ((2, 4), 8) : ((0, 8), 1)$</li>
+<li>情形 B：$L_{S2} = ((2, 4), 8) : ((32, 8), 1)$</li>
+</ol>
+<p>请按照 PyCuTe 的 <code>COPY</code> 四阶段管道分析两种情形各自能否通过 <code>Nullspace</code> 检验；若通过，给出第 3 阶段求解出的最大硬件向量指令宽度 $V_{\text{vec}}$（设每个元素为 FP16 = 2 字节）。</p>
+<p><strong>详细解答</strong>：</p>
+<ol>
+<li><strong>阶段 1（最大公共定义域）</strong>：两者 Shape 同为 <code>((2, 4), 8)</code>，完全匹配，无需拆分。</li>
+<li><strong>阶段 2（Nullspace 提取与 WAW 检验）</strong>：
+<ul>
+<li>在 $L_D$ 中，Mode-(0,0) 的 <code>(2 : 0)</code> 步幅为 <code>0</code>，因此 $\text{DstNull}$ 为大小 <code>2</code>、步幅 <code>0</code> 的广播子模态；</li>
+<li><strong>情形 A ($L_{S1}$)</strong>：同一位置在 $L_{S1}$ 中也是 <code>(2 : 0)</code> 广播。即对同一目标地址写入的两个坐标源地址完全一致（同一数值写往同一目标），满足真值表 <code>Accept</code>，零冗余折叠后剩余有效核心形状为 <code>(4, 8)</code>。</li>
+<li><strong>情形 B ($L_{S2}$)</strong>：同一位置在 $L_{S2}$ 中的步幅为 $32 \neq 0$！这表示坐标 <code>(0, i, j)</code> 与 <code>(1, i, j)</code> 将<strong>两个互不相同的源数据</strong>竞写到同一个目标地址！触发 <strong>Write-After-Write (WAW) 静态竞争告警 (<code>Reject</code>)</strong>，在分析阶段即终止而非静默输出错误结果。</li>
+</ul>
+</li>
+<li><strong>阶段 3（情形 A 向量化提取）</strong>：
+<ul>
+<li>对折叠后的 <code>L_D' = (4, 8) : (8, 1)</code>，先通过 <code>coalesce</code> 折叠连续邻模态：$d_0 = 1$（实际上这里 <code>(8, 4):(1, 8)</code> 按步幅连续：内维步幅 1、长度 8 后紧邻步幅 8、长度 4，总跨距 <code>32:1</code> 连续！注意：CuTe 默认主序从内向外为列优先，写成 <code>(8, 4):(1, 8)</code> 时满足 $s_0 d_0 = 8 \cdot 1 = d_1$，直接折叠成 <code>(32):(1)</code>；若是 <code>(4, 8):(8, 1)</code> 经 <code>right_inverse</code> 置换为 <code>(8, 4):(1, 8)</code> 再折叠，同样得到 <code>(32):(1)</code>）。</li>
+<li>源与目标均可连续向量化 $32$ 个 FP16 元素（64 Bytes），拆分为硬件最高支持向量指令 <code>uint4</code>（16B = 8 FP16）的四连发指令：<code>((8 : 1), (4 : 8))</code>。</li>
+</ul>
+</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>思考题 2：在 $\mathbb{F}_2$ 步长代数中，证明 Swizzle 为什么能统一纳入普通 Layout 而无需特例 <code>ComposedLayout</code></summary><div class="details-body"><p><strong>题目</strong>：设 Shared Memory 行主序矩阵大小为 $(8, 16)$ 个 32-bit 字（即每行 16 个 Bank，共 8 行，物理字索引对应列 <code>0..15</code> 使用比特 <code>[3:0]</code>，行 <code>0..7</code> 使用比特 <code>[6:4]</code>）。若令列步幅为 $\mathbb{F}_2$ 独热基 $d_c = (f_0, f_1, f_2, f_3)$，行步幅设为 $d_r = (f_4 \oplus f_0,\, f_5 \oplus f_1,\, f_6 \oplus f_2)$（即在 PyCuTe 中表现为带掩码的 <code>F2</code> 整型步幅 <code>0b10001, 0b100010, 0b1000100</code>）：</p>
+<ol>
+<li>计算该 $\mathbb{F}_2$ 布局对应的 $7 \times 7$ 二元矩阵 $A \in \mathbb{F}_2^{7 \times 7}$，并求其逆矩阵 $A^{-1}$；</li>
+<li>当不同线程以列步进读取同一列 <code>col = c</code> 上的 8 个行元素 <code>r = 0..7</code> 时，计算各元素的物理 Word 地址模 16 的值，验证 Bank 是否两两互异；</li>
+<li>若随后紧跟 <code>coalesce</code> 合并模式，分析 $\mathbb{F}_2$ 步幅下相邻模态合并必须满足的条件。</li>
+</ol>
+<p><strong>详细解答</strong>：</p>
+<ol>
+<li><strong>$\mathbb{F}_2$ 矩阵构造与求逆</strong>：
+设输入 7-bit 逻辑坐标二进制表示为 $x = (x_0, x_1, x_2, x_3, x_4, x_5, x_6)^T$（低 4 位为列 <code>c</code>，高 3 位为行 <code>r</code>），输出物理地址 $y = A x \pmod 2$：
+<ul>
+<li>对列比特：$y_{0..3}$ 分别吸收 $x_{0..3}$ 以及对应行比特 $x_{4..6}$（其中 $y_3$ 仅含 $x_3$），写成二元上三角块矩阵：
+\[A = \begin{pmatrix} I_4 & E_{4\times 3} \\ 0 & I_3 \end{pmatrix}, \quad E_{4\times 3} = \begin{pmatrix} 1 & 0 & 0 \\ 0 & 1 & 0 \\ 0 & 0 & 1 \\ 0 & 0 & 0 \end{pmatrix}\]</li>
+<li>因为在特征 2 的有限域 $\mathbb{F}_2$ 中 $1 + 1 = 0$（即 $+ \equiv - \equiv \oplus$），该剪切矩阵具有<strong>自逆性</strong>：
+\[A^2 = \begin{pmatrix} I_4 & 2 E_{4\times 3} \\ 0 & I_3 \end{pmatrix} \equiv I_7 \pmod 2 \implies A^{-1} = A\]
+因此 PyCuTe 对该布局求逆 <code>right_inverse</code> 无需特判任何 <code>Swizzle&lt;B,M,S&gt;</code> 规则，直接做 $\mathbb{F}_2$ 高斯消元即可即时获得完全相同的自逆映射！</li>
+</ul>
+</li>
+<li><strong>列访问 0-Bank-Conflict 验证</strong>：
+固定列 <code>col = c</code>，令行 <code>r ∈ {0..7}</code>（对应三比特向量 $r = (r_0, r_1, r_2)$）：
+\[\text{Bank}(r, c) = y[3:0] = c \oplus (r_2 \ll 2 \mid r_1 \ll 1 \mid r_0) = c \oplus r\]
+当 <code>r</code> 遍历 <code>0..7</code> 时，异或固定常量 <code>c</code> 只是群 $(\mathbb{F}_2^3, \oplus)$ 上的平移双射！因此 8 个元素严格落入 <code>c ^ 0, c ^ 1, ..., c ^ 7</code> 这 <strong>8 个完全不同的 Bank</strong>（0-way 冲突）。</li>
+<li><strong>$\mathbb{F}_2$ 下的 <code>coalesce</code> 条件</strong>：
+对于普通整数步幅，相邻模态 $(s_i, d_i)$ 与 $(s_{i+1}, d_{i+1})$ 可合并当且仅当 $d_{i+1} = s_i d_i$。在 $\mathbb{F}_2$ 基幂模态下（$s_i = 2^{k_i}$），模态展开对应一组基向量矩阵列，只要紧邻下一组基向量的步幅恰好等于上一模态末比特左移 $k_i$ 位且无更高位线性混叠（即列空间按位正交不重叠且满足倍乘移位），<code>coalesce</code> 在通用矩阵分解上便自然等价成立（即 Slide 88 中的 <code>coalesce just works</code>）。</li>
+</ol>
+</div></details>
+<details class="problem-details"><summary>思考题 3：辨析 PDSL (<code>(Swizzle o Pointer) o Layout</code>) 与 PISL 在 Hopper/Blackwell 硬件上的对齐交换律条件</summary><div class="details-body"><p><strong>题目</strong>：为什么 Hopper <code>WGMMA</code> 共享内存描述符与 <code>TMA</code> 异步拷贝更青睐 <strong>PDSL（Position-Dependent Swizzle Layout）</strong> 模型？当把共享内存缓冲区动态偏移了 <code>delta</code> 字节并执行子张量切片时，在什么对齐条件下 PISL 与 PDSL 可以等价互换？若基址未对齐 <code>Swizzle</code> 周期边界，直接按 PDSL 套用硬件 TMA 32B/64B/128B Swizzle 描述符会发生什么硬件错误或数据错位？</p>
+<p><strong>详细解答</strong>：</p>
+<ol>
+<li><strong>硬件本质</strong>：Hopper TMA 与 <code>WGMMA</code> 的共享内存描述符（<code>SmemDesc</code>）中编码的 <code>Swizzle</code> 标志位并非作用于逻辑矩阵坐标，而是<strong>直接由硬件地址解码器对共享内存物理地址的特定比特位执行按位 XOR 扰动</strong>！换言之，硬件本身就是 <code>(Swizzle ∘ Pointer)</code> 访问器（Accessor），这也是 Cris Cecka 在 Slide 83 所说的 <em>&quot;The revelation was that the hardware was swizzling the address itself&quot;</em>。因此 PDSL 模型下的 <code>Layout</code> 保持纯净的线性整数形状/步幅，完整保留所有 <code>divide</code>、<code>complement</code> 与 <code>composition</code> 代数能力。</li>
+<li><strong>PISL $\leftrightarrow$ PDSL 可交换条件</strong>：
+设 <code>Swizzle&lt;B, M, S&gt;</code> 实际修改物理字节地址中的比特区间 $[M,\, M+B-1]$（通过与高比特 $[M+S,\, M+S+B-1]$ 异或）。因此当且仅当指针基准偏移 <code>ptr</code> 与所有低位对齐，即满足：
+\[\text{ptr} \equiv 0 \pmod{2^{M + S + B}}\]
+（即对于 Hopper 128B Swizzle <code>Swizzle&lt;3, 4, 3&gt;</code> 要求基址按 <code>2^(4+3+3) = 1024 B</code> 对齐；64B Swizzle <code>Swizzle&lt;2, 4, 3&gt;</code> 要求 <code>512 B</code> 对齐；32B Swizzle <code>Swizzle&lt;1, 4, 3&gt;</code> 要求 <code>256 B</code> 对齐），指针高位的加法进位与 Swizzle 扰动比特域完全无交集，从而成立：
+\[\text{Swizzle}\langle B, M, S\rangle \circ (\text{ptr} + \text{offset}) = \text{ptr} + \text{Swizzle}\langle B, M, S\rangle(\text{offset})\]</li>
+<li><strong>未对齐时的灾难后果</strong>：若 SMEM 基址仅按 16 字节而非 1024 字节对齐，TMA 硬件会在物理地址层面将“错位的基址高位 XOR 进低位 Bank 比特”，而 Kernel 内核侧若仍用不感知基址高位的 PISL 相对偏移去计算 Bank 与地址，读写两端的 XOR 掩码相位发生整体漂移，导致读取到完全错乱的矩阵元素（Silent Data Corruption）且同时爆发不可预知的 Bank Conflict。这也是 <code>SmemAllocator</code> 在分配 TMA 目标缓冲区时必须按 <code>1024 B</code>（而非仅仅 <code>16 B</code>）强制对齐的根本硬件原因。</li>
+</ol>
+</div></details>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-103/"><span class="pager-dir">← 上一讲 (L103)</span><span class="pager-title">L103 CuTe 布局代数与范畴论</span></a>
+        <a class="pager-card next" href="../lecture-125/"><span class="pager-dir">下一讲 (L125) →</span><span class="pager-title">L125 Lean 形式化验证 PTX</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-pycute-的工程定位可执行规范与验证沙箱">1. PyCuTe 的工程定位：可执行规范与验证沙箱</a></li><li class="toc-h3"><a href="#pycute-vs-c-cute-vs-cutedsl-三层定位对比">PyCuTe vs. C++ CuTe vs. CuTeDSL 三层定位对比</a></li><li class="toc-h2"><a href="#2-约-150-行纯-python-把握-cute-核心代数递归规则">2. 约 150 行纯 Python 把握 CuTe 核心代数递归规则</a></li><li class="toc-h3"><a href="#21-coalesce正规化合并的相邻模态折叠律">2.1 coalesce（正规化合并）的相邻模态折叠律</a></li><li class="toc-h3"><a href="#22-complement陪集补集的排序增量扫描律">2.2 complement（陪集补集）的排序增量扫描律</a></li><li class="toc-h3"><a href="#23-composition-a-circ-b-的模态配额消费机制">2.3 composition ($A \circ B$) 的模态配额消费机制</a></li><li class="toc-h2"><a href="#3-通用-copy-的四阶段代数优化与-coordinate-strides-闭环">3. 通用 COPY 的四阶段代数优化与 Coordinate Strides 闭环</a></li><li class="toc-h3"><a href="#31-copy-四阶段流水线推导">3.1 COPY 四阶段流水线推导</a></li><li class="toc-h3"><a href="#32-coordinate-strides-如何补全-tiler-与-tvlayout-的闭环">3.2 Coordinate Strides 如何补全 Tiler 与 TVLayout 的闭环</a></li><li class="toc-h2"><a href="#4-swizzle-的演化终点pisl-pdsl-到-mathbbf2-步长与线性布局同构">4. Swizzle 的演化终点：PISL / PDSL 到 $\mathbb{F}_2$ 步长与线性布局同构</a></li><li class="toc-h3"><a href="#mathbbf2-步长的线性代数本质">$\mathbb{F}_2$ 步长的线性代数本质</a></li><li class="toc-h2"><a href="#5-在-pycute-中直接验证真实-gpu-硬件布局零-cuda-代码沙箱">5. 在 PyCuTe 中直接验证真实 GPU 硬件布局（零 CUDA 代码沙箱）</a></li><li class="toc-h3"><a href="#验证-1128-线程-float4-tiledcopy-全局内存-100-32b-合并访存校验">验证 1：128 线程 float4 TiledCopy 全局内存 100% 32B 合并访存校验</a></li><li class="toc-h3"><a href="#验证-2校验-swizzlelt333gt-在行写入与-ldmatrix-列读取上的-0-bank-conflict">验证 2：校验 Swizzle&amp;lt;3,3,3&amp;gt; 在行写入与 ldmatrix 列读取上的 0 Bank Conflict</a></li><li class="toc-h3"><a href="#验证-3校验-ampere-mmam16n8k16-c-累加器-寄存器-值分区映射">验证 3：校验 Ampere mma.m16n8k16 (C 累加器) 寄存器-值分区映射</a></li><li class="toc-h2"><a href="#6-实战思考与验证题">6. 实战思考与验证题</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

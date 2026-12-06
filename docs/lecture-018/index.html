@@ -1,0 +1,1820 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 18: 融合算子（Fused Kernels）与 torch.compile 实战 · 完整讲义版 · GPU MODE</title>
+  <meta name="description" content="Kapil Sharma · DLRM Index Hash 优化、LoRA on MLP 融合、TorchInductor Triton 代码生成与 Profiler 对比" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>完整讲义版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lecture-018/" class="">交互精学版</a>
+        <a href="./" class="active">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_018" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link active" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L18 · 完整讲义版</div>
+        <h1 class="chapter-title">Lecture 18: 融合算子（Fused Kernels）与 torch.compile 实战</h1>
+        <p class="chapter-subtitle">Kapil Sharma · DLRM Index Hash 优化、LoRA on MLP 融合、TorchInductor Triton 代码生成与 Profiler 对比</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_018" target="_blank" rel="noopener">gpu-mode/lectures/lecture_018 ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lecture-018/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲由 <strong>Kapil Sharma</strong>（Meta 推荐系统软件工程师，长期基于 PyTorch 负责推荐模型预处理、训练、评估与推理全生命周期组件开发）主讲，主题为 <strong>融合内核（Fused Kernels）与 <code>torch.compile</code></strong>。不同于常见的纯 LLM 视角，本讲从工业级 <strong>深度推荐模型（DLRM, Deep Learning Recommendation Model）</strong> 切入，系统演示如何从零搭建模型、借助 PyTorch Profiler / TensorBoard / Chrome Trace 定位真实瓶颈（<code>CUDA_LAUNCH_BLOCKING=1</code> 揭露同步开销、从朴素 <code>index_hash</code> 演进到向量化 <code>modulus_hash</code>）、利用 <code>torch.compile</code> 自动生成融合 Triton 内核并降低显存峰值，最后以 <strong>LoRA + Simple MLP</strong> 为完整案例，展示如何把 <code>torch.compile</code> 当作“Triton / CUDA 内核学习伴侣”，手写并验证定制化的 Triton 与 CUDA C++ 融合内核，并探讨跨层 GEMM 融合的分块依赖陷阱。</p>
+<p>本页完整整理上游目录 <code>upstream/lecture_018/</code> 中的全部内容，包括 <code>README.md</code>、<code>FusedKernels.ipynb</code>、<code>criteo_dataset.py</code>、<code>model.py</code>、<code>model_train.py</code>、超参数配置、<code>output_triton_code/</code> 生成产物、<code>lora_on_simple_mlp.py</code>、<code>torch_compile_generated_triton.py</code>、<code>torch_compile_generated_cpu.py</code> 以及 <code>kernels/</code> 下全部 Triton 与 CUDA C++ 源码及 19 张架构与性能剖析截图。</p>
+<hr>
+<h2 id="一课程概览主讲人与上游资料索引">一、课程概览、主讲人与上游资料索引</h2>
+<h3 id="11-讲义摘要与演讲结构readmemd-amp-fusedkernelsipynb">1.1 讲义摘要与演讲结构（<code>README.md</code> &amp; <code>FusedKernels.ipynb</code>）</h3>
+<p>为了榨干底层硬件性能，<strong>算子/内核融合（Kernel Fusion）</strong> 一直是最核心的优化手段之一。过去研究者与系统工程师往往需要手工用原生 CUDA 或 CPU 内核重写关键路径，而 <code>torch.compile</code> 致力于让融合内核的生成变得自动化与低门槛。本讲围绕以下六个递进环节展开：</p>
+<ol>
+<li><strong>深入 DLRM</strong>：解析开源深度推荐系统架构与 Criteo 数据集特征；</li>
+<li><strong>从零构建 DLRM</strong>：用原生 PyTorch 实现 DenseArch、SparseArch、交互层与预测层；</li>
+<li><strong>性能剖析（Profiler Traces）</strong>：逐帧分析 TensorBoard 与 Chrome Trace，排查同步陷阱与哈希瓶颈；</li>
+<li><strong><code>torch.compile</code> 实战</strong>：观测编译前后的显存占用、执行流图与 TorchInductor 生成代码；</li>
+<li><strong>手写融合内核</strong>：阅读 Inductor 生成的 Triton 代码，进而手写 Triton 与原生 CUDA 内核（含 LibTorch CMake 与 <code>load_inline</code> 两种集成方式）；</li>
+<li><strong>实战案例：LoRA 融合内核</strong>：结合 LoRA + MLP 对比 <code>torch.compile</code>（GPU Triton / CPU C++ SIMD）、手写 Triton/CUDA 融合内核及跨层全融合的数学约束。</li>
+</ol>
+<h3 id="12-课程配套代码与参考资料清单">1.2 课程配套代码与参考资料清单</h3>
+<ul>
+<li><strong>讲义源码仓库</strong>：<code>https://github.com/kapilsh/cuda-mode-lecture</code>（数据目录：<code>.../tree/main/data</code>）</li>
+<li><strong>Chrome Trace 查看方式</strong>：浏览器访问 <code>chrome://tracing</code>（或 Perfetto UI）</li>
+<li><strong>DLRM 官方博客</strong>：<a href="https://ai.meta.com/blog/dlrm-an-advanced-open-source-deep-learning-recommendation-model/">DLRM: An advanced, open source deep learning recommendation model</a></li>
+<li><strong>DLRM 原始论文</strong>：<a href="https://arxiv.org/pdf/1906.00091">Deep Learning Recommendation Model for Personalization and Recommendation Systems (arXiv:1906.00091)</a></li>
+<li><strong>DLRM 官方仓库</strong>：<code>https://github.com/facebookresearch/dlrm</code></li>
+<li><strong>Criteo 1TB 点击日志数据集</strong>：<code>https://ailab.criteo.com/download-criteo-1tb-click-logs-dataset/</code>（对应 Kaggle 竞赛：<code>https://www.kaggle.com/c/criteo-display-ad-challenge</code>）</li>
+<li><strong>PyTorch Profiler 与 TensorBoard 教程</strong>：<a href="https://pytorch.org/tutorials/intermediate/tensorboard_profiler_tutorial.html">PyTorch Profiler with TensorBoard</a></li>
+<li><strong><code>TORCH_LOGS</code> 与 <code>torch.compile</code> 调试指南</strong>：<a href="https://pytorch.org/tutorials/recipes/torch_logs.html#beta-using-torch-logs-python-api-with-torch-compile">TORCH_LOGS with torch.compile</a></li>
+<li><strong>LoRA 原始论文</strong>：<a href="https://arxiv.org/abs/2106.09685">LoRA: Low-Rank Adaptation of Large Language Models (arXiv:2106.09685)</a></li>
+<li><strong>从零实现 LoRA 教程</strong>：<a href="https://lightning.ai/lightning-ai/studios/code-lora-from-scratch">Code LoRA From Scratch (Lightning AI)</a></li>
+<li><strong>模型计算图可视化工具</strong>：<a href="https://netron.app/">Netron</a></li>
+<li><strong>GPU 性能建模必读文章</strong>：Horace He — <a href="https://horace.io/brrr_intro.html">Making Deep Learning Go Brrrr From First Principles</a></li>
+</ul>
+<hr>
+<h2 id="二dlrm-架构与从零实现">二、DLRM 架构与从零实现</h2>
+<h3 id="21-模型架构与系统约束">2.1 模型架构与系统约束</h3>
+<p><strong>DLRM（Deep Learning Recommendation Model）</strong> 同时处理稠密连续特征与稀疏类别特征，其前向拓扑分为四段：</p>
+<ol>
+<li><strong>Bottom Dense MLP（稠密特征塔）</strong>：接收全部稠密数值特征，经由全连接 MLP 映射至与嵌入向量对齐的隐空间；</li>
+<li><strong>Sparse Embedding Tables（稀疏嵌入层）</strong>：接收离散类别特征，通过查表（Embedding Lookup）将高维稀疏 ID 映射为低维稠密向量；</li>
+<li><strong>Dense-Sparse Interaction Layer（特征交互层）</strong>：对稠密塔输出与全部稀疏嵌入向量做两两内积/外积交互，捕捉高阶组合特征；</li>
+<li><strong>Top Prediction MLP（预测层）</strong>：将交互特征展平后输入顶层 MLP 与 Sigmoid，输出广告点击概率（Click / No-Click）。</li>
+</ol>
+<figure class="book-figure"><img src="../assets/images/l018_data_dlrm_model.png" alt="DLRM 模型整体架构图：底部左侧为稀疏特征对应的多个 Embedding 表，底部右侧为稠密特征对应的 Bottom MLP，中间通过两两交互层融合后送入顶层 Top MLP 输出点击率预测" loading="lazy" /><figcaption>DLRM 模型整体架构图：底部左侧为稀疏特征对应的多个 Embedding 表，底部右侧为稠密特征对应的 Bottom MLP，中间通过两两交互层融合后送入顶层 Top MLP 输出点击率预测</figcaption></figure>
+<p>在系统资源约束方面（讲义原 Notebook 附有一张展示硬件带宽/容量瓶颈的动图），令：</p>
+<ul>
+<li>$D$ 表示稠密特征经 Bottom MLP 后的输出维度；</li>
+<li>$S$ 表示稀疏类别特征的数量；</li>
+<li>$E$ 表示每个稀疏特征的平均嵌入维度（Embedding Dimension）。</li>
+</ul>
+<p>在本讲实现的简化外积交互版本中，拼接后的特征长度为 $D + S \cdot E$，交互输出经展平后的规模呈平方级增长（讲义标注交互复杂度量级为 $O((D \cdot S \cdot E)^2)$，在后文 <code>model.py</code> 中具体体现为 <code>concat_size * concat_size</code>）。当特征数或维度放大时，显存容量、HBM 带宽与顶层第一层 Linear 的矩阵规模会迅速成为系统瓶颈。</p>
+<h3 id="22-criteo-数据集与加载器criteodatasetpy">2.2 Criteo 数据集与加载器（<code>criteo_dataset.py</code>）</h3>
+<p>Criteo Display Advertising Challenge 数据集包含连续 <strong>24 天</strong> 的广告曝光与点击日志（正样本为点击 <code>1</code>，负样本为未点击 <code>0</code>），每条样本包含：</p>
+<ul>
+<li><strong>13 个整型稠密特征</strong>（多为计数类特征，<code>DENSE_*</code>）；</li>
+<li><strong>26 个匿名哈希后的类别稀疏特征</strong>（<code>SPARSE_*</code>）。</li>
+</ul>
+<p>上游 <code>upstream/lecture_018/criteo_dataset.py</code> 从预处理好的 Parquet 文件直接构建 PyTorch <code>Dataset</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> pandas <span class="hljs-keyword">as</span> pd
+<span class="hljs-keyword">import</span> click
+<span class="hljs-keyword">from</span> torch.utils.data <span class="hljs-keyword">import</span> Dataset
+<span class="hljs-keyword">from</span> torch.utils.data <span class="hljs-keyword">import</span> DataLoader
+<span class="hljs-keyword">from</span> loguru <span class="hljs-keyword">import</span> logger
+
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">CriteoParquetDataset</span>(<span class="hljs-title class_ inherited__">Dataset</span>):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, file_name: <span class="hljs-built_in">str</span></span>):
+        df = pd.read_parquet(file_name)
+        <span class="hljs-variable language_">self</span>.total_rows = <span class="hljs-built_in">len</span>(df)
+        <span class="hljs-variable language_">self</span>.label_tensor = torch.from_numpy(df[<span class="hljs-string">&quot;labels&quot;</span>].values).to(torch.float32)
+        dense_columns = [f <span class="hljs-keyword">for</span> f <span class="hljs-keyword">in</span> df.columns <span class="hljs-keyword">if</span> f.startswith(<span class="hljs-string">&quot;DENSE&quot;</span>)]
+        sparse_columns = [f <span class="hljs-keyword">for</span> f <span class="hljs-keyword">in</span> df.columns <span class="hljs-keyword">if</span> f.startswith(<span class="hljs-string">&quot;SPARSE&quot;</span>)]
+        <span class="hljs-variable language_">self</span>.dense_tensor = torch.from_numpy(df[dense_columns].values)
+        <span class="hljs-variable language_">self</span>.sparse_tensor = torch.from_numpy(df[sparse_columns].values)
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__len__</span>(<span class="hljs-params">self</span>):
+        <span class="hljs-keyword">return</span> <span class="hljs-variable language_">self</span>.total_rows
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__getitem__</span>(<span class="hljs-params">self, idx</span>):
+        <span class="hljs-keyword">return</span> <span class="hljs-variable language_">self</span>.label_tensor[idx], <span class="hljs-variable language_">self</span>.dense_tensor[idx], \
+        <span class="hljs-variable language_">self</span>.sparse_tensor[idx]
+
+
+<span class="hljs-meta">@click.command()</span>
+<span class="hljs-meta">@click.option(<span class="hljs-params"><span class="hljs-string">&#x27;--file_path&#x27;</span>, <span class="hljs-built_in">type</span>=click.Path(<span class="hljs-params">exists=<span class="hljs-literal">True</span></span>),
+              <span class="hljs-built_in">help</span>=<span class="hljs-string">&#x27;Path to the parquet file&#x27;</span></span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">process_file</span>(<span class="hljs-params">file_path</span>):
+    <span class="hljs-string">&quot;&quot;&quot;
+    Process the file specified by --file_path.
+    &quot;&quot;&quot;</span>
+    logger.info(<span class="hljs-string">&quot;Reading the parquet file {}...&quot;</span>.<span class="hljs-built_in">format</span>(file_path))
+
+    dataset = CriteoParquetDataset(file_path)
+    data_loader = DataLoader(dataset, batch_size=<span class="hljs-number">32</span>, shuffle=<span class="hljs-literal">False</span>)
+    <span class="hljs-keyword">for</span> labels, dense, sparse <span class="hljs-keyword">in</span> data_loader:
+        logger.info(<span class="hljs-string">&quot;Labels: {}&quot;</span>.<span class="hljs-built_in">format</span>(labels))
+        logger.info(<span class="hljs-string">&quot;Dense: {}&quot;</span>.<span class="hljs-built_in">format</span>(dense))
+        logger.info(<span class="hljs-string">&quot;Sparse: {}&quot;</span>.<span class="hljs-built_in">format</span>(sparse))
+
+        logger.info(<span class="hljs-string">&quot;Labels size and dtype: {}, {}&quot;</span>.<span class="hljs-built_in">format</span>(labels.size(), labels.dtype))
+        logger.info(<span class="hljs-string">&quot;Dense size and dtype: {}, {}&quot;</span>.<span class="hljs-built_in">format</span>(dense.size(), dense.dtype))
+        logger.info(<span class="hljs-string">&quot;Sparse size and dtype: {}, {}&quot;</span>.<span class="hljs-built_in">format</span>(sparse.size(), sparse.dtype))
+        <span class="hljs-keyword">break</span>
+
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    process_file()
+</code></pre>
+<h3 id="23-完整-dlrm-模型实现modelpy">2.3 完整 DLRM 模型实现（<code>model.py</code>）</h3>
+<p>以下为上游 <code>upstream/lecture_018/model.py</code> 的完整代码，涵盖 <code>MLP</code>、<code>DenseArch</code>、<code>SparseFeatureLayer</code>、<code>SparseArch</code>（内含 <code>index_hash</code> 与 <code>modulus_hash</code> 两代实现）、<code>DenseSparseInteractionLayer</code>、<code>PredictionLayer</code>、<code>DLRM</code> 及 <code>dry_run_with_data</code> 端到端验证与 ONNX 导出逻辑：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> json
+<span class="hljs-keyword">import</span> time
+<span class="hljs-keyword">from</span> dataclasses <span class="hljs-keyword">import</span> dataclass
+<span class="hljs-keyword">from</span> typing <span class="hljs-keyword">import</span> Mapping, <span class="hljs-type">List</span>, <span class="hljs-type">Dict</span>, <span class="hljs-type">Union</span>
+
+<span class="hljs-keyword">import</span> click
+<span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> torch._dynamo
+<span class="hljs-keyword">from</span> loguru <span class="hljs-keyword">import</span> logger
+<span class="hljs-keyword">from</span> torch <span class="hljs-keyword">import</span> nn, Tensor
+<span class="hljs-keyword">from</span> torch.utils.data <span class="hljs-keyword">import</span> DataLoader
+
+<span class="hljs-keyword">from</span> criteo_dataset <span class="hljs-keyword">import</span> CriteoParquetDataset
+
+torch._dynamo.reset()
+
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">MLP</span>(nn.Module):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, input_size: <span class="hljs-built_in">int</span>, hidden_sizes: <span class="hljs-type">List</span>[<span class="hljs-built_in">int</span>], output_size: <span class="hljs-built_in">int</span></span>):
+        <span class="hljs-built_in">super</span>(MLP, <span class="hljs-variable language_">self</span>).__init__()
+        fc_layers = []
+        <span class="hljs-keyword">for</span> i, hidden_size <span class="hljs-keyword">in</span> <span class="hljs-built_in">enumerate</span>(hidden_sizes):
+            <span class="hljs-keyword">if</span> i == <span class="hljs-number">0</span>:
+                fc_layers.append(nn.Linear(input_size, hidden_size))
+            <span class="hljs-keyword">else</span>:
+                fc_layers.append(nn.Linear(hidden_sizes[i - <span class="hljs-number">1</span>], hidden_size))
+            fc_layers.append(nn.ReLU())
+        fc_layers.append(nn.Linear(hidden_sizes[-<span class="hljs-number">1</span>], output_size))
+        <span class="hljs-variable language_">self</span>.fc_layers = nn.Sequential(*fc_layers)
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, x: torch.Tensor</span>):
+        <span class="hljs-keyword">return</span> <span class="hljs-variable language_">self</span>.fc_layers(x)
+
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">DenseArch</span>(nn.Module):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self,
+                 dense_feature_count: <span class="hljs-built_in">int</span>,
+                 dense_hidden_layers_sizes: <span class="hljs-type">List</span>[<span class="hljs-built_in">int</span>],
+                 output_size: <span class="hljs-built_in">int</span>,
+                 *args, **kwargs</span>) -&gt; <span class="hljs-literal">None</span>:
+        <span class="hljs-built_in">super</span>(DenseArch, <span class="hljs-variable language_">self</span>).__init__(*args, **kwargs)
+        <span class="hljs-variable language_">self</span>.mlp = MLP(input_size=dense_feature_count,
+                       hidden_sizes=dense_hidden_layers_sizes,
+                       output_size=output_size)  <span class="hljs-comment"># D X O</span>
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, inputs: torch.Tensor</span>) -&gt; torch.Tensor:
+        <span class="hljs-comment"># Input : B X D # Output : B X O</span>
+        <span class="hljs-keyword">return</span> <span class="hljs-variable language_">self</span>.mlp(inputs)
+
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">SparseFeatureLayer</span>(nn.Module):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, cardinality: <span class="hljs-built_in">int</span>, embedding_size: <span class="hljs-built_in">int</span></span>):
+        <span class="hljs-built_in">super</span>(SparseFeatureLayer, <span class="hljs-variable language_">self</span>).__init__()
+        <span class="hljs-variable language_">self</span>.embedding = nn.Embedding(cardinality, embedding_size)
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, inputs: torch.Tensor</span>) -&gt; torch.Tensor:
+        <span class="hljs-comment"># Input : B X 1 # Output : B X E</span>
+        embeddings = <span class="hljs-variable language_">self</span>.embedding(inputs)
+        <span class="hljs-keyword">return</span> embeddings
+
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">SparseArch</span>(nn.Module):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, metadata: <span class="hljs-type">Dict</span>[<span class="hljs-built_in">str</span>, <span class="hljs-type">Union</span>[<span class="hljs-built_in">int</span>, <span class="hljs-type">List</span>[<span class="hljs-built_in">int</span>], <span class="hljs-type">Dict</span>[<span class="hljs-built_in">str</span>, <span class="hljs-built_in">int</span>]]],
+                 embedding_sizes: Mapping[<span class="hljs-built_in">str</span>, <span class="hljs-built_in">int</span>],
+                 device: <span class="hljs-built_in">str</span> = <span class="hljs-string">&quot;cpu&quot;</span>,
+                 *args, **kwargs</span>) -&gt; <span class="hljs-literal">None</span>:
+        <span class="hljs-built_in">super</span>(SparseArch, <span class="hljs-variable language_">self</span>).__init__(*args, **kwargs)
+        <span class="hljs-variable language_">self</span>.num_sparse_features = <span class="hljs-built_in">len</span>(metadata)
+        <span class="hljs-variable language_">self</span>._modulus_hash_sizes = [m[<span class="hljs-string">&quot;cardinality&quot;</span>] <span class="hljs-keyword">for</span> m <span class="hljs-keyword">in</span> metadata.values()]
+        <span class="hljs-variable language_">self</span>.sparse_layers = nn.ModuleList([
+            SparseFeatureLayer(cardinality=<span class="hljs-variable language_">self</span>._modulus_hash_sizes[i],
+                               embedding_size=embedding_sizes[feature_name]) <span class="hljs-keyword">for</span> i, feature_name <span class="hljs-keyword">in</span>
+            <span class="hljs-built_in">enumerate</span>(metadata.keys())
+        ])
+
+        <span class="hljs-comment"># Create mapping for each sparse feature</span>
+        <span class="hljs-comment"># Slide 1: use a regular python list</span>
+        <span class="hljs-comment"># self.mapping = [torch.tensor(metadata[f&quot;SPARSE_{i}&quot;][&quot;tokenizer_values&quot;]) for i in</span>
+        <span class="hljs-comment">#                 range(self.num_sparse_features)]</span>
+        <span class="hljs-comment"># Slide 2: use tensor on device</span>
+        <span class="hljs-variable language_">self</span>.mapping = [torch.tensor(metadata[<span class="hljs-string">f&quot;SPARSE_<span class="hljs-subst">{i}</span>&quot;</span>][<span class="hljs-string">&quot;tokenizer_values&quot;</span>], device=device) <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span>
+                        <span class="hljs-built_in">range</span>(<span class="hljs-variable language_">self</span>.num_sparse_features)]
+        <span class="hljs-variable language_">self</span>.cardinality_tensor = torch.tensor(<span class="hljs-variable language_">self</span>._modulus_hash_sizes).to(device)
+
+<span class="hljs-meta">    @staticmethod</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">index_hash</span>(<span class="hljs-params">tensor: torch.Tensor, tokenizer_values: <span class="hljs-type">Union</span>[<span class="hljs-type">List</span>[<span class="hljs-built_in">int</span>], torch.Tensor]</span>):
+        <span class="hljs-comment"># tensor = tensor.reshape(-1, 1)</span>
+        <span class="hljs-comment"># tokenizers = torch.tensor(tokenizer_values).reshape(1, -1)</span>
+        tensor = tensor.view(-<span class="hljs-number">1</span>, <span class="hljs-number">1</span>)
+        tokenizers = tokenizer_values.view(<span class="hljs-number">1</span>, -<span class="hljs-number">1</span>)
+        <span class="hljs-comment"># if tensor.is_cuda:</span>
+        <span class="hljs-comment">#     tokenizers = tokenizers.cuda()</span>
+        matches = tensor == tokenizers
+        indices = torch.argmax(matches.to(torch.int64), dim=<span class="hljs-number">1</span>)
+        <span class="hljs-keyword">return</span> indices
+
+<span class="hljs-meta">    @staticmethod</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">modulus_hash</span>(<span class="hljs-params">tensor: torch.Tensor, cardinality: torch.Tensor</span>):
+        <span class="hljs-keyword">return</span> (tensor + <span class="hljs-number">1</span>) % cardinality
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">_forward_index_hash</span>(<span class="hljs-params">self, inputs: torch.Tensor</span>) -&gt; <span class="hljs-type">List</span>[torch.Tensor]:
+        output_values = []
+        <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-variable language_">self</span>.num_sparse_features):
+            indices = <span class="hljs-variable language_">self</span>.index_hash(inputs[:, i], <span class="hljs-variable language_">self</span>.mapping[i])
+            sparse_out = <span class="hljs-variable language_">self</span>.sparse_layers[i](indices)
+            output_values.append(sparse_out)
+        <span class="hljs-keyword">return</span> output_values
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">_forward_modulus_hash</span>(<span class="hljs-params">self, inputs: torch.Tensor</span>) -&gt; <span class="hljs-type">List</span>[torch.Tensor]:
+        sparse_hashed = <span class="hljs-variable language_">self</span>.modulus_hash(inputs, <span class="hljs-variable language_">self</span>.cardinality_tensor)
+        <span class="hljs-keyword">return</span> [sparse_layer(sparse_hashed[:, i]) <span class="hljs-keyword">for</span> i, sparse_layer <span class="hljs-keyword">in</span> <span class="hljs-built_in">enumerate</span>(<span class="hljs-variable language_">self</span>.sparse_layers)]
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, inputs: torch.Tensor</span>) -&gt; <span class="hljs-type">List</span>[torch.Tensor]:
+        <span class="hljs-comment"># slide 1:</span>
+        <span class="hljs-comment"># return self._forward_index_hash(inputs)</span>
+        <span class="hljs-comment"># # slide 2:</span>
+        <span class="hljs-keyword">return</span> <span class="hljs-variable language_">self</span>._forward_modulus_hash(inputs)
+
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">DenseSparseInteractionLayer</span>(nn.Module):
+    SUPPORTED_INTERACTION_TYPES = [<span class="hljs-string">&quot;dot&quot;</span>, <span class="hljs-string">&quot;cat&quot;</span>]
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, interaction_type: <span class="hljs-built_in">str</span> = <span class="hljs-string">&quot;dot&quot;</span></span>):
+        <span class="hljs-built_in">super</span>(DenseSparseInteractionLayer, <span class="hljs-variable language_">self</span>).__init__()
+        <span class="hljs-keyword">if</span> interaction_type <span class="hljs-keyword">not</span> <span class="hljs-keyword">in</span> <span class="hljs-variable language_">self</span>.SUPPORTED_INTERACTION_TYPES:
+            <span class="hljs-keyword">raise</span> ValueError(<span class="hljs-string">f&quot;Interaction type <span class="hljs-subst">{interaction_type}</span> not supported. &quot;</span>
+                             <span class="hljs-string">f&quot;Supported types are <span class="hljs-subst">{self.SUPPORTED_INTERACTION_TYPES}</span>&quot;</span>)
+        <span class="hljs-variable language_">self</span>.interaction_type = interaction_type
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, dense_out: torch.Tensor,
+                sparse_out: <span class="hljs-type">List</span>[torch.Tensor]</span>) -&gt; Tensor:
+        concat = torch.cat([dense_out] + sparse_out, dim=-<span class="hljs-number">1</span>).unsqueeze(<span class="hljs-number">2</span>)
+        <span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>.interaction_type == <span class="hljs-string">&quot;dot&quot;</span>:
+            out = torch.bmm(concat, torch.transpose(concat, <span class="hljs-number">1</span>, <span class="hljs-number">2</span>))
+        <span class="hljs-keyword">else</span>:
+            out = concat
+        flattened = torch.flatten(out, <span class="hljs-number">1</span>)
+        <span class="hljs-keyword">return</span> flattened
+
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">PredictionLayer</span>(nn.Module):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self,
+                 dense_out_size: <span class="hljs-built_in">int</span>,
+                 sparse_out_sizes: <span class="hljs-type">List</span>[<span class="hljs-built_in">int</span>],
+                 hidden_sizes: <span class="hljs-type">List</span>[<span class="hljs-built_in">int</span>], *wargs, **kwargs</span>):
+        <span class="hljs-built_in">super</span>(PredictionLayer, <span class="hljs-variable language_">self</span>).__init__(*wargs, **kwargs)
+        concat_size = <span class="hljs-built_in">sum</span>(sparse_out_sizes) + dense_out_size
+        <span class="hljs-variable language_">self</span>.mlp = MLP(input_size=concat_size * concat_size,
+                       hidden_sizes=hidden_sizes, output_size=<span class="hljs-number">1</span>)
+        <span class="hljs-variable language_">self</span>.sigmoid = nn.Sigmoid()
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, inputs: torch.Tensor</span>) -&gt; torch.Tensor:
+        mlp_out = <span class="hljs-variable language_">self</span>.mlp(inputs)
+        result = <span class="hljs-variable language_">self</span>.sigmoid(mlp_out)
+        <span class="hljs-keyword">return</span> result
+
+
+<span class="hljs-meta">@dataclass</span>
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">Parameters</span>:
+    dense_input_feature_size: <span class="hljs-built_in">int</span>
+    sparse_embedding_sizes: Mapping[<span class="hljs-built_in">str</span>, <span class="hljs-built_in">int</span>]
+    dense_mlp: <span class="hljs-type">Dict</span>[<span class="hljs-built_in">str</span>, <span class="hljs-type">Union</span>[<span class="hljs-type">List</span>[<span class="hljs-built_in">int</span>], <span class="hljs-built_in">int</span>]]
+    prediction_hidden_sizes: <span class="hljs-type">List</span>[<span class="hljs-built_in">int</span>]
+    use_modulus_hash: <span class="hljs-built_in">bool</span> = <span class="hljs-literal">False</span>
+
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">DLRM</span>(nn.Module):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, metadata: <span class="hljs-type">Dict</span>[<span class="hljs-built_in">str</span>, <span class="hljs-type">Union</span>[<span class="hljs-built_in">int</span>, <span class="hljs-type">List</span>[<span class="hljs-built_in">int</span>]]],
+                 parameters: Parameters,
+                 device: <span class="hljs-built_in">str</span> = <span class="hljs-string">&quot;cpu&quot;</span></span>):
+        <span class="hljs-built_in">super</span>(DLRM, <span class="hljs-variable language_">self</span>).__init__()
+        <span class="hljs-variable language_">self</span>.dense_layer = DenseArch(
+            dense_feature_count=parameters.dense_input_feature_size,
+            dense_hidden_layers_sizes=parameters.dense_mlp[
+                <span class="hljs-string">&quot;hidden_layer_sizes&quot;</span>],
+            output_size=parameters.dense_mlp[<span class="hljs-string">&quot;output_size&quot;</span>])
+        <span class="hljs-variable language_">self</span>.sparse_layer = SparseArch(
+            metadata=metadata,
+            embedding_sizes=parameters.sparse_embedding_sizes,
+            device=device
+        )
+        <span class="hljs-variable language_">self</span>.interaction_layer = DenseSparseInteractionLayer()
+        <span class="hljs-variable language_">self</span>.prediction_layer = PredictionLayer(
+            dense_out_size=parameters.dense_mlp[<span class="hljs-string">&quot;output_size&quot;</span>],
+            sparse_out_sizes=[parameters.sparse_embedding_sizes[<span class="hljs-string">f&quot;SPARSE_<span class="hljs-subst">{i}</span>&quot;</span>] <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span>
+                              <span class="hljs-built_in">range</span>(<span class="hljs-built_in">len</span>(parameters.sparse_embedding_sizes))],
+            hidden_sizes=parameters.prediction_hidden_sizes,
+        )
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, dense_features: torch.Tensor,
+                sparse_features: torch.Tensor</span>) -&gt; <span class="hljs-built_in">float</span>:
+        dense_out = <span class="hljs-variable language_">self</span>.dense_layer(dense_features)
+        sparse_out = <span class="hljs-variable language_">self</span>.sparse_layer(sparse_features)
+        ds_out = <span class="hljs-variable language_">self</span>.interaction_layer(dense_out, sparse_out)
+        <span class="hljs-keyword">return</span> <span class="hljs-variable language_">self</span>.prediction_layer(ds_out).squeeze()
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">read_metadata</span>(<span class="hljs-params">metadata_path</span>):
+    <span class="hljs-keyword">with</span> <span class="hljs-built_in">open</span>(metadata_path, <span class="hljs-string">&#x27;r&#x27;</span>) <span class="hljs-keyword">as</span> f:
+        metadata = json.load(f)
+    <span class="hljs-keyword">return</span> metadata
+
+
+<span class="hljs-meta">@click.command()</span>
+<span class="hljs-meta">@click.option(<span class="hljs-params"><span class="hljs-string">&#x27;--file_path&#x27;</span>,
+              <span class="hljs-built_in">type</span>=click.Path(<span class="hljs-params">exists=<span class="hljs-literal">True</span></span>), <span class="hljs-built_in">help</span>=<span class="hljs-string">&#x27;Path to the parquet file&#x27;</span>, default=<span class="hljs-string">&quot;data/sample_criteo_data.parquet&quot;</span></span>)</span>
+<span class="hljs-meta">@click.option(<span class="hljs-params"><span class="hljs-string">&#x27;--metadata_path&#x27;</span>,
+              <span class="hljs-built_in">type</span>=click.Path(<span class="hljs-params">exists=<span class="hljs-literal">True</span></span>), <span class="hljs-built_in">help</span>=<span class="hljs-string">&#x27;Path to the metadata file&#x27;</span>,
+              default=<span class="hljs-string">&quot;data/sample_criteo_metadata.json&quot;</span></span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">dry_run_with_data</span>(<span class="hljs-params">file_path, metadata_path</span>):
+    <span class="hljs-string">&quot;&quot;&quot;
+    Process the file specified by --file_path and use metadata from --metadata_path.
+    &quot;&quot;&quot;</span>
+    logger.info(<span class="hljs-string">&quot;Reading the parquet file {}...&quot;</span>.<span class="hljs-built_in">format</span>(file_path))
+    logger.info(<span class="hljs-string">&quot;Reading the metadata file {}...&quot;</span>.<span class="hljs-built_in">format</span>(metadata_path))
+
+    dataset = CriteoParquetDataset(file_path)
+    data_loader = DataLoader(dataset, batch_size=<span class="hljs-number">32</span>, shuffle=<span class="hljs-literal">False</span>)
+    labels, dense, sparse = <span class="hljs-built_in">next</span>(<span class="hljs-built_in">iter</span>(data_loader))
+    logger.info(<span class="hljs-string">&quot;Labels size: {}&quot;</span>.<span class="hljs-built_in">format</span>(labels.size()))
+    logger.info(<span class="hljs-string">&quot;Dense size: {}&quot;</span>.<span class="hljs-built_in">format</span>(dense.size()))
+    logger.info(<span class="hljs-string">&quot;Sparse size: {}&quot;</span>.<span class="hljs-built_in">format</span>(sparse.size()))
+
+    dense_mlp_out_size = <span class="hljs-number">16</span>
+    num_dense_features = dense.size()[<span class="hljs-number">1</span>]
+    dense_arch = DenseArch(dense_feature_count=num_dense_features,
+                           dense_hidden_layers_sizes=[<span class="hljs-number">32</span>],
+                           output_size=dense_mlp_out_size)
+    <span class="hljs-comment"># dense_arch_optim = torch.compile(dense_arch)</span>
+    dense_out = dense_arch(dense)
+    logger.info(<span class="hljs-string">&quot;Dense out size: {}&quot;</span>.<span class="hljs-built_in">format</span>(dense_out.size()))
+
+    metadata = read_metadata(metadata_path)
+    embedding_size = <span class="hljs-number">16</span>
+    embedding_sizes = {fn: embedding_size <span class="hljs-keyword">for</span> fn <span class="hljs-keyword">in</span> metadata.keys()}
+    sparse_mlp_out_size = <span class="hljs-number">16</span>
+    sparse_arch = SparseArch(metadata=metadata,
+                             embedding_sizes=embedding_sizes)
+    <span class="hljs-comment"># compiled model hangs on running with inputs</span>
+    <span class="hljs-comment"># sparse_arch_optim = torch.compile(sparse_arch)</span>
+    sparse_out = sparse_arch(sparse)
+    <span class="hljs-keyword">for</span> v <span class="hljs-keyword">in</span> sparse_out:
+        logger.info(<span class="hljs-string">&quot;Sparse out size: {}&quot;</span>.<span class="hljs-built_in">format</span>(v.size()))
+
+    dense_sparse_interaction_layer = DenseSparseInteractionLayer()
+    <span class="hljs-comment"># dense_sparse_interaction_layer_optim = torch.compile(dense_sparse_interaction_layer)</span>
+    ds_out = dense_sparse_interaction_layer(dense_out, sparse_out)
+    logger.info(<span class="hljs-string">&quot;Dense sparse interaction out size: {}&quot;</span>.<span class="hljs-built_in">format</span>(ds_out.size()))
+
+    prediction_layer = PredictionLayer(dense_out_size=dense_mlp_out_size,
+                                       sparse_out_sizes=[sparse_mlp_out_size] * <span class="hljs-built_in">len</span>(metadata),
+                                       hidden_sizes=[<span class="hljs-number">16</span>])
+    <span class="hljs-comment"># prediction_layer_optim = torch.compile(prediction_layer)</span>
+    pred_out = prediction_layer(ds_out)
+    logger.info(<span class="hljs-string">&quot;Prediction out size: {}&quot;</span>.<span class="hljs-built_in">format</span>(pred_out.size()))
+    logger.info(<span class="hljs-string">&quot;Prediction out value: {}&quot;</span>.<span class="hljs-built_in">format</span>(pred_out))
+
+    <span class="hljs-comment"># TODO dry run the DLRM model</span>
+    parameters = Parameters(
+        dense_input_feature_size=<span class="hljs-number">13</span>,
+        sparse_embedding_sizes={
+            <span class="hljs-string">&quot;SPARSE_{}&quot;</span>.<span class="hljs-built_in">format</span>(i): <span class="hljs-number">16</span> <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">26</span>)
+        },
+        dense_mlp={
+            <span class="hljs-string">&quot;hidden_layer_sizes&quot;</span>: [<span class="hljs-number">16</span>],
+            <span class="hljs-string">&quot;output_size&quot;</span>: <span class="hljs-number">16</span>
+        },
+        prediction_hidden_sizes=[<span class="hljs-number">16</span>],
+        use_modulus_hash=<span class="hljs-literal">True</span>
+
+    )
+    <span class="hljs-keyword">import</span> torch._dynamo
+    torch._dynamo.reset()
+    torch._dynamo.config.verbose = <span class="hljs-literal">True</span>
+    dlrm = DLRM(metadata, parameters)
+    _ = dlrm(dense, sparse)
+
+    <span class="hljs-comment"># dlrm_optim = torch.compile(dlrm, backend=&quot;aot_eager&quot;)</span>
+    dlrm_optim = torch.<span class="hljs-built_in">compile</span>(dlrm, backend=<span class="hljs-string">&quot;inductor&quot;</span>, fullgraph=<span class="hljs-literal">True</span>)
+    <span class="hljs-comment"># logger.info(&quot;Compiled DLRM model: {}&quot;.format(dlrm))</span>
+    start = time.time()
+    prediction = dlrm_optim(dense, sparse)
+    logger.info(<span class="hljs-string">&quot;DLRM prediction size: {}&quot;</span>.<span class="hljs-built_in">format</span>(prediction.size()))
+    logger.info(<span class="hljs-string">&quot;[COMPILED] Time taken for prediction: {}&quot;</span>.<span class="hljs-built_in">format</span>(time.time() - start))
+
+    torch.onnx.export(dlrm, (dense, sparse), <span class="hljs-string">&#x27;./data/dlrm.onnx&#x27;</span>)
+
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    dry_run_with_data()
+</code></pre>
+<p>在 <code>FusedKernels.ipynb</code> 中，主讲人首先以 <code>batch_size=2</code> 逐步执行 <code>DenseArch</code>、<code>SparseArch</code>、<code>DenseSparseInteractionLayer</code> 与 <code>PredictionLayer</code>，验证各层张量形状：</p>
+<ul>
+<li><code>dense</code>：<code>(2, 13)</code> $\to$ <code>dense_out</code>：<code>(2, 16)</code></li>
+<li><code>sparse</code>：<code>(2, 26)</code> $\to$ <code>sparse_out</code>：含 26 个 <code>(2, 16)</code> 张量的列表</li>
+<li><code>ds_out</code>：拼接长度为 $16 + 26 \times 16 = 432$，经 <code>bmm((2, 432, 1), (2, 1, 432))</code> 展平后为 <code>(2, 186624)</code></li>
+<li><code>pred_out</code>：<code>(2, 1)</code>（在 <code>DLRM.forward</code> 末尾经 <code>.squeeze()</code> 变为 <code>(2,)</code>）</li>
+</ul>
+<p>同时导出 ONNX 并在 Netron 中查看完整计算图，直观呈现 26 路稀疏分支与稠密分支汇入交互层与顶层预测塔的拓扑结构：</p>
+<figure class="book-figure"><img src="../assets/images/l018_data_model_graph.png" alt="通过 ONNX 导出并在 Netron 中可视化的 DLRM 完整计算图，上方展示 26 路稀疏 Embedding 查找与稠密 MLP 分支，下方汇入 Concat、BMM 外积交互层及顶层预测 MLP" loading="lazy" /><figcaption>通过 ONNX 导出并在 Netron 中可视化的 DLRM 完整计算图，上方展示 26 路稀疏 Embedding 查找与稠密 MLP 分支，下方汇入 Concat、BMM 外积交互层及顶层预测 MLP</figcaption></figure>
+<h3 id="24-训练脚本与超参数配置modeltrainpy">2.4 训练脚本与超参数配置（<code>model_train.py</code>）</h3>
+<p>讲义使用两套 JSON 超参数配置进行对比实验：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">配置项</th>
+<th style="text-align:left"><code>model_hyperparameters_small.json</code>（小规模初始实验）</th>
+<th style="text-align:left"><code>model_hyperparameters_main.json</code>（对齐论文规模）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>dense_input_feature_size</code></td>
+<td style="text-align:left"><code>13</code></td>
+<td style="text-align:left"><code>13</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>sparse_embedding_sizes</code></td>
+<td style="text-align:left"><code>SPARSE_0..25</code> 均为 <code>16</code></td>
+<td style="text-align:left"><code>SPARSE_0..25</code> 均为 <code>16</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>dense_mlp.hidden_layer_sizes</code></td>
+<td style="text-align:left"><code>[32]</code></td>
+<td style="text-align:left"><code>[512, 256, 64]</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>dense_mlp.output_size</code></td>
+<td style="text-align:left"><code>16</code></td>
+<td style="text-align:left"><code>16</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>prediction_hidden_sizes</code></td>
+<td style="text-align:left"><code>[32]</code></td>
+<td style="text-align:left"><code>[512, 256]</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>batch_size</code> (train / valid)</td>
+<td style="text-align:left"><code>64</code> / <code>64</code></td>
+<td style="text-align:left"><code>128</code> / <code>128</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>batches_per_epoch</code> / <code>num_epochs</code></td>
+<td style="text-align:left"><code>10</code> / <code>1</code></td>
+<td style="text-align:left"><code>10</code> / <code>1</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>learning_rate</code> / <code>device</code></td>
+<td style="text-align:left"><code>0.1</code> / <code>&quot;cuda&quot;</code></td>
+<td style="text-align:left"><code>0.1</code> / <code>&quot;cuda&quot;</code></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>use_modulus_hash</code></td>
+<td style="text-align:left"><code>true</code></td>
+<td style="text-align:left"><code>true</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>完整训练与 PyTorch Profiler 采集脚本 <code>upstream/lecture_018/model_train.py</code> 如下：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> time
+<span class="hljs-keyword">import</span> uuid
+<span class="hljs-keyword">from</span> functools <span class="hljs-keyword">import</span> partial
+
+<span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">from</span> torch <span class="hljs-keyword">import</span> nn
+<span class="hljs-keyword">from</span> torch.utils.data <span class="hljs-keyword">import</span> DataLoader
+<span class="hljs-keyword">from</span> loguru <span class="hljs-keyword">import</span> logger
+<span class="hljs-keyword">import</span> json
+
+<span class="hljs-keyword">from</span> tqdm <span class="hljs-keyword">import</span> tqdm
+
+<span class="hljs-keyword">from</span> criteo_dataset <span class="hljs-keyword">import</span> CriteoParquetDataset
+<span class="hljs-keyword">from</span> model <span class="hljs-keyword">import</span> DLRM, read_metadata, Parameters <span class="hljs-keyword">as</span> ModelParameters
+<span class="hljs-keyword">from</span> torch.profiler <span class="hljs-keyword">import</span> profile
+<span class="hljs-keyword">from</span> torch.utils.tensorboard <span class="hljs-keyword">import</span> SummaryWriter
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">trace_handler</span>(<span class="hljs-params">prof: profile, results_dir: <span class="hljs-built_in">str</span></span>):
+    logger.info(<span class="hljs-string">&quot;\n&quot;</span> + prof.key_averages().table(
+        sort_by=<span class="hljs-string">&quot;self_cuda_time_total&quot;</span>, row_limit=-<span class="hljs-number">1</span>))
+    prof.export_chrome_trace(<span class="hljs-string">f&quot;/<span class="hljs-subst">{results_dir}</span>/test_trace_&quot;</span> + <span class="hljs-built_in">str</span>(uuid.uuid4()) + <span class="hljs-string">&quot;.json&quot;</span>)
+
+
+<span class="hljs-keyword">import</span> click
+
+<span class="hljs-meta">@click.command()</span>
+<span class="hljs-meta">@click.option(<span class="hljs-params"><span class="hljs-string">&#x27;--config&#x27;</span>, default=<span class="hljs-string">&quot;model_hyperparameters_small.json&quot;</span>, <span class="hljs-built_in">help</span>=<span class="hljs-string">&#x27;Model parameters filename&#x27;</span></span>)</span>
+<span class="hljs-meta">@click.option(<span class="hljs-params"><span class="hljs-string">&#x27;--use_torch_compile&#x27;</span>, is_flag=<span class="hljs-literal">True</span>, default=<span class="hljs-literal">False</span>, <span class="hljs-built_in">help</span>=<span class="hljs-string">&#x27;Use torch.compile if set&#x27;</span></span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">main</span>(<span class="hljs-params">config: <span class="hljs-built_in">str</span>, use_torch_compile: <span class="hljs-built_in">bool</span></span>):
+    <span class="hljs-comment"># # The flag below controls whether to allow TF32 on matmul. This flag defaults to False</span>
+    <span class="hljs-comment"># # in PyTorch 1.12 and later.</span>
+    <span class="hljs-comment"># torch.backends.cuda.matmul.allow_tf32 = True</span>
+    <span class="hljs-comment">#</span>
+    <span class="hljs-comment"># # The flag below controls whether to allow TF32 on cuDNN. This flag defaults to True.</span>
+    <span class="hljs-comment"># torch.backends.cudnn.allow_tf32 = True</span>
+
+    <span class="hljs-comment"># Load hyperparameters</span>
+    <span class="hljs-keyword">with</span> <span class="hljs-built_in">open</span>(config, <span class="hljs-string">&#x27;r&#x27;</span>) <span class="hljs-keyword">as</span> f:
+        hyperparameters = json.load(f)
+
+    modifier = config.replace(<span class="hljs-string">&quot;.&quot;</span>, <span class="hljs-string">&quot;&quot;</span>).replace(<span class="hljs-string">&quot;/&quot;</span>, <span class="hljs-string">&quot;&quot;</span>).replace(<span class="hljs-string">&quot;json&quot;</span>, <span class="hljs-string">&quot;&quot;</span>)
+
+    timing_context = {}
+
+    logger.info(<span class="hljs-string">&quot;Hyperparameters: {}&quot;</span>.<span class="hljs-built_in">format</span>(hyperparameters))
+
+    metadata = read_metadata(hyperparameters[<span class="hljs-string">&#x27;metadata_path&#x27;</span>])
+    logger.info(<span class="hljs-string">&quot;Loaded metadata&quot;</span>)
+
+    train_dataset = CriteoParquetDataset(hyperparameters[<span class="hljs-string">&#x27;data_path&#x27;</span>][<span class="hljs-string">&#x27;train&#x27;</span>])
+    valid_dataset = CriteoParquetDataset(hyperparameters[<span class="hljs-string">&#x27;data_path&#x27;</span>][<span class="hljs-string">&#x27;validation&#x27;</span>])
+
+    logger.info(<span class="hljs-string">&quot;Loaded datasets&quot;</span>)
+
+    model_parameters = ModelParameters(
+        dense_input_feature_size=hyperparameters[<span class="hljs-string">&#x27;dense_input_feature_size&#x27;</span>],
+        sparse_embedding_sizes=hyperparameters[<span class="hljs-string">&#x27;sparse_embedding_sizes&#x27;</span>],
+        dense_mlp=hyperparameters[<span class="hljs-string">&#x27;dense_mlp&#x27;</span>],
+        prediction_hidden_sizes=hyperparameters[<span class="hljs-string">&#x27;prediction_hidden_sizes&#x27;</span>],
+        use_modulus_hash=hyperparameters[<span class="hljs-string">&#x27;use_modulus_hash&#x27;</span>],
+    )
+
+    dlrm = DLRM(metadata=metadata,
+                parameters=model_parameters,
+                device=hyperparameters[<span class="hljs-string">&#x27;device&#x27;</span>]).to(hyperparameters[<span class="hljs-string">&#x27;device&#x27;</span>])
+
+    <span class="hljs-keyword">if</span> use_torch_compile:
+        model = torch.<span class="hljs-built_in">compile</span>(dlrm, fullgraph=<span class="hljs-literal">True</span>, mode=<span class="hljs-string">&quot;max-autotune&quot;</span>)
+    <span class="hljs-keyword">else</span>:
+        model = dlrm
+    optimizer = torch.optim.Adam(model.parameters(), lr=hyperparameters[<span class="hljs-string">&#x27;learning_rate&#x27;</span>])
+
+    <span class="hljs-comment"># Binary Cross Entropy loss</span>
+    criterion = nn.BCELoss()
+
+    batch_size_train = hyperparameters[<span class="hljs-string">&#x27;batch_size&#x27;</span>][<span class="hljs-string">&#x27;train&#x27;</span>]
+    batch_size_valid = hyperparameters[<span class="hljs-string">&#x27;batch_size&#x27;</span>][<span class="hljs-string">&#x27;validation&#x27;</span>]
+
+    <span class="hljs-comment"># DataLoader for your dataset</span>
+    train_loader = <span class="hljs-built_in">iter</span>(DataLoader(train_dataset, batch_size=batch_size_train, shuffle=<span class="hljs-literal">True</span>))
+    valid_loader = <span class="hljs-built_in">iter</span>(
+        DataLoader(valid_dataset, batch_size=batch_size_valid, shuffle=<span class="hljs-literal">False</span>))
+
+    _, dense, sparse = <span class="hljs-built_in">next</span>(train_loader)
+    compile_start_time = time.time()
+    _ = model(dense.to(hyperparameters[<span class="hljs-string">&#x27;device&#x27;</span>]), sparse.to(hyperparameters[<span class="hljs-string">&#x27;device&#x27;</span>]))
+    logger.info(<span class="hljs-string">&quot;Compile Time taken: {:.2f}s&quot;</span>.<span class="hljs-built_in">format</span>(time.time() - compile_start_time))
+
+    <span class="hljs-comment"># Number of epochs</span>
+    num_epochs = hyperparameters[<span class="hljs-string">&#x27;num_epochs&#x27;</span>]
+    torch.cuda.empty_cache()
+
+    <span class="hljs-comment"># Initialize the best validation loss to a high value</span>
+    best_valid_loss = <span class="hljs-built_in">float</span>(<span class="hljs-string">&#x27;inf&#x27;</span>)
+
+    start_time_all = time.time()
+
+    writer = SummaryWriter(log_dir=hyperparameters[<span class="hljs-string">&quot;tensorboard_dir&quot;</span>],
+                           flush_secs=<span class="hljs-number">30</span>,
+                           filename_suffix=modifier)
+
+    prof = torch.profiler.profile(
+        activities=[
+            torch.profiler.ProfilerActivity.CPU,
+            torch.profiler.ProfilerActivity.CUDA,
+        ],
+        schedule=torch.profiler.schedule(
+            wait=<span class="hljs-number">1</span>,
+            warmup=<span class="hljs-number">1</span>,
+            active=<span class="hljs-number">3</span>,
+            repeat=<span class="hljs-number">1</span>),
+        <span class="hljs-comment"># on_trace_ready=partial(trace_handler,</span>
+        <span class="hljs-comment">#                        results_dir=&quot;./profiler_logs&quot;),</span>
+        on_trace_ready=torch.profiler.tensorboard_trace_handler(hyperparameters[<span class="hljs-string">&quot;tensorboard_dir&quot;</span>],
+                                                                worker_name=modifier),
+        record_shapes=<span class="hljs-literal">True</span>,
+        profile_memory=<span class="hljs-literal">True</span>,
+        with_stack=<span class="hljs-literal">True</span>
+    )
+    prof.start()
+
+    <span class="hljs-comment"># Training Loop</span>
+    <span class="hljs-keyword">for</span> epoch <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(num_epochs):
+        logger.info(<span class="hljs-string">&quot;Epoch: {}&quot;</span>.<span class="hljs-built_in">format</span>(epoch + <span class="hljs-number">1</span>))
+        start = time.time()
+        <span class="hljs-comment"># Training Phase</span>
+        train_loss = <span class="hljs-number">0</span>
+        correct_predictions = <span class="hljs-number">0</span>
+        total_predictions = <span class="hljs-number">0</span>
+        model.train()
+        <span class="hljs-keyword">for</span> batch_idx <span class="hljs-keyword">in</span> tqdm(<span class="hljs-built_in">range</span>(hyperparameters[<span class="hljs-string">&#x27;batches_per_epoch&#x27;</span>]), ncols=<span class="hljs-number">80</span>):
+            labels, dense, sparse = <span class="hljs-built_in">next</span>(train_loader)
+            labels = labels.to(hyperparameters[<span class="hljs-string">&#x27;device&#x27;</span>])
+            dense = dense.to(hyperparameters[<span class="hljs-string">&#x27;device&#x27;</span>])
+            sparse = sparse.to(hyperparameters[<span class="hljs-string">&#x27;device&#x27;</span>])
+
+            <span class="hljs-comment"># Backward pass and optimization</span>
+            optimizer.zero_grad()
+            outputs = model(dense, sparse)
+            loss = criterion(outputs, labels)
+            <span class="hljs-comment"># logger.info(&quot;Zeroed gradients&quot;)</span>
+            loss.backward()
+            <span class="hljs-comment"># logger.info(&quot;Backward pass done&quot;)</span>
+            optimizer.step()
+            <span class="hljs-comment"># logger.info(&quot;Optimizer step done&quot;)</span>
+
+            <span class="hljs-comment"># logger.info(&quot;--- Backward pass and optimization done&quot;)</span>
+            train_loss = train_loss + (
+                    (loss.item() - train_loss) / (batch_idx + <span class="hljs-number">1</span>))
+            <span class="hljs-comment"># Convert outputs probabilities to predicted class (0 or 1)</span>
+            predicted = torch.sigmoid(outputs).data &gt; <span class="hljs-number">0.5</span>
+            <span class="hljs-comment"># Update total and correct predictions</span>
+            total_predictions += labels.size(<span class="hljs-number">0</span>)
+            correct_predictions += (predicted == labels).<span class="hljs-built_in">sum</span>().item()
+            index = (epoch * hyperparameters[<span class="hljs-string">&#x27;batches_per_epoch&#x27;</span>] + batch_idx) * batch_size_train
+            writer.add_scalar(<span class="hljs-string">&quot;Loss/train&quot;</span>, train_loss, index)
+            writer.add_scalar(<span class="hljs-string">&quot;Accuracy/train&quot;</span>, correct_predictions / total_predictions,
+                              index)
+            <span class="hljs-keyword">for</span> name, t <span class="hljs-keyword">in</span> timing_context.items():
+                writer.add_scalar(<span class="hljs-string">f&quot;TrainingTime/<span class="hljs-subst">{name}</span>&quot;</span>, t, index)
+            prof.step()
+
+        logger.info(<span class="hljs-string">&quot;Train Time taken: {:.2f}s&quot;</span>.<span class="hljs-built_in">format</span>(time.time() - start))
+
+        start = time.time()
+        <span class="hljs-comment"># Validation Phase</span>
+        model.<span class="hljs-built_in">eval</span>()
+        <span class="hljs-keyword">with</span> torch.no_grad():
+            total_predictions = <span class="hljs-number">0</span>
+            correct_predictions = <span class="hljs-number">0</span>
+            valid_loss = <span class="hljs-number">0.0</span>
+            <span class="hljs-keyword">for</span> batch_idx <span class="hljs-keyword">in</span> tqdm(<span class="hljs-built_in">range</span>(hyperparameters[<span class="hljs-string">&#x27;batches_per_epoch&#x27;</span>]), ncols=<span class="hljs-number">80</span>):
+                labels, dense, sparse = <span class="hljs-built_in">next</span>(valid_loader)
+                <span class="hljs-comment"># Move data to the appropriate device</span>
+                labels = labels.to(hyperparameters[<span class="hljs-string">&#x27;device&#x27;</span>])
+                dense = dense.to(hyperparameters[<span class="hljs-string">&#x27;device&#x27;</span>])
+                sparse = sparse.to(hyperparameters[<span class="hljs-string">&#x27;device&#x27;</span>])
+
+                <span class="hljs-comment"># Forward pass</span>
+                outputs = model(dense, sparse)
+                loss = criterion(outputs, labels)
+                valid_loss = valid_loss + (
+                        (loss.item() - valid_loss) / (batch_idx + <span class="hljs-number">1</span>))
+
+                <span class="hljs-comment"># Convert outputs probabilities to predicted class (0 or 1)</span>
+                predicted = torch.sigmoid(outputs).data &gt; <span class="hljs-number">0.5</span>
+                <span class="hljs-comment"># Update total and correct predictions</span>
+                total_predictions += labels.size(<span class="hljs-number">0</span>)
+                correct_predictions += (predicted == labels).<span class="hljs-built_in">sum</span>().item()
+                valid_accuracy = correct_predictions / total_predictions
+                index = (epoch * hyperparameters[<span class="hljs-string">&#x27;batches_per_epoch&#x27;</span>] + batch_idx) * batch_size_valid
+                writer.add_scalar(<span class="hljs-string">&quot;Loss/valid&quot;</span>,
+                                  valid_loss,
+                                  index)
+                writer.add_scalar(<span class="hljs-string">&quot;Accuracy/valid&quot;</span>,
+                                  valid_accuracy,
+                                  index)
+                <span class="hljs-keyword">for</span> name, t <span class="hljs-keyword">in</span> timing_context.items():
+                    writer.add_scalar(<span class="hljs-string">f&quot;ValidationTime/<span class="hljs-subst">{name}</span>&quot;</span>, t,
+                                      index)
+                prof.step()
+
+        logger.info(<span class="hljs-string">&quot;Validation Time taken: {:.2f}s&quot;</span>.<span class="hljs-built_in">format</span>(time.time() - start))
+        logger.info(<span class="hljs-string">&quot;----------------------------------------------&quot;</span>)
+        logger.info(<span class="hljs-string">f&#x27;Epoch [<span class="hljs-subst">{epoch + <span class="hljs-number">1</span>}</span>/<span class="hljs-subst">{num_epochs}</span>], &#x27;</span>
+                    <span class="hljs-string">f&#x27;Train Loss: <span class="hljs-subst">{train_loss:<span class="hljs-number">.4</span>f}</span>, &#x27;</span>
+                    <span class="hljs-string">f&#x27;Valid Loss: <span class="hljs-subst">{valid_loss:<span class="hljs-number">.4</span>f}</span>&#x27;</span>)
+        logger.info(<span class="hljs-string">&quot;----------------------------------------------&quot;</span>)
+
+        <span class="hljs-comment"># If the current validation loss is less than the best validation loss,</span>
+        <span class="hljs-comment"># save the model and update the best validation loss</span>
+        <span class="hljs-keyword">if</span> valid_loss &lt; best_valid_loss:
+            best_valid_loss = valid_loss
+            torch.save(model.state_dict(), hyperparameters[<span class="hljs-string">&#x27;model_path&#x27;</span>])
+            logger.info(<span class="hljs-string">f&#x27;Validation loss decreased. Saving model...&#x27;</span>)
+    prof.stop()
+    writer.flush()
+
+    logger.info(<span class="hljs-string">&quot;Total Time taken: {:.2f}s&quot;</span>.<span class="hljs-built_in">format</span>(time.time() - start_time_all))
+
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&#x27;__main__&#x27;</span>:
+    main()
+</code></pre>
+<hr>
+<h2 id="三性能剖析实战从朴素-indexhash-到向量化-modulushash">三、性能剖析实战：从朴素 <code>index_hash</code> 到向量化 <code>modulus_hash</code></h2>
+<h3 id="31-基线性能朴素-indexhash-实现">3.1 基线性能：朴素 <code>index_hash</code> 实现</h3>
+<p>在小规模模型（每个三角形模块为简单的 2 层 MLP）上运行基线训练命令：</p>
+<pre><code class="hljs language-bash">python model_train.py --config ./model_hyperparameters_small.json
+</code></pre>
+<p>最初的 <code>SparseArch</code> 直接把元数据里的 <code>tokenizer_values</code> 以普通 Python 列表保存，每次 <code>forward</code> 都在循环内构造 CPU 张量并同步拷贝到 GPU：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># mapping loaded as is from the metadata - so a python list</span>
+<span class="hljs-variable language_">self</span>.mapping = [metadata[<span class="hljs-string">f&quot;SPARSE_<span class="hljs-subst">{i}</span>&quot;</span>][<span class="hljs-string">&quot;tokenizer_values&quot;</span>] <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-variable language_">self</span>.num_sparse_features)]
+
+<span class="hljs-comment"># in forward</span>
+tokenizers = torch.tensor(tokenizer_values).reshape(<span class="hljs-number">1</span>, -<span class="hljs-number">1</span>)
+<span class="hljs-keyword">if</span> input_tensor.is_cuda:
+    tokenizers = tokenizers.cuda()
+</code></pre>
+<p>打开 Chrome Trace 观察 3 个激活步（<code>active=3</code>）：总耗时 <strong>220.758 ms</strong>，其中 <code>DLRM_0.forward</code> 占 <strong>132.222 ms</strong>（均值 <strong>44.074 ms/step</strong>），而 <code>SparseArch_0</code> 独占 <strong>130.003 ms</strong>（均值 <strong>43.334 ms/step</strong>，超过前向总时间的 <strong>98%</strong>）。78 次 <code>index_hash</code> 调用（$26 \times 3$）耗时 <strong>121.971 ms</strong>，249 次 <code>aten::to</code> 耗时 <strong>113.831 ms</strong>；此外每步末尾还紧跟着一段显眼的 <code>aten::item</code> $\to$ <code>aten::_local_scalar_dense</code> $\to$ <code>cudaMemcpyAsync</code> 阻塞块。</p>
+<figure class="book-figure"><img src="../assets/images/l018_perf_screenshots_pytorch_profile_initial_index_hash.png" alt="基线朴素 index_hash 的 PyTorch Profiler Chrome Trace：3 步总计 220.758 ms，SparseArch_0 耗时 130.003 ms，且每步末尾出现大块 aten::item / _local_scalar_dense 同步阻塞" loading="lazy" /><figcaption>基线朴素 index_hash 的 PyTorch Profiler Chrome Trace：3 步总计 220.758 ms，SparseArch_0 耗时 130.003 ms，且每步末尾出现大块 aten::item / _local_scalar_dense 同步阻塞</figcaption></figure>
+<p>使用 TensorBoard 启动高层算子分布视图：</p>
+<pre><code class="hljs language-bash">tensorboard --logdir tb_logs --bind_all
+</code></pre>
+<p>在 Operator View 中可以看到：<strong>Host Self Time</strong> 被 <code>aten::copy_</code>（<strong>59.1%</strong>）与 <code>aten::_local_scalar_dense</code>（<strong>34.4%</strong>）完全占据，而真实的 GPU 计算算子几乎看不到踪影。</p>
+<figure class="book-figure"><img src="../assets/images/l018_perf_screenshots_summary_initial_index_hash.png" alt="TensorBoard 初始算子分布图（未开启 CUDA_LAUNCH_BLOCKING）：Host Self Time 中 aten::copy_ 占 59.1%、aten::_local_scalar_dense 占 34.4%" loading="lazy" /><figcaption>TensorBoard 初始算子分布图（未开启 CUDA_LAUNCH_BLOCKING）：Host Self Time 中 aten::copy_ 占 59.1%、aten::_local_scalar_dense 占 34.4%</figcaption></figure>
+<h3 id="32-排查-tensoritem-假性高耗时与-cudalaunchblocking1">3.2 排查 <code>Tensor.item()</code> 假性高耗时与 <code>CUDA_LAUNCH_BLOCKING=1</code></h3>
+<p>为什么 <code>loss.item()</code>（底层调用 <code>aten::_local_scalar_dense</code>）会占用超过三分之一的 Host 时间？（讲义引用了两篇经典 PyTorch 讨论帖：<code>tensor-item-takes-a-lot-of-running-time/16683</code> 与 <code>calling-loss-item-is-very-slow/99774</code>）。</p>
+<p>核心原因是 <strong>CUDA 内核发射默认异步</strong>：CPU 飞快地把前向和反向的所有内核推入 CUDA Stream 队列，直到遇到 <code>loss.item()</code> 需要把 GPU 上的标量值拷回 CPU 时，CPU 线程被迫阻塞等待队列中所有已发射的 GPU 内核全部执行完毕，导致前面所有算子的真实执行时间都被“记账”到了 <code>_local_scalar_dense</code> 头上。</p>
+<p>为了定位真正耗时的算子，主讲人开启同步发射环境变量重新剖析：</p>
+<pre><code class="hljs language-bash">CUDA_LAUNCH_BLOCKING=1 python model_train.py --config ./model_hyperparameters_small.json
+</code></pre>
+<p>重新查看 TensorBoard Operator View：<code>_local_scalar_dense</code> 彻底退出前十，真正的耗时大户浮出水面——<code>aten::copy_</code>（<strong>33.3%</strong>）、<code>aten::eq</code>（<strong>16.2%</strong>）、<code>aten::argmax</code>（<strong>15.4%</strong>），紧随其后的是 Adam 优化器的一系列 <code>aten::_foreach_*</code> 算子。</p>
+<figure class="book-figure"><img src="../assets/images/l018_perf_screenshots_summary_initial_cuda_launch_blocking.png" alt="开启 CUDA_LAUNCH_BLOCKING=1 后的 TensorBoard 算子分布图：_local_scalar_dense 消失，真实瓶颈 aten::copy_（33.3%）、aten::eq（16.2%）与 aten::argmax（15.4%）显露" loading="lazy" /><figcaption>开启 CUDA_LAUNCH_BLOCKING=1 后的 TensorBoard 算子分布图：<em>local_scalar_dense 消失，真实瓶颈 aten::copy</em>（33.3%）、aten::eq（16.2%）与 aten::argmax（15.4%）显露</figcaption></figure>
+<p>放大该 Trace（<code>model_hyperparameters_initial.1714869603606159866.pt.trace.json</code>）中的 <code>_forward_index_hash</code> 区域，可以清晰看到每个 <code>index_hash</code> 调用内部都反复触发 <code>aten::to</code> / <code>cudaMemcpyAsync</code>（从主机拷贝映射表到设备），随后执行 <code>aten::eq</code> 和 <code>aten::argmax</code>：</p>
+<figure class="book-figure"><img src="../assets/images/l018_perf_screenshots_index_hash_profile_1.png" alt="初始 index_hash 实现的局部放大 Chrome Trace：每次调用均包含 aten::to 触发的 cudaMemcpyAsync 拷贝及随后的 eq / argmax 开销" loading="lazy" /><figcaption>初始 index_hash 实现的局部放大 Chrome Trace：每次调用均包含 aten::to 触发的 cudaMemcpyAsync 拷贝及随后的 eq / argmax 开销</figcaption></figure>
+<h3 id="33-优化一预置设备端张量并用-view-替代-reshape">3.3 优化一：预置设备端张量并用 <code>.view()</code> 替代 <code>.reshape()</code></h3>
+<p>将 <code>tokenizer_values</code> 在构造函数中直接创建为目标设备（GPU）上的张量，并在前向中使用零拷贝的 <code>.view()</code> 替代可能触发拷贝的 <code>.reshape()</code>：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># in ctor - Put metadata needed for model directly on the gpu</span>
+<span class="hljs-variable language_">self</span>.mapping = [torch.tensor(metadata[<span class="hljs-string">f&quot;SPARSE_<span class="hljs-subst">{i}</span>&quot;</span>][<span class="hljs-string">&quot;tokenizer_values&quot;</span>], device=device) <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span>
+                <span class="hljs-built_in">range</span>(<span class="hljs-variable language_">self</span>.num_sparse_features)]
+
+<span class="hljs-comment"># in forward - dont use reshape if you can avoid</span>
+tokenizers = tokenizer_values.view(<span class="hljs-number">1</span>, -<span class="hljs-number">1</span>)
+</code></pre>
+<p>重新抓取 Trace（<code>model_hyperparameters_initial.1714870277384855181.pt.trace.json</code>）：<code>aten::to</code> / <code>cudaMemcpyAsync</code> 从 <code>index_hash</code> 中完全消失，但 <code>index_hash</code> 依然占据整个前向的绝大多数时间——因为将形状 <code>(B, 1)</code> 与 <code>(1, cardinality)</code> 做广播相等比较 <code>tensor == tokenizers</code>，再做 <code>argmax</code>，对百万级基数（如 <code>SPARSE_0</code> 基数达 1,234,907）的稀疏特征会实例化巨大的布尔与整型矩阵。</p>
+<figure class="book-figure"><img src="../assets/images/l018_perf_screenshots_improve_index_hash.png" alt="将 mapping 预置到 GPU 并改用 view() 后的 Chrome Trace：Host-to-Device 拷贝已消除，但广播比较 eq 与 argmax 仍主导前向耗时" loading="lazy" /><figcaption>将 mapping 预置到 GPU 并改用 view() 后的 Chrome Trace：Host-to-Device 拷贝已消除，但广播比较 eq 与 argmax 仍主导前向耗时</figcaption></figure>
+<h3 id="34-优化二改用取模哈希modulushash与批量向量化">3.4 优化二：改用取模哈希（<code>modulus_hash</code>）与批量向量化</h3>
+<p>既然查表匹配过于昂贵，主讲人决定简化哈希函数，直接基于特征基数（Cardinality）计算取模哈希（若类别分布不均匀可能存在碰撞，但作为性能基线足够合理）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">modulus_hash</span>(<span class="hljs-params">tensor: torch.Tensor, cardinality: torch.Tensor</span>):
+    <span class="hljs-keyword">return</span> (tensor + <span class="hljs-number">1</span>) % cardinality
+</code></pre>
+<p>首先如果仍在 Python 循环中对 26 个稀疏特征逐列做取模哈希（<code>_forward_bad_modulus_hash</code>），Chrome Trace 中会呈现 26 组密集串行的小内核启动间隙：</p>
+<figure class="book-figure"><img src="../assets/images/l018_perf_screenshots_naive_modulus_hash.png" alt="逐列循环执行的朴素取模哈希（_forward_bad_modulus_hash）Chrome Trace：26 个稀疏特征产生大量串行内核启动开销" loading="lazy" /><figcaption>逐列循环执行的朴素取模哈希（_forward_bad_modulus_hash）Chrome Trace：26 个稀疏特征产生大量串行内核启动开销</figcaption></figure>
+<p>进一步将所有 26 列的基数打包为单个张量 <code>self.cardinality_tensor</code>，在前向中一次性完成广播取模 <code>sparse_hashed = (inputs + 1) % self.cardinality_tensor</code>，再送入各嵌入层（<code>_forward_modulus_hash</code>）。从下方 Trace 的 Slices 统计表可以看到：</p>
+<ul>
+<li><code>DLRM_0</code> 单步前向时间从初始的 <strong>44.074 ms</strong> 暴降至 <strong>3.486 ms</strong>（加速约 <strong>12.6×</strong>）；</li>
+<li><code>SparseArch_0</code> 单步耗时从 <strong>43.334 ms</strong> 降至 <strong>2.093 ms</strong>（加速约 <strong>20.7×</strong>）。</li>
+</ul>
+<figure class="book-figure"><img src="../assets/images/l018_perf_screenshots_optimized_modulus_hash.png" alt="向量化优化后的取模哈希（_forward_modulus_hash）Chrome Trace 与 Slices 耗时表：DLRM_0 前向降至 3.486 ms，SparseArch_0 降至 2.093 ms" loading="lazy" /><figcaption>向量化优化后的取模哈希（_forward_modulus_hash）Chrome Trace 与 Slices 耗时表：DLRM_0 前向降至 3.486 ms，SparseArch_0 降至 2.093 ms</figcaption></figure>
+<hr>
+<h2 id="四torchcompile-编译-dlrm-与-triton-代码生成剖析">四、<code>torch.compile</code> 编译 DLRM 与 Triton 代码生成剖析</h2>
+<h3 id="41-启用-torchcompile-与诊断日志">4.1 启用 <code>torch.compile</code> 与诊断日志</h3>
+<p>在 <code>model_train.py</code> 中通过 <code>--use_torch_compile</code> 启用 <code>torch.compile(dlrm, fullgraph=True, mode=&quot;max-autotune&quot;)</code>，并使用环境变量查看编译重编译、图断（Graph Breaks）与守卫（Guards）详情：</p>
+<pre><code class="hljs language-bash">TORCH_COMPILE_DEBUG_DIR=/home/ksharma/logs \
+TORCH_LOGS=recompiles,+dynamo,inductor,guards,graph_breaks \
+python model.py
+
+CUDA_LAUNCH_BLOCKING=1 python model_train.py
+</code></pre>
+<p>启用 <code>torch.compile</code> 后立刻带来两大系统收益：</p>
+<ol>
+<li><strong>GPU 利用率上升</strong>（内核融合 + CUDA Graph Trees 消除 Python 调度间隙）；</li>
+<li><strong>峰值显存占用下降</strong>（融合消除了大量中间激活张量的物化与缓冲区复用）。</li>
+</ol>
+<p>对比 TensorBoard Memory Profile 截图：编译前峰值已分配显存为 <strong>1835.7 MB</strong>（3 个迭代耗时约 108 ms），且内存曲线剧烈震荡；编译后峰值已分配显存降至 <strong>1426.8 MB</strong>（节省约 <strong>408.9 MB / 22.3%</strong>），3 个迭代缩短至约 92 ms，且内存曲线呈现规整的方波形态。</p>
+<figure class="book-figure"><img src="../assets/images/l018_perf_screenshots_pre_torch_compile_initial.png" alt="开启 torch.compile 前的显存剖析曲线：Peak Memory Usage 为 1835.7 MB，迭代期间存在频繁的中间张量分配与释放抖动" loading="lazy" /><figcaption>开启 torch.compile 前的显存剖析曲线：Peak Memory Usage 为 1835.7 MB，迭代期间存在频繁的中间张量分配与释放抖动</figcaption></figure>
+<figure class="book-figure"><img src="../assets/images/l018_perf_screenshots_post_torch_compile_initial.png" alt="开启 torch.compile 后的显存剖析曲线：Peak Memory Usage 降至 1426.8 MB（下降 22.3%），且 3 个迭代总时长由 ~108 ms 缩短至 ~92 ms" loading="lazy" /><figcaption>开启 torch.compile 后的显存剖析曲线：Peak Memory Usage 降至 1426.8 MB（下降 22.3%），且 3 个迭代总时长由 ~108 ms 缩短至 ~92 ms</figcaption></figure>
+<p>查看编译后的 Chrome Trace，可以看到整个前向调用栈被收纳进 <code>Torch-Compiled Region</code> $\to$ <code>torch/_dynamo/eval_frame.py</code> $\to$ <code>aot_autograd.py</code> $\to$ <code>torch/_inductor/codecache.py</code> $\to$ <code>cudagraph_trees.py: deferred_cudagraphify</code> $\to$ <code>cudaGraphLaunch</code>：</p>
+<figure class="book-figure"><img src="../assets/images/l018_perf_screenshots_pytorch_profile_torch_compile.png" alt="启用 torch.compile 后的 PyTorch Profiler Chrome Trace：完整展示 TorchDynamo、AOTAutograd、TorchInductor 与 CUDA Graph Trees 的运行时调度栈" loading="lazy" /><figcaption>启用 torch.compile 后的 PyTorch Profiler Chrome Trace：完整展示 TorchDynamo、AOTAutograd、TorchInductor 与 CUDA Graph Trees 的运行时调度栈</figcaption></figure>
+<p>放大到底层 CUDA Stream（<code>stream 7</code>）视图，能够直接观察到由 TorchInductor 自动编译并调度的定制化 Triton 融合内核（如 <code>triton__0d1d2de</code>、<code>triton__0d1d2d3de</code>）：</p>
+<figure class="book-figure"><img src="../assets/images/l018_perf_screenshots_torch_compile_triton_kernels.png" alt="CUDA Stream 7 上调度的 TorchInductor 自动生成 Triton 内核（triton__0d1d2de 与 triton__0d1d2d3de）的 Chrome Trace 局部放大图" loading="lazy" /><figcaption>CUDA Stream 7 上调度的 TorchInductor 自动生成 Triton 内核（triton__0d1d2de 与 triton__0d1d2d3de）的 Chrome Trace 局部放大图</figcaption></figure>
+<h3 id="42-扩展至标准-dlrm-复杂度modelhyperparametersmainjson">4.2 扩展至标准 DLRM 复杂度（<code>model_hyperparameters_main.json</code>）</h3>
+<p>参照 Meta 官方 DLRM 博客的 Kaggle 基准命令：</p>
+<pre><code class="hljs language-shell">python dlrm_s_pytorch.py \
+  --arch-sparse-feature-size=16 \
+  --arch-mlp-bot=&quot;13-512-256-64-16&quot; \
+  --arch-mlp-top=&quot;512-256-1&quot; \
+  --data-generation=dataset --data-set=kaggle \
+  --processed-data-file=./input/kaggle_processed.npz \
+  --loss-function=bce --round-targets=True \
+  --learning-rate=0.1 --mini-batch-size=128 \
+  --print-freq=1024 --print-time
+</code></pre>
+<p>切换至 <code>model_hyperparameters_main.json</code>（<code>dense_mlp=[512, 256, 64] -&gt; 16</code>，<code>prediction_hidden_sizes=[512, 256] -&gt; 1</code>，<code>batch_size=128</code>）后：</p>
+<ul>
+<li><strong>Eager 模式下</strong>：瓶颈发生显著转移——<code>SparseArch_0</code> 不再是最大头，取而代之的是 <strong><code>PredictionLayer_0</code></strong>（内部的 <code>MLP_1</code> 独占 <strong>6.555 ms</strong>），其中第一层全连接 <code>Linear_4</code>（输入维度 $432^2 = 186,624$，输出维度 $512$，单层参数矩阵高达 $186,624 \times 512 \approx 95.5\text{M}$ FP32 参数、约 <strong>382 MB</strong>）通过 <code>aten::addmm</code> 主导了几乎整个前向时间。</li>
+</ul>
+<figure class="book-figure"><img src="../assets/images/l018_perf_screenshots_full_model_eager_view.png" alt="完整规模 DLRM 的 Eager 模式 Chrome Trace：瓶颈从 SparseArch_0 转移至 PredictionLayer_0（MLP_1 耗时 6.555 ms），由第一层 Linear_4 的 aten::addmm 主导" loading="lazy" /><figcaption>完整规模 DLRM 的 Eager 模式 Chrome Trace：瓶颈从 SparseArch_0 转移至 PredictionLayer_0（MLP_1 耗时 6.555 ms），由第一层 Linear_4 的 aten::addmm 主导</figcaption></figure>
+<ul>
+<li><strong><code>torch.compile</code> 模式下</strong>：整个模型（包含 Bottom MLP、26 路融合 Embedding+Concat、BMM 交互层与 Top MLP）统一由 Inductor 编译为 CUDA Graph Tree，以单次 <code>cudaGraphLaunch</code> 驱动整张图的高效执行。</li>
+</ul>
+<figure class="book-figure"><img src="../assets/images/l018_perf_screenshots_full_model_torch_compiled.png" alt="完整规模 DLRM 的 torch.compile 模式 Chrome Trace：整张前向图由 TorchInductor 与 CUDA Graph Trees 编译重放" loading="lazy" /><figcaption>完整规模 DLRM 的 torch.compile 模式 Chrome Trace：整张前向图由 TorchInductor 与 CUDA Graph Trees 编译重放</figcaption></figure>
+<h3 id="43-导出并逐行审阅-inductor-生成的-triton-代码">4.3 导出并逐行审阅 Inductor 生成的 Triton 代码</h3>
+<p>使用 <code>TORCH_LOGS=output_code</code> 即可打印并定位 TorchInductor 生成的完整 Python/Triton 产物路径（日志中会出现 <code>torch._inductor.graph.__output_code: [INFO] Output code written to: ...</code>）：</p>
+<pre><code class="hljs language-bash">TORCH_LOGS=output_code CUDA_LAUNCH_BLOCKING=1 \
+python model_train.py --config ./model_hyperparameters_main.json --use_torch_compile
+</code></pre>
+<p>上游目录 <code>output_triton_code/cckis7cug7ngijticnexckn3x3ccj6iowkr2tfbm4icqvkk24uud.py</code>（全长 1654 行）完整保存了主讲人运行完整 DLRM 得到的生成代码。其中包含四大类融合内核与关键的 <code>reinterpret_tensor</code> 内存别名技巧（参考 PyTorch 源码 <code>torch/csrc/inductor/inductor_ops.cpp#L54</code>）：</p>
+<ol>
+<li><strong><code>fused_relu</code>（<code>triton_poi_fused_relu_0/1/2</code>）</strong>：将 <code>nn.Linear</code> 拆分为 <code>extern_kernels.mm</code>（无偏置 GEMM）+ 原地（in-place）融合 <code>bias add + ReLU</code> 内核，且相同尺寸的层（如 Bottom MLP 与 Top MLP 中同为 <code>128x512</code> 和 <code>128x256</code> 的层）<strong>复用了同一个 Triton 内核</strong>；</li>
+<li><strong><code>fused_cat</code>（<code>triton_poi_fused_cat_3</code>）</strong>：将稠密塔输出 <code>(128, 16)</code> 按步长 <code>432</code> 直接写入预分配的大缓冲区 <code>buf34</code>（形状 <code>(128, 432)</code>）的前 16 列；</li>
+<li><strong><code>fused_embedding</code>（<code>triton_poi_fused_embedding_4..29</code>）</strong>：把取模哈希 <code>(tensor + 1) % cardinality</code>、Python 负数取模修正、越界检查 <code>tl.device_assert</code>、Embedding 查表以及最终 <code>torch.cat</code> 的跨步写回（<code>out_ptr0 + (x0 + 432*x1)</code>）<strong>全部融合进单个内核</strong>，完全消除了中间 <code>sparse_hashed</code> 张量与独立 <code>cat</code> 拷贝！</li>
+<li><strong><code>fused_sigmoid_squeeze</code>（<code>triton_poi_fused_sigmoid_squeeze_30</code>）</strong>：原地融合最后一层偏置加、Sigmoid 与 Squeeze。</li>
+</ol>
+<p>以下摘录该生成文件中最具代表性的内核定义与主调度函数 <code>call(args)</code> 的关键片段：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># 1. 融合 Bias Add + ReLU 内核（原地复写 in_out_ptr0）</span>
+<span class="hljs-comment"># Source Nodes: [l__self___dense_layer_mlp_fc_layers_1], Original ATen: [aten.relu]</span>
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">triton_</span>(<span class="hljs-params">in_out_ptr0, in_ptr0, xnumel, XBLOCK : tl.constexpr</span>):
+    xnumel = <span class="hljs-number">65536</span>
+    xoffset = tl.program_id(<span class="hljs-number">0</span>) * XBLOCK
+    xindex = xoffset + tl.arange(<span class="hljs-number">0</span>, XBLOCK)[:]
+    xmask = xindex &lt; xnumel
+    x2 = xindex
+    x0 = xindex % <span class="hljs-number">512</span>
+    tmp0 = tl.load(in_out_ptr0 + (x2), <span class="hljs-literal">None</span>)
+    tmp1 = tl.load(in_ptr0 + (x0), <span class="hljs-literal">None</span>, eviction_policy=<span class="hljs-string">&#x27;evict_last&#x27;</span>)
+    tmp2 = tmp0 + tmp1
+    tmp3 = triton_helpers.maximum(<span class="hljs-number">0</span>, tmp2)
+    tl.store(in_out_ptr0 + (x2), tmp3, <span class="hljs-literal">None</span>)
+
+<span class="hljs-comment"># 2. 融合 Modulus Hash + Embedding Lookup + Strided Cat Write 内核（以特征 0 为例，基数 1234907）</span>
+<span class="hljs-comment"># Source Nodes: [embeddings], Original ATen: [aten.embedding]</span>
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">triton_</span>(<span class="hljs-params">in_ptr0, in_ptr1, in_ptr2, out_ptr0, xnumel, XBLOCK : tl.constexpr</span>):
+    xnumel = <span class="hljs-number">2048</span>
+    xoffset = tl.program_id(<span class="hljs-number">0</span>) * XBLOCK
+    xindex = xoffset + tl.arange(<span class="hljs-number">0</span>, XBLOCK)[:]
+    xmask = xindex &lt; xnumel
+    x1 = (xindex // <span class="hljs-number">16</span>)
+    x0 = xindex % <span class="hljs-number">16</span>
+    tmp0 = tl.load(in_ptr0 + (<span class="hljs-number">26</span>*x1), <span class="hljs-literal">None</span>, eviction_policy=<span class="hljs-string">&#x27;evict_last&#x27;</span>)
+    tmp3 = tl.load(in_ptr1 + (<span class="hljs-number">0</span>))
+    tmp4 = tl.broadcast_to(tmp3, [XBLOCK])
+    tmp1 = tl.full([<span class="hljs-number">1</span>], <span class="hljs-number">1</span>, tl.int64)
+    tmp2 = tmp0 + tmp1
+    tmp5 = tmp2 % tmp4
+    tmp6 = tmp5 + tmp4
+    tmp7 = tl.where(((tmp5 != <span class="hljs-number">0</span>) &amp; ((tmp5 &lt; <span class="hljs-number">0</span>) != (tmp4 &lt; <span class="hljs-number">0</span>))), tmp6, tmp5)
+    tmp8 = tmp7 + <span class="hljs-number">1234907</span>
+    tmp9 = tmp7 &lt; <span class="hljs-number">0</span>
+    tmp10 = tl.where(tmp9, tmp8, tmp7)
+    tl.device_assert((<span class="hljs-number">0</span> &lt;= tmp10) &amp; (tmp10 &lt; <span class="hljs-number">1234907</span>), <span class="hljs-string">&quot;index out of bounds: 0 &lt;= tmp10 &lt; 1234907&quot;</span>)
+    tmp11 = tl.load(in_ptr2 + (x0 + (<span class="hljs-number">16</span>*tmp10)), <span class="hljs-literal">None</span>)
+    tl.store(out_ptr0 + (x0 + (<span class="hljs-number">432</span>*x1)), tmp11, <span class="hljs-literal">None</span>)
+
+<span class="hljs-comment"># 3. 融合 Bias Add + Sigmoid + Squeeze 内核</span>
+<span class="hljs-comment"># Source Nodes: [result], Original ATen: [aten.sigmoid, aten.squeeze]</span>
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">triton_</span>(<span class="hljs-params">in_out_ptr0, in_ptr0, xnumel, XBLOCK : tl.constexpr</span>):
+    xnumel = <span class="hljs-number">128</span>
+    xoffset = tl.program_id(<span class="hljs-number">0</span>) * XBLOCK
+    xindex = xoffset + tl.arange(<span class="hljs-number">0</span>, XBLOCK)[:]
+    xmask = xindex &lt; xnumel
+    x0 = xindex
+    tmp0 = tl.load(in_out_ptr0 + (x0), xmask)
+    tmp1 = tl.load(in_ptr0 + (<span class="hljs-number">0</span>))
+    tmp2 = tl.broadcast_to(tmp1, [XBLOCK])
+    tmp3 = tmp0 + tmp2
+    tmp4 = tl.sigmoid(tmp3)
+    tl.store(in_out_ptr0 + (x0), tmp4, xmask)
+</code></pre>
+<p>在生成文件的 <code>call(args)</code> 中，Inductor 通过 <code>reinterpret_tensor</code> 对同一块连续显存 <code>buf34</code>（<code>(128, 432)</code>）切分出 27 个别名视图（偏移分别为 <code>0, 16, 32, ..., 416</code>，步长为 <code>(432, 1)</code>），并复用了先前已释放的 <code>buf1</code>（<code>(128, 512)</code>）与 <code>buf3</code>（<code>(128, 256)</code>）供顶层预测 MLP 使用：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># 零拷贝内存规划与别名切片（摘自 output_triton_code/...py L1430-L1599）</span>
+buf34 = empty((<span class="hljs-number">128</span>, <span class="hljs-number">432</span>), device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float32)
+buf7 = reinterpret_tensor(buf34, (<span class="hljs-number">128</span>, <span class="hljs-number">16</span>), (<span class="hljs-number">432</span>, <span class="hljs-number">1</span>), <span class="hljs-number">0</span>)   <span class="hljs-comment"># alias for dense_out</span>
+triton_poi_fused_cat_3.run(buf6, buf7, <span class="hljs-number">2048</span>, grid=grid(<span class="hljs-number">2048</span>), stream=stream0)
+buf8 = reinterpret_tensor(buf34, (<span class="hljs-number">128</span>, <span class="hljs-number">16</span>), (<span class="hljs-number">432</span>, <span class="hljs-number">1</span>), <span class="hljs-number">16</span>)  <span class="hljs-comment"># alias for SPARSE_0</span>
+triton_poi_fused_embedding_4.run(arg42_1, arg40_1, arg8_1, buf8, <span class="hljs-number">2048</span>, grid=grid(<span class="hljs-number">2048</span>), stream=stream0)
+<span class="hljs-comment"># ... buf9..buf33 依次写入偏移 32..416 ...</span>
+buf35 = empty((<span class="hljs-number">128</span>, <span class="hljs-number">432</span>, <span class="hljs-number">432</span>), device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float32)
+extern_kernels.bmm(
+    reinterpret_tensor(buf34, (<span class="hljs-number">128</span>, <span class="hljs-number">432</span>, <span class="hljs-number">1</span>), (<span class="hljs-number">432</span>, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>), <span class="hljs-number">0</span>),
+    reinterpret_tensor(buf34, (<span class="hljs-number">128</span>, <span class="hljs-number">1</span>, <span class="hljs-number">432</span>), (<span class="hljs-number">432</span>, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>), <span class="hljs-number">0</span>),
+    out=buf35
+)
+<span class="hljs-keyword">del</span> buf34
+buf36 = buf1; <span class="hljs-keyword">del</span> buf1  <span class="hljs-comment"># 复用 Bottom MLP 第一层的 (128, 512) 缓冲区！</span>
+extern_kernels.mm(
+    reinterpret_tensor(buf35, (<span class="hljs-number">128</span>, <span class="hljs-number">186624</span>), (<span class="hljs-number">186624</span>, <span class="hljs-number">1</span>), <span class="hljs-number">0</span>),
+    reinterpret_tensor(arg34_1, (<span class="hljs-number">186624</span>, <span class="hljs-number">512</span>), (<span class="hljs-number">1</span>, <span class="hljs-number">186624</span>), <span class="hljs-number">0</span>),
+    out=buf36
+)
+<span class="hljs-keyword">del</span> arg34_1; <span class="hljs-keyword">del</span> buf35
+buf37 = buf36; <span class="hljs-keyword">del</span> buf36  <span class="hljs-comment"># 原地复用</span>
+triton_poi_fused_relu_0.run(buf37, arg35_1, <span class="hljs-number">65536</span>, grid=grid(<span class="hljs-number">65536</span>), stream=stream0)
+</code></pre>
+<hr>
+<h2 id="五手写融合内核从-triton-迁移到原生-cuda">五、手写融合内核：从 Triton 迁移到原生 CUDA</h2>
+<p>主讲人的核心观点是：<strong><code>torch.compile</code> 是你学习编写 Triton（乃至 CUDA）内核的最佳伴侣</strong>。通过直接读懂 Inductor 生成的 <code>triton_poi_fused_relu_0</code>，即可快速写出并测试自己的独立融合内核。</p>
+<h3 id="51-手写独立-triton-融合内核kernelstritonpointwiseaddrelufusedpy">5.1 手写独立 Triton 融合内核（<code>kernels/triton_pointwise_add_relu_fused.py</code>）</h3>
+<p>将 Inductor 生成的 <code>triton_poi_fused_relu_0</code> 加上详细注释并独立封装测试（<code>X</code> 为 <code>128 × 512</code> 的 <code>dense @ weights</code> 中间结果，<code>Y</code> 为长度为 <code>512</code> 的一维偏置张量）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> triton
+<span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> triton.language <span class="hljs-keyword">as</span> tl
+<span class="hljs-keyword">from</span> torch._inductor <span class="hljs-keyword">import</span> triton_helpers
+<span class="hljs-keyword">from</span> torch._inductor.triton_heuristics <span class="hljs-keyword">import</span> grid
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">pointwise_add_relu_fusion_512</span>(<span class="hljs-params">in_out_ptr0, in_ptr0, XBLOCK : tl.constexpr</span>):
+    <span class="hljs-comment"># Number of elements in in_out_ptr0 (B X N)</span>
+    xnumel = <span class="hljs-number">65536</span>
+    <span class="hljs-comment"># This program will process inputs that are offset from the initial data.</span>
+    <span class="hljs-comment"># For instance, if you had a strided tensor of 65536 i.e. 128 X 512 and XBLOCK = 512</span>
+    <span class="hljs-comment"># the programs will each access the elements [0:512, 512:1024, ...].</span>
+    xoffset = tl.program_id(<span class="hljs-number">0</span>) * XBLOCK
+    <span class="hljs-comment"># block threads</span>
+    xindex = xoffset + tl.arange(<span class="hljs-number">0</span>, XBLOCK)[:]
+    <span class="hljs-comment"># masks to guard against overflow</span>
+    xmask = xindex &lt; xnumel
+    <span class="hljs-comment"># dense @ weights</span>
+    x2 = xindex
+    <span class="hljs-comment"># bias i.e. 1D tensor with only N elements</span>
+    x0 = xindex % <span class="hljs-number">512</span>
+    tmp0 = tl.load(in_out_ptr0 + (x2), xmask)
+    tmp1 = tl.load(in_ptr0 + (x0), xmask, eviction_policy=<span class="hljs-string">&#x27;evict_last&#x27;</span>)
+    <span class="hljs-comment"># bias + dense @ weights</span>
+    tmp2 = tmp0 + tmp1
+    <span class="hljs-comment"># relu: can also use tl.maximum</span>
+    tmp3 = triton_helpers.maximum(<span class="hljs-number">0</span>, tmp2)
+    tl.store(in_out_ptr0 + (x2), tmp3, <span class="hljs-literal">None</span>)
+
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&#x27;__main__&#x27;</span>:
+    torch.cuda.set_device(<span class="hljs-number">0</span>)  <span class="hljs-comment"># no-op to ensure context</span>
+    X = torch.ones(size=(<span class="hljs-number">128</span>, <span class="hljs-number">512</span>), device=<span class="hljs-string">&#x27;cuda&#x27;</span>)
+    <span class="hljs-built_in">print</span>(X[:<span class="hljs-number">3</span>, :<span class="hljs-number">3</span>])
+    Y = torch.ones(size=(<span class="hljs-number">512</span>,), device=<span class="hljs-string">&#x27;cuda&#x27;</span>)
+    <span class="hljs-built_in">print</span>(Y[:<span class="hljs-number">3</span>])
+    eager_result = torch.maximum(X + Y, torch.tensor(<span class="hljs-number">0.</span>, device=<span class="hljs-string">&#x27;cuda&#x27;</span>))
+    <span class="hljs-built_in">print</span>(eager_result[:<span class="hljs-number">3</span>, :<span class="hljs-number">3</span>])
+    pointwise_add_relu_fusion_512[grid(<span class="hljs-number">65536</span>)](X, Y, <span class="hljs-number">512</span>)
+    <span class="hljs-built_in">print</span>(X)
+    torch.testing.assert_close(X, eager_result, rtol=<span class="hljs-number">1e-4</span>, atol=<span class="hljs-number">1e-4</span>)
+</code></pre>
+<h3 id="52-从-triton-到原生-cuda-c辅助生成与工程化构建">5.2 从 Triton 到原生 CUDA C++（辅助生成与工程化构建）</h3>
+<p>主讲人演示了将带清晰维度与掩码注释的 Triton 内核直接交给 ChatGPT 翻译为 CUDA 内核的流程：</p>
+<figure class="book-figure"><img src="../assets/images/l018_data_chatgpt_input.png" alt="向 ChatGPT 输入提示词，要求根据带有维度与掩码注释的 Triton 内核生成对应的原生 CUDA 内核" loading="lazy" /><figcaption>向 ChatGPT 输入提示词，要求根据带有维度与掩码注释的 Triton 内核生成对应的原生 CUDA 内核</figcaption></figure>
+<p>ChatGPT 原样生成的 CUDA 内核代码如下：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;cuda_fp16.h&gt;</span></span>
+
+<span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">pointwise_add_relu_fusion_512</span><span class="hljs-params">(<span class="hljs-type">float</span>* in_out_ptr0, <span class="hljs-type">const</span> <span class="hljs-type">float</span>* in_ptr0, <span class="hljs-type">const</span> <span class="hljs-type">int</span> XBLOCK)</span> </span>{
+    <span class="hljs-type">const</span> <span class="hljs-type">int</span> xnumel = <span class="hljs-number">65536</span>;
+    <span class="hljs-type">const</span> <span class="hljs-type">int</span> N = <span class="hljs-number">512</span>; <span class="hljs-comment">// Value of N from the Triton kernel</span>
+    <span class="hljs-type">const</span> <span class="hljs-type">int</span> tid = threadIdx.x;
+    <span class="hljs-type">const</span> <span class="hljs-type">int</span> xoffset = blockIdx.x * XBLOCK;
+    <span class="hljs-type">const</span> <span class="hljs-type">int</span> xindex = xoffset + tid;
+    <span class="hljs-type">const</span> <span class="hljs-type">bool</span> xmask = xindex &lt; xnumel;
+    
+    <span class="hljs-keyword">if</span> (xmask) {
+        <span class="hljs-type">int</span> x2 = xindex;
+        <span class="hljs-type">int</span> x0 = xindex % N;
+        
+        <span class="hljs-type">float</span> tmp0 = in_out_ptr0[x2];
+        <span class="hljs-type">float</span> tmp1 = in_ptr0[x0];
+        <span class="hljs-type">float</span> tmp2 = tmp0 + tmp1;
+        <span class="hljs-type">float</span> tmp3 = <span class="hljs-built_in">max</span>(<span class="hljs-number">0.0f</span>, tmp2); <span class="hljs-comment">// ReLU operation</span>
+        
+        in_out_ptr0[x2] = tmp3;
+    }
+}
+</code></pre>
+<p>接着，将其泛化为支持任意 <code>xnumel</code> 与 <code>XBLOCK</code> 的 LibTorch 扩展，并提供两种运行路径。</p>
+<h4>路径 A：使用 CMake + LibTorch 独立编译运行</h4>
+<p>上游 <code>kernels/src/pointwise_add_relu_fused.cuh</code>：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;torch/types.h&gt;</span></span>
+
+<span class="hljs-function">torch::Tensor <span class="hljs-title">add_relu_fusion</span><span class="hljs-params">(torch::Tensor in_out, <span class="hljs-type">const</span> torch::Tensor&amp; in)</span></span>;
+</code></pre>
+<p>上游 <code>kernels/src/pointwise_add_relu_fused.cu</code>：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;iostream&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;cuda.h&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;cuda_runtime.h&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&quot;pointwise_add_relu_fused.cuh&quot;</span></span>
+
+
+<span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">add_relu_fusion_kernel</span><span class="hljs-params">(<span class="hljs-type">float</span>* in_out_ptr0, <span class="hljs-type">const</span> <span class="hljs-type">float</span>* in_ptr0, <span class="hljs-type">const</span> <span class="hljs-type">int</span> xnumel ,<span class="hljs-type">const</span> <span class="hljs-type">int</span> XBLOCK)</span> </span>{
+    <span class="hljs-type">const</span> <span class="hljs-type">int</span> tid = threadIdx.x;
+    <span class="hljs-type">const</span> <span class="hljs-type">int</span> xoffset = blockIdx.x * XBLOCK;
+    <span class="hljs-type">const</span> <span class="hljs-type">int</span> xindex = xoffset + tid;
+    <span class="hljs-type">const</span> <span class="hljs-type">bool</span> xmask = xindex &lt; xnumel;
+
+    <span class="hljs-keyword">if</span> (xmask) {
+        <span class="hljs-type">int</span> x2 = xindex;
+        <span class="hljs-type">int</span> x0 = xindex % XBLOCK;
+        <span class="hljs-type">float</span> tmp0 = in_out_ptr0[x2];
+        <span class="hljs-type">float</span> tmp1 = in_ptr0[x0];
+        <span class="hljs-type">float</span> tmp2 = tmp0 + tmp1;
+        <span class="hljs-type">float</span> tmp3 = <span class="hljs-built_in">max</span>(<span class="hljs-number">0.0f</span>, tmp2); <span class="hljs-comment">// ReLU operation</span>
+
+        in_out_ptr0[x2] = tmp3;
+    }
+}
+
+<span class="hljs-function">torch::Tensor <span class="hljs-title">add_relu_fusion</span><span class="hljs-params">(torch::Tensor in_out, <span class="hljs-type">const</span> torch::Tensor&amp; in)</span> </span>{
+    <span class="hljs-keyword">auto</span> sizes = in_out.<span class="hljs-built_in">sizes</span>();
+    <span class="hljs-keyword">auto</span> XBLOCK = sizes[<span class="hljs-number">1</span>];
+    <span class="hljs-keyword">auto</span> numel = in_out.<span class="hljs-built_in">numel</span>();
+    <span class="hljs-function">dim3 <span class="hljs-title">threadsPerBlock</span><span class="hljs-params">(XBLOCK)</span></span>;
+    <span class="hljs-function">dim3 <span class="hljs-title">numBlocks</span><span class="hljs-params">((numel + XBLOCK - <span class="hljs-number">1</span>) / XBLOCK)</span></span>;
+    add_relu_fusion_kernel&lt;&lt;&lt;numBlocks, threadsPerBlock&gt;&gt;&gt;(in_out.<span class="hljs-built_in">data_ptr</span>&lt;<span class="hljs-type">float</span>&gt;(), in.<span class="hljs-built_in">data_ptr</span>&lt;<span class="hljs-type">float</span>&gt;(), numel, XBLOCK);
+    <span class="hljs-built_in">cudaDeviceSynchronize</span>();
+    <span class="hljs-keyword">return</span> std::<span class="hljs-built_in">move</span>(in_out);
+}
+</code></pre>
+<p>上游 <code>kernels/src/dlrm_kernels_main.cc</code>：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;iostream&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&quot;pointwise_add_relu_fused.cuh&quot;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;torch/torch.h&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;cuda.h&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;cuda_runtime.h&gt;</span></span>
+
+
+<span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">main</span><span class="hljs-params">()</span>
+</span>{
+    torch::<span class="hljs-built_in">manual_seed</span>(<span class="hljs-number">0</span>);
+    std::vector&lt;<span class="hljs-type">int64_t</span>&gt; sizes = {<span class="hljs-number">8</span>, <span class="hljs-number">10</span>};
+    <span class="hljs-keyword">auto</span> x = torch::<span class="hljs-built_in">randn</span>(sizes, torch::kCUDA);
+    <span class="hljs-keyword">auto</span> bias = torch::<span class="hljs-built_in">randn</span>(sizes[<span class="hljs-number">1</span>], torch::kCUDA);
+    std::cout &lt;&lt; <span class="hljs-string">&quot;Tensor x:\n&quot;</span> &lt;&lt; x &lt;&lt; <span class="hljs-string">&#x27;\n&#x27;</span>;
+    std::cout &lt;&lt; <span class="hljs-string">&quot;Tensor y:\n&quot;</span> &lt;&lt; bias &lt;&lt; <span class="hljs-string">&#x27;\n&#x27;</span>;
+    <span class="hljs-keyword">auto</span> expected_result = torch::<span class="hljs-built_in">clamp_min</span>(x + bias, <span class="hljs-number">0.0</span>);
+    std::cout &lt;&lt; <span class="hljs-string">&quot;Expected:\n&quot;</span> &lt;&lt; expected_result &lt;&lt; <span class="hljs-string">&#x27;\n&#x27;</span>;
+    <span class="hljs-keyword">auto</span> result = <span class="hljs-built_in">add_relu_fusion</span>(x, bias);
+    std::cout &lt;&lt; <span class="hljs-string">&quot;Result:\n&quot;</span> &lt;&lt; result &lt;&lt; <span class="hljs-string">&#x27;\n&#x27;</span>;
+    std::cout &lt;&lt; <span class="hljs-string">&quot;All Match: &quot;</span> &lt;&lt; (torch::<span class="hljs-built_in">allclose</span>(expected_result, result) ? <span class="hljs-string">&quot;true&quot;</span> : <span class="hljs-string">&quot;false&quot;</span>) &lt;&lt; <span class="hljs-string">&#x27;\n&#x27;</span>;
+    <span class="hljs-keyword">return</span> <span class="hljs-number">0</span>;
+}
+</code></pre>
+<p>上游 <code>kernels/CMakeLists.txt</code>（支持自动下载 LibTorch 2.2.1+cu121 或检测当前 Conda 环境）：</p>
+<pre><code class="hljs language-cmake"><span class="hljs-keyword">cmake_minimum_required</span>(VERSION <span class="hljs-number">3.20</span>)
+<span class="hljs-keyword">cmake_policy</span>(<span class="hljs-keyword">SET</span> CMP0146 NEW)  <span class="hljs-comment"># Suppress the FindCUDA policy warning</span>
+
+<span class="hljs-keyword">project</span>(dlrm_fused_kernels LANGUAGES CXX CUDA)  <span class="hljs-comment"># Include CUDA in the project</span>
+
+<span class="hljs-keyword">if</span>(<span class="hljs-keyword">NOT</span> <span class="hljs-keyword">DEFINED</span> CMAKE_CUDA_ARCHITECTURES)
+    <span class="hljs-keyword">set</span>(CMAKE_CUDA_ARCHITECTURES <span class="hljs-number">86</span>)
+<span class="hljs-keyword">endif</span>()
+
+<span class="hljs-keyword">file</span>(GLOB cpu_source_files <span class="hljs-string">&quot;${CMAKE_SOURCE_DIR}/src/*.cc&quot;</span>)
+<span class="hljs-keyword">file</span>(GLOB gpu_source_files <span class="hljs-string">&quot;${CMAKE_SOURCE_DIR}/src/*.cu&quot;</span>)
+<span class="hljs-keyword">file</span>(GLOB header_files <span class="hljs-string">&quot;${CMAKE_SOURCE_DIR}/src/*.cuh&quot;</span>)
+
+<span class="hljs-comment"># Set the URL for the PyTorch library</span>
+<span class="hljs-keyword">set</span>(LIBTORCH_URL <span class="hljs-string">&quot;https://download.pytorch.org/libtorch/cu121/libtorch-cxx11-abi-shared-with-deps-2.2.1%2Bcu121.zip&quot;</span>)
+
+<span class="hljs-comment"># Set the download directory and target directory for libtorch</span>
+<span class="hljs-keyword">set</span>(LIBTORCH_ZIP <span class="hljs-string">&quot;${CMAKE_SOURCE_DIR}/third-party/libtorch.zip&quot;</span>)
+<span class="hljs-keyword">set</span>(LIBTORCH_DIR <span class="hljs-string">&quot;${CMAKE_SOURCE_DIR}/third-party/libtorch&quot;</span>)
+
+<span class="hljs-comment"># Download the PyTorch library if not already downloaded</span>
+<span class="hljs-keyword">if</span>(<span class="hljs-keyword">NOT</span> <span class="hljs-keyword">EXISTS</span> <span class="hljs-variable">${LIBTORCH_ZIP}</span>)
+    <span class="hljs-keyword">file</span>(DOWNLOAD <span class="hljs-variable">${LIBTORCH_URL}</span> <span class="hljs-variable">${LIBTORCH_ZIP}</span> SHOW_PROGRESS)
+<span class="hljs-keyword">endif</span>()
+
+<span class="hljs-comment"># Unzip the library if not already unzipped</span>
+<span class="hljs-keyword">if</span>(<span class="hljs-keyword">NOT</span> <span class="hljs-keyword">EXISTS</span> <span class="hljs-variable">${LIBTORCH_DIR}</span>)
+    <span class="hljs-keyword">execute_process</span>(<span class="hljs-keyword">COMMAND</span> <span class="hljs-variable">${CMAKE_COMMAND}</span> -E tar xvf <span class="hljs-variable">${LIBTORCH_ZIP}</span> --strip-components=<span class="hljs-number">1</span> -C <span class="hljs-variable">${LIBTORCH_DIR}</span>)
+<span class="hljs-keyword">endif</span>()
+
+<span class="hljs-comment"># Add the extracted libtorch to the CMake prefix path</span>
+<span class="hljs-keyword">list</span>(APPEND CMAKE_PREFIX_PATH <span class="hljs-variable">${LIBTORCH_DIR}</span>)
+
+<span class="hljs-comment"># Try to automatically detect an active Conda environment</span>
+<span class="hljs-keyword">if</span>(<span class="hljs-keyword">DEFINED</span> ENV{CONDA_PREFIX})
+    <span class="hljs-keyword">message</span>(STATUS <span class="hljs-string">&quot;Detected active Conda environment: $ENV{CONDA_PREFIX}&quot;</span>)
+    <span class="hljs-keyword">list</span>(APPEND CMAKE_PREFIX_PATH $ENV{CONDA_PREFIX})
+<span class="hljs-keyword">else</span>()
+    <span class="hljs-keyword">message</span>(WARNING <span class="hljs-string">&quot;No active Conda environment detected. Please set CONDA_PREFIX_PATH manually.&quot;</span>)
+<span class="hljs-keyword">endif</span>()
+
+<span class="hljs-keyword">find_package</span>(Torch REQUIRED)
+
+<span class="hljs-comment"># Set compilation flags</span>
+<span class="hljs-keyword">set</span>(CMAKE_CXX_FLAGS <span class="hljs-string">&quot;${CMAKE_CXX_FLAGS} ${TORCH_CXX_FLAGS}&quot;</span>)
+
+<span class="hljs-keyword">add_executable</span>(dlrm_kernels_test <span class="hljs-string">&quot;${CMAKE_SOURCE_DIR}/src/dlrm_kernels_main.cc&quot;</span> <span class="hljs-variable">${gpu_source_files}</span>)
+<span class="hljs-keyword">target_link_libraries</span>(dlrm_kernels_test <span class="hljs-string">&quot;${TORCH_LIBRARIES}&quot;</span>)
+
+<span class="hljs-keyword">add_executable</span>(fused_kernels_lora_test <span class="hljs-string">&quot;${CMAKE_SOURCE_DIR}/src/fused_kernels_lora_main.cc&quot;</span> <span class="hljs-variable">${gpu_source_files}</span>)
+<span class="hljs-keyword">target_link_libraries</span>(fused_kernels_lora_test <span class="hljs-string">&quot;${TORCH_LIBRARIES}&quot;</span>)
+</code></pre>
+<p>构建与运行命令：</p>
+<pre><code class="hljs language-bash"><span class="hljs-built_in">mkdir</span> -p kernels/cmake-build-debug &amp;&amp; <span class="hljs-built_in">cd</span> kernels/cmake-build-debug &amp;&amp; cmake .. -G Ninja &amp;&amp; ninja
+./kernels/cmake-build-debug/dlrm_kernels_test
+</code></pre>
+<h4>路径 B：直接在 Python 中通过 <code>torch.utils.cpp_extension.load_inline</code> 即时编译</h4>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">from</span> torch.utils.cpp_extension <span class="hljs-keyword">import</span> load_inline
+
+cuda_code_file = <span class="hljs-string">&quot;./kernels/src/pointwise_add_relu_fused.cu&quot;</span>
+header_code_file = <span class="hljs-string">&quot;./kernels/src/pointwise_add_relu_fused.cuh&quot;</span>
+
+<span class="hljs-keyword">with</span> <span class="hljs-built_in">open</span>(cuda_code_file) <span class="hljs-keyword">as</span> f:
+    cuda_code = <span class="hljs-string">&quot;&quot;</span>.join([line <span class="hljs-keyword">for</span> line <span class="hljs-keyword">in</span> f.readlines() <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> line.startswith(<span class="hljs-string">&quot;#include&quot;</span>)])
+
+<span class="hljs-keyword">with</span> <span class="hljs-built_in">open</span>(header_code_file) <span class="hljs-keyword">as</span> f:
+    header_code = <span class="hljs-string">&quot;&quot;</span>.join([line <span class="hljs-keyword">for</span> line <span class="hljs-keyword">in</span> f.readlines() <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> line.startswith(<span class="hljs-string">&quot;#include&quot;</span>)])
+
+cuda_extension = load_inline(
+    name=<span class="hljs-string">&#x27;kernel_extension&#x27;</span>,
+    cpp_sources=header_code,
+    cuda_sources=cuda_code,
+    functions=[<span class="hljs-string">&quot;add_relu_fusion&quot;</span>],
+    with_cuda=<span class="hljs-literal">True</span>,
+    verbose=<span class="hljs-literal">True</span>,
+    extra_cuda_cflags=[<span class="hljs-string">&quot;-O2&quot;</span>],
+    build_directory=<span class="hljs-string">&#x27;./build&#x27;</span>,
+)
+
+torch.cuda.set_device(<span class="hljs-number">0</span>)
+X = torch.ones(size=(<span class="hljs-number">128</span>, <span class="hljs-number">512</span>), device=<span class="hljs-string">&#x27;cuda&#x27;</span>)
+Y = torch.ones(size=(<span class="hljs-number">512</span>,), device=<span class="hljs-string">&#x27;cuda&#x27;</span>)
+eager_result = torch.maximum(X + Y, torch.tensor(<span class="hljs-number">0.</span>, device=<span class="hljs-string">&#x27;cuda&#x27;</span>))
+cuda_extension.add_relu_fusion(X, Y)
+torch.testing.assert_close(X, eager_result, rtol=<span class="hljs-number">1e-4</span>, atol=<span class="hljs-number">1e-4</span>)
+</code></pre>
+<hr>
+<h2 id="六实战案例lora-simple-mlp-融合内核开发">六、实战案例：LoRA + Simple MLP 融合内核开发</h2>
+<h3 id="61-lora-原理与模型定义loraonsimplemlppy">6.1 LoRA 原理与模型定义（<code>lora_on_simple_mlp.py</code>）</h3>
+<p><strong>LoRA（Low-Rank Adaptation）</strong> 通过在冻结的预训练权重矩阵 $W \in \mathbb{R}^{d_{\text{in}} \times d_{\text{out}}}$ 旁并联低秩分解支路 $\Delta W = A B$（其中 $A \in \mathbb{R}^{d_{\text{in}} \times r}$ 高斯初始化，$B \in \mathbb{R}^{r \times d_{\text{out}}}$ 零初始化，$r \ll \min(d_{\text{in}}, d_{\text{out}})$），以极少量可训练参数实现高效微调：</p>
+<p>\[h = Wx + \alpha \cdot (x A B) + b\]</p>
+<figure class="book-figure"><img src="../assets/images/l018_data_lora.png" alt="LoRA 低秩自适应结构示意图（引自 Hu et al., 2021）：左侧冻结预训练权重矩阵 W，右侧并联降维矩阵 A（高斯初始化）与升维矩阵 B（零初始化），两路输出逐元素相加" loading="lazy" /><figcaption>LoRA 低秩自适应结构示意图（引自 Hu et al., 2021）：左侧冻结预训练权重矩阵 W，右侧并联降维矩阵 A（高斯初始化）与升维矩阵 B（零初始化），两路输出逐元素相加</figcaption></figure>
+<p>上游 <code>upstream/lecture_018/lora_on_simple_mlp.py</code> 构建了一个两层 MLP（<code>16 -&gt; 8 -&gt; ReLU -&gt; 4 -&gt; Sigmoid</code>），并将每一层 <code>nn.Linear</code> 替换为冻结主权重并挂载 <code>rank=5, alpha=0.5</code> 的 <code>LinearWithLoRA</code> 模块，随后用 <code>torch.compile(model, fullgraph=True, mode=&quot;max-autotune&quot;)</code> 编译：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">from</span> functools <span class="hljs-keyword">import</span> partial
+
+<span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> torch.nn <span class="hljs-keyword">as</span> nn
+<span class="hljs-keyword">from</span> loguru <span class="hljs-keyword">import</span> logger
+<span class="hljs-keyword">from</span> torch.nn.utils <span class="hljs-keyword">import</span> parametrize
+
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">LoRALayer</span>(torch.nn.Module):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, in_dim: <span class="hljs-built_in">int</span>, out_dim: <span class="hljs-built_in">int</span>, rank: <span class="hljs-built_in">int</span>, alpha: <span class="hljs-built_in">float</span>, device: <span class="hljs-built_in">str</span></span>):
+        <span class="hljs-built_in">super</span>().__init__()
+        std_dev = <span class="hljs-number">1</span> / torch.sqrt(torch.tensor(rank).<span class="hljs-built_in">float</span>())
+        <span class="hljs-variable language_">self</span>.A = torch.nn.Parameter(torch.randn(in_dim, rank) * std_dev).to(device)
+        <span class="hljs-variable language_">self</span>.B = torch.nn.Parameter(torch.zeros(rank, out_dim)).to(device)
+        <span class="hljs-variable language_">self</span>.alpha = alpha
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, x</span>):
+        <span class="hljs-keyword">return</span> <span class="hljs-variable language_">self</span>.alpha * (x @ <span class="hljs-variable language_">self</span>.A @ <span class="hljs-variable language_">self</span>.B)
+
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">MLP</span>(nn.Module):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, input_size</span>):
+        <span class="hljs-built_in">super</span>(MLP, <span class="hljs-variable language_">self</span>).__init__()
+        <span class="hljs-variable language_">self</span>.layers = nn.Sequential(
+            nn.Linear(input_size, input_size // <span class="hljs-number">2</span>),
+            nn.ReLU(),
+            nn.Linear(input_size // <span class="hljs-number">2</span>, input_size // <span class="hljs-number">4</span>),
+            nn.Sigmoid()
+        )
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, x</span>):
+        <span class="hljs-keyword">return</span> <span class="hljs-variable language_">self</span>.layers(x)
+
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">LinearWithLoRA</span>(torch.nn.Module):
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, linear, rank, alpha, device</span>):
+        <span class="hljs-built_in">super</span>().__init__()
+        <span class="hljs-variable language_">self</span>.linear = linear
+        <span class="hljs-variable language_">self</span>.lora = LoRALayer(
+            linear.in_features, linear.out_features, rank, alpha, device=device
+        )
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, x</span>):
+        <span class="hljs-keyword">return</span> <span class="hljs-variable language_">self</span>.linear(x) + <span class="hljs-variable language_">self</span>.lora(x)
+
+device = <span class="hljs-string">&quot;cuda&quot;</span> <span class="hljs-keyword">if</span> torch.cuda.is_available() <span class="hljs-keyword">else</span> <span class="hljs-string">&quot;cpu&quot;</span>
+assign_lora = partial(LinearWithLoRA, rank=<span class="hljs-number">5</span>, alpha=<span class="hljs-number">0.5</span>, device=device)
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    model = MLP(<span class="hljs-number">16</span>).to(device)
+    logger.info(model.layers[<span class="hljs-number">0</span>])
+    <span class="hljs-keyword">for</span> num_layers <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-built_in">len</span>(model.layers)):
+        <span class="hljs-keyword">if</span> <span class="hljs-built_in">isinstance</span>(model.layers[num_layers], nn.Linear):
+            model.layers[num_layers] = assign_lora(model.layers[num_layers])
+            model.layers[num_layers].linear.requires_grad = <span class="hljs-literal">False</span>
+    logger.info(model.layers[<span class="hljs-number">0</span>])
+    logger.info(model)
+
+    logger.info(model(torch.randn(<span class="hljs-number">7</span>, <span class="hljs-number">16</span>).to(device)))
+    torch.<span class="hljs-built_in">compile</span>(model, fullgraph=<span class="hljs-literal">True</span>, mode=<span class="hljs-string">&quot;max-autotune&quot;</span>)(torch.randn(<span class="hljs-number">7</span>, <span class="hljs-number">16</span>).to(device))
+</code></pre>
+<h3 id="62-torchcompile-生成的-gpu-triton-与-cpu-c-simd-代码">6.2 <code>torch.compile</code> 生成的 GPU Triton 与 CPU C++ SIMD 代码</h3>
+<p>运行以下命令捕获编译产物：</p>
+<pre><code class="hljs language-bash">TORCH_LOGS=output_code CUDA_LAUNCH_BLOCKING=1 python lora_on_simple_mlp.py
+</code></pre>
+<h4>GPU 生成代码（<code>torch_compile_generated_triton.py</code>）</h4>
+<p>TorchInductor 自动把每层的 <strong>偏置加法 + LoRA 缩放乘法（<code>0.5 * xa2</code>）+ 主支路与 LoRA 支路求和 + 激活函数（ReLU / Sigmoid）</strong> 全部融合成单个 Triton 内核（<code>triton_poi_fused_add_mul_relu_0</code> 与 <code>triton_poi_fused_add_mul_sigmoid_1</code>），并采用原地复用（<code>buf3 = buf0; del buf0</code> 与 <code>buf7 = buf4; del buf4</code>）：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Source Nodes: [add, l__self___layers_1, x], Original ATen: [aten.add, aten.mul, aten.relu]</span>
+triton_poi_fused_add_mul_relu_0 = async_compile.triton(<span class="hljs-string">&#x27;triton_&#x27;</span>, <span class="hljs-string">&#x27;&#x27;&#x27;
+import triton
+import triton.language as tl
+from torch._inductor.ir import ReductionHint
+from torch._inductor.ir import TileHint
+from torch._inductor.triton_heuristics import AutotuneHint, pointwise
+from torch._inductor.utils import instance_descriptor
+from torch._inductor import triton_helpers
+
+@pointwise(
+    size_hints=[64], 
+    filename=__file__,
+    triton_meta={&#x27;signature&#x27;: {0: &#x27;*fp32&#x27;, 1: &#x27;*fp32&#x27;, 2: &#x27;*fp32&#x27;, 3: &#x27;i32&#x27;}, &#x27;device&#x27;: 0, &#x27;device_type&#x27;: &#x27;cuda&#x27;, &#x27;constants&#x27;: {}, &#x27;configs&#x27;: [instance_descriptor(divisible_by_16=(0, 1, 2), equal_to_1=(), ids_of_folded_args=(), divisible_by_8=(3,))]},
+    inductor_meta={&#x27;autotune_hints&#x27;: set(), &#x27;kernel_name&#x27;: &#x27;triton_poi_fused_add_mul_relu_0&#x27;, &#x27;mutated_arg_names&#x27;: [&#x27;in_out_ptr0&#x27;]},
+    min_elem_per_thread=0
+)
+@triton.jit
+def triton_(in_out_ptr0, in_ptr0, in_ptr1, xnumel, XBLOCK : tl.constexpr):
+    xnumel = 56
+    xoffset = tl.program_id(0) * XBLOCK
+    xindex = xoffset + tl.arange(0, XBLOCK)[:]
+    xmask = xindex &lt; xnumel
+    x2 = xindex
+    x0 = xindex % 8
+    tmp0 = tl.load(in_out_ptr0 + (x2), xmask)
+    tmp1 = tl.load(in_ptr0 + (x0), xmask, eviction_policy=&#x27;evict_last&#x27;)
+    tmp3 = tl.load(in_ptr1 + (x2), xmask)
+    tmp2 = tmp0 + tmp1
+    tmp4 = 0.5
+    tmp5 = tmp3 * tmp4
+    tmp6 = tmp2 + tmp5
+    tmp7 = triton_helpers.maximum(0, tmp6)
+    tl.store(in_out_ptr0 + (x2), tmp7, xmask)
+&#x27;&#x27;&#x27;</span>)
+
+<span class="hljs-comment"># Source Nodes: [add_1, l__self___layers_3, x_1], Original ATen: [aten.add, aten.mul, aten.sigmoid]</span>
+triton_poi_fused_add_mul_sigmoid_1 = async_compile.triton(<span class="hljs-string">&#x27;triton_&#x27;</span>, <span class="hljs-string">&#x27;&#x27;&#x27;
+import triton
+import triton.language as tl
+from torch._inductor.ir import ReductionHint
+from torch._inductor.ir import TileHint
+from torch._inductor.triton_heuristics import AutotuneHint, pointwise
+from torch._inductor.utils import instance_descriptor
+from torch._inductor import triton_helpers
+
+@pointwise(
+    size_hints=[32], 
+    filename=__file__,
+    triton_meta={&#x27;signature&#x27;: {0: &#x27;*fp32&#x27;, 1: &#x27;*fp32&#x27;, 2: &#x27;*fp32&#x27;, 3: &#x27;i32&#x27;}, &#x27;device&#x27;: 0, &#x27;device_type&#x27;: &#x27;cuda&#x27;, &#x27;constants&#x27;: {}, &#x27;configs&#x27;: [instance_descriptor(divisible_by_16=(0, 1, 2), equal_to_1=(), ids_of_folded_args=(), divisible_by_8=())]},
+    inductor_meta={&#x27;autotune_hints&#x27;: set(), &#x27;kernel_name&#x27;: &#x27;triton_poi_fused_add_mul_sigmoid_1&#x27;, &#x27;mutated_arg_names&#x27;: [&#x27;in_out_ptr0&#x27;]},
+    min_elem_per_thread=0
+)
+@triton.jit
+def triton_(in_out_ptr0, in_ptr0, in_ptr1, xnumel, XBLOCK : tl.constexpr):
+    xnumel = 28
+    xoffset = tl.program_id(0) * XBLOCK
+    xindex = xoffset + tl.arange(0, XBLOCK)[:]
+    xmask = xindex &lt; xnumel
+    x2 = xindex
+    x0 = xindex % 4
+    tmp0 = tl.load(in_out_ptr0 + (x2), xmask)
+    tmp1 = tl.load(in_ptr0 + (x0), xmask, eviction_policy=&#x27;evict_last&#x27;)
+    tmp3 = tl.load(in_ptr1 + (x2), xmask)
+    tmp2 = tmp0 + tmp1
+    tmp4 = 0.5
+    tmp5 = tmp3 * tmp4
+    tmp6 = tmp2 + tmp5
+    tmp7 = tl.sigmoid(tmp6)
+    tl.store(in_out_ptr0 + (x2), tmp7, xmask)
+&#x27;&#x27;&#x27;</span>)
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">call</span>(<span class="hljs-params">args</span>):
+    primals_1, primals_2, primals_3, primals_4, primals_5, primals_6, primals_7, primals_8, primals_9 = args
+    args.clear()
+    <span class="hljs-comment"># primals_1:(8,16), primals_2:(8,), primals_3:(4,8), primals_4:(4,)</span>
+    <span class="hljs-comment"># primals_5:(16,5), primals_6:(5,8), primals_7:(8,5), primals_8:(5,4), primals_9:(7,16)</span>
+    <span class="hljs-keyword">with</span> torch.cuda._DeviceGuard(<span class="hljs-number">0</span>):
+        torch.cuda.set_device(<span class="hljs-number">0</span>) <span class="hljs-comment"># no-op to ensure context</span>
+        buf0 = empty((<span class="hljs-number">7</span>, <span class="hljs-number">8</span>), device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float32)
+        <span class="hljs-comment"># X1 &lt;- X @ W1 [7 X 8]</span>
+        extern_kernels.mm(primals_9, reinterpret_tensor(primals_1, (<span class="hljs-number">16</span>, <span class="hljs-number">8</span>), (<span class="hljs-number">1</span>, <span class="hljs-number">16</span>), <span class="hljs-number">0</span>), out=buf0)
+        <span class="hljs-keyword">del</span> primals_1
+        buf1 = empty((<span class="hljs-number">7</span>, <span class="hljs-number">5</span>), device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float32)
+        <span class="hljs-comment"># xa1 &lt;- X @ A1 [7 X 5]</span>
+        extern_kernels.mm(primals_9, primals_5, out=buf1)
+        <span class="hljs-keyword">del</span> primals_5
+        buf2 = empty((<span class="hljs-number">7</span>, <span class="hljs-number">8</span>), device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float32)
+        <span class="hljs-comment"># xa2 &lt;- xa1 @ B1 [7 X 8] &lt;- 7 X 5 @ 5 X 8</span>
+        extern_kernels.mm(buf1, primals_6, out=buf2)
+        buf3 = buf0; <span class="hljs-keyword">del</span> buf0  <span class="hljs-comment"># reuse</span>
+        stream0 = get_cuda_stream(<span class="hljs-number">0</span>)
+        <span class="hljs-comment"># out1 = relu(X1 + b1 + 0.5 * xa2) [7 X 8]</span>
+        triton_poi_fused_add_mul_relu_0.run(buf3, primals_2, buf2, <span class="hljs-number">56</span>, grid=grid(<span class="hljs-number">56</span>), stream=stream0)
+        <span class="hljs-keyword">del</span> buf2
+        <span class="hljs-keyword">del</span> primals_2
+        buf4 = empty((<span class="hljs-number">7</span>, <span class="hljs-number">4</span>), device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float32)
+        extern_kernels.mm(buf3, reinterpret_tensor(primals_3, (<span class="hljs-number">8</span>, <span class="hljs-number">4</span>), (<span class="hljs-number">1</span>, <span class="hljs-number">8</span>), <span class="hljs-number">0</span>), out=buf4)
+        buf5 = empty((<span class="hljs-number">7</span>, <span class="hljs-number">5</span>), device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float32)
+        extern_kernels.mm(buf3, primals_7, out=buf5)
+        buf6 = empty((<span class="hljs-number">7</span>, <span class="hljs-number">4</span>), device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float32)
+        extern_kernels.mm(buf5, primals_8, out=buf6)
+        buf7 = buf4; <span class="hljs-keyword">del</span> buf4  <span class="hljs-comment"># reuse</span>
+        triton_poi_fused_add_mul_sigmoid_1.run(buf7, primals_4, buf6, <span class="hljs-number">28</span>, grid=grid(<span class="hljs-number">28</span>), stream=stream0)
+        <span class="hljs-keyword">del</span> buf6
+        <span class="hljs-keyword">del</span> primals_4
+        <span class="hljs-keyword">return</span> (buf7, primals_9, buf3, buf7, reinterpret_tensor(buf5, (<span class="hljs-number">5</span>, <span class="hljs-number">7</span>), (<span class="hljs-number">1</span>, <span class="hljs-number">5</span>), <span class="hljs-number">0</span>),
+                reinterpret_tensor(primals_8, (<span class="hljs-number">4</span>, <span class="hljs-number">5</span>), (<span class="hljs-number">1</span>, <span class="hljs-number">4</span>), <span class="hljs-number">0</span>), reinterpret_tensor(primals_7, (<span class="hljs-number">5</span>, <span class="hljs-number">8</span>), (<span class="hljs-number">1</span>, <span class="hljs-number">5</span>), <span class="hljs-number">0</span>),
+                reinterpret_tensor(primals_3, (<span class="hljs-number">4</span>, <span class="hljs-number">8</span>), (<span class="hljs-number">8</span>, <span class="hljs-number">1</span>), <span class="hljs-number">0</span>), reinterpret_tensor(buf1, (<span class="hljs-number">5</span>, <span class="hljs-number">7</span>), (<span class="hljs-number">1</span>, <span class="hljs-number">5</span>), <span class="hljs-number">0</span>),
+                reinterpret_tensor(primals_6, (<span class="hljs-number">8</span>, <span class="hljs-number">5</span>), (<span class="hljs-number">1</span>, <span class="hljs-number">8</span>), <span class="hljs-number">0</span>), )
+</code></pre>
+<h4>CPU 生成代码（<code>torch_compile_generated_cpu.py</code>）</h4>
+<p>若在 CPU 后端编译，TorchInductor 则生成基于 <code>at::vec::Vectorized&lt;float&gt;</code>（AVX2 8-wide 向量化）与 <code>#pragma omp simd</code> 尾部循环的 C++ 融合内核（且 CPU 侧主线性层保持 <code>extern_kernels.addmm</code> 把偏置加融进 GEMM）：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-comment">// cpp_fused_add_mul_relu_0 (xnumel = 56 = 7 * 8)</span>
+<span class="hljs-keyword">extern</span> <span class="hljs-string">&quot;C&quot;</span> <span class="hljs-function"><span class="hljs-type">void</span> <span class="hljs-title">kernel</span><span class="hljs-params">(<span class="hljs-type">float</span>* in_out_ptr0, <span class="hljs-type">const</span> <span class="hljs-type">float</span>* in_ptr0)</span>
+</span>{
+    <span class="hljs-keyword">for</span>(<span class="hljs-type">long</span> x0=<span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-type">long</span>&gt;(<span class="hljs-number">0L</span>); x0&lt;<span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-type">long</span>&gt;(<span class="hljs-number">56L</span>); x0+=<span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-type">long</span>&gt;(<span class="hljs-number">8L</span>))
+    {
+        <span class="hljs-keyword">auto</span> tmp0 = at::vec::Vectorized&lt;<span class="hljs-type">float</span>&gt;::<span class="hljs-built_in">loadu</span>(in_out_ptr0 + <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-type">long</span>&gt;(x0));
+        <span class="hljs-keyword">auto</span> tmp1 = at::vec::Vectorized&lt;<span class="hljs-type">float</span>&gt;::<span class="hljs-built_in">loadu</span>(in_ptr0 + <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-type">long</span>&gt;(x0));
+        <span class="hljs-keyword">auto</span> tmp2 = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-type">float</span>&gt;(<span class="hljs-number">0.5</span>);
+        <span class="hljs-keyword">auto</span> tmp3 = at::vec::<span class="hljs-built_in">Vectorized</span>&lt;<span class="hljs-type">float</span>&gt;(tmp2);
+        <span class="hljs-keyword">auto</span> tmp4 = tmp1 * tmp3;
+        <span class="hljs-keyword">auto</span> tmp5 = tmp0 + tmp4;
+        <span class="hljs-keyword">auto</span> tmp6 = at::vec::<span class="hljs-built_in">clamp_min</span>(tmp5, <span class="hljs-keyword">decltype</span>(tmp5)(<span class="hljs-number">0</span>));
+        tmp6.<span class="hljs-built_in">store</span>(in_out_ptr0 + <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-type">long</span>&gt;(x0));
+    }
+}
+
+<span class="hljs-comment">// cpp_fused_add_mul_sigmoid_1 (xnumel = 28 = 24 向量化主循环 + 4 尾部 SIMD)</span>
+<span class="hljs-keyword">extern</span> <span class="hljs-string">&quot;C&quot;</span> <span class="hljs-function"><span class="hljs-type">void</span> <span class="hljs-title">kernel</span><span class="hljs-params">(<span class="hljs-type">float</span>* in_out_ptr0, <span class="hljs-type">const</span> <span class="hljs-type">float</span>* in_ptr0)</span>
+</span>{
+    <span class="hljs-keyword">for</span>(<span class="hljs-type">long</span> x0=<span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-type">long</span>&gt;(<span class="hljs-number">0L</span>); x0&lt;<span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-type">long</span>&gt;(<span class="hljs-number">24L</span>); x0+=<span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-type">long</span>&gt;(<span class="hljs-number">8L</span>))
+    {
+        <span class="hljs-keyword">auto</span> tmp0 = at::vec::Vectorized&lt;<span class="hljs-type">float</span>&gt;::<span class="hljs-built_in">loadu</span>(in_out_ptr0 + <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-type">long</span>&gt;(x0));
+        <span class="hljs-keyword">auto</span> tmp1 = at::vec::Vectorized&lt;<span class="hljs-type">float</span>&gt;::<span class="hljs-built_in">loadu</span>(in_ptr0 + <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-type">long</span>&gt;(x0));
+        <span class="hljs-keyword">auto</span> tmp2 = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-type">float</span>&gt;(<span class="hljs-number">0.5</span>);
+        <span class="hljs-keyword">auto</span> tmp3 = at::vec::<span class="hljs-built_in">Vectorized</span>&lt;<span class="hljs-type">float</span>&gt;(tmp2);
+        <span class="hljs-keyword">auto</span> tmp4 = tmp1 * tmp3;
+        <span class="hljs-keyword">auto</span> tmp5 = tmp0 + tmp4;
+        <span class="hljs-keyword">auto</span> tmp6 = <span class="hljs-keyword">decltype</span>(tmp5)(<span class="hljs-number">1</span>)/(<span class="hljs-keyword">decltype</span>(tmp5)(<span class="hljs-number">1</span>) + tmp5.<span class="hljs-built_in">neg</span>().<span class="hljs-built_in">exp</span>());
+        tmp6.<span class="hljs-built_in">store</span>(in_out_ptr0 + <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-type">long</span>&gt;(x0));
+    }
+    <span class="hljs-meta">#<span class="hljs-keyword">pragma</span> omp simd simdlen(4)</span>
+    <span class="hljs-keyword">for</span>(<span class="hljs-type">long</span> x0=<span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-type">long</span>&gt;(<span class="hljs-number">24L</span>); x0&lt;<span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-type">long</span>&gt;(<span class="hljs-number">28L</span>); x0+=<span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-type">long</span>&gt;(<span class="hljs-number">1L</span>))
+    {
+        <span class="hljs-keyword">auto</span> tmp0 = in_out_ptr0[<span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-type">long</span>&gt;(x0)];
+        <span class="hljs-keyword">auto</span> tmp1 = in_ptr0[<span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-type">long</span>&gt;(x0)];
+        <span class="hljs-keyword">auto</span> tmp2 = <span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-type">float</span>&gt;(<span class="hljs-number">0.5</span>);
+        <span class="hljs-keyword">auto</span> tmp3 = <span class="hljs-keyword">decltype</span>(tmp1)(tmp1 * tmp2);
+        <span class="hljs-keyword">auto</span> tmp4 = <span class="hljs-keyword">decltype</span>(tmp0)(tmp0 + tmp3);
+        <span class="hljs-keyword">auto</span> tmp5 = <span class="hljs-keyword">decltype</span>(tmp4)(<span class="hljs-number">1</span>) / (<span class="hljs-keyword">decltype</span>(tmp4)(<span class="hljs-number">1</span>) + std::<span class="hljs-built_in">exp</span>(-tmp4));
+        in_out_ptr0[<span class="hljs-keyword">static_cast</span>&lt;<span class="hljs-type">long</span>&gt;(x0)] = tmp5;
+    }
+}
+</code></pre>
+<h3 id="63-手写并泛化-triton-融合内核">6.3 手写并泛化 Triton 融合内核</h3>
+<h4>阶段一：重构 <code>fused_add_mul_relu</code> 与 <code>tl.math.fma</code>（<code>kernels/triton_fused_add_mul_relu.py</code>）</h4>
+<p>先复刻 Inductor 生成的硬编码版本 <code>fused_add_mul_relu</code>，再将其参数化为通用版本 <code>fused_add_mul_relu_cleaner</code>（参数化 <code>num_weights</code> 与 <code>multiplier</code>，并注明可使用 <code>tl.math.fma</code> 融合乘加指令），配合 <code>triton.testing.perf_report</code> 测试有效显存带宽（按每元素读 2 写 1 约 $12\text{ B}$ 计算）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">from</span> typing <span class="hljs-keyword">import</span> <span class="hljs-type">Tuple</span>
+
+<span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> triton
+<span class="hljs-keyword">import</span> triton.language <span class="hljs-keyword">as</span> tl
+
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">fused_add_mul_relu</span>(<span class="hljs-params">in_out_ptr0, in_ptr0, in_ptr1, xnumel, BLOCK_SIZE: tl.constexpr</span>):
+    xoffset = tl.program_id(<span class="hljs-number">0</span>) * BLOCK_SIZE
+    xindex = xoffset + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE)[:]
+    xmask = xindex &lt; xnumel
+    x2 = xindex
+    x0 = xindex % <span class="hljs-number">8</span>
+    tmp0 = tl.load(in_out_ptr0 + (x2), xmask)
+    tmp1 = tl.load(in_ptr0 + (x0), xmask, eviction_policy=<span class="hljs-string">&#x27;evict_last&#x27;</span>)
+    tmp3 = tl.load(in_ptr1 + (x2), xmask)
+    tmp2 = tmp0 + tmp1
+    tmp4 = <span class="hljs-number">0.5</span>
+    tmp5 = tmp3 * tmp4
+    tmp6 = tmp2 + tmp5
+    tmp7 = tl.maximum(<span class="hljs-number">0</span>, tmp6)
+    tl.store(in_out_ptr0 + (x2), tmp7, xmask)
+
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">fused_add_mul_relu_cleaner</span>(<span class="hljs-params">dense_in_out_ptr, scalar_ptr, dense_ptr, num_weights, xnumel, multiplier,
+                               BLOCK_SIZE: tl.constexpr</span>):
+    xoffset = tl.program_id(<span class="hljs-number">0</span>) * BLOCK_SIZE
+    index = xoffset + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE)[:]
+    mask = index &lt; xnumel
+    scalar_index = index % num_weights
+    tmp0 = tl.load(dense_in_out_ptr + index, mask)
+    tmp1 = tl.load(scalar_ptr + scalar_index, mask, eviction_policy=<span class="hljs-string">&#x27;evict_last&#x27;</span>)
+    tmp3 = tl.load(dense_ptr + index, mask)
+    <span class="hljs-comment"># later found that there is a tl.fma function that can be used to do the fused multiply add</span>
+    <span class="hljs-comment"># https://triton-lang.org/main/python-api/generated/triton.language.fma.html#triton.language.fma</span>
+    <span class="hljs-comment"># Option 1</span>
+    ma_result = tl.maximum(<span class="hljs-number">0</span>, multiplier * tmp3 + tmp0 + tmp1)
+    <span class="hljs-comment"># Option 2</span>
+    <span class="hljs-comment"># ma_result = tl.maximum(0, tl.math.fma(multiplier, tmp3, tmp0) + tmp1)</span>
+    tl.store(dense_in_out_ptr + index, ma_result, mask)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">fused_add_mul_relu_torch</span>(<span class="hljs-params">in_out_tensor: torch.Tensor, bias: torch.Tensor, in_tensor: torch.Tensor</span>) -&gt; torch.Tensor:
+    grid = <span class="hljs-keyword">lambda</span> meta: (triton.cdiv(in_out_tensor.numel(), meta[<span class="hljs-string">&#x27;BLOCK_SIZE&#x27;</span>]),)
+    BLOCK_SIZE = <span class="hljs-built_in">min</span>(<span class="hljs-number">1024</span>, in_out_tensor.numel())
+    fused_add_mul_relu[grid](in_out_tensor, bias, in_tensor, in_out_tensor.numel(), BLOCK_SIZE=BLOCK_SIZE)
+    <span class="hljs-keyword">return</span> in_out_tensor
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">fused_add_mul_relu_cleaner_torch</span>(<span class="hljs-params">in_out_tensor: torch.Tensor, bias: torch.Tensor,
+                                     in_tensor: torch.Tensor</span>) -&gt; torch.Tensor:
+    grid = <span class="hljs-keyword">lambda</span> meta: (triton.cdiv(in_out_tensor.numel(), meta[<span class="hljs-string">&#x27;BLOCK_SIZE&#x27;</span>]),)
+    BLOCK_SIZE = <span class="hljs-built_in">min</span>(<span class="hljs-number">1024</span>, in_out_tensor.numel())
+    num_weights = bias.numel()
+    fused_add_mul_relu_cleaner[grid](
+        in_out_tensor, bias, in_tensor, num_weights, in_out_tensor.numel(), multiplier=<span class="hljs-number">0.5</span>, BLOCK_SIZE=BLOCK_SIZE)
+    <span class="hljs-keyword">return</span> in_out_tensor
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">get_inputs</span>(<span class="hljs-params">batch_size: <span class="hljs-built_in">int</span> = <span class="hljs-number">8</span>, weight_size: <span class="hljs-built_in">int</span> = <span class="hljs-number">8</span>, add_manual_seed: <span class="hljs-built_in">bool</span> = <span class="hljs-literal">False</span></span>):
+    <span class="hljs-keyword">if</span> add_manual_seed:
+        torch.manual_seed(<span class="hljs-number">0</span>)
+    dense_size = (batch_size, weight_size)
+    in_out_tensor = torch.randn(dense_size, device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float32)
+    in_tensor = torch.randn(dense_size, device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float32)
+    bias = torch.randn((<span class="hljs-number">1</span>, weight_size), device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float32)
+    <span class="hljs-keyword">return</span> in_out_tensor, in_tensor, bias
+
+
+<span class="hljs-meta">@triton.testing.perf_report(<span class="hljs-params">
+    triton.testing.Benchmark(<span class="hljs-params">
+        x_names=[<span class="hljs-string">&#x27;batch_size&#x27;</span>, <span class="hljs-string">&#x27;weight_size&#x27;</span>],
+        x_vals=[(<span class="hljs-params"><span class="hljs-number">2</span> ** i, <span class="hljs-number">2</span> ** j</span>) <span class="hljs-keyword">for</span> i, j <span class="hljs-keyword">in</span> <span class="hljs-built_in">zip</span>(<span class="hljs-params"><span class="hljs-built_in">range</span>(<span class="hljs-params"><span class="hljs-number">2</span>, <span class="hljs-number">20</span>, <span class="hljs-number">2</span></span>), <span class="hljs-built_in">range</span>(<span class="hljs-params"><span class="hljs-number">2</span>, <span class="hljs-number">11</span>, <span class="hljs-number">1</span></span>)</span>)],
+        x_log=<span class="hljs-literal">True</span>,
+        line_arg=<span class="hljs-string">&#x27;provider&#x27;</span>,
+        line_vals=[<span class="hljs-string">&#x27;torch.compile.generated&#x27;</span>, <span class="hljs-string">&#x27;cleaner&#x27;</span>],
+        line_names=[<span class="hljs-string">&#x27;torch.compile.generated&#x27;</span>, <span class="hljs-string">&#x27;cleaner&#x27;</span>],
+        styles=[(<span class="hljs-params"><span class="hljs-string">&#x27;blue&#x27;</span>, <span class="hljs-string">&#x27;-&#x27;</span></span>), (<span class="hljs-params"><span class="hljs-string">&#x27;green&#x27;</span>, <span class="hljs-string">&#x27;-&#x27;</span></span>)],
+        ylabel=<span class="hljs-string">&#x27;GB/s&#x27;</span>,
+        plot_name=<span class="hljs-string">&#x27;performance&#x27;</span>,
+        args={},
+    </span>)</span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">benchmark</span>(<span class="hljs-params">batch_size, weight_size, provider</span>):
+    in_out_tensor, in_tensor, bias = get_inputs(batch_size=batch_size, weight_size=weight_size, add_manual_seed=<span class="hljs-literal">True</span>)
+    quantiles = [<span class="hljs-number">0.5</span>, <span class="hljs-number">0.2</span>, <span class="hljs-number">0.8</span>]
+    <span class="hljs-keyword">if</span> provider == <span class="hljs-string">&quot;torch.compile.generated&quot;</span>:
+        ms, min_ms, max_ms = triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: fused_add_mul_relu_torch(in_out_tensor, bias, in_tensor),
+                                                     quantiles=quantiles)
+    <span class="hljs-keyword">if</span> provider == <span class="hljs-string">&quot;cleaner&quot;</span>:
+        ms, min_ms, max_ms = triton.testing.do_bench(
+            <span class="hljs-keyword">lambda</span>: fused_add_mul_relu_cleaner_torch(in_out_tensor, bias, in_tensor), quantiles=quantiles)
+    gbps = <span class="hljs-keyword">lambda</span> ms: <span class="hljs-number">12</span> * (batch_size * weight_size) / ms * <span class="hljs-number">1e-6</span>
+    <span class="hljs-keyword">return</span> gbps(ms), gbps(max_ms), gbps(min_ms)
+</code></pre>
+<h4>阶段二：通过 <code>tl.constexpr</code> 合并不同激活函数（<code>kernels/triton_fused_add_mul_activation.py</code>）</h4>
+<p>注意到 <code>triton_poi_fused_add_mul_relu_0</code> 与 <code>triton_poi_fused_add_mul_sigmoid_1</code> 仅在末尾激活函数处不同，利用 Triton 编译期常量 <code>activation: tl.constexpr</code> 可将两套内核合二为一，并在基准脚本中同时对比 <strong>手写 Triton</strong>、<strong>Eager PyTorch</strong> 与 <strong>TorchScript（<code>torch.jit.script</code>）</strong> 三者的带宽表现：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> triton
+<span class="hljs-keyword">import</span> triton.language <span class="hljs-keyword">as</span> tl
+
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">fused_add_mul_activation_kernel</span>(<span class="hljs-params">x_ptr, bias_ptr, in_ptr,
+                                    num_weights: tl.constexpr,
+                                    xnumel: tl.constexpr,
+                                    multiplier: tl.constexpr,
+                                    activation: tl.constexpr,
+                                    BLOCK_SIZE: tl.constexpr</span>):
+    xoffset = tl.program_id(<span class="hljs-number">0</span>) * BLOCK_SIZE
+    index = xoffset + tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE)[:]
+    mask = index &lt; xnumel
+    bias_index = index % num_weights
+    tmp0 = tl.load(x_ptr + index, mask)
+    tmp1 = tl.load(bias_ptr + bias_index, mask, eviction_policy=<span class="hljs-string">&#x27;evict_last&#x27;</span>)
+    tmp3 = tl.load(in_ptr + index, mask)
+    activ_input = multiplier * tmp3 + tmp0 + tmp1
+    <span class="hljs-keyword">if</span> activation == <span class="hljs-string">&quot;sigmoid&quot;</span>:
+        ma_result = tl.sigmoid(activ_input)
+        <span class="hljs-comment"># option 2 - calculate sigmoid using exp</span>
+        <span class="hljs-comment"># ma_result = 1.0 / (1.0 + tl.exp(-sigmoid_input))</span>
+        <span class="hljs-comment"># option 3: fast sigmoid - inaccurate but faster</span>
+        <span class="hljs-comment"># ma_result = 1.0 / (1.0 + tl.abs(sigmoid_input))</span>
+    <span class="hljs-keyword">elif</span> activation == <span class="hljs-string">&quot;relu&quot;</span>:
+        ma_result = tl.maximum(<span class="hljs-number">0</span>, activ_input)
+
+    tl.store(x_ptr + index, ma_result, mask)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">fused_add_mul_activation_torch</span>(<span class="hljs-params">in_out_tensor: torch.Tensor, bias: torch.Tensor,
+                                   in_tensor: torch.Tensor</span>) -&gt; torch.Tensor:
+    grid = <span class="hljs-keyword">lambda</span> meta: (triton.cdiv(in_out_tensor.numel(), meta[<span class="hljs-string">&#x27;BLOCK_SIZE&#x27;</span>]),)
+    BLOCK_SIZE = <span class="hljs-built_in">min</span>(<span class="hljs-number">2048</span>, in_out_tensor.numel())
+    fused_add_mul_activation_kernel[grid](in_out_tensor, bias, in_tensor,
+                                          bias.numel(),
+                                          in_out_tensor.numel(),
+                                          multiplier=<span class="hljs-number">0.5</span>,
+                                          activation=<span class="hljs-string">&quot;sigmoid&quot;</span>,
+                                          BLOCK_SIZE=BLOCK_SIZE)
+    <span class="hljs-keyword">return</span> in_out_tensor
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">add_mul_activation_torch</span>(<span class="hljs-params">in_out_tensor: torch.Tensor, bias: torch.Tensor, in_tensor: torch.Tensor</span>) -&gt; torch.Tensor:
+    <span class="hljs-keyword">return</span> torch.sigmoid(in_out_tensor + <span class="hljs-number">0.5</span> * in_tensor + bias)
+
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">get_inputs</span>(<span class="hljs-params">batch_size: <span class="hljs-built_in">int</span> = <span class="hljs-number">8</span>, weight_size: <span class="hljs-built_in">int</span> = <span class="hljs-number">8</span>, add_manual_seed: <span class="hljs-built_in">bool</span> = <span class="hljs-literal">False</span></span>):
+    <span class="hljs-keyword">if</span> add_manual_seed:
+        torch.manual_seed(<span class="hljs-number">0</span>)
+    dense_size = (batch_size, weight_size)
+    in_out_tensor = torch.randn(dense_size, device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float32)
+    in_tensor = torch.randn(dense_size, device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float32)
+    bias = torch.randn((<span class="hljs-number">1</span>, weight_size), device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float32)
+    <span class="hljs-keyword">return</span> in_out_tensor, in_tensor, bias
+
+
+add_mul_activation_torch_scripted = torch.jit.script(add_mul_activation_torch, example_inputs=[get_inputs()])
+
+
+<span class="hljs-meta">@triton.testing.perf_report(<span class="hljs-params">
+    triton.testing.Benchmark(<span class="hljs-params">
+        x_names=[<span class="hljs-string">&#x27;batch_size&#x27;</span>, <span class="hljs-string">&#x27;weight_size&#x27;</span>],
+        x_vals=[(<span class="hljs-params"><span class="hljs-number">2</span> ** i, <span class="hljs-number">2</span> ** j</span>) <span class="hljs-keyword">for</span> i, j <span class="hljs-keyword">in</span> <span class="hljs-built_in">zip</span>(<span class="hljs-params"><span class="hljs-built_in">range</span>(<span class="hljs-params"><span class="hljs-number">2</span>, <span class="hljs-number">18</span>, <span class="hljs-number">2</span></span>), <span class="hljs-built_in">range</span>(<span class="hljs-params"><span class="hljs-number">2</span>, <span class="hljs-number">10</span>, <span class="hljs-number">1</span></span>)</span>)],
+        x_log=<span class="hljs-literal">True</span>,
+        line_arg=<span class="hljs-string">&#x27;provider&#x27;</span>,
+        line_vals=[<span class="hljs-string">&#x27;triton&#x27;</span>, <span class="hljs-string">&#x27;torch&#x27;</span>, <span class="hljs-string">&#x27;torch_scripted&#x27;</span>],
+        line_names=[<span class="hljs-string">&#x27;triton&#x27;</span>, <span class="hljs-string">&#x27;torch&#x27;</span>, <span class="hljs-string">&#x27;torch_scripted&#x27;</span>],
+        styles=[(<span class="hljs-params"><span class="hljs-string">&#x27;blue&#x27;</span>, <span class="hljs-string">&#x27;-&#x27;</span></span>), (<span class="hljs-params"><span class="hljs-string">&#x27;green&#x27;</span>, <span class="hljs-string">&#x27;:&#x27;</span></span>), (<span class="hljs-params"><span class="hljs-string">&quot;red&quot;</span>, <span class="hljs-string">&#x27;-.&#x27;</span></span>)],
+        ylabel=<span class="hljs-string">&#x27;GB/s&#x27;</span>,
+        plot_name=<span class="hljs-string">&#x27;performance&#x27;</span>,
+        args={},
+    </span>)</span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">benchmark</span>(<span class="hljs-params">batch_size, weight_size, provider</span>):
+    in_out_tensor, in_tensor, bias = get_inputs(batch_size=batch_size, weight_size=weight_size, add_manual_seed=<span class="hljs-literal">True</span>)
+    quantiles = [<span class="hljs-number">0.5</span>, <span class="hljs-number">0.2</span>, <span class="hljs-number">0.8</span>]
+    <span class="hljs-keyword">if</span> provider == <span class="hljs-string">&quot;triton&quot;</span>:
+        ms, min_ms, max_ms = triton.testing.do_bench(
+            <span class="hljs-keyword">lambda</span>: fused_add_mul_activation_torch(in_out_tensor, bias, in_tensor),
+            quantiles=quantiles)
+    <span class="hljs-keyword">if</span> provider == <span class="hljs-string">&quot;torch&quot;</span>:
+        ms, min_ms, max_ms = triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: add_mul_activation_torch(in_out_tensor, bias, in_tensor),
+                                                     quantiles=quantiles)
+
+    <span class="hljs-keyword">if</span> provider == <span class="hljs-string">&quot;torch_scripted&quot;</span>:
+        ms, min_ms, max_ms = triton.testing.do_bench(
+            <span class="hljs-keyword">lambda</span>: add_mul_activation_torch_scripted(in_out_tensor, bias, in_tensor),
+            quantiles=quantiles)
+    gbps = <span class="hljs-keyword">lambda</span> ms: <span class="hljs-number">12</span> * (batch_size * weight_size) / ms * <span class="hljs-number">1e-6</span>
+    <span class="hljs-keyword">return</span> gbps(ms), gbps(max_ms), gbps(min_ms)
+
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
+    torch.backends.cuda.matmul.allow_tf32 = <span class="hljs-literal">True</span>
+    torch.backends.cudnn.allow_tf32 = <span class="hljs-literal">True</span>
+    benchmark.run(print_data=<span class="hljs-literal">True</span>, show_plots=<span class="hljs-literal">True</span>)
+</code></pre>
+<p>配套的 Profiler 对比脚本 <code>kernels/profile_fused_kernel_add_mul_activation.py</code> 如下（在 <code>batch_size=65336, weight_size=512</code> 规模下抓取 TensorBoard Trace 对比 Triton 与 TorchScript）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> triton
+
+<span class="hljs-keyword">from</span> triton_fused_add_mul_activation <span class="hljs-keyword">import</span> get_inputs, fused_add_mul_activation_torch, \
+    add_mul_activation_torch_scripted
+
+<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&#x27;__main__&#x27;</span>:
+    sample_inputs = [get_inputs(batch_size=<span class="hljs-number">65336</span>, weight_size=<span class="hljs-number">512</span>, add_manual_seed=<span class="hljs-literal">False</span>) <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">10</span>)]
+    BLOCK_SIZE = <span class="hljs-number">1024</span>
+    prof = torch.profiler.profile(
+        activities=[
+            torch.profiler.ProfilerActivity.CPU,
+            torch.profiler.ProfilerActivity.CUDA,
+        ],
+        schedule=torch.profiler.schedule(
+            wait=<span class="hljs-number">1</span>,
+            warmup=<span class="hljs-number">1</span>,
+            active=<span class="hljs-number">3</span>,
+            repeat=<span class="hljs-number">1</span>),
+        on_trace_ready=torch.profiler.tensorboard_trace_handler(<span class="hljs-string">&quot;kernel_benchmarks&quot;</span>,
+                                                                worker_name=<span class="hljs-string">&quot;triton_vs_torchscript&quot;</span>),
+        profile_memory=<span class="hljs-literal">True</span>,
+        with_stack=<span class="hljs-literal">True</span>
+    )
+    prof.start()
+    <span class="hljs-keyword">for</span> sample_input <span class="hljs-keyword">in</span> sample_inputs:
+        in_out_tensor, in_tensor, bias = sample_input
+        fused_add_mul_activation_torch(in_out_tensor, bias, in_tensor)
+        <span class="hljs-comment"># add_mul_activation_torch_scripted(in_out_tensor, bias, in_tensor)</span>
+        prof.step()
+    prof.stop()
+</code></pre>
+<h3 id="64-手写-cuda-c-lora-融合内核kernelssrcfusedkernelsloraonmlp">6.4 手写 CUDA C++ LoRA 融合内核（<code>kernels/src/fused_kernels_lora_on_mlp.*</code>）</h3>
+<p>上游 <code>kernels/src/fused_kernels_lora_on_mlp.cuh</code>：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;torch/types.h&gt;</span></span>
+
+<span class="hljs-function">torch::Tensor <span class="hljs-title">fused_add_mul_relu</span><span class="hljs-params">(torch::Tensor in_out,
+                                 <span class="hljs-type">const</span> torch::Tensor &amp;bias,
+                                 <span class="hljs-type">const</span> torch::Tensor &amp;in,
+                                 <span class="hljs-type">const</span> <span class="hljs-type">double</span> multiplier)</span></span>;
+</code></pre>
+<p>上游 <code>kernels/src/fused_kernels_lora_on_mlp.cu</code>：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;iostream&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;cuda.h&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;cuda_runtime.h&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&quot;fused_kernels_lora_on_mlp.cuh&quot;</span></span>
+
+
+<span class="hljs-function">__global__ <span class="hljs-type">void</span> <span class="hljs-title">fused_add_mul_relu_kernel</span><span class="hljs-params">(<span class="hljs-type">float</span> *dense_in_out_ptr,
+                                          <span class="hljs-type">const</span> <span class="hljs-type">float</span> *scalar_ptr,
+                                          <span class="hljs-type">const</span> <span class="hljs-type">float</span> *dense_ptr,
+                                          <span class="hljs-type">const</span> <span class="hljs-type">int</span> num_weights,
+                                          <span class="hljs-type">const</span> <span class="hljs-type">int</span> xnumel,
+                                          <span class="hljs-type">const</span> <span class="hljs-type">double</span> multiplier)</span> </span>{
+    <span class="hljs-type">int</span> index = blockIdx.x * blockDim.x + threadIdx.x;
+    <span class="hljs-keyword">if</span> (index &lt; xnumel) {
+        <span class="hljs-type">int</span> scalar_index = index % num_weights;
+        <span class="hljs-type">float</span> tmp0 = dense_in_out_ptr[index];
+        <span class="hljs-type">float</span> tmp1 = scalar_ptr[scalar_index];
+        <span class="hljs-type">float</span> tmp3 = dense_ptr[index];
+        <span class="hljs-type">float</span> ma_result = <span class="hljs-built_in">max</span>(<span class="hljs-number">0.0f</span>, multiplier * tmp3 + tmp0 + tmp1);
+        dense_in_out_ptr[index] = ma_result;
+    }
+}
+
+<span class="hljs-function">torch::Tensor <span class="hljs-title">fused_add_mul_relu</span><span class="hljs-params">(torch::Tensor in_out,
+                                 <span class="hljs-type">const</span> torch::Tensor &amp;bias,
+                                 <span class="hljs-type">const</span> torch::Tensor &amp;in,
+                                 <span class="hljs-type">const</span> <span class="hljs-type">double</span> multiplier)</span> </span>{
+    <span class="hljs-keyword">auto</span> numel = in_out.<span class="hljs-built_in">numel</span>();
+    <span class="hljs-keyword">auto</span> sizes = in_out.<span class="hljs-built_in">sizes</span>();
+    <span class="hljs-type">const</span> <span class="hljs-type">int</span> XBLOCK = sizes[<span class="hljs-number">0</span>];
+    <span class="hljs-function">dim3 <span class="hljs-title">threadsPerBlock</span><span class="hljs-params">(sizes[<span class="hljs-number">1</span>])</span></span>;
+    <span class="hljs-function">dim3 <span class="hljs-title">numBlocks</span><span class="hljs-params">((numel + XBLOCK - <span class="hljs-number">1</span>) / XBLOCK)</span></span>;
+    fused_add_mul_relu_kernel&lt;&lt;&lt;numBlocks, threadsPerBlock&gt;&gt;&gt;(
+            in_out.<span class="hljs-built_in">data_ptr</span>&lt;<span class="hljs-type">float</span>&gt;(),
+            bias.<span class="hljs-built_in">data_ptr</span>&lt;<span class="hljs-type">float</span>&gt;(),
+            in.<span class="hljs-built_in">data_ptr</span>&lt;<span class="hljs-type">float</span>&gt;(),
+            sizes[<span class="hljs-number">1</span>],
+            numel,
+            multiplier);
+    <span class="hljs-built_in">cudaDeviceSynchronize</span>();
+    <span class="hljs-keyword">return</span> std::<span class="hljs-built_in">move</span>(in_out);
+}
+</code></pre>
+<p>上游 <code>kernels/src/fused_kernels_lora_main.cc</code>：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;iostream&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&quot;fused_kernels_lora_on_mlp.cuh&quot;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;torch/torch.h&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;cuda.h&gt;</span></span>
+<span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;cuda_runtime.h&gt;</span></span>
+
+
+<span class="hljs-function"><span class="hljs-type">int</span> <span class="hljs-title">main</span><span class="hljs-params">()</span>
+</span>{
+    torch::<span class="hljs-built_in">manual_seed</span>(<span class="hljs-number">0</span>);
+    std::vector&lt;<span class="hljs-type">int64_t</span>&gt; sizes = {<span class="hljs-number">8</span>, <span class="hljs-number">10</span>};
+    <span class="hljs-keyword">auto</span> x = torch::<span class="hljs-built_in">randn</span>(sizes, torch::kCUDA);
+    <span class="hljs-keyword">auto</span> bias = torch::<span class="hljs-built_in">randn</span>(sizes[<span class="hljs-number">1</span>], torch::kCUDA);
+    <span class="hljs-keyword">auto</span> y = torch::<span class="hljs-built_in">randn</span>(sizes, torch::kCUDA);
+    <span class="hljs-type">const</span> <span class="hljs-type">float</span> mult = <span class="hljs-number">2.3</span>;
+    std::cout &lt;&lt; <span class="hljs-string">&quot;Tensor x:\n&quot;</span> &lt;&lt; x &lt;&lt; <span class="hljs-string">&#x27;\n&#x27;</span>;
+    std::cout &lt;&lt; <span class="hljs-string">&quot;Tensor bias:\n&quot;</span> &lt;&lt; bias &lt;&lt; <span class="hljs-string">&#x27;\n&#x27;</span>;
+    std::cout &lt;&lt; <span class="hljs-string">&quot;Tensor y:\n&quot;</span> &lt;&lt; y &lt;&lt; <span class="hljs-string">&#x27;\n&#x27;</span>;
+    <span class="hljs-keyword">auto</span> expected_result = torch::<span class="hljs-built_in">clamp_min</span>(x + bias + y * mult, <span class="hljs-number">0.0</span>);
+    std::cout &lt;&lt; <span class="hljs-string">&quot;Expected:\n&quot;</span> &lt;&lt; expected_result &lt;&lt; <span class="hljs-string">&#x27;\n&#x27;</span>;
+    <span class="hljs-keyword">auto</span> result = <span class="hljs-built_in">fused_add_mul_relu</span>(x, bias, y, mult);
+    std::cout &lt;&lt; <span class="hljs-string">&quot;Result:\n&quot;</span> &lt;&lt; result &lt;&lt; <span class="hljs-string">&#x27;\n&#x27;</span>;
+    std::cout &lt;&lt; <span class="hljs-string">&quot;All Match: &quot;</span> &lt;&lt; (torch::<span class="hljs-built_in">allclose</span>(expected_result, result) ? <span class="hljs-string">&quot;true&quot;</span> : <span class="hljs-string">&quot;false&quot;</span>) &lt;&lt; <span class="hljs-string">&#x27;\n&#x27;</span>;
+    <span class="hljs-keyword">return</span> <span class="hljs-number">0</span>;
+}
+</code></pre>
+<p>在 <code>FusedKernels.ipynb</code> 中既可通过 <code>./kernels/cmake-build-debug/fused_kernels_lora_test</code> 运行，也可通过 <code>load_inline</code> 直接加载并在 Python 中验证：</p>
+<pre><code class="hljs language-python">cuda_extension = load_inline(
+    name=<span class="hljs-string">&#x27;kernel_extension&#x27;</span>,
+    cpp_sources=header_code,
+    cuda_sources=cuda_code,
+    functions=[<span class="hljs-string">&quot;fused_add_mul_relu&quot;</span>],
+    with_cuda=<span class="hljs-literal">True</span>,
+    verbose=<span class="hljs-literal">True</span>,
+    extra_cuda_cflags=[<span class="hljs-string">&quot;-O2&quot;</span>],
+    build_directory=<span class="hljs-string">&#x27;./build&#x27;</span>,
+)
+
+in_out_tensor, in_tensor, bias = get_inputs(add_manual_seed=<span class="hljs-literal">True</span>)
+result = cuda_extension.fused_add_mul_relu(in_out_tensor, bias, in_tensor, <span class="hljs-number">0.5</span>)
+torch.testing.assert_close(result, expected_output, rtol=<span class="hljs-number">1e-4</span>, atol=<span class="hljs-number">1e-4</span>)
+</code></pre>
+<hr>
+<h2 id="七进阶思考能否将整个两层-mlp-融合成单个内核">七、进阶思考：能否将整个两层 MLP 融合成单个内核？</h2>
+<p>在讲义结尾，主讲人提出了一个直击算子融合本质的系统问题：既然 <code>torch.compile</code> 把所有逐元素（Pointwise）操作融合了，却仍把矩阵乘法保留为独立的 <code>extern_kernels.mm</code>（cuBLAS），我们能否把<strong>不含 LoRA 的完整两层 MLP</strong>（<code>Linear1 -&gt; ReLU -&gt; Linear2 -&gt; Sigmoid</code>）整个融合成单个 Triton / CUDA 内核？</p>
+<h3 id="71-错误的分块直觉incorrect-version">7.1 错误的分块直觉（INCORRECT VERSION）</h3>
+<p>设想直接切分 2D Block：</p>
+<ul>
+<li><code>block_bn</code>（从 $B \times N$ 切出子块）</li>
+<li><code>block_nw1</code>（从 $N \times W_1$ 切出子块）</li>
+<li><code>block_1w1</code>（从 $1 \times W_1$ 切出偏置子块）</li>
+<li><code>block_w1w2</code>（从 $W_1 \times W_2$ 切出子块）</li>
+<li><code>block_1w2</code>（从 $1 \times W_2$ 切出偏置子块）</li>
+</ul>
+<figure class="book-figure"><img src="../assets/images/l018_data_fused_lora_on_mlp.png" alt="错误的两层 MLP 全融合分块示意图：仅截取输入矩阵局部 2D 块与第一层权重局部块做点积，直接施加 ReLU 后送入第二层矩阵乘法，忽略了完整的 K 维归约依赖" loading="lazy" /><figcaption>错误的两层 MLP 全融合分块示意图：仅截取输入矩阵局部 2D 块与第一层权重局部块做点积，直接施加 ReLU 后送入第二层矩阵乘法，忽略了完整的 K 维归约依赖</figcaption></figure>
+<p>对应的错误伪代码流程为：</p>
+<ul>
+<li>Step 1：<code>step1 = tl.dot(block_bn, block_nw1)</code></li>
+<li>Step 2：<code>block_1w1 = index_bn % W1.size()[1]</code></li>
+<li>Step 3：<code>step3 = step1 + block_1w1</code></li>
+<li>Step 4：<code>step4 = Relu(step3)</code></li>
+<li>Step 5：<code>block_w1w2 = ...</code></li>
+<li>Step 6：<code>step6 = tl.dot(step4, block_w1w2)</code></li>
+<li>Step 7：<code>block_1w2 = index_w1w2 % W2.size()[1]</code></li>
+<li>Step 8：<code>step8 = step6 + block_1w2</code></li>
+<li>Step 9：<code>result = sigmoid(step8)</code></li>
+</ul>
+<p><strong>这个方案错在哪里？</strong></p>
+<ol>
+<li><strong>第一层 $K$ 维（即 $N$ 维）归约未完成就施加了非线性激活</strong>：矩阵乘法 $(X W_1)_{i,j} = \sum_{k=0}^{N-1} X_{i,k} W_{1,k,j}$ 必须对<strong>整条 $N$ 维</strong>累加完毕后，才能加上偏置并施加非线性的 $\text{ReLU}(\cdot)$，因为 $\text{ReLU}(a + b) \neq \text{ReLU}(a) + \text{ReLU}(b)$；</li>
+<li><strong>第二层 $K$ 维（即 $W_1$ 维）同样需要完整累加</strong>：即使第一层对完整 $N$ 维做了归约并得到隐层向量的局部切片 <code>step4</code>（只覆盖 $W_1$ 的一部分列），第二层输出元素 $(H W_2)_{i,m} = \sum_{j=0}^{W_1-1} H_{i,j} W_{2,j,m}$ 仍需累加所有 $W_1$ 分块的贡献后，才能加上偏置 $b_2$ 并施加非线性的 $\text{Sigmoid}(\cdot)$。</li>
+</ol>
+<h3 id="72-正确的跨层数据依赖partial-tiled-mlp-fusion">7.2 正确的跨层数据依赖（Partial / Tiled MLP Fusion）</h3>
+<p>为了保证数学等价，单个线程块若要在片上完成第一层局部计算并流式喂给第二层，至少必须：</p>
+<ul>
+<li>沿第一层的完整内维 $N$ 扫完（取整行输入 $1 \times N$ 与权重列块 $N \times B_{W_1}$），才能得到合法的隐层激活块 <code>H_tile = ReLU(X_row @ W1_tile + b1_tile)</code>；</li>
+<li>然后将该隐层块 <code>H_tile</code> 与第二层对应的行块 <code>W2_tile</code>（形状 $B_{W_1} \times B_{W_2}$）做部分乘加并<strong>累加到输出累加器</strong>中；</li>
+<li>只有循环扫完所有 $W_1 / B_{W_1}$ 个分块后，才能对最终累加器施加 <code>+ b2</code> 和 <code>Sigmoid</code>！</li>
+</ul>
+<figure class="book-figure"><img src="../assets/images/l018_data_fused_partial_mlp.png" alt="修正后的跨层 MLP 分块数据依赖示意图：第一层必须沿完整 N 维归约才能产生合法的 ReLU 隐层切片，随后再沿 W1 维分块累加第二层乘积，待全部 W1 归约完成后才能施加 Sigmoid" loading="lazy" /><figcaption>修正后的跨层 MLP 分块数据依赖示意图：第一层必须沿完整 N 维归约才能产生合法的 ReLU 隐层切片，随后再沿 W1 维分块累加第二层乘积，待全部 W1 归约完成后才能施加 Sigmoid</figcaption></figure>
+<p>这一数据依赖分析也解释了为什么通用编译器（如 TorchInductor）对逐元素链（Pointwise）和规约链（Reduction）融合得游刃有余，而跨多层 GEMM 的融合（如 FlashAttention 或 Fused MLP）往往需要针对具体维度的 SRAM 容量、寄存器压力与硬件张量核心调度做定制化分块设计。</p>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-014/"><span class="pager-dir">← 上一讲 (L14)</span><span class="pager-title">L14 Triton 实战指南</span></a>
+        <a class="pager-card next" href="../lecture-029/"><span class="pager-dir">下一讲 (L29) →</span><span class="pager-title">L29 Triton 编译器内部原理</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一课程概览主讲人与上游资料索引">一、课程概览、主讲人与上游资料索引</a></li><li class="toc-h3"><a href="#11-讲义摘要与演讲结构readmemd-amp-fusedkernelsipynb">1.1 讲义摘要与演讲结构（README.md &amp;amp; FusedKernels.ipynb）</a></li><li class="toc-h3"><a href="#12-课程配套代码与参考资料清单">1.2 课程配套代码与参考资料清单</a></li><li class="toc-h2"><a href="#二dlrm-架构与从零实现">二、DLRM 架构与从零实现</a></li><li class="toc-h3"><a href="#21-模型架构与系统约束">2.1 模型架构与系统约束</a></li><li class="toc-h3"><a href="#22-criteo-数据集与加载器criteodatasetpy">2.2 Criteo 数据集与加载器（criteo_dataset.py）</a></li><li class="toc-h3"><a href="#23-完整-dlrm-模型实现modelpy">2.3 完整 DLRM 模型实现（model.py）</a></li><li class="toc-h3"><a href="#24-训练脚本与超参数配置modeltrainpy">2.4 训练脚本与超参数配置（model_train.py）</a></li><li class="toc-h2"><a href="#三性能剖析实战从朴素-indexhash-到向量化-modulushash">三、性能剖析实战：从朴素 index_hash 到向量化 modulus_hash</a></li><li class="toc-h3"><a href="#31-基线性能朴素-indexhash-实现">3.1 基线性能：朴素 index_hash 实现</a></li><li class="toc-h3"><a href="#32-排查-tensoritem-假性高耗时与-cudalaunchblocking1">3.2 排查 Tensor.item() 假性高耗时与 CUDA_LAUNCH_BLOCKING=1</a></li><li class="toc-h3"><a href="#33-优化一预置设备端张量并用-view-替代-reshape">3.3 优化一：预置设备端张量并用 .view() 替代 .reshape()</a></li><li class="toc-h3"><a href="#34-优化二改用取模哈希modulushash与批量向量化">3.4 优化二：改用取模哈希（modulus_hash）与批量向量化</a></li><li class="toc-h2"><a href="#四torchcompile-编译-dlrm-与-triton-代码生成剖析">四、torch.compile 编译 DLRM 与 Triton 代码生成剖析</a></li><li class="toc-h3"><a href="#41-启用-torchcompile-与诊断日志">4.1 启用 torch.compile 与诊断日志</a></li><li class="toc-h3"><a href="#42-扩展至标准-dlrm-复杂度modelhyperparametersmainjson">4.2 扩展至标准 DLRM 复杂度（model_hyperparameters_main.json）</a></li><li class="toc-h3"><a href="#43-导出并逐行审阅-inductor-生成的-triton-代码">4.3 导出并逐行审阅 Inductor 生成的 Triton 代码</a></li><li class="toc-h2"><a href="#五手写融合内核从-triton-迁移到原生-cuda">五、手写融合内核：从 Triton 迁移到原生 CUDA</a></li><li class="toc-h3"><a href="#51-手写独立-triton-融合内核kernelstritonpointwiseaddrelufusedpy">5.1 手写独立 Triton 融合内核（kernels/triton_pointwise_add_relu_fused.py）</a></li><li class="toc-h3"><a href="#52-从-triton-到原生-cuda-c辅助生成与工程化构建">5.2 从 Triton 到原生 CUDA C++（辅助生成与工程化构建）</a></li><li class="toc-h2"><a href="#六实战案例lora-simple-mlp-融合内核开发">六、实战案例：LoRA + Simple MLP 融合内核开发</a></li><li class="toc-h3"><a href="#61-lora-原理与模型定义loraonsimplemlppy">6.1 LoRA 原理与模型定义（lora_on_simple_mlp.py）</a></li><li class="toc-h3"><a href="#62-torchcompile-生成的-gpu-triton-与-cpu-c-simd-代码">6.2 torch.compile 生成的 GPU Triton 与 CPU C++ SIMD 代码</a></li><li class="toc-h3"><a href="#63-手写并泛化-triton-融合内核">6.3 手写并泛化 Triton 融合内核</a></li><li class="toc-h3"><a href="#64-手写-cuda-c-lora-融合内核kernelssrcfusedkernelsloraonmlp">6.4 手写 CUDA C++ LoRA 融合内核（kernels/src/fused_kernels_lora_on_mlp.*）</a></li><li class="toc-h2"><a href="#七进阶思考能否将整个两层-mlp-融合成单个内核">七、进阶思考：能否将整个两层 MLP 融合成单个内核？</a></li><li class="toc-h3"><a href="#71-错误的分块直觉incorrect-version">7.1 错误的分块直觉（INCORRECT VERSION）</a></li><li class="toc-h3"><a href="#72-正确的跨层数据依赖partial-tiled-mlp-fusion">7.2 正确的跨层数据依赖（Partial / Tiled MLP Fusion）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/widgets.js"></script>
+</body>
+</html>

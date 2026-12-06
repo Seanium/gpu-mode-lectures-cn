@@ -1,0 +1,1248 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lecture 14: A Practitioner's Guide to Triton · 完整讲义版 · GPU MODE</title>
+  <meta name="description" content="Umer Adil · CUDA vs Triton 编程心智、2D Offset、L2 Cache Swizzling、调试器与 Matmul/Softmax 实战" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">GPU MODE Lectures<span>完整讲义版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/lecture-014/" class="">交互精学版</a>
+        <a href="./" class="active">完整讲义版</a>
+      </nav>
+      <a class="icon-btn" href="https://github.com/gpu-mode/lectures/tree/main/lecture_014" target="_blank" rel="noopener">原课件 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/gpu-mode-lectures-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">课程总览</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">Overview</span><span>课程总览与全部讲次索引</span></a>
+<div class="sidebar-group-title">01 · CUDA 基础与性能调优</div>
+<a class="nav-link" href="../lecture-001/"><span class="nav-part">L01</span><span>L01 Profiling & PyTorch CUDA</span></a>
+<a class="nav-link" href="../lecture-002/"><span class="nav-part">L02</span><span>L02 PMPP Ch.1–3 精讲</span></a>
+<a class="nav-link" href="../lecture-003/"><span class="nav-part">L03</span><span>L03 Getting Started With CUDA</span></a>
+<a class="nav-link" href="../lecture-004/"><span class="nav-part">L04</span><span>L04 计算与内存架构导论</span></a>
+<a class="nav-link" href="../lecture-005/"><span class="nav-part">L05</span><span>L05 CUDA Matmul 进阶</span></a>
+<a class="nav-link" href="../lecture-008/"><span class="nav-part">L08</span><span>L08 CUDA 性能优化清单</span></a>
+<a class="nav-link" href="../lecture-009/"><span class="nav-part">L09</span><span>L09 Reductions 归约算子</span></a>
+<div class="sidebar-group-title">02 · 注意力与长序列核函数</div>
+<a class="nav-link" href="../lecture-012/"><span class="nav-part">L12</span><span>L12 FlashAttention 手写实现</span></a>
+<a class="nav-link" href="../lecture-013/"><span class="nav-part">L13</span><span>L13 Ring Attention</span></a>
+<a class="nav-link" href="../lecture-036/"><span class="nav-part">L36</span><span>L36 CUTLASS & FlashAttention-3</span></a>
+<a class="nav-link" href="../lecture-072/"><span class="nav-part">L72</span><span>L72 StreamingLLM 长上下文</span></a>
+<a class="nav-link" href="../lecture-074/"><span class="nav-part">L74</span><span>L74 位置编码与 PaTH Attention</span></a>
+<div class="sidebar-group-title">03 · Triton、融合算子与现代 DSL</div>
+<a class="nav-link active" href="../lecture-014/"><span class="nav-part">L14</span><span>L14 Triton 实战指南</span></a>
+<a class="nav-link" href="../lecture-018/"><span class="nav-part">L18</span><span>L18 Fused Kernels 融合算子</span></a>
+<a class="nav-link" href="../lecture-029/"><span class="nav-part">L29</span><span>L29 Triton 编译器内部原理</span></a>
+<a class="nav-link" href="../lecture-075/"><span class="nav-part">L75</span><span>L75 GPU 基础与 ThunderKittens</span></a>
+<a class="nav-link" href="../lecture-079/"><span class="nav-part">L79</span><span>L79 Mirage (MPK) 超大核</span></a>
+<a class="nav-link" href="../lecture-104/"><span class="nav-part">L104</span><span>L104 Gluon 底层方言</span></a>
+<div class="sidebar-group-title">04 · 稀疏、量化与数值学</div>
+<a class="nav-link" href="../lecture-011/"><span class="nav-part">L11</span><span>L11 Sparsity 2:4 稀疏加速</span></a>
+<a class="nav-link" href="../lecture-030/"><span class="nav-part">L30</span><span>L30 Quantized Training 量化训练</span></a>
+<a class="nav-link" href="../lecture-033/"><span class="nav-part">L33</span><span>L33 BitBLAS 混合精度计算</span></a>
+<a class="nav-link" href="../lecture-038/"><span class="nav-part">L38</span><span>L38 ARM CPU 低比特内核</span></a>
+<a class="nav-link" href="../lecture-042/"><span class="nav-part">L42</span><span>L42 Turing INT8 矩阵乘</span></a>
+<a class="nav-link" href="../lecture-084/"><span class="nav-part">L84</span><span>L84 Numerics and AI 数值学</span></a>
+<div class="sidebar-group-title">05 · SASS、CuTe 布局代数与形式化</div>
+<a class="nav-link" href="../lecture-037/"><span class="nav-part">L37</span><span>L37 SASS 与 GPU 微架构</span></a>
+<a class="nav-link" href="../lecture-057/"><span class="nav-part">L57</span><span>L57 CuTe 核心概念与张量抽象</span></a>
+<a class="nav-link" href="../lecture-086/"><span class="nav-part">L86</span><span>L86 CuTeDSL 入门与竞赛实战</span></a>
+<a class="nav-link" href="../lecture-103/"><span class="nav-part">L103</span><span>L103 CuTe 布局代数与范畴论</span></a>
+<a class="nav-link" href="../lecture-114/"><span class="nav-part">L114</span><span>L114 PyCuTe 深度解析</span></a>
+<a class="nav-link" href="../lecture-125/"><span class="nav-part">L125</span><span>L125 Lean 形式化验证 PTX</span></a>
+<div class="sidebar-group-title">06 · 分布式通信、推理与跨平台</div>
+<a class="nav-link" href="../lecture-017/"><span class="nav-part">L17</span><span>L17 GPU 集合通信 (NCCL)</span></a>
+<a class="nav-link" href="../lecture-025/"><span class="nav-part">L25</span><span>L25 AMD ROCm Composable Kernel</span></a>
+<a class="nav-link" href="../lecture-031/"><span class="nav-part">L31</span><span>L31 Apple Metal 内核编程</span></a>
+<a class="nav-link" href="../lecture-035/"><span class="nav-part">L35</span><span>L35 SGLang 性能优化</span></a>
+<a class="nav-link" href="../lecture-071/"><span class="nav-part">L71</span><span>L71 FlexOlmo 灵活数据 MoE</span></a>
+<a class="nav-link" href="../lecture-078/"><span class="nav-part">L78</span><span>L78 Iris 多卡 Triton 编程</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">L14 · 完整讲义版</div>
+        <h1 class="chapter-title">Lecture 14: A Practitioner's Guide to Triton</h1>
+        <p class="chapter-subtitle">Umer Adil · CUDA vs Triton 编程心智、2D Offset、L2 Cache Swizzling、调试器与 Matmul/Softmax 实战</p>
+        <div class="chapter-meta">
+          <span>原资料：<a href="https://github.com/gpu-mode/lectures/tree/main/lecture_014" target="_blank" rel="noopener">gpu-mode/lectures/lecture_014 ↗</a></span>
+          <span>·</span>
+          <a href="../guide/lecture-014/">切换至交互精学版 →</a>
+        </div>
+      </header>
+      <article class="prose"><p>本讲为 GPU MODE（原 CUDA MODE）第 14 讲 <strong>《Triton 实战指南》（A Practitioner's Guide to Triton）</strong>，由独立开源 AI 工程师 <strong>Umer Adil（<a href="https://x.com/UmerHAdil">@UmerHAdil</a>）</strong> 编写与主讲。全文完整翻译并忠实保留了上游 Jupyter Notebook（<code>A_Practitioners_Guide_to_Triton.ipynb</code>）的所有讲解、7 张原始原理图、全部可执行代码单元与典型运行输出，以及配套工具模块 <code>triton_util.py</code> 与课后问答 <code>Qs.md</code>。</p>
+<blockquote>
+<p><strong>原著声明</strong>：By UmerHA（<a href="https://x.com/UmerHAdil">Twitter/X</a> // <a href="https://github.com/UmerHA/">GitHub</a>），为 cuda-mode 社区编写。</p>
+</blockquote>
+<hr>
+<h2 id="一为什么以及何时使用-tritonwhy-amp-when-to-use-triton">一、为什么以及何时使用 Triton（Why &amp; When to Use Triton）</h2>
+<h3 id="11-什么是-triton">1.1 什么是 Triton</h3>
+<p>简而言之，<strong>Triton</strong> 是一种能够更便捷地编写 GPU 程序的编程语言。开发者只需编写类 Python（Python-ish）代码，Triton 编译器会将其编译为 <strong>PTX</strong>（Parallel Thread Execution）代码——与 CUDA 代码编译后的中间表示相同。</p>
+<p>在编译期间，Triton 编译器会运用多种底层优化策略对程序各部分进行自动重排（且严格保持程序语义不变），从而让生成的内核运行得更快。</p>
+<h3 id="12-triton-对比-cuda">1.2 Triton 对比 CUDA</h3>
+<figure class="book-figure"><img src="../assets/images/l014_1_cuda_v_triton.png" alt="CUDA 与 Triton 对比示意图（来源：知乎专栏 672086654）：左侧以专业单反象征全手动精细控制的 CUDA，右侧以高度自动化且易上手的便携设备象征 Triton" loading="lazy" /><figcaption>CUDA 与 Triton 对比示意图（来源：知乎专栏 672086654）：左侧以专业单反象征全手动精细控制的 CUDA，右侧以高度自动化且易上手的便携设备象征 Triton</figcaption></figure>
+<p><em>图片来源：<a href="https://zhuanlan.zhihu.com/p/672086654">知乎专栏：Triton 简介</a></em></p>
+<p><strong>CUDA</strong> 是面向专家、提供海量可调旋钮的高阶底层工具：</p>
+<ul>
+<li>拥有对硬件一切细节的完全控制权，因此可以触及绝对极限性能；</li>
+<li>要获得体面的性能门槛更高；</li>
+<li>编写与调试过程繁琐得多；</li>
+<li>概念更复杂，学习曲线更陡峭。</li>
+</ul>
+<p><strong>Triton</strong> 是面向绝大多数 GPU 开发者的高效工程工具：</p>
+<ul>
+<li>无法控制所有底层细节（部分优化交由编译器自动接管），因此通常难以达到手工调优 CUDA 的绝对极限；</li>
+<li>获得良好性能容易得多；</li>
+<li>编写与调试效率高得多；</li>
+<li>采用类 Python 语法，更易于学习上手。</li>
+</ul>
+<h3 id="13-triton-对比-torchcompile">1.3 Triton 对比 <code>torch.compile</code></h3>
+<p><code>torch.compile</code> 通过更高效地编排现有算子以及自动生成新的简单内核来加速模型。很多时候，仅靠 <code>torch.compile</code> 就足以满足性能需求；如果仍不够快，再投入时间手写自定义 Triton 内核。</p>
+<blockquote>
+<p>值得一提的是，<code>torch.compile</code> 自动生成的那些新内核本质上<strong>就是 Triton 内核</strong>，因此它们非常适合作为编写自定义内核的起点（具体方法可参见 <a href="https://twitter.com/marksaroufim">Mark Saroufim</a> 在 <a href="https://www.youtube.com/watch?v=LuhJEEJQgUM&amp;t=2200s">CUDA MODE Lecture 1</a> 中的演示）。</p>
+</blockquote>
+<h3 id="14-何时使用-triton四步决策路径">1.4 何时使用 Triton（四步决策路径）</h3>
+<p>从已有的 AI 模型出发，推荐的逐级优化路径如下：</p>
+<ol>
+<li>如果速度不够快，先尝试使用 <code>torch.compile</code>；</li>
+<li>如果仍不够快，检查是否可以重构 Python/PyTorch 代码，使其对 <code>torch.compile</code> 更友好（减少图断裂等）；</li>
+<li>如果仍不够快，通过性能剖析定位热点瓶颈，为这些耗时部分编写自定义 <strong>Triton 内核</strong>；</li>
+<li>如果依然不够快，针对关键瓶颈编写自定义 <strong>CUDA 内核</strong>。</li>
+</ol>
+<p>（在极少数事先就明确必须榨干绝对极限性能的场景下，也可以直接从 CUDA 起步。）</p>
+<h3 id="15-关于早期粗糙之处的说明a-note-on-rough-edges">1.5 关于早期粗糙之处的说明（A Note on Rough Edges）</h3>
+<p>由于 Triton 是一个相对年轻的开源项目，实践中仍存在一些边角问题（rough edges）。作者在本文中将所有遇到的反直觉行为或兼容性问题，统一在代码注释中以 <code>Weirdness: &lt;具体描述&gt;</code> 的形式标出，并预期这些问题会随着 Triton 迭代逐步完善。</p>
+<hr>
+<h2 id="二如何编写与调试-triton-内核how-to-write-triton-kernels">二、如何编写与调试 Triton 内核（How to Write Triton Kernels）</h2>
+<p>与 CUDA 不同，只要设置环境变量 <code>TRITON_INTERPRET = 1</code>，我们就可以像调试普通 CPU Python 程序一样调试 Triton 内核——此时 Triton 会在 CPU 上运行，但模拟 GPU 的并行执行语义。</p>
+<p><strong>强烈建议的工作流</strong>：先在 CPU 模拟器模式下编写所有内核并验证数值正确性；确认无误后，再关闭模拟器上 GPU 进行性能优化。</p>
+<p>下面提供一组实用的调试辅助函数：</p>
+<ul>
+<li><code>check_tensors_gpu_ready</code>：(i) 断言所有张量在内存中连续（contiguous）；(ii) 仅在非模拟模式下，断言所有张量位于 GPU（CUDA）设备上；</li>
+<li><code>breakpoint_if</code>：根据对程序编号（<code>pid</code>）设定的条件触发交互式断点；</li>
+<li><code>print_if</code>：根据对 <code>pid</code> 设定的条件打印调试信息；</li>
+<li><code>cdiv</code>：整数向上取整除法。</li>
+</ul>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> os
+<span class="hljs-keyword">from</span> IPython.core.debugger <span class="hljs-keyword">import</span> set_trace
+
+os.environ[<span class="hljs-string">&#x27;TRITON_INTERPRET&#x27;</span>] = <span class="hljs-string">&#x27;1&#x27;</span> <span class="hljs-comment"># needs to be set *before* triton is imported</span>
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">check_tensors_gpu_ready</span>(<span class="hljs-params">*tensors</span>):
+    <span class="hljs-keyword">for</span> t <span class="hljs-keyword">in</span> tensors:
+        <span class="hljs-keyword">assert</span> t.is_contiguous, <span class="hljs-string">&quot;A tensor is not contiguous&quot;</span>
+        <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> os.environ.get(<span class="hljs-string">&#x27;TRITON_INTERPRET&#x27;</span>) == <span class="hljs-string">&#x27;1&#x27;</span>: <span class="hljs-keyword">assert</span> t.is_cuda, <span class="hljs-string">&quot;A tensor is not on cuda&quot;</span>
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_pid_conds</span>(<span class="hljs-params">conds, pid_0=[<span class="hljs-number">0</span>], pid_1=[<span class="hljs-number">0</span>], pid_2=[<span class="hljs-number">0</span>]</span>):
+    <span class="hljs-string">&#x27;&#x27;&#x27;Test if condition on pids are fulfilled
+    E.g.:
+        &#x27;=0&#x27;  checks that pid_0 == 0
+        &#x27;,&gt;1&#x27; checks that pid_1 &gt; 1
+        &#x27;&gt;1,=0&#x27; checks that pid_0 &gt; 1 and pid_1 == 0
+    &#x27;&#x27;&#x27;</span>
+    pids = pid_0[<span class="hljs-number">0</span>], pid_1[<span class="hljs-number">0</span>], pid_2[<span class="hljs-number">0</span>]
+    conds = conds.replace(<span class="hljs-string">&#x27; &#x27;</span>,<span class="hljs-string">&#x27;&#x27;</span>).split(<span class="hljs-string">&#x27;,&#x27;</span>)
+    <span class="hljs-keyword">for</span> i, (cond, pid) <span class="hljs-keyword">in</span> <span class="hljs-built_in">enumerate</span>(<span class="hljs-built_in">zip</span>(conds, pids)):
+        <span class="hljs-keyword">if</span> cond==<span class="hljs-string">&#x27;&#x27;</span>: <span class="hljs-keyword">continue</span>
+        op, threshold = cond[<span class="hljs-number">0</span>], <span class="hljs-built_in">int</span>(cond[<span class="hljs-number">1</span>:])
+        <span class="hljs-keyword">if</span> op <span class="hljs-keyword">not</span> <span class="hljs-keyword">in</span> [<span class="hljs-string">&#x27;&lt;&#x27;</span>,<span class="hljs-string">&#x27;&gt;&#x27;</span>,<span class="hljs-string">&#x27;&gt;=&#x27;</span>,<span class="hljs-string">&#x27;&lt;=&#x27;</span>,<span class="hljs-string">&#x27;=&#x27;</span>, <span class="hljs-string">&#x27;!=&#x27;</span>]: <span class="hljs-keyword">raise</span> ValueError(<span class="hljs-string">f&quot;Rules may only use these ops: &#x27;&lt;&#x27;,&#x27;&gt;&#x27;,&#x27;&gt;=&#x27;,&#x27;&lt;=&#x27;,&#x27;=&#x27;, &#x27;!=&#x27;. Invalid rule: &#x27;<span class="hljs-subst">{condition}</span>&#x27;.&quot;</span>)
+        op = <span class="hljs-string">&#x27;==&#x27;</span> <span class="hljs-keyword">if</span> op == <span class="hljs-string">&#x27;=&#x27;</span> <span class="hljs-keyword">else</span> op
+        <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> <span class="hljs-built_in">eval</span>(<span class="hljs-string">f&#x27;<span class="hljs-subst">{pid}</span> <span class="hljs-subst">{op}</span> <span class="hljs-subst">{threshold}</span>&#x27;</span>): <span class="hljs-keyword">return</span> <span class="hljs-literal">False</span>
+    <span class="hljs-keyword">return</span> <span class="hljs-literal">True</span>
+
+<span class="hljs-keyword">assert</span> test_pid_conds(<span class="hljs-string">&#x27;&#x27;</span>)
+<span class="hljs-keyword">assert</span> test_pid_conds(<span class="hljs-string">&#x27;&gt;0&#x27;</span>, [<span class="hljs-number">1</span>], [<span class="hljs-number">1</span>])
+<span class="hljs-keyword">assert</span> <span class="hljs-keyword">not</span> test_pid_conds(<span class="hljs-string">&#x27;&gt;0&#x27;</span>, [<span class="hljs-number">0</span>], [<span class="hljs-number">1</span>])
+<span class="hljs-keyword">assert</span> test_pid_conds(<span class="hljs-string">&#x27;=0,=1&#x27;</span>, [<span class="hljs-number">0</span>], [<span class="hljs-number">1</span>], [<span class="hljs-number">0</span>])
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">breakpoint_if</span>(<span class="hljs-params">conds, pid_0=[<span class="hljs-number">0</span>], pid_1=[<span class="hljs-number">0</span>], pid_2=[<span class="hljs-number">0</span>]</span>):
+    <span class="hljs-string">&#x27;&#x27;&#x27;Stop kernel, if any condition of pids is fulfilled&#x27;&#x27;&#x27;</span>
+    <span class="hljs-keyword">if</span> test_pid_conds(conds, pid_0, pid_1, pid_2): set_trace()
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">print_if</span>(<span class="hljs-params">txt, conds, pid_0=[<span class="hljs-number">0</span>], pid_1=[<span class="hljs-number">0</span>], pid_2=[<span class="hljs-number">0</span>]</span>):
+    <span class="hljs-string">&#x27;&#x27;&#x27;Print txt, if any condition of pids is fulfilled&#x27;&#x27;&#x27;</span>
+    <span class="hljs-keyword">if</span> test_pid_conds(conds, pid_0, pid_1, pid_2): <span class="hljs-built_in">print</span>(txt)
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">cdiv</span>(<span class="hljs-params">a,b</span>): <span class="hljs-keyword">return</span> (a + b - <span class="hljs-number">1</span>) // b
+<span class="hljs-keyword">assert</span> cdiv(<span class="hljs-number">10</span>,<span class="hljs-number">2</span>)==<span class="hljs-number">5</span>
+<span class="hljs-keyword">assert</span> cdiv(<span class="hljs-number">10</span>,<span class="hljs-number">3</span>)==<span class="hljs-number">4</span>
+</code></pre>
+<p><em>编者注：上述 notebook 原始单元中第 75 行的 <code>t.is_contiguous</code> 漏写了调用括号 <code>()</code>（在配套文件 <code>triton_util.py</code> 中已修正为 <code>t.is_contiguous()</code>）。此外 <code>os.environ['TRITON_INTERPRET'] = '1'</code> 必须在 <code>import triton</code> <strong>之前</strong>设置才能生效。</em></p>
+<p>接着导入 PyTorch 与 Triton：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> triton
+<span class="hljs-keyword">import</span> triton.language <span class="hljs-keyword">as</span> tl
+</code></pre>
+<hr>
+<h2 id="三编程模型cuda-vs-tritonprogramming-model">三、编程模型：CUDA vs Triton（Programming Model）</h2>
+<p>在 <strong>CUDA</strong> 中，我们将计算拆分为 <strong>2 个层级</strong>：首先拆分为若干线程块（Block），再将每个 Block 进一步拆分为若干线程（Thread）。同一个 Block 内的所有线程运行在同一个流多处理器（SM）上，共享同一块片上共享内存（Shared Memory），而每个线程只对<strong>标量（Scalar）</strong>执行运算。</p>
+<p>在 <strong>Triton</strong> 中，我们仅将计算拆分为 <strong>1 个层级</strong>：即拆分为块（Block），不再显式拆分为单个线程。<strong>Triton 要求开发者在块内直接对向量（或张量块）执行运算</strong>。同时，我们既不需要也无法手动管理 Shared Memory——这部分完全由 Triton 编译器自动调度。</p>
+<h3 id="31-向量加法对比示例">3.1 向量加法对比示例</h3>
+<p>假设要将长度为 8 的向量 <code>x</code> 与 <code>y</code> 相加，并将结果存入同样长度为 8 的向量 <code>z</code>。若块大小（block size）设为 4，则需要 $8 / 4 = 2$ 个块：</p>
+<ul>
+<li><strong>CUDA</strong> 启动 2 个 Block，每个 Block 包含 4 个 Thread。全部 8 个线程各自计算单个标量位置，例如 <code>z[0] = x[0] + y[0]</code>；</li>
+<li><strong>Triton</strong> 同样启动 2 个 Block，每个 Block 执行一次向量化加法（向量长度等于块大小 4），例如 <code>z[0:4] = x[0:4] + y[0:4]</code>（原文写作切片区间 <code>0:3</code> 指索引 0 至 3）。</li>
+</ul>
+<p><strong>Triton 内核中的所有操作都是向量化的</strong>：加载数据、算术计算、写回数据以及构建越界保护掩码（Mask）皆如此。</p>
+<p>再考虑一个包含边界截断的例子：设 <code>x</code> 和 <code>y</code> 的长度为 <strong>6</strong>，块大小仍为 <strong>4</strong>，则所需块数为 $\text{cdiv}(6, 4) = 2$。</p>
+<pre><code class="hljs language-python">x = torch.tensor([<span class="hljs-number">1</span>,<span class="hljs-number">2</span>,<span class="hljs-number">3</span>,<span class="hljs-number">4</span>,<span class="hljs-number">5</span>,<span class="hljs-number">6</span>])
+y = torch.tensor([<span class="hljs-number">0</span>,<span class="hljs-number">1</span>,<span class="hljs-number">0</span>,<span class="hljs-number">1</span>,<span class="hljs-number">0</span>,<span class="hljs-number">1</span>])
+
+x, y, x+y
+</code></pre>
+<p>运行输出：</p>
+<pre><code class="hljs language-text">(tensor([1, 2, 3, 4, 5, 6]),
+ tensor([0, 1, 0, 1, 0, 1]),
+ tensor([1, 3, 3, 5, 5, 7]))
+</code></pre>
+<p>对应的 CUDA 内核（以等价 Python 伪代码呈现）如下：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># x,y = input tensors, z = output tensors, n = size of x, bs = block size</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">add_cuda_k</span>(<span class="hljs-params">x, y, z, n, bs</span>):
+    <span class="hljs-comment"># locate which part of the overall computation this specific kernel is doing</span>
+    block_id = ... <span class="hljs-comment"># in our example: one of [0,1] </span>
+    thread_id = ... <span class="hljs-comment"># in our example: one of [0,1,2,3] </span>
+
+    <span class="hljs-comment"># identify the location of the data this specific kernel needs</span>
+    offs = block_id * bs + thread_id
+    
+    <span class="hljs-comment"># guard clause, to make sure we&#x27;re not going out of bounds</span>
+    <span class="hljs-keyword">if</span> offs &lt; n:
+
+        <span class="hljs-comment"># read data</span>
+        x_value = x[offs]
+        y_value = y[offs]
+        
+        <span class="hljs-comment"># do operation</span>
+        z_value = x_value + y_value
+        
+        <span class="hljs-comment"># write data</span>
+        z[offs] = z_value
+
+    <span class="hljs-comment"># Important: offs, x_value, y_value, x_value are all scalars!</span>
+    <span class="hljs-comment"># The guard condition kind of is also a scalar, as it check one condition on one value.</span>
+</code></pre>
+<p>下表展示了每个 CUDA 线程实例中的变量取值（<code>offs</code>、<code>offs &lt; n</code>、<code>x_value</code>、<code>y_value</code>、<code>z_value</code> 全为标量，越界线程 <code>offs = 6, 7</code> 被 <code>if</code> 分支跳过）：</p>
+<figure class="book-figure"><img src="../assets/images/l014_2_cuda_variables.png" alt="CUDA 向量加法各线程的变量状态表：共 8 个线程，每行对应一个 (block_id, thread_id) 标量实例，offs=6,7 时条件为 False，读写未执行" loading="lazy" /><figcaption>CUDA 向量加法各线程的变量状态表：共 8 个线程，每行对应一个 (block_id, thread_id) 标量实例，offs=6,7 时条件为 False，读写未执行</figcaption></figure>
+<p>再看对应的 Triton 内核（此处为概念示意，具体语法见下文示例 1）：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Note: this is for illustration, and not quite syntactically correct. See further below for correct triton syntax</span>
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">add_triton_k</span>(<span class="hljs-params">x, y, z, n, bs</span>):
+    <span class="hljs-comment"># locate which part of the overall computation this specific kernel is doing</span>
+    block_id = tl.program_id(<span class="hljs-number">0</span>)  <span class="hljs-comment"># in our example: one of [0,1] </span>
+    
+    <span class="hljs-comment"># identify the location of the data this specific kernel needs</span>
+    offs = block_id * bs + tl.arange(<span class="hljs-number">0</span>, bs) <span class="hljs-comment"># &lt;- this is a vector!</span>
+    
+    <span class="hljs-comment"># the guard clause becomes a mask, which is a vector of bools</span>
+    mask = offs &lt; n <span class="hljs-comment"># &lt;- this is a vector of bools!</span>
+    
+    <span class="hljs-comment"># read data</span>
+    x_values = x[offs] <span class="hljs-comment"># &lt;- a vector is read!</span>
+    y_values = y[offs] <span class="hljs-comment"># &lt;- a vector is read!</span>
+    
+    <span class="hljs-comment"># do operation</span>
+    z_value = x_value + y_value  <span class="hljs-comment"># &lt;- vectors are added!</span>
+    
+    <span class="hljs-comment"># write data</span>
+    z[offs] = z_value  <span class="hljs-comment"># &lt;- a vector is written!</span>
+</code></pre>
+<p>每个 Triton 块实例中的变量均为长度为 <code>bs = 4</code> 的向量（<code>block_id = 1</code> 的后两个通道掩码为 <code>False</code>）：</p>
+<figure class="book-figure"><img src="../assets/images/l014_3_triton_variables.png" alt="Triton 向量加法各 Program 的变量状态表：仅 2 个 Program，每行包含长度为 4 的向量 offs、布尔掩码向量以及向量级加载、计算与写回结果" loading="lazy" /><figcaption>Triton 向量加法各 Program 的变量状态表：仅 2 个 Program，每行包含长度为 4 的向量 offs、布尔掩码向量以及向量级加载、计算与写回结果</figcaption></figure>
+<blockquote>
+<p><strong>术语提示</strong>：在 Triton 术语中，处理单个 Block 的内核执行实例称为一个 <strong>&quot;program&quot;</strong>（例如上述例子运行了 2 个 program）。因此 <code>block_id</code> 通常简称为 <strong><code>pid</code></strong>（program id），二者指代同一概念。</p>
+</blockquote>
+<hr>
+<h2 id="四示例-1张量复制example-1-copying-a-tensor">四、示例 1：张量复制（Example 1: Copying a Tensor）</h2>
+<p>下面通过具体示例上手编写 Triton 内核。为便于演示与手算验证，先采用极小的块大小。</p>
+<p><strong>目标</strong>：给定形状为 <code>(n,)</code> 的一维张量 <code>x</code>，将其内容复制到新张量 <code>z</code> 中。</p>
+<p>首先编写普通的 Python 启动器函数（host wrapper），负责分配输出张量、计算网格大小并启动 Triton 内核：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># # This is a normal python function, which launches the triton kernels</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">copy</span>(<span class="hljs-params">x, bs, kernel_fn</span>):
+    z = torch.zeros_like(x)
+    check_tensors_gpu_ready(x, z)
+    n = x.numel()
+    n_blocks = cdiv(n, bs)
+    grid = (n_blocks,)  <span class="hljs-comment"># how many blocks do we have? can be 1d/2d/3d-tuple or function returning 1d/2d/3d-tuple</span>
+
+    <span class="hljs-comment"># launch grid!</span>
+    <span class="hljs-comment"># - kernel_fn is the triton kernel, which we write below</span>
+    <span class="hljs-comment"># - grid is the grid we constructed above</span>
+    <span class="hljs-comment"># - x,z,n,bs are paramters that are passed into each kernel function</span>
+    kernel_fn[grid](x,z,n,bs)
+
+    <span class="hljs-keyword">return</span> z    
+</code></pre>
+<h3 id="41-第一版内核含教学用逻辑-bug">4.1 第一版内核（含教学用逻辑 Bug）</h3>
+<blockquote>
+<p><strong>注意</strong>：出于教学演示目的，下面的内核在语法上完全合法，但存在一个逻辑错误——你能一眼看出来吗？</p>
+</blockquote>
+<pre><code class="hljs language-python"><span class="hljs-comment"># # This is the triton kernel:</span>
+
+<span class="hljs-comment"># The triton.jit decorator takes a python function and turns it into a triton kernel, which is run on the GPU.</span>
+<span class="hljs-comment"># Inside this function only a subset of all python ops are allowed.</span>
+<span class="hljs-comment"># E.g., when NOT simulating, we can&#x27;t print or use breakpoints, as these don&#x27;t exist on the GPU. </span>
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-comment"># When we pass torch tensors, they are automatically converted into a pointer to their first value</span>
+<span class="hljs-comment"># E.g., above we passed x, but here we receive x_ptr</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">copy_k</span>(<span class="hljs-params">x_ptr, z_ptr, n, bs: tl.constexpr</span>):
+    pid = tl.program_id(<span class="hljs-number">0</span>)
+    offs = tl.arange(<span class="hljs-number">0</span>, bs)  <span class="hljs-comment"># compute the offsets from the pid </span>
+    mask = offs &lt; n
+    x = tl.load(x_ptr + offs, mask) <span class="hljs-comment"># load a vector of values, think of `x_ptr + offs` as `x_ptr[offs]`</span>
+    tl.store(z_ptr + offs, x, mask) <span class="hljs-comment"># store a vector of values</span>
+
+    print_if(<span class="hljs-string">f&#x27;pid = <span class="hljs-subst">{pid}</span> | offs = <span class="hljs-subst">{offs}</span>, mask = <span class="hljs-subst">{mask}</span>, x = <span class="hljs-subst">{x}</span>&#x27;</span>, <span class="hljs-string">&#x27;&#x27;</span>)
+
+    <span class="hljs-comment"># Question: What is wrong with this kernel?</span>
+</code></pre>
+<p>在模拟模式下运行并查看输出：</p>
+<pre><code class="hljs language-python">z = copy(x, bs=<span class="hljs-number">2</span>, kernel_fn=copy_k)
+</code></pre>
+<pre><code class="hljs language-text">pid = [0] | offs = [0 1], mask = [ True  True], x = [1 2]
+pid = [1] | offs = [0 1], mask = [ True  True], x = [1 2]
+pid = [2] | offs = [0 1], mask = [ True  True], x = [1 2]
+</code></pre>
+<pre><code class="hljs language-python">z
+</code></pre>
+<pre><code class="hljs language-text">tensor([1, 2, 0, 0, 0, 0])
+</code></pre>
+<p><strong>诊断</strong>：我们没有根据 <code>pid</code> 平移偏移量 <code>offs</code>，导致全部 3 个 program 都重复读写 <code>[0, 1]</code> 位置。</p>
+<h3 id="42-第二版内核尝试修正引入第二个典型索引-bug">4.2 第二版内核（尝试修正，引入第二个典型索引 Bug）</h3>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">copy_k</span>(<span class="hljs-params">x_ptr, z_ptr, n, bs: tl.constexpr</span>):
+    pid = tl.program_id(<span class="hljs-number">0</span>)
+    offs = pid * n + tl.arange(<span class="hljs-number">0</span>, bs)
+    mask = offs &lt; n
+    x = tl.load(x_ptr + offs, mask)
+    tl.store(z_ptr + offs, x, mask)
+    print_if(<span class="hljs-string">f&#x27;pid = <span class="hljs-subst">{pid}</span> | offs = <span class="hljs-subst">{offs}</span>, mask = <span class="hljs-subst">{mask}</span>, x = <span class="hljs-subst">{x}</span>&#x27;</span>, <span class="hljs-string">&#x27;&#x27;</span>)
+</code></pre>
+<pre><code class="hljs language-python">z = copy(x, bs=<span class="hljs-number">2</span>, kernel_fn=copy_k)
+</code></pre>
+<pre><code class="hljs language-text">pid = [0] | offs = [0 1], mask = [ True  True], x = [1 2]
+pid = [1] | offs = [6 7], mask = [False False], x = [1 1]
+pid = [2] | offs = [12 13], mask = [False False], x = [1 1]
+</code></pre>
+<p><strong>诊断</strong>：还是不对——偏移步长误写成了 <code>pid * n</code>，实际上应该加上 <code>pid * bs</code>。</p>
+<h3 id="43-第三版内核正确实现">4.3 第三版内核（正确实现）</h3>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">copy_k</span>(<span class="hljs-params">x_ptr, z_ptr, n, bs: tl.constexpr</span>):
+    pid = tl.program_id(<span class="hljs-number">0</span>)
+    offs = pid * bs + tl.arange(<span class="hljs-number">0</span>, bs)
+    mask = offs &lt; n
+    x = tl.load(x_ptr + offs, mask)
+    tl.store(z_ptr + offs, x, mask)
+    print_if(<span class="hljs-string">f&#x27;pid = <span class="hljs-subst">{pid}</span> | offs = <span class="hljs-subst">{offs}</span>, mask = <span class="hljs-subst">{mask}</span>, x = <span class="hljs-subst">{x}</span>&#x27;</span>, <span class="hljs-string">&#x27;&#x27;</span>)
+</code></pre>
+<pre><code class="hljs language-python">z = copy(x, bs=<span class="hljs-number">2</span>, kernel_fn=copy_k)
+</code></pre>
+<pre><code class="hljs language-text">pid = [0] | offs = [0 1], mask = [ True  True], x = [1 2]
+pid = [1] | offs = [2 3], mask = [ True  True], x = [3 4]
+pid = [2] | offs = [4 5], mask = [ True  True], x = [5 6]
+</code></pre>
+<pre><code class="hljs language-python">x, z
+</code></pre>
+<pre><code class="hljs language-text">(tensor([1, 2, 3, 4, 5, 6]), tensor([1, 2, 3, 4, 5, 6]))
+</code></pre>
+<p>结果完全一致。正如上述调试过程所示，编写 GPU 内核涉及大量索引计算，极易出错；因此强烈建议先在 CPU 模拟模式下用极小的测试用例完成验证。</p>
+<hr>
+<h2 id="五示例-2图像灰度化example-2-greyscaling-an-image">五、示例 2：图像灰度化（Example 2: Greyscaling an Image）</h2>
+<p><em>注：运行本节前请先重启 Jupyter 内核（关闭 <code>TRITON_INTERPRET</code>）。</em></p>
+<p>在本示例中，我们将对一张小狗的 RGB 图像执行灰度转换，借此学习如何处理 <strong>2D 数据</strong>（同样的方法可直接推广到 3D 数据）。本例改编自 Jeremy Howard 的 <a href="https://colab.research.google.com/drive/180uk6frvMBeT4tywhhYXmz3PJaCIA_uk?usp=sharing">Colab</a> 与 <a href="https://www.youtube.com/watch?v=4sgKnKbR-WE&amp;feature=youtu.be">YouTube 讲座</a>。</p>
+<blockquote>
+<p><strong>旁注</strong>：如果不重启内核，本例中会出现两个反直觉现象：</p>
+<ol>
+<li>无法导入 <code>torchvision</code>（疑似存在循环依赖问题，待进一步排查）；</li>
+<li>在 CPU 模拟模式下，下方内核会因为“浮点数无法与 <code>uint</code> 向量相乘”而报错——但在真实 GPU 上不开启模拟时可以正常运行，因此属于 <code>TRITON_INTERPRET</code> 的实现缺陷。</li>
+</ol>
+</blockquote>
+<h3 id="51-数据准备与图像读取">5.1 数据准备与图像读取</h3>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> os
+
+<span class="hljs-keyword">import</span> matplotlib.pyplot <span class="hljs-keyword">as</span> plt
+<span class="hljs-keyword">from</span> urllib.request <span class="hljs-keyword">import</span> urlretrieve
+<span class="hljs-keyword">from</span> pathlib <span class="hljs-keyword">import</span> Path
+
+<span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">from</span> torch <span class="hljs-keyword">import</span> tensor
+<span class="hljs-keyword">import</span> torchvision <span class="hljs-keyword">as</span> tv
+<span class="hljs-keyword">import</span> torchvision.transforms.functional <span class="hljs-keyword">as</span> tvf
+<span class="hljs-keyword">from</span> torchvision <span class="hljs-keyword">import</span> io
+
+<span class="hljs-keyword">import</span> triton
+<span class="hljs-keyword">import</span> triton.language <span class="hljs-keyword">as</span> tl
+</code></pre>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">cdiv</span>(<span class="hljs-params">a,b</span>): <span class="hljs-keyword">return</span> (a + b - <span class="hljs-number">1</span>) // b
+</code></pre>
+<pre><code class="hljs language-python">url = <span class="hljs-string">&#x27;https://upload.wikimedia.org/wikipedia/commons/thumb/4/43/Cute_dog.jpg/1600px-Cute_dog.jpg?20140729055059&#x27;</span>
+</code></pre>
+<pre><code class="hljs language-python">path_img = Path(<span class="hljs-string">&#x27;puppy.jpg&#x27;</span>)
+<span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> path_img.exists(): urlretrieve(url, path_img)
+</code></pre>
+<pre><code class="hljs language-python">img = io.read_image(<span class="hljs-string">&#x27;puppy.jpg&#x27;</span>)
+<span class="hljs-built_in">print</span>(img.shape)
+img[:<span class="hljs-number">2</span>,:<span class="hljs-number">3</span>,:<span class="hljs-number">4</span>]
+</code></pre>
+<p>运行输出：</p>
+<pre><code class="hljs language-text">torch.Size([3, 1066, 1600])
+tensor([[[117, 119, 117, 113],
+         [119, 129, 129, 113],
+         [130, 126, 122, 115]],
+
+        [[ 83,  85,  85,  80],
+         [ 85,  97,  97,  82],
+         [ 98,  93,  89,  83]]], dtype=torch.uint8)
+</code></pre>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">show_img</span>(<span class="hljs-params">x, figsize=(<span class="hljs-params"><span class="hljs-number">4</span>,<span class="hljs-number">3</span></span>), **kwargs</span>):
+    plt.figure(figsize=figsize)
+    plt.axis(<span class="hljs-string">&#x27;off&#x27;</span>)
+    <span class="hljs-keyword">if</span> <span class="hljs-built_in">len</span>(x.shape)==<span class="hljs-number">3</span>: x = x.permute(<span class="hljs-number">1</span>,<span class="hljs-number">2</span>,<span class="hljs-number">0</span>)  <span class="hljs-comment"># CHW -&gt; HWC</span>
+    plt.imshow(x.cpu(), **kwargs)
+</code></pre>
+<pre><code class="hljs language-python">img = tvf.resize(img, <span class="hljs-number">150</span>, antialias=<span class="hljs-literal">True</span>)
+ch,h,w = img.shape
+ch,h,w,h*w
+</code></pre>
+<p>运行输出：<code>(3, 150, 225, 33750)</code>。</p>
+<pre><code class="hljs language-python">show_img(img)
+</code></pre>
+<h3 id="52-构建-2d-偏移与-2d-掩码">5.2 构建 2D 偏移与 2D 掩码</h3>
+<p>要操作二维数据，我们需要构造 <strong>2D 偏移矩阵</strong> 和 <strong>2D 掩码矩阵</strong>。下图以一个 $h=4, w=7$ 的二维矩阵（行优先扁平存储为 $0\text{–}27$）和 $2 \times 2$ 块大小为例，展示了如何利用广播机制将 1D 偏移组合为 2D 线性地址偏移：</p>
+<p><img src="/assets/images/l014_4_offset_2d.png" alt="4×7 矩阵（块大小 2×2）的 2D 线性偏移推导图：offset_0=[2,3] 经 [:, None] 扩展为列向量并乘以宽度 w=7 得到 [14,21]^T，加上扩展为行向量的 offset_1[None, :]=[4,5]，广播求和得到 [[18,19],[25,26]]"></p>
+<p>对应的 Triton 内核代码如下：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">rgb2grey_k</span>(<span class="hljs-params">x_ptr, out_ptr, h, w, bs0: tl.constexpr, bs1: tl.constexpr</span>):
+    pid_0 = tl.program_id(<span class="hljs-number">0</span>)
+    pid_1 = tl.program_id(<span class="hljs-number">1</span>)
+    
+    offs_0 = pid_0 * bs0 + tl.arange(<span class="hljs-number">0</span>,bs0)  <span class="hljs-comment"># 1d vector</span>
+    offs_1 = pid_1 * bs1 + tl.arange(<span class="hljs-number">0</span>,bs1)  <span class="hljs-comment"># 1d vector</span>
+
+    <span class="hljs-comment"># Weirdness: None-slicing currently doesn&#x27;t work when simulating on cpu. Use tl.expand_dim instead.</span>
+    <span class="hljs-comment"># offs = w * tl.expand_dims(offs_0, 1) + tl.expand_dims(offs_1, 0)</span>
+    offs = w * offs_0[:,<span class="hljs-literal">None</span>] + offs_1[<span class="hljs-literal">None</span>, :]  <span class="hljs-comment"># 2d matrix! - we multiply first offset by width, see image above</span>
+
+    mask_0 = offs_0 &lt; h  <span class="hljs-comment"># 1d vector</span>
+    mask_1 = offs_1 &lt; w  <span class="hljs-comment"># 1d vector</span>
+
+    <span class="hljs-comment"># mask = tl.expand_dims(mask_0, 1) &amp; tl.expand_dims(mask_1, 0)</span>
+    mask = mask_0[:,<span class="hljs-literal">None</span>] &amp; mask_1[<span class="hljs-literal">None</span>,:]  <span class="hljs-comment"># 2d matrix! - data musn&#x27;t go out of bounds along either axis, therefore `logical and` of the individual masks</span>
+    
+    r = tl.load(x_ptr + <span class="hljs-number">0</span>*h*w+offs, mask=mask)
+    g = tl.load(x_ptr + <span class="hljs-number">1</span>*h*w+offs, mask=mask)
+    b = tl.load(x_ptr + <span class="hljs-number">2</span>*h*w+offs, mask=mask)
+
+    <span class="hljs-comment"># Weirdness: multiplying float with uint vectors fails when simulating on cpu</span>
+    out = <span class="hljs-number">0.2989</span>*r + <span class="hljs-number">0.5870</span>*g + <span class="hljs-number">0.1140</span>*b  <span class="hljs-comment"># don&#x27;t worry why it&#x27;s these 3 numbers we&#x27;re multiplying with</span>
+
+    tl.store(out_ptr + offs, out, mask=mask)
+</code></pre>
+<p>编写启动器并执行灰度化内核：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">rgb2grey</span>(<span class="hljs-params">x, bs</span>):
+    c,h,w = x.shape
+    out = torch.empty((h,w), dtype=x.dtype, device=x.device)
+
+    <span class="hljs-comment"># grid can be a function returning a 1d/2d/3d-tuple</span>
+    <span class="hljs-comment"># (having a grid function is not more useful than a grid tuple in this case, but will be below when benchmarking &amp; auto-tuning)</span>
+    grid = <span class="hljs-keyword">lambda</span> meta: (cdiv(h, meta[<span class="hljs-string">&#x27;bs0&#x27;</span>]), cdiv(w,  meta[<span class="hljs-string">&#x27;bs1&#x27;</span>]))
+    
+    rgb2grey_k[grid](x, out, h, w, bs0=bs[<span class="hljs-number">0</span>], bs1=bs[<span class="hljs-number">1</span>]) <span class="hljs-comment"># all kwargs are passed into grid function</span>
+    <span class="hljs-keyword">return</span> out.view(h,w)
+</code></pre>
+<pre><code class="hljs language-python">grey_img = rgb2grey(img.to(<span class="hljs-string">&#x27;cuda&#x27;</span>), bs=(<span class="hljs-number">32</span>, <span class="hljs-number">32</span>)).to(<span class="hljs-string">&#x27;cpu&#x27;</span>)
+</code></pre>
+<pre><code class="hljs language-python">show_img(grey_img, cmap=<span class="hljs-string">&#x27;gray&#x27;</span>)
+</code></pre>
+<hr>
+<h2 id="六示例-3朴素矩阵乘法example-3-matmul">六、示例 3：朴素矩阵乘法（Example 3: Matmul）</h2>
+<p><em>为简洁起见，建议在此重启内核，并将调试工具函数移至独立文件 <code>triton_util.py</code> 中导入。</em></p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> os
+<span class="hljs-comment"># os.environ[&#x27;TRITON_INTERPRET&#x27;] = &#x27;1&#x27;</span>
+
+<span class="hljs-keyword">import</span> torch
+<span class="hljs-keyword">import</span> triton
+<span class="hljs-keyword">import</span> triton.language <span class="hljs-keyword">as</span> tl
+
+<span class="hljs-comment"># moved util functions into separate file for better readability</span>
+<span class="hljs-keyword">from</span> triton_util <span class="hljs-keyword">import</span> cdiv, breakpoint_if, print_if, check_tensors_gpu_ready
+</code></pre>
+<p>接下来我们在 Triton 中实现一个朴素矩阵乘法（Naive Matmul），借此学习：</p>
+<ul>
+<li>一种通用的三维计算切分方法；</li>
+<li>在内核内部调用其他 <code>@triton.jit</code> 辅助函数；</li>
+<li>使用 Triton 内置的块级矩阵运算原语（<code>tl.dot</code>）。</li>
+</ul>
+<p>本示例改编自 <a href="https://openai.com/research/triton">OpenAI 发布 Triton 的官方博客</a>。</p>
+<h3 id="61-矩阵乘法的三轴切分策略">6.1 矩阵乘法的三轴切分策略</h3>
+<p>目标是将 $m \times k$ 矩阵 $A$ 与 $k \times n$ 矩阵 $B$ 相乘，得到 $m \times n$ 矩阵 $C$。我们沿三个轴切分计算：</p>
+<ul>
+<li><strong>沿 $m$ 轴</strong>：映射至网格维度 0（<code>tl.program_id(0)</code>）；</li>
+<li><strong>沿 $n$ 轴</strong>：映射至网格维度 1（<code>tl.program_id(1)</code>）；</li>
+<li><strong>沿共享的归约轴 $k$</strong>：不拆分为不同的 Block，而是在<strong>同一个 Block 内部</strong>按阶段（phase）循环遍历并累加。</li>
+</ul>
+<figure class="book-figure"><img src="../assets/images/l014_5_matmul_split.png" alt="矩阵乘法三轴划分示意图：左侧展示沿 m 与 n 维度划分为多个 Block（Block 1,1 至 Block 2,2）分别负责输出矩阵 C 的对应子块；右侧展示在同一个 Block 内沿共享 k 维度拆分为 phase 0 与 phase 1 两阶段依次读取并累加" loading="lazy" /><figcaption>矩阵乘法三轴划分示意图：左侧展示沿 m 与 n 维度划分为多个 Block（Block 1,1 至 Block 2,2）分别负责输出矩阵 C 的对应子块；右侧展示在同一个 Block 内沿共享 k 维度拆分为 phase 0 与 phase 1 两阶段依次读取并累加</figcaption></figure>
+<h3 id="62-封装-1d2d-偏移与掩码辅助内核函数">6.2 封装 1D/2D 偏移与掩码辅助内核函数</h3>
+<p>由于 1D/2D 偏移和掩码在各类内核中高频出现，将其抽离为工具函数。只要这些函数加上 <code>@triton.jit</code> 装饰器，就可以直接在 Triton 内核中被调用并内联：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">get_1d_offset</span>(<span class="hljs-params">size, n_prev_chunks</span>):
+    <span class="hljs-keyword">return</span> n_prev_chunks * size + tl.arange(<span class="hljs-number">0</span>, size)
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">get_2d_offset</span>(<span class="hljs-params">offs_0, offs_1, stride_0, stride_1=<span class="hljs-number">1</span></span>): 
+    <span class="hljs-keyword">return</span> tl.expand_dims(offs_0, <span class="hljs-number">1</span>)*stride_0 + tl.expand_dims(offs_1, <span class="hljs-number">0</span>)*stride_1
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">get_1d_mask</span>(<span class="hljs-params">offs, <span class="hljs-built_in">max</span></span>):
+    <span class="hljs-keyword">return</span> offs &lt; <span class="hljs-built_in">max</span>
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">get_2d_mask</span>(<span class="hljs-params">offs_0, offs_1, max_0, max_1</span>):
+    <span class="hljs-keyword">return</span> (tl.expand_dims(offs_0, <span class="hljs-number">1</span>) &lt; max_0) &amp; (tl.expand_dims(offs_1, <span class="hljs-number">0</span>) &lt; max_1)
+</code></pre>
+<h3 id="63-朴素矩阵乘法内核与启动器">6.3 朴素矩阵乘法内核与启动器</h3>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">naive_matmul_k</span>(<span class="hljs-params">
+    a_ptr, b_ptr, c_ptr,
+    m, n, k,
+    stride_am, stride_ak, 
+    stride_bk, stride_bn,
+    stride_cm, stride_cn,
+    bm: tl.constexpr, bn: tl.constexpr, bk: tl.constexpr
+</span>):
+    pid_m, pid_n = tl.program_id(<span class="hljs-number">0</span>), tl.program_id(<span class="hljs-number">1</span>)
+    <span class="hljs-comment"># chunks along m/n/k dimensions</span>
+    rm = get_1d_offset(size=bm, n_prev_chunks=pid_m)
+    rn = get_1d_offset(size=bn, n_prev_chunks=pid_n)
+    rk = get_1d_offset(size=bk, n_prev_chunks=<span class="hljs-number">0</span>)
+    <span class="hljs-comment"># relevant offsets of a, b</span>
+    offs_a = a_ptr + get_2d_offset(rm, rk, stride_am, stride_ak)
+    offs_b = b_ptr + get_2d_offset(rk, rn, stride_bk, stride_bn)
+    <span class="hljs-comment"># initialize and iteratively update accumulator</span>
+    acc = tl.zeros((bm, bn), dtype=tl.float32)
+    <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, k, bk):
+        <span class="hljs-comment"># todo umer: don&#x27;t we need mask when loading a &amp; b?</span>
+        a = tl.load(offs_a)
+        b = tl.load(offs_b)
+        acc += tl.dot(a, b, allow_tf32=<span class="hljs-literal">False</span>) <span class="hljs-comment"># matmul in block ; Weirdness: allow_tf32 must be set to False for older GPUs, otherwise won&#x27;t compile</span>
+        <span class="hljs-comment"># increase offets, so next iteration loads next chunks</span>
+        offs_a += bk * stride_ak
+        offs_b += bk * stride_bk
+    c = c_ptr + get_2d_offset(rm, rn, stride_cm, stride_cn)
+    mask = get_2d_mask(rm, rn, m, n)
+    tl.store(c, acc, mask=mask)
+</code></pre>
+<p><em>编者注：注意上述代码中的 <code># todo umer: don't we need mask when loading a &amp; b?</code>——当矩阵维度不是块大小的整数倍时，缺少 <code>mask</code> 与 <code>other=0.0</code> 会造成越界显存读取，详见文末第十二节（<code>Qs.md</code>）与精学版深度解析。</em></p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">from</span> functools <span class="hljs-keyword">import</span> partial
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">matmul</span>(<span class="hljs-params">a, b, matmul_k_fn, bs=<span class="hljs-number">16</span>, group_sz=<span class="hljs-literal">None</span></span>):
+    <span class="hljs-keyword">assert</span> a.shape[<span class="hljs-number">1</span>] == b.shape[<span class="hljs-number">0</span>], <span class="hljs-string">&quot;matrix dims not compatible for matmul&quot;</span>
+    check_tensors_gpu_ready(a, b)
+    (m, k), (_, n) = a.shape, b.shape
+    c = torch.empty((m, n), device=a.device, dtype=torch.float16)
+    grid = <span class="hljs-keyword">lambda</span> meta: (triton.cdiv(m, meta[<span class="hljs-string">&#x27;bm&#x27;</span>]),  triton.cdiv(n, meta[<span class="hljs-string">&#x27;bn&#x27;</span>]))
+    group_sz = {} <span class="hljs-keyword">if</span> group_sz <span class="hljs-keyword">is</span> <span class="hljs-literal">None</span> <span class="hljs-keyword">else</span> {<span class="hljs-string">&quot;group_sz&quot;</span>:group_sz} <span class="hljs-comment"># not used in naive_matmul, but will be in grouped_matmul further below </span>
+    matmul_k_fn[grid](
+        a, b, c,
+        m, n, k,
+        a.stride(<span class="hljs-number">0</span>), a.stride(<span class="hljs-number">1</span>),
+        b.stride(<span class="hljs-number">0</span>), b.stride(<span class="hljs-number">1</span>),
+        c.stride(<span class="hljs-number">0</span>), c.stride(<span class="hljs-number">1</span>),
+        bm=bs, bn=bs, bk=bs, <span class="hljs-comment"># Weirdness: allow_tf32 must be set to False for older GPUs, otherwise won&#x27;t compile</span>
+        **group_sz
+    )
+    <span class="hljs-keyword">return</span> c
+
+naive_matmul = partial(matmul, matmul_k_fn=naive_matmul_k)
+</code></pre>
+<h3 id="64-功能验证与单元测试">6.4 功能验证与单元测试</h3>
+<p>先用极小的全 1 矩阵测试：</p>
+<pre><code class="hljs language-python">a = torch.ones((<span class="hljs-number">3</span>, <span class="hljs-number">4</span>), dtype=torch.float32, device=<span class="hljs-string">&#x27;cuda&#x27;</span>)
+b = torch.ones((<span class="hljs-number">4</span>, <span class="hljs-number">5</span>), dtype=torch.float32, device=<span class="hljs-string">&#x27;cuda&#x27;</span>)
+</code></pre>
+<pre><code class="hljs language-python">naive_matmul(a,b)
+</code></pre>
+<p>运行输出：</p>
+<pre><code class="hljs language-text">tensor([[4., 4., 4., 4., 4.],
+        [4., 4., 4., 4., 4.],
+        [4., 4., 4., 4., 4.]], device=&#x27;cuda:0&#x27;, dtype=torch.float16)
+</code></pre>
+<p>再与 PyTorch 的 <code>torch.matmul</code> 在 $512 \times 512$ 随机 <code>float16</code> 矩阵上做数值比对：</p>
+<pre><code class="hljs language-python">torch.manual_seed(<span class="hljs-number">0</span>)
+a = torch.randn((<span class="hljs-number">512</span>, <span class="hljs-number">512</span>), device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float16)
+b = torch.randn((<span class="hljs-number">512</span>, <span class="hljs-number">512</span>), device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float16)
+triton_output = naive_matmul(a, b)
+torch_output = torch.matmul(a, b)
+<span class="hljs-keyword">if</span> torch.allclose(triton_output, torch_output, atol=<span class="hljs-number">5e-2</span>, rtol=<span class="hljs-number">0</span>):
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;✅ Triton and Torch match&quot;</span>)
+<span class="hljs-keyword">else</span>:
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;❌ Triton and Torch differ&quot;</span>)
+</code></pre>
+<p>运行输出：<code>✅ Triton and Torch match</code>。</p>
+<hr>
+<h2 id="七示例-4更高速的矩阵乘法l2-缓存分组重排example-4-faster-matmul">七、示例 4：更高速的矩阵乘法——L2 缓存分组重排（Example 4: Faster Matmul）</h2>
+<p><em>注：本节依赖示例 3 中定义的辅助函数与 <code>matmul</code> 启动器。</em></p>
+<p>Triton 编译器会自动优化<strong>块内部（within blocks）</strong>的内存访问顺序，但<strong>不会优化跨块（across blocks）</strong>的调度顺序——因此，跨块调度顺序是程序员手里一个极为关键的性能旋钮。</p>
+<p>巧妙地重排块的执行顺序可以大幅提高 <strong>L2 缓存命中率</strong>，从而显著加快内核执行速度。本节内容改编自 <a href="https://triton-lang.org/main/getting-started/tutorials/03-matrix-multiplication.html">Triton 官方矩阵乘法教程</a>。</p>
+<h3 id="71-为什么分组调度能提高-l2-命中率">7.1 为什么分组调度能提高 L2 命中率</h3>
+<p>要更充分地利用 L2 缓存，我们希望复用刚刚加载、大概率仍驻留在 L2 中的数据。如何做到？核心思路是：<strong>减少一批“连续执行”（即近似同时在 GPU 上并发执行）的内核实例所需要的<em>不同</em>数据块总数</strong>。</p>
+<p>下图（改编自 Triton 官方文档）直观对比了两种调度策略：</p>
+<ul>
+<li><strong>朴素行优先顺序（Naive ordering）</strong>：前 9 个连续执行的块位于输出矩阵 $C$ 的第 0 行，共需要读取 <strong>90 个不同的输入块</strong>（9 块来自矩阵 $A$，81 块来自矩阵 $B$）；</li>
+<li><strong>分组顺序（Grouped ordering，官方文档中称为 &quot;super-grouping&quot;）</strong>：前 9 个连续执行的块组成输出矩阵 $C$ 左上角的一个 $3 \times 3$ 方阵，仅需要读取 <strong>54 个不同的输入块</strong>（27 块来自矩阵 $A$，27 块来自矩阵 $B$）。</li>
+</ul>
+<figure class="book-figure"><img src="../assets/images/l014_6_matmul_order.png" alt="朴素行优先与分组调度（Super-grouping）访存量对比图：计算 9 个输出块 C 时，上方朴素顺序需加载 A 的 9 块与 B 的 81 块共 90 块；下方 3×3 分组顺序仅需加载 A 的 27 块与 B 的 27 块共 54 块" loading="lazy" /><figcaption>朴素行优先与分组调度（Super-grouping）访存量对比图：计算 9 个输出块 C 时，上方朴素顺序需加载 A 的 9 块与 B 的 81 块共 90 块；下方 3×3 分组顺序仅需加载 A 的 27 块与 B 的 27 块共 54 块</figcaption></figure>
+<h3 id="72-如何改变-triton-的块执行顺序pid-重映射swizzling">7.2 如何改变 Triton 的块执行顺序：PID 重映射（Swizzling）</h3>
+<p>既然 GPU 硬件按默认顺序派发 <code>pid</code>，我们如何告诉 Triton 按期望的顺序处理块？答案非常简单：<strong>取出原始 <code>pid</code>，通过映射函数将其变换为新的坐标，然后把新坐标当作原始 <code>pid</code> 使用即可</strong>。</p>
+<p>用一个最小 Python 例子直观说明这一原理：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">process_item</span>(<span class="hljs-params"><span class="hljs-built_in">id</span></span>): <span class="hljs-built_in">print</span>(<span class="hljs-string">f&quot;I&#x27;m processing item <span class="hljs-subst">{<span class="hljs-built_in">id</span>}</span>&quot;</span>)
+
+<span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">5</span>): process_item(i)
+</code></pre>
+<p>输出：<code>I'm processing item 0</code> 至 <code>4</code>。现在加入 ID 变换函数：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">change_id</span>(<span class="hljs-params">old_id</span>): <span class="hljs-keyword">return</span> <span class="hljs-number">5</span>-old_id
+
+<span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">5</span>): process_item(change_id(i))
+</code></pre>
+<p>输出：<code>I'm processing item 5</code> 至 <code>1</code>——仅通过变换 ID，就改变了实际处理顺序。</p>
+<h3 id="73-2d-swizzling-映射图示与-tlswizzle2d-验证">7.3 2D Swizzling 映射图示与 <code>tl.swizzle2d</code> 验证</h3>
+<p>那么，面向加速矩阵乘法的 <code>pid</code> 变换函数应该长什么样？它应当将左图的默认顺序变换为右图的分组顺序：</p>
+<figure class="book-figure"><img src="../assets/images/l014_7_swizzling_exmple.png" alt="5×4 块网格（对应 5×7 矩阵、块大小 1×2）的 2D Swizzling 映射示意图：左侧为默认行优先编号 0..19，右侧为 group_size=3 时的分组编号，橙色分隔线标出了每组内按列推进的顺序，前 9 个块正好构成左上角 3×3 区域" loading="lazy" /><figcaption>5×4 块网格（对应 5×7 矩阵、块大小 1×2）的 2D Swizzling 映射示意图：左侧为默认行优先编号 0..19，右侧为 group_size=3 时的分组编号，橙色分隔线标出了每组内按列推进的顺序，前 9 个块正好构成左上角 3×3 区域</figcaption></figure>
+<ul>
+<li><strong>左图</strong>：默认顺序（行优先 row-major）。牢记我们在块粒度上操作——不能安排单个元素的顺序，只能安排块的顺序。图中输出矩阵 $C$ 有 $5 \times 7 = 35$ 个元素，但按 $1 \times 2$ 块划分后共有 $\text{cdiv}(5, 1) \times \text{cdiv}(7, 2) = 5 \times 4 = 20$ 个块；</li>
+<li><strong>右图</strong>：前 9 个被执行的块正好构成我们期望的 $3 \times 3$ 网格！在同一组内先沿列处理 3 个块，再推进到下一列继续处理 3 个块，依此类推（橙色线条标示了推进边界）。这种坐标重排操作称为 <strong>Swizzling</strong>；</li>
+<li>这里的数字 <code>3</code> 可以按需调整，即参数 <strong><code>group_size</code></strong>。</li>
+</ul>
+<p>我们无需从零手写这一映射逻辑，因为 Triton 内置了 <strong><code>triton.language.swizzle2d</code></strong> 函数。</p>
+<p>为了彻底验证 <code>tl.swizzle2d</code> 的行为，设定一个小目标：对一个按行优先填入 <code>0 ... 19</code> 的 $5 \times 4$ 矩阵应用 <code>swizzle2d</code>，检查输出矩阵是否正好呈现右图的分组顺序。</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">swizzle_k</span>(<span class="hljs-params">x_ptr, z_ptr, group_sz: tl.constexpr</span>):
+    pid_m, pid_n = tl.program_id(<span class="hljs-number">0</span>), tl.program_id(<span class="hljs-number">1</span>)
+    num_pid_m, num_pid_n = tl.num_programs(<span class="hljs-number">0</span>), tl.num_programs(<span class="hljs-number">1</span>)
+
+    pid_m_, pid_n_ = tl.swizzle2d(pid_m, pid_n, num_pid_m, num_pid_n, group_sz)  <span class="hljs-comment"># Weirdness: tl.swizzle2d doesn&#x27;t work when simulating on CPU</span>
+    
+    offs_m = get_1d_offset(<span class="hljs-number">1</span>, n_prev_chunks=pid_m)
+    offs_n = get_1d_offset(<span class="hljs-number">1</span>, n_prev_chunks=pid_n)
+    
+    offs = get_2d_offset(offs_m, offs_n, stride_0=num_pid_n)
+    mask = get_2d_mask(offs_m, offs_n, max_0=num_pid_m, max_1=num_pid_n )
+
+    offs_sw_m = get_1d_offset(<span class="hljs-number">1</span>, n_prev_chunks=pid_m_)
+    offs_sw_n = get_1d_offset(<span class="hljs-number">1</span>, n_prev_chunks=pid_n_)
+    
+    offs_sw = get_2d_offset(offs_sw_m, offs_sw_n, stride_0=num_pid_n)
+    mask_sw = get_2d_mask(offs_sw_m, offs_sw_n, max_0=num_pid_m, max_1=num_pid_n)
+    
+    x = tl.load(x_ptr + offs, mask=mask)
+    tl.store(z_ptr + offs_sw, x, mask=mask_sw)
+</code></pre>
+<pre><code class="hljs language-python">blocks_m, blocks_n = <span class="hljs-number">5</span>,<span class="hljs-number">4</span>
+
+x = torch.arange(blocks_m*blocks_n, device=<span class="hljs-string">&#x27;cuda&#x27;</span>).view(blocks_m,blocks_n)
+x
+</code></pre>
+<p>运行输出：</p>
+<pre><code class="hljs language-text">tensor([[ 0,  1,  2,  3],
+        [ 4,  5,  6,  7],
+        [ 8,  9, 10, 11],
+        [12, 13, 14, 15],
+        [16, 17, 18, 19]], device=&#x27;cuda:0&#x27;)
+</code></pre>
+<pre><code class="hljs language-python">z = -torch.ones_like(x) <span class="hljs-comment"># empty matrix, with -1 denoting empty</span>
+z
+</code></pre>
+<pre><code class="hljs language-python"><span class="hljs-comment"># swizzle x into z</span>
+swizzle_k[(blocks_m,blocks_n)](x,z, group_sz=<span class="hljs-number">3</span>);
+</code></pre>
+<pre><code class="hljs language-python">z
+</code></pre>
+<p>运行输出（与图示右侧完全吻合）：</p>
+<pre><code class="hljs language-text">tensor([[ 0,  3,  6,  9],
+        [ 1,  4,  7, 10],
+        [ 2,  5,  8, 11],
+        [12, 14, 16, 18],
+        [13, 15, 17, 19]], device=&#x27;cuda:0&#x27;)
+</code></pre>
+<h3 id="74-分组矩阵乘法内核groupedmatmulk与单元测试">7.4 分组矩阵乘法内核（<code>grouped_matmul_k</code>）与单元测试</h3>
+<p>将 <code>tl.swizzle2d</code> 集成到矩阵乘法内核中，即可得到速度更快的分组矩阵乘法：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">grouped_matmul_k</span>(<span class="hljs-params">
+    a_ptr, b_ptr, c_ptr,
+    m, n, k,
+    stride_am, stride_ak, 
+    stride_bk, stride_bn,
+    stride_cm, stride_cn,
+    bm: tl.constexpr, bn: tl.constexpr, bk: tl.constexpr, group_sz: tl.constexpr
+</span>):
+    pid_m, pid_n = tl.program_id(<span class="hljs-number">0</span>), tl.program_id(<span class="hljs-number">1</span>)
+    num_pid_m, num_pid_n = tl.num_programs(<span class="hljs-number">0</span>), tl.num_programs(<span class="hljs-number">1</span>)
+    <span class="hljs-comment"># determine location of block in grouped ordering - swizzle! </span>
+    pid_m, pid_n = tl.swizzle2d(pid_m, pid_n, num_pid_m, num_pid_n, group_sz)  <span class="hljs-comment"># Weirdness: tl.swizzle2d doesn&#x27;t work when simulating on CPU</span>
+    <span class="hljs-comment"># chunks along m/n/k dimensions</span>
+    rm = get_1d_offset(size=bm, n_prev_chunks=pid_m)
+    rn = get_1d_offset(size=bn, n_prev_chunks=pid_n)
+    rk = get_1d_offset(size=bk, n_prev_chunks=<span class="hljs-number">0</span>)
+    <span class="hljs-comment"># relevant offsets of a, b</span>
+    offs_a = a_ptr + get_2d_offset(rm, rk, stride_am, stride_ak)
+    offs_b = b_ptr + get_2d_offset(rk, rn, stride_bk, stride_bn)
+    <span class="hljs-comment"># initialize and iteratively update accumulator</span>
+    acc = tl.zeros((bm, bn), dtype=tl.float32)
+    <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, k, bk):
+        <span class="hljs-comment"># todo umer: don&#x27;t we need mask when loading a &amp; b?</span>
+        a = tl.load(offs_a)
+        b = tl.load(offs_b)
+        acc += tl.dot(a, b, allow_tf32=<span class="hljs-literal">False</span>) <span class="hljs-comment"># block level matrix multiplication ; Weirdness: allow_tf32 must be set to False for older GPUs, otherwise won&#x27;t compile</span>
+        <span class="hljs-comment"># increase offets, so next iteration loads next chunks</span>
+        offs_a += bk * stride_ak
+        offs_b += bk * stride_bk
+    c = c_ptr + get_2d_offset(rm, rn, stride_cm, stride_cn)
+    mask = get_2d_mask(rm, rn, m, n)
+    tl.store(c, acc, mask=mask)
+</code></pre>
+<pre><code class="hljs language-python">grouped_matmul = partial(matmul, matmul_k_fn=grouped_matmul_k)
+</code></pre>
+<pre><code class="hljs language-python">a = torch.ones((<span class="hljs-number">3</span>, <span class="hljs-number">4</span>), dtype=torch.float32, device=<span class="hljs-string">&#x27;cuda&#x27;</span>)
+b = torch.ones((<span class="hljs-number">4</span>, <span class="hljs-number">5</span>), dtype=torch.float32, device=<span class="hljs-string">&#x27;cuda&#x27;</span>)
+</code></pre>
+<pre><code class="hljs language-python">grouped_matmul(a,b, group_sz=<span class="hljs-number">4</span>)
+</code></pre>
+<p>运行输出：</p>
+<pre><code class="hljs language-text">tensor([[4., 4., 4., 4., 4.],
+        [4., 4., 4., 4., 4.],
+        [4., 4., 4., 4., 4.]], device=&#x27;cuda:0&#x27;, dtype=torch.float16)
+</code></pre>
+<p>与 PyTorch 做 $512 \times 512$ 单元测试：</p>
+<pre><code class="hljs language-python">torch.manual_seed(<span class="hljs-number">0</span>)
+a = torch.randn((<span class="hljs-number">512</span>, <span class="hljs-number">512</span>), device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float16)
+b = torch.randn((<span class="hljs-number">512</span>, <span class="hljs-number">512</span>), device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float16)
+triton_output = grouped_matmul(a, b, group_sz=<span class="hljs-number">32</span>)
+torch_output = torch.matmul(a, b)
+<span class="hljs-keyword">if</span> torch.allclose(triton_output, torch_output, atol=<span class="hljs-number">5e-2</span>, rtol=<span class="hljs-number">0</span>):
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;✅ Triton and Torch match&quot;</span>)
+<span class="hljs-keyword">else</span>:
+    <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;❌ Triton and Torch differ&quot;</span>)
+</code></pre>
+<p>运行输出：<code>✅ Triton and Torch match</code>。</p>
+<hr>
+<h2 id="八性能基准测试benchmarking">八、性能基准测试（Benchmarking）</h2>
+<p>Triton 内置了专用的基准测试工具 <code>triton.testing</code>。下面展示如何对 <code>naive</code>、<code>grouped</code> 和 <code>torch</code> 三种实现进行自动化对比测速与绘图。</p>
+<h3 id="81-基准测试-1默认块大小bs-16随矩阵规模变化">8.1 基准测试 1：默认块大小（<code>bs = 16</code>）随矩阵规模变化</h3>
+<pre><code class="hljs language-python"><span class="hljs-comment"># adapted from https://triton-lang.org/main/getting-started/tutorials/01-vector-add.html</span>
+<span class="hljs-meta">@triton.testing.perf_report(<span class="hljs-params">
+    triton.testing.Benchmark(<span class="hljs-params">
+        x_names=[<span class="hljs-string">&#x27;square_matrix_size&#x27;</span>],  <span class="hljs-comment"># Argument names to use as an x-axis for the plot.</span>
+        x_vals=[<span class="hljs-number">2</span>**i <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-params"><span class="hljs-number">5</span>, <span class="hljs-number">12</span>, <span class="hljs-number">1</span></span>)],  <span class="hljs-comment"># Different possible values for `x_name`.</span>
+        x_log=<span class="hljs-literal">True</span>,  <span class="hljs-comment"># x axis is logarithmic.</span>
+        line_arg=<span class="hljs-string">&#x27;provider&#x27;</span>,  <span class="hljs-comment"># Argument name whose value corresponds to a different line in the plot.</span>
+        line_vals=[<span class="hljs-string">&#x27;naive&#x27;</span>, <span class="hljs-string">&#x27;grouped&#x27;</span>, <span class="hljs-string">&#x27;torch&#x27;</span>],  <span class="hljs-comment"># Possible values for `line_arg`.</span>
+        line_names=[<span class="hljs-string">&#x27;Naive&#x27;</span>, <span class="hljs-string">&#x27;Grouped&#x27;</span>, <span class="hljs-string">&#x27;Torch&#x27;</span>],  <span class="hljs-comment"># Label name for the lines.</span>
+        styles=[(<span class="hljs-params"><span class="hljs-string">&#x27;blue&#x27;</span>, <span class="hljs-string">&#x27;-&#x27;</span></span>), (<span class="hljs-params"><span class="hljs-string">&#x27;green&#x27;</span>, <span class="hljs-string">&#x27;-&#x27;</span></span>), (<span class="hljs-params"><span class="hljs-string">&#x27;orange&#x27;</span>,<span class="hljs-string">&#x27;-&#x27;</span></span>)],  <span class="hljs-comment"># Line styles.</span>
+        ylabel=<span class="hljs-string">&#x27;GB/s&#x27;</span>,  <span class="hljs-comment"># Label name for the y-axis.</span>
+        plot_name=<span class="hljs-string">&#x27;matmul-performance&#x27;</span>,  <span class="hljs-comment"># Name for the plot. Used also as a file name for saving the plot.</span>
+        args={},  <span class="hljs-comment"># Values for function arguments not in `x_names` and `y_name`.</span>
+    </span>)</span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">benchmark</span>(<span class="hljs-params">square_matrix_size, provider</span>):
+    sz = square_matrix_size
+    a = torch.rand((sz, sz), device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float32)
+    b = torch.rand((sz, sz), device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float32)
+    quantiles = [<span class="hljs-number">0.5</span>, <span class="hljs-number">0.2</span>, <span class="hljs-number">0.8</span>]
+    <span class="hljs-keyword">if</span> provider == <span class="hljs-string">&#x27;naive&#x27;</span>:   ms, min_ms, max_ms = triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: naive_matmul(a, b), quantiles=quantiles)
+    <span class="hljs-keyword">if</span> provider == <span class="hljs-string">&#x27;grouped&#x27;</span>: ms, min_ms, max_ms = triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: grouped_matmul(a, b, group_sz=<span class="hljs-number">8</span>), quantiles=quantiles)
+    <span class="hljs-keyword">if</span> provider == <span class="hljs-string">&#x27;torch&#x27;</span>:   ms, min_ms, max_ms = triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: torch.matmul(a,b), quantiles=quantiles)
+    gbps = <span class="hljs-keyword">lambda</span> ms: <span class="hljs-number">12</span> * sz / ms * <span class="hljs-number">1e-6</span>
+    <span class="hljs-keyword">return</span> gbps(ms), gbps(max_ms), gbps(min_ms)
+</code></pre>
+<pre><code class="hljs language-python">benchmark.run(print_data=<span class="hljs-literal">True</span>, show_plots=<span class="hljs-literal">True</span>)
+</code></pre>
+<p>Notebook 实测输出表：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:right"><code>square_matrix_size</code></th>
+<th style="text-align:right">Naive</th>
+<th style="text-align:right">Grouped</th>
+<th style="text-align:right">Torch</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:right">32</td>
+<td style="text-align:right">0.085106</td>
+<td style="text-align:right">0.085106</td>
+<td style="text-align:right">0.053691</td>
+</tr>
+<tr>
+<td style="text-align:right">64</td>
+<td style="text-align:right">0.129730</td>
+<td style="text-align:right">0.125000</td>
+<td style="text-align:right">0.107143</td>
+</tr>
+<tr>
+<td style="text-align:right">128</td>
+<td style="text-align:right">0.159468</td>
+<td style="text-align:right">0.154341</td>
+<td style="text-align:right">0.170515</td>
+</tr>
+<tr>
+<td style="text-align:right">256</td>
+<td style="text-align:right">0.097909</td>
+<td style="text-align:right">0.099071</td>
+<td style="text-align:right">0.125654</td>
+</tr>
+<tr>
+<td style="text-align:right">512</td>
+<td style="text-align:right">0.030346</td>
+<td style="text-align:right">0.030361</td>
+<td style="text-align:right">0.111079</td>
+</tr>
+<tr>
+<td style="text-align:right">1024</td>
+<td style="text-align:right">0.006971</td>
+<td style="text-align:right">0.007279</td>
+<td style="text-align:right">0.034461</td>
+</tr>
+<tr>
+<td style="text-align:right">2048</td>
+<td style="text-align:right">0.001405</td>
+<td style="text-align:right">0.001749</td>
+<td style="text-align:right">0.006355</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p><strong>作者笔记（Umer）</strong>：<em>“我原本预期随着矩阵尺寸增大，GB/s 会随之上升，为什么反而下降了？也许是因为 Shared Memory 满了，内核花了越来越多时间在重复加载数据上。”</em></p>
+<p><em>编者注：实际上这里下降的真正原因是 <code>gbps = lambda ms: 12 * sz / ms * 1e-6</code> 直接沿用了官方向量加法教程的一维公式（分子仅按 $O(\text{sz})$ 增长），而矩阵乘法耗时的计算复杂度是 $O(\text{sz}^3)$。若按正确的 TFLOPS 公式 $2 \cdot \text{sz}^3 / (\text{ms} \times 10^9)$ 换算，实测有效算力实际随尺寸单调上升，详见精学版剖析。</em></p>
+</blockquote>
+<h3 id="82-基准测试-2固定矩阵规模512-512扫描不同块大小">8.2 基准测试 2：固定矩阵规模（<code>512 × 512</code>）扫描不同块大小</h3>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.testing.perf_report(<span class="hljs-params">
+    triton.testing.Benchmark(<span class="hljs-params">
+        x_names=[<span class="hljs-string">&#x27;batch_size&#x27;</span>], x_vals=[<span class="hljs-number">2</span>**i <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-params"><span class="hljs-number">4</span>, <span class="hljs-number">7</span>, <span class="hljs-number">1</span></span>)], x_log=<span class="hljs-literal">True</span>,
+        line_arg=<span class="hljs-string">&#x27;provider&#x27;</span>, line_vals=[<span class="hljs-string">&#x27;naive&#x27;</span>, <span class="hljs-string">&#x27;grouped&#x27;</span>, <span class="hljs-string">&#x27;torch&#x27;</span>], line_names=[<span class="hljs-string">&#x27;Naive&#x27;</span>, <span class="hljs-string">&#x27;Grouped&#x27;</span>, <span class="hljs-string">&#x27;Torch&#x27;</span>],
+        styles=[(<span class="hljs-params"><span class="hljs-string">&#x27;blue&#x27;</span>, <span class="hljs-string">&#x27;-&#x27;</span></span>), (<span class="hljs-params"><span class="hljs-string">&#x27;green&#x27;</span>, <span class="hljs-string">&#x27;-&#x27;</span></span>), (<span class="hljs-params"><span class="hljs-string">&#x27;orange&#x27;</span>,<span class="hljs-string">&#x27;-&#x27;</span></span>)],
+        ylabel=<span class="hljs-string">&#x27;GB/s&#x27;</span>, plot_name=<span class="hljs-string">&#x27;matmul-performance&#x27;</span>, args={}
+    </span>)</span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">benchmark</span>(<span class="hljs-params">batch_size, provider</span>):
+    sz = <span class="hljs-number">512</span>
+    a = torch.rand((sz, sz), device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float32)
+    b = torch.rand((sz, sz), device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float32)
+    quantiles = [<span class="hljs-number">0.5</span>, <span class="hljs-number">0.2</span>, <span class="hljs-number">0.8</span>]
+    <span class="hljs-keyword">if</span> provider == <span class="hljs-string">&#x27;naive&#x27;</span>:   ms, min_ms, max_ms = triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: naive_matmul(a, b, bs=batch_size), quantiles=quantiles)
+    <span class="hljs-keyword">if</span> provider == <span class="hljs-string">&#x27;grouped&#x27;</span>: ms, min_ms, max_ms = triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: grouped_matmul(a, b, bs=batch_size, group_sz=<span class="hljs-number">8</span>), quantiles=quantiles)
+    <span class="hljs-keyword">if</span> provider == <span class="hljs-string">&#x27;torch&#x27;</span>:   ms, min_ms, max_ms = triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: torch.matmul(a,b), quantiles=quantiles)
+    gbps = <span class="hljs-keyword">lambda</span> ms: <span class="hljs-number">12</span> * sz / ms * <span class="hljs-number">1e-6</span>
+    <span class="hljs-keyword">return</span> gbps(ms), gbps(max_ms), gbps(min_ms)
+
+benchmark.run(print_data=<span class="hljs-literal">True</span>, show_plots=<span class="hljs-literal">True</span>)
+</code></pre>
+<p>Notebook 实测输出表（注：参数名虽写作 <code>batch_size</code>，实际传入的是块大小 <code>bs</code>）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:right"><code>batch_size</code> (<code>bs</code>)</th>
+<th style="text-align:right">Naive</th>
+<th style="text-align:right">Grouped</th>
+<th style="text-align:right">Torch</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:right">16</td>
+<td style="text-align:right">0.030404</td>
+<td style="text-align:right">0.030433</td>
+<td style="text-align:right">0.111111</td>
+</tr>
+<tr>
+<td style="text-align:right">32</td>
+<td style="text-align:right">0.060683</td>
+<td style="text-align:right">0.061127</td>
+<td style="text-align:right">0.111111</td>
+</tr>
+<tr>
+<td style="text-align:right">64</td>
+<td style="text-align:right">0.083660</td>
+<td style="text-align:right">0.084026</td>
+<td style="text-align:right">0.111111</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="83-基准测试-3使用更大块大小bs-64与-pytorch-重新对比">8.3 基准测试 3：使用更大块大小（<code>bs = 64</code>）与 PyTorch 重新对比</h3>
+<p>更大的块大小明显带来了更高吞吐。将 <code>bs</code> 设为 64 后再次测试不同矩阵尺寸：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.testing.perf_report(<span class="hljs-params">
+    triton.testing.Benchmark(<span class="hljs-params">
+        x_names=[<span class="hljs-string">&#x27;square_matrix_size&#x27;</span>], x_vals=[<span class="hljs-number">2</span>**i <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-params"><span class="hljs-number">5</span>, <span class="hljs-number">12</span>, <span class="hljs-number">1</span></span>)], x_log=<span class="hljs-literal">True</span>,
+        line_arg=<span class="hljs-string">&#x27;provider&#x27;</span>, line_vals=[<span class="hljs-string">&#x27;naive&#x27;</span>, <span class="hljs-string">&#x27;grouped&#x27;</span>, <span class="hljs-string">&#x27;torch&#x27;</span>], line_names=[<span class="hljs-string">&#x27;Naive&#x27;</span>, <span class="hljs-string">&#x27;Grouped&#x27;</span>, <span class="hljs-string">&#x27;Torch&#x27;</span>],
+        styles=[(<span class="hljs-params"><span class="hljs-string">&#x27;blue&#x27;</span>, <span class="hljs-string">&#x27;-&#x27;</span></span>), (<span class="hljs-params"><span class="hljs-string">&#x27;green&#x27;</span>, <span class="hljs-string">&#x27;-&#x27;</span></span>), (<span class="hljs-params"><span class="hljs-string">&#x27;orange&#x27;</span>,<span class="hljs-string">&#x27;-&#x27;</span></span>)],
+        ylabel=<span class="hljs-string">&#x27;GB/s&#x27;</span>, plot_name=<span class="hljs-string">&#x27;matmul-performance&#x27;</span>, args={}
+    </span>)</span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">benchmark</span>(<span class="hljs-params">square_matrix_size, provider</span>):
+    sz = square_matrix_size
+    a = torch.rand((sz, sz), device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float32)
+    b = torch.rand((sz, sz), device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float32)
+    quantiles = [<span class="hljs-number">0.5</span>, <span class="hljs-number">0.2</span>, <span class="hljs-number">0.8</span>]
+    <span class="hljs-keyword">if</span> provider == <span class="hljs-string">&#x27;naive&#x27;</span>:   ms, min_ms, max_ms = triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: naive_matmul(a, b, bs=<span class="hljs-number">64</span>), quantiles=quantiles)
+    <span class="hljs-keyword">if</span> provider == <span class="hljs-string">&#x27;grouped&#x27;</span>: ms, min_ms, max_ms = triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: grouped_matmul(a, b, group_sz=<span class="hljs-number">8</span>, bs=<span class="hljs-number">64</span>), quantiles=quantiles)
+    <span class="hljs-keyword">if</span> provider == <span class="hljs-string">&#x27;torch&#x27;</span>:   ms, min_ms, max_ms = triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: torch.matmul(a,b), quantiles=quantiles)
+    gbps = <span class="hljs-keyword">lambda</span> ms: <span class="hljs-number">12</span> * sz / ms * <span class="hljs-number">1e-6</span>
+    <span class="hljs-keyword">return</span> gbps(ms), gbps(max_ms), gbps(min_ms)
+
+benchmark.run(print_data=<span class="hljs-literal">True</span>, show_plots=<span class="hljs-literal">True</span>)
+</code></pre>
+<p>Notebook 实测输出表：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:right"><code>square_matrix_size</code></th>
+<th style="text-align:right">Naive (<code>bs=64</code>)</th>
+<th style="text-align:right">Grouped (<code>bs=64</code>)</th>
+<th style="text-align:right">Torch</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:right">32</td>
+<td style="text-align:right">0.039867</td>
+<td style="text-align:right">0.038710</td>
+<td style="text-align:right">0.053215</td>
+</tr>
+<tr>
+<td style="text-align:right">64</td>
+<td style="text-align:right">0.077922</td>
+<td style="text-align:right">0.071006</td>
+<td style="text-align:right">0.106667</td>
+</tr>
+<tr>
+<td style="text-align:right">128</td>
+<td style="text-align:right">0.109091</td>
+<td style="text-align:right">0.107143</td>
+<td style="text-align:right">0.169912</td>
+</tr>
+<tr>
+<td style="text-align:right">256</td>
+<td style="text-align:right">0.137733</td>
+<td style="text-align:right">0.136364</td>
+<td style="text-align:right">0.126150</td>
+</tr>
+<tr>
+<td style="text-align:right">512</td>
+<td style="text-align:right">0.084731</td>
+<td style="text-align:right">0.083916</td>
+<td style="text-align:right">0.111047</td>
+</tr>
+<tr>
+<td style="text-align:right">1024</td>
+<td style="text-align:right">0.021879</td>
+<td style="text-align:right">0.025362</td>
+<td style="text-align:right">0.034691</td>
+</tr>
+<tr>
+<td style="text-align:right">2048</td>
+<td style="text-align:right">0.005257</td>
+<td style="text-align:right">0.005919</td>
+<td style="text-align:right">0.007440</td>
+</tr>
+</tbody>
+</table></div>
+<p>在大矩阵尺寸下，这一改动显著缩小了与 PyTorch（cuBLAS）的差距（且 <code>Grouped</code> 在 <code>1024</code>/<code>2048</code> 处明显领先 <code>Naive</code>），但整体上 PyTorch 仍然更快。</p>
+<blockquote>
+<p><strong>性能剖析提示</strong>：如需做底层硬件指标剖析，可使用 NVIDIA Nsight Compute 对 Python 脚本中的 Triton 内核采样：</p>
+<pre><code class="hljs language-bash">ncu --target-processes all your_python_file.py
+</code></pre>
+</blockquote>
+<hr>
+<h2 id="九自动调优auto-tuning">九、自动调优（Auto-Tuning）</h2>
+<p><em>本节改编自 <a href="https://triton-lang.org/main/getting-started/tutorials/03-matrix-multiplication.html">Triton 官方矩阵乘法教程</a>。</em></p>
+<p>元参数（如块大小 <code>bm</code>, <code>bn</code>, <code>bk</code>, <code>group_sz</code>）以及编译选项（如 <code>num_warps</code>, <code>num_stages</code>）的选择对内核速度影响巨大。Triton 允许传入一组候选配置列表，在运行时逐一测速，并自动缓存编译最快的那一组配置——这就是 <strong><code>@triton.autotune</code> 自动调优机制</strong>。</p>
+<p>当问题规模发生变化（例如由 <code>key=['m', 'n', 'k']</code> 指定的矩阵维度改变）时，Triton 会自动针对新规模重新触发一次调优。</p>
+<h3 id="91-自动调优分组矩阵乘法内核与启动器">9.1 自动调优分组矩阵乘法内核与启动器</h3>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.autotune(<span class="hljs-params">
+    <span class="hljs-comment"># Choices of configs to auto-tune over</span>
+    configs=[
+        triton.Config(<span class="hljs-params">{<span class="hljs-string">&#x27;bm&#x27;</span>: <span class="hljs-number">128</span>, <span class="hljs-string">&#x27;bn&#x27;</span>: <span class="hljs-number">256</span>, <span class="hljs-string">&#x27;bk&#x27;</span>: <span class="hljs-number">64</span>, <span class="hljs-string">&#x27;group_sz&#x27;</span>: <span class="hljs-number">8</span>}, num_stages=<span class="hljs-number">3</span>, num_warps=<span class="hljs-number">8</span></span>),
+        triton.Config(<span class="hljs-params">{<span class="hljs-string">&#x27;bm&#x27;</span>: <span class="hljs-number">64</span>, <span class="hljs-string">&#x27;bn&#x27;</span>: <span class="hljs-number">256</span>, <span class="hljs-string">&#x27;bk&#x27;</span>: <span class="hljs-number">32</span>, <span class="hljs-string">&#x27;group_sz&#x27;</span>: <span class="hljs-number">8</span>}, num_stages=<span class="hljs-number">4</span>, num_warps=<span class="hljs-number">4</span></span>),
+        triton.Config(<span class="hljs-params">{<span class="hljs-string">&#x27;bm&#x27;</span>: <span class="hljs-number">128</span>, <span class="hljs-string">&#x27;bn&#x27;</span>: <span class="hljs-number">128</span>, <span class="hljs-string">&#x27;bk&#x27;</span>: <span class="hljs-number">32</span>, <span class="hljs-string">&#x27;group_sz&#x27;</span>: <span class="hljs-number">8</span>}, num_stages=<span class="hljs-number">4</span>, num_warps=<span class="hljs-number">4</span></span>),
+        triton.Config(<span class="hljs-params">{<span class="hljs-string">&#x27;bm&#x27;</span>: <span class="hljs-number">128</span>, <span class="hljs-string">&#x27;bn&#x27;</span>: <span class="hljs-number">64</span>, <span class="hljs-string">&#x27;bk&#x27;</span>: <span class="hljs-number">32</span>, <span class="hljs-string">&#x27;group_sz&#x27;</span>: <span class="hljs-number">8</span>}, num_stages=<span class="hljs-number">4</span>, num_warps=<span class="hljs-number">4</span></span>),
+        triton.Config(<span class="hljs-params">{<span class="hljs-string">&#x27;bm&#x27;</span>: <span class="hljs-number">64</span>, <span class="hljs-string">&#x27;bn&#x27;</span>: <span class="hljs-number">128</span>, <span class="hljs-string">&#x27;bk&#x27;</span>: <span class="hljs-number">32</span>, <span class="hljs-string">&#x27;group_sz&#x27;</span>: <span class="hljs-number">8</span>}, num_stages=<span class="hljs-number">4</span>, num_warps=<span class="hljs-number">4</span></span>),
+        triton.Config(<span class="hljs-params">{<span class="hljs-string">&#x27;bm&#x27;</span>: <span class="hljs-number">128</span>, <span class="hljs-string">&#x27;bn&#x27;</span>: <span class="hljs-number">32</span>, <span class="hljs-string">&#x27;bk&#x27;</span>: <span class="hljs-number">32</span>, <span class="hljs-string">&#x27;group_sz&#x27;</span>: <span class="hljs-number">8</span>}, num_stages=<span class="hljs-number">4</span>, num_warps=<span class="hljs-number">4</span></span>),
+        triton.Config(<span class="hljs-params">{<span class="hljs-string">&#x27;bm&#x27;</span>: <span class="hljs-number">64</span>, <span class="hljs-string">&#x27;bn&#x27;</span>: <span class="hljs-number">32</span>, <span class="hljs-string">&#x27;bk&#x27;</span>: <span class="hljs-number">32</span>, <span class="hljs-string">&#x27;group_sz&#x27;</span>: <span class="hljs-number">8</span>}, num_stages=<span class="hljs-number">5</span>, num_warps=<span class="hljs-number">2</span></span>),
+        triton.Config(<span class="hljs-params">{<span class="hljs-string">&#x27;bm&#x27;</span>: <span class="hljs-number">32</span>, <span class="hljs-string">&#x27;bn&#x27;</span>: <span class="hljs-number">64</span>, <span class="hljs-string">&#x27;bk&#x27;</span>: <span class="hljs-number">32</span>, <span class="hljs-string">&#x27;group_sz&#x27;</span>: <span class="hljs-number">8</span>}, num_stages=<span class="hljs-number">5</span>, num_warps=<span class="hljs-number">2</span></span>),
+    ],
+    <span class="hljs-comment"># Definition of problem size. If it changes, a new auto-tune is run for the new problem size.</span>
+    key=[<span class="hljs-string">&#x27;m&#x27;</span>, <span class="hljs-string">&#x27;n&#x27;</span>, <span class="hljs-string">&#x27;k&#x27;</span>],
+</span>)</span>
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">grouped_autotuned_matmul_k</span>(<span class="hljs-params">
+    a_ptr, b_ptr, c_ptr,
+    m, n, k,
+    stride_am, stride_ak, 
+    stride_bk, stride_bn,
+    stride_cm, stride_cn,
+    bm: tl.constexpr, bn: tl.constexpr, bk: tl.constexpr, group_sz: tl.constexpr
+</span>):
+    pid_m = tl.program_id(<span class="hljs-number">0</span>)
+    pid_n = tl.program_id(<span class="hljs-number">1</span>)
+    num_pid_m = tl.num_programs(<span class="hljs-number">0</span>)
+    num_pid_n = tl.num_programs(<span class="hljs-number">1</span>)
+    <span class="hljs-comment"># determine location of block in grouped ordering</span>
+    pid_m, pid_n = tl.swizzle2d(pid_m, pid_n, num_pid_m, num_pid_n, group_sz)  <span class="hljs-comment"># Weirdness: tl.swizzle2d doesn&#x27;t work when simulating on CPU</span>
+    <span class="hljs-comment"># chunks along m/n/k dimensions</span>
+    rm = get_1d_offset(size=bm, n_prev_chunks=pid_m)
+    rn = get_1d_offset(size=bn, n_prev_chunks=pid_n)
+    rk = get_1d_offset(size=bk, n_prev_chunks=<span class="hljs-number">0</span>)
+    <span class="hljs-comment"># relevant offsets of a, b</span>
+    offs_a = a_ptr + get_2d_offset(rm, rk, stride_am, stride_ak)
+    offs_b = b_ptr + get_2d_offset(rk, rn, stride_bk, stride_bn)
+    <span class="hljs-comment"># initialize and iteratively update accumulator</span>
+    acc = tl.zeros((bm, bn), dtype=tl.float32)
+    <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">0</span>, k, bk):
+        <span class="hljs-comment"># todo umer: don&#x27;t we need mask when loading a &amp; b?</span>
+        a = tl.load(offs_a)
+        b = tl.load(offs_b)
+        acc += tl.dot(a, b, allow_tf32=<span class="hljs-literal">False</span>) <span class="hljs-comment"># block level matrix multiplication ; Weirdness: allow_tf32 must be set to False for older GPUs, otherwise won&#x27;t compile</span>
+        <span class="hljs-comment"># increase offets, so next iteration loads next chunks</span>
+        offs_a += bk * stride_ak
+        offs_b += bk * stride_bk
+    c = c_ptr + get_2d_offset(rm, rn, stride_cm, stride_cn)
+    mask = get_2d_mask(rm, rn, m, n)
+    tl.store(c, acc, mask=mask)
+</code></pre>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">grouped_autotuned_matmul</span>(<span class="hljs-params">a, b</span>):
+    matmul_k_fn = grouped_autotuned_matmul_k
+    
+    <span class="hljs-keyword">assert</span> a.shape[<span class="hljs-number">1</span>] == b.shape[<span class="hljs-number">0</span>], <span class="hljs-string">&quot;matrix dims not compatible for matmul&quot;</span>
+    check_tensors_gpu_ready(a, b)
+    (m, k), (_, n) = a.shape, b.shape
+    c = torch.empty((m, n), device=a.device, dtype=torch.float16)
+    grid = <span class="hljs-keyword">lambda</span> meta: (triton.cdiv(m, meta[<span class="hljs-string">&#x27;bm&#x27;</span>]),  triton.cdiv(n, meta[<span class="hljs-string">&#x27;bn&#x27;</span>]))
+    matmul_k_fn[grid](
+        a, b, c,
+        m, n, k,
+        a.stride(<span class="hljs-number">0</span>), a.stride(<span class="hljs-number">1</span>),
+        b.stride(<span class="hljs-number">0</span>), b.stride(<span class="hljs-number">1</span>),
+        c.stride(<span class="hljs-number">0</span>), c.stride(<span class="hljs-number">1</span>),
+        <span class="hljs-comment"># bm=bs, bn=bs, bk=bs, &lt;- will be autotuned</span>
+        <span class="hljs-comment"># **group_sz &lt;- will be autotuned</span>
+    )
+    <span class="hljs-keyword">return</span> c
+</code></pre>
+<h3 id="92-小矩阵测试与偶发错误现象">9.2 小矩阵测试与偶发错误现象</h3>
+<pre><code class="hljs language-python">a,b = torch.ones(<span class="hljs-number">3</span>,<span class="hljs-number">4</span>, device=<span class="hljs-string">&#x27;cuda&#x27;</span>), torch.ones(<span class="hljs-number">4</span>,<span class="hljs-number">5</span>, device=<span class="hljs-string">&#x27;cuda&#x27;</span>)
+</code></pre>
+<pre><code class="hljs language-python">a@b
+</code></pre>
+<pre><code class="hljs language-text">tensor([[4., 4., 4., 4., 4.],
+        [4., 4., 4., 4., 4.],
+        [4., 4., 4., 4., 4.]], device=&#x27;cuda:0&#x27;)
+</code></pre>
+<blockquote>
+<p><strong>作者备注</strong>：<em>“注意：下面这一行代码有时会返回错误结果，而且我没能稳定复现。如果你能定位原因，请通过 Twitter（@UmerHAdil）告诉我！”</em></p>
+<p><em>编者注：这一“间歇性错误”正是因为 <code>tl.load(offs_a)</code> 与 <code>tl.load(offs_b)</code> 缺少越界 <code>mask</code> 和 <code>other=0.0</code>，当 <code>bm</code>/<code>bn</code>/<code>bk</code> 远大于 <code>(3,4)</code> 和 <code>(4,5)</code> 时读入相邻显存块中的脏数据并参与矩阵乘累加所致（详见精学版与文末 <code>Qs.md</code>）。</em></p>
+</blockquote>
+<pre><code class="hljs language-python">grouped_autotuned_matmul(a,b)
+</code></pre>
+<pre><code class="hljs language-text">tensor([[4., 4., 4., 4., 4.],
+        [4., 4., 4., 4., 4.],
+        [4., 4., 4., 4., 4.]], device=&#x27;cuda:0&#x27;, dtype=torch.float16)
+</code></pre>
+<p>关于如何设计候选调优配置空间的启发式经验与技巧，推荐观看 Mark Saroufim 的讲座 <a href="https://www.youtube.com/watch?v=SGhfUhlowB4">《CUDA Performance Checklist》</a>（即本课程 Lecture 8），其中绝大多数原则同样适用于 Triton。</p>
+<h3 id="93-基准测试-4加入自动调优内核的完整对比">9.3 基准测试 4：加入自动调优内核的完整对比</h3>
+<p>再次运行基准测试（由于每个矩阵尺寸都会触发一次自动调优，共需调优 $12 - 5 = 7$ 次，耗时较长）：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.testing.perf_report(<span class="hljs-params">
+    triton.testing.Benchmark(<span class="hljs-params">
+        x_names=[<span class="hljs-string">&#x27;square_matrix_size&#x27;</span>], x_vals=[<span class="hljs-number">2</span>**i <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-params"><span class="hljs-number">5</span>, <span class="hljs-number">12</span>, <span class="hljs-number">1</span></span>)], x_log=<span class="hljs-literal">True</span>,
+        line_arg=<span class="hljs-string">&#x27;provider&#x27;</span>, line_vals=[<span class="hljs-string">&#x27;naive&#x27;</span>, <span class="hljs-string">&#x27;grouped&#x27;</span>, <span class="hljs-string">&#x27;grouped-autotuned&#x27;</span>, <span class="hljs-string">&#x27;torch&#x27;</span>], line_names=[<span class="hljs-string">&#x27;Naive&#x27;</span>, <span class="hljs-string">&#x27;Grouped&#x27;</span>, <span class="hljs-string">&#x27;Grouped &amp; Auto-Tuned&#x27;</span>,<span class="hljs-string">&#x27;Torch&#x27;</span>],
+        styles=[(<span class="hljs-params"><span class="hljs-string">&#x27;blue&#x27;</span>, <span class="hljs-string">&#x27;-&#x27;</span></span>), (<span class="hljs-params"><span class="hljs-string">&#x27;green&#x27;</span>, <span class="hljs-string">&#x27;-&#x27;</span></span>), (<span class="hljs-params"><span class="hljs-string">&#x27;green&#x27;</span>, <span class="hljs-string">&#x27;--&#x27;</span></span>), (<span class="hljs-params"><span class="hljs-string">&#x27;orange&#x27;</span>,<span class="hljs-string">&#x27;-&#x27;</span></span>)],
+        ylabel=<span class="hljs-string">&#x27;GB/s&#x27;</span>, plot_name=<span class="hljs-string">&#x27;matmul-performance&#x27;</span>, args={}
+    </span>)</span>)</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">benchmark</span>(<span class="hljs-params">square_matrix_size, provider</span>):
+    sz = square_matrix_size
+    a = torch.rand((sz, sz), device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float32)
+    b = torch.rand((sz, sz), device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float32)
+    quantiles = [<span class="hljs-number">0.5</span>, <span class="hljs-number">0.2</span>, <span class="hljs-number">0.8</span>]
+    <span class="hljs-keyword">if</span> provider == <span class="hljs-string">&#x27;naive&#x27;</span>:   ms, min_ms, max_ms = triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: naive_matmul(a, b, bs=<span class="hljs-number">64</span>), quantiles=quantiles)
+    <span class="hljs-keyword">if</span> provider == <span class="hljs-string">&#x27;grouped&#x27;</span>: ms, min_ms, max_ms = triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: grouped_matmul(a, b, group_sz=<span class="hljs-number">8</span>, bs=<span class="hljs-number">64</span>), quantiles=quantiles)
+    <span class="hljs-keyword">if</span> provider == <span class="hljs-string">&#x27;grouped-autotuned&#x27;</span>: ms, min_ms, max_ms = triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: grouped_autotuned_matmul(a, b), quantiles=quantiles)
+    <span class="hljs-keyword">if</span> provider == <span class="hljs-string">&#x27;torch&#x27;</span>:   ms, min_ms, max_ms = triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: torch.matmul(a,b), quantiles=quantiles)
+    gbps = <span class="hljs-keyword">lambda</span> ms: <span class="hljs-number">12</span> * sz / ms * <span class="hljs-number">1e-6</span>
+    <span class="hljs-keyword">return</span> gbps(ms), gbps(max_ms), gbps(min_ms)
+
+benchmark.run(print_data=<span class="hljs-literal">True</span>, show_plots=<span class="hljs-literal">True</span>)
+</code></pre>
+<p>Notebook 实测输出表：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:right"><code>square_matrix_size</code></th>
+<th style="text-align:right">Naive</th>
+<th style="text-align:right">Grouped</th>
+<th style="text-align:right">Grouped &amp; Auto-Tuned</th>
+<th style="text-align:right">Torch</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:right">32</td>
+<td style="text-align:right">0.040067</td>
+<td style="text-align:right">0.037500</td>
+<td style="text-align:right">0.062176</td>
+<td style="text-align:right">0.054795</td>
+</tr>
+<tr>
+<td style="text-align:right">64</td>
+<td style="text-align:right">0.077170</td>
+<td style="text-align:right">0.074303</td>
+<td style="text-align:right">0.091954</td>
+<td style="text-align:right">0.104803</td>
+</tr>
+<tr>
+<td style="text-align:right">128</td>
+<td style="text-align:right">0.110218</td>
+<td style="text-align:right">0.107143</td>
+<td style="text-align:right">0.117936</td>
+<td style="text-align:right">0.169912</td>
+</tr>
+<tr>
+<td style="text-align:right">256</td>
+<td style="text-align:right">0.139738</td>
+<td style="text-align:right">0.136364</td>
+<td style="text-align:right">0.137339</td>
+<td style="text-align:right">0.126482</td>
+</tr>
+<tr>
+<td style="text-align:right">512</td>
+<td style="text-align:right">0.083953</td>
+<td style="text-align:right">0.082937</td>
+<td style="text-align:right">0.066864</td>
+<td style="text-align:right">0.110983</td>
+</tr>
+<tr>
+<td style="text-align:right">1024</td>
+<td style="text-align:right">0.023112</td>
+<td style="text-align:right">0.025932</td>
+<td style="text-align:right">0.020007</td>
+<td style="text-align:right">0.033520</td>
+</tr>
+<tr>
+<td style="text-align:right">2048</td>
+<td style="text-align:right">0.005235</td>
+<td style="text-align:right">0.005912</td>
+<td style="text-align:right">0.004629</td>
+<td style="text-align:right">0.007076</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h2 id="十进阶学习资源与作者简介">十、进阶学习资源与作者简介</h2>
+<p>恭喜你读完了整份实践教程！强烈建议动手亲自编写几个 Triton 内核，例如完成由 <a href="https://twitter.com/srush_nlp">Sasha Rush</a>、Tejas Ramesh 与 <a href="https://twitter.com/ZhouKeren">Keren Zhou</a> 制作的 <a href="https://github.com/srush/Triton-Puzzles">Triton-Puzzles</a>。</p>
+<p>其他中高级学习资料：</p>
+<ul>
+<li>Triton 官方文档：<a href="https://triton-lang.org/">https://triton-lang.org/</a></li>
+<li>LightLLM 仓库中的大量生产级 Triton 内核：<a href="https://github.com/ModelTC/lightllm/tree/main/lightllm/common/basemodel/triton_kernel">lightllm/common/basemodel/triton_kernel</a></li>
+<li>Unsloth 仓库中的高效微调 Triton 内核：<a href="https://github.com/unslothai/unsloth/tree/main/unsloth/kernels">unsloth/kernels</a></li>
+<li>对 GPU 编程与性能优化感兴趣的读者可以加入 <a href="https://discord.gg/cudamode">CUDA MODE Discord</a>，本教程即作为其 <a href="https://www.youtube.com/@CUDAMODE">YouTube 系列课程</a> 的一部分编写。</li>
+</ul>
+<p><strong>关于作者</strong>：Umer 来自德国，目前作为独立机器学习工程师从事开源 AI 工作（支持页面：<a href="https://ko-fi.com/umerha">ko-fi.com/umerha</a>）。除本指南外，他还曾为 HuggingFace <code>diffusers</code>、LangChain 与 <code>gpt-engineer</code> 贡献代码，并接受 Triton / CUDA 方向的技术咨询（联系 Twitter：<a href="https://x.com/UmerHAdil">@UmerHAdil</a>）。</p>
+<hr>
+<h2 id="十一配套源码tritonutilpy">十一、配套源码：<code>triton_util.py</code></h2>
+<p>以下是上游仓库 <code>upstream/lecture_014/triton_util.py</code> 的完整源码（注意第 39 行已修复为 <code>t.is_contiguous()</code>，第 47 行上游源码函数名拼写为 <code>get_1d_offest</code>）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> os
+<span class="hljs-keyword">import</span> triton
+<span class="hljs-keyword">import</span> triton.language <span class="hljs-keyword">as</span> tl
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">test_pid_conds</span>(<span class="hljs-params">conds, pid_0=[<span class="hljs-number">0</span>], pid_1=[<span class="hljs-number">0</span>], pid_2=[<span class="hljs-number">0</span>]</span>):
+    <span class="hljs-string">&#x27;&#x27;&#x27;Test if condition on pids are fulfilled
+    E.g.:
+        &#x27;=0&#x27;  checks that pid_0 == 0
+        &#x27;,&gt;1&#x27; checks that pid_1 &gt; 1
+        &#x27;&gt;1,=0&#x27; checks that pid_0 &gt; 1 and pid_1 == 0
+    &#x27;&#x27;&#x27;</span>
+    pids = pid_0[<span class="hljs-number">0</span>], pid_1[<span class="hljs-number">0</span>], pid_2[<span class="hljs-number">0</span>]
+    conds = conds.replace(<span class="hljs-string">&#x27; &#x27;</span>,<span class="hljs-string">&#x27;&#x27;</span>).split(<span class="hljs-string">&#x27;,&#x27;</span>)
+    <span class="hljs-keyword">for</span> i, (cond, pid) <span class="hljs-keyword">in</span> <span class="hljs-built_in">enumerate</span>(<span class="hljs-built_in">zip</span>(conds, pids)):
+        <span class="hljs-keyword">if</span> cond==<span class="hljs-string">&#x27;&#x27;</span>: <span class="hljs-keyword">continue</span>
+        op, threshold = cond[<span class="hljs-number">0</span>], <span class="hljs-built_in">int</span>(cond[<span class="hljs-number">1</span>:])
+        <span class="hljs-keyword">if</span> op <span class="hljs-keyword">not</span> <span class="hljs-keyword">in</span> [<span class="hljs-string">&#x27;&lt;&#x27;</span>,<span class="hljs-string">&#x27;&gt;&#x27;</span>,<span class="hljs-string">&#x27;&gt;=&#x27;</span>,<span class="hljs-string">&#x27;&lt;=&#x27;</span>,<span class="hljs-string">&#x27;=&#x27;</span>, <span class="hljs-string">&#x27;!=&#x27;</span>]: <span class="hljs-keyword">raise</span> ValueError(<span class="hljs-string">f&quot;Rules may only use these ops: &#x27;&lt;&#x27;,&#x27;&gt;&#x27;,&#x27;&gt;=&#x27;,&#x27;&lt;=&#x27;,&#x27;=&#x27;, &#x27;!=&#x27;. Invalid rule: &#x27;<span class="hljs-subst">{cond}</span>&#x27;.&quot;</span>)
+        op = <span class="hljs-string">&#x27;==&#x27;</span> <span class="hljs-keyword">if</span> op == <span class="hljs-string">&#x27;=&#x27;</span> <span class="hljs-keyword">else</span> op
+        <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> <span class="hljs-built_in">eval</span>(<span class="hljs-string">f&#x27;<span class="hljs-subst">{pid}</span> <span class="hljs-subst">{op}</span> <span class="hljs-subst">{threshold}</span>&#x27;</span>): <span class="hljs-keyword">return</span> <span class="hljs-literal">False</span>
+    <span class="hljs-keyword">return</span> <span class="hljs-literal">True</span>
+
+<span class="hljs-keyword">assert</span> test_pid_conds(<span class="hljs-string">&#x27;&#x27;</span>)
+<span class="hljs-keyword">assert</span> test_pid_conds(<span class="hljs-string">&#x27;&gt;0&#x27;</span>, [<span class="hljs-number">1</span>], [<span class="hljs-number">1</span>])
+<span class="hljs-keyword">assert</span> <span class="hljs-keyword">not</span> test_pid_conds(<span class="hljs-string">&#x27;&gt;0&#x27;</span>, [<span class="hljs-number">0</span>], [<span class="hljs-number">1</span>])
+<span class="hljs-keyword">assert</span> test_pid_conds(<span class="hljs-string">&#x27;=0,=1&#x27;</span>, [<span class="hljs-number">0</span>], [<span class="hljs-number">1</span>], [<span class="hljs-number">0</span>])
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">breakpoint_if</span>(<span class="hljs-params">conds, pid_0=[<span class="hljs-number">0</span>], pid_1=[<span class="hljs-number">0</span>], pid_2=[<span class="hljs-number">0</span>]</span>):
+    <span class="hljs-string">&#x27;&#x27;&#x27;Stop kernel, if any condition of pids is fulfilled&#x27;&#x27;&#x27;</span>
+    <span class="hljs-keyword">from</span> IPython.core.debugger <span class="hljs-keyword">import</span> set_trace
+    
+    <span class="hljs-keyword">if</span> test_pid_conds(conds, pid_0, pid_1, pid_2): set_trace()
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">print_if</span>(<span class="hljs-params">txt, conds, pid_0=[<span class="hljs-number">0</span>], pid_1=[<span class="hljs-number">0</span>], pid_2=[<span class="hljs-number">0</span>]</span>):
+    <span class="hljs-string">&#x27;&#x27;&#x27;Print txt, if any condition of pids is fulfilled&#x27;&#x27;&#x27;</span>
+    <span class="hljs-keyword">if</span> test_pid_conds(conds, pid_0, pid_1, pid_2): <span class="hljs-built_in">print</span>(txt)
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">check_tensors_gpu_ready</span>(<span class="hljs-params">*tensors</span>):
+    <span class="hljs-keyword">for</span> t <span class="hljs-keyword">in</span> tensors:
+        <span class="hljs-keyword">assert</span> t.is_contiguous(), <span class="hljs-string">&quot;A tensor is not contiguous&quot;</span>
+        <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> os.environ.get(<span class="hljs-string">&#x27;TRITON_INTERPRET&#x27;</span>) == <span class="hljs-string">&#x27;1&#x27;</span>: <span class="hljs-keyword">assert</span> t.is_cuda, <span class="hljs-string">&quot;A tensor is not on cuda&quot;</span>
+
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">cdiv</span>(<span class="hljs-params">a,b</span>): <span class="hljs-keyword">return</span> (a + b - <span class="hljs-number">1</span>) // b
+<span class="hljs-keyword">assert</span> cdiv(<span class="hljs-number">10</span>,<span class="hljs-number">2</span>)==<span class="hljs-number">5</span>
+<span class="hljs-keyword">assert</span> cdiv(<span class="hljs-number">10</span>,<span class="hljs-number">3</span>)==<span class="hljs-number">4</span>
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">get_1d_offest</span>(<span class="hljs-params">size, n_prev_chunks</span>): <span class="hljs-keyword">return</span> n_prev_chunks * size + tl.arange(<span class="hljs-number">0</span>, size)
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">get_2d_offset</span>(<span class="hljs-params">offs_0, offs_1, stride_0, stride_1=<span class="hljs-number">1</span></span>):  <span class="hljs-keyword">return</span> tl.expand_dims(offs_0, <span class="hljs-number">1</span>)*stride_0 + tl.expand_dims(offs_1, <span class="hljs-number">0</span>)*stride_1
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">get_1d_mask</span>(<span class="hljs-params">offs, <span class="hljs-built_in">max</span></span>): <span class="hljs-keyword">return</span> offs &lt; <span class="hljs-built_in">max</span>
+
+<span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">get_2d_mask</span>(<span class="hljs-params">offs_0, offs_1, max_0, max_1</span>): <span class="hljs-keyword">return</span> (tl.expand_dims(offs_0, <span class="hljs-number">1</span>) &lt; max_0) &amp; (tl.expand_dims(offs_1, <span class="hljs-number">0</span>) &lt; max_1)
+</code></pre>
+<hr>
+<h2 id="十二课后问答补充qsmd">十二、课后问答补充（<code>Qs.md</code>）</h2>
+<p>作者在上游仓库的 <code>Qs.md</code> 中汇总了观众针对本讲最常提出的延伸问题，并公开整理了解答：</p>
+<blockquote>
+<p><em>“我时不时会收到关于本讲的问题，因此我将解答公开并列在这里，方便大家共同学习：”</em></p>
+<ul>
+<li><strong><a href="https://gist.github.com/UmerHA/eb1c623fd71a49b0965079926750faaf">Triton 中的内存安全（Memory Safety in Triton）</a></strong></li>
+</ul>
+</blockquote>
+<p>这一问题直接对应本讲 <code>naive_matmul_k</code>、<code>grouped_matmul_k</code> 和 <code>grouped_autotuned_matmul_k</code> 中的 <code># todo umer: don't we need mask when loading a &amp; b?</code>：在 GPU 全局内存访问中，即便输出矩阵写回 <code>tl.store</code> 加了 <code>mask</code>，如果输入加载 <code>tl.load</code> 未加边界掩码与 <code>other=0.0</code>，当矩阵尺寸不是块大小的整数倍时，内核既可能触发非法内存访问（Illegal Memory Access / CUDA Device-side Error），也可能读入相邻显存页中的残留非零/NaN 数据并经由 <code>tl.dot</code> 污染合法输出元素。关于该问题的完整硬件机理与修复方案，请参阅精学版第三节与思考题 3。</p>
+</article>
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../lecture-074/"><span class="pager-dir">← 上一讲 (L74)</span><span class="pager-title">L74 位置编码与 PaTH Attention</span></a>
+        <a class="pager-card next" href="../lecture-018/"><span class="pager-dir">下一讲 (L18) →</span><span class="pager-title">L18 Fused Kernels 融合算子</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一为什么以及何时使用-tritonwhy-amp-when-to-use-triton">一、为什么以及何时使用 Triton（Why &amp;amp; When to Use Triton）</a></li><li class="toc-h3"><a href="#11-什么是-triton">1.1 什么是 Triton</a></li><li class="toc-h3"><a href="#12-triton-对比-cuda">1.2 Triton 对比 CUDA</a></li><li class="toc-h3"><a href="#13-triton-对比-torchcompile">1.3 Triton 对比 torch.compile</a></li><li class="toc-h3"><a href="#14-何时使用-triton四步决策路径">1.4 何时使用 Triton（四步决策路径）</a></li><li class="toc-h3"><a href="#15-关于早期粗糙之处的说明a-note-on-rough-edges">1.5 关于早期粗糙之处的说明（A Note on Rough Edges）</a></li><li class="toc-h2"><a href="#二如何编写与调试-triton-内核how-to-write-triton-kernels">二、如何编写与调试 Triton 内核（How to Write Triton Kernels）</a></li><li class="toc-h2"><a href="#三编程模型cuda-vs-tritonprogramming-model">三、编程模型：CUDA vs Triton（Programming Model）</a></li><li class="toc-h3"><a href="#31-向量加法对比示例">3.1 向量加法对比示例</a></li><li class="toc-h2"><a href="#四示例-1张量复制example-1-copying-a-tensor">四、示例 1：张量复制（Example 1: Copying a Tensor）</a></li><li class="toc-h3"><a href="#41-第一版内核含教学用逻辑-bug">4.1 第一版内核（含教学用逻辑 Bug）</a></li><li class="toc-h3"><a href="#42-第二版内核尝试修正引入第二个典型索引-bug">4.2 第二版内核（尝试修正，引入第二个典型索引 Bug）</a></li><li class="toc-h3"><a href="#43-第三版内核正确实现">4.3 第三版内核（正确实现）</a></li><li class="toc-h2"><a href="#五示例-2图像灰度化example-2-greyscaling-an-image">五、示例 2：图像灰度化（Example 2: Greyscaling an Image）</a></li><li class="toc-h3"><a href="#51-数据准备与图像读取">5.1 数据准备与图像读取</a></li><li class="toc-h3"><a href="#52-构建-2d-偏移与-2d-掩码">5.2 构建 2D 偏移与 2D 掩码</a></li><li class="toc-h2"><a href="#六示例-3朴素矩阵乘法example-3-matmul">六、示例 3：朴素矩阵乘法（Example 3: Matmul）</a></li><li class="toc-h3"><a href="#61-矩阵乘法的三轴切分策略">6.1 矩阵乘法的三轴切分策略</a></li><li class="toc-h3"><a href="#62-封装-1d2d-偏移与掩码辅助内核函数">6.2 封装 1D/2D 偏移与掩码辅助内核函数</a></li><li class="toc-h3"><a href="#63-朴素矩阵乘法内核与启动器">6.3 朴素矩阵乘法内核与启动器</a></li><li class="toc-h3"><a href="#64-功能验证与单元测试">6.4 功能验证与单元测试</a></li><li class="toc-h2"><a href="#七示例-4更高速的矩阵乘法l2-缓存分组重排example-4-faster-matmul">七、示例 4：更高速的矩阵乘法——L2 缓存分组重排（Example 4: Faster Matmul）</a></li><li class="toc-h3"><a href="#71-为什么分组调度能提高-l2-命中率">7.1 为什么分组调度能提高 L2 命中率</a></li><li class="toc-h3"><a href="#72-如何改变-triton-的块执行顺序pid-重映射swizzling">7.2 如何改变 Triton 的块执行顺序：PID 重映射（Swizzling）</a></li><li class="toc-h3"><a href="#73-2d-swizzling-映射图示与-tlswizzle2d-验证">7.3 2D Swizzling 映射图示与 tl.swizzle2d 验证</a></li><li class="toc-h3"><a href="#74-分组矩阵乘法内核groupedmatmulk与单元测试">7.4 分组矩阵乘法内核（grouped_matmul_k）与单元测试</a></li><li class="toc-h2"><a href="#八性能基准测试benchmarking">八、性能基准测试（Benchmarking）</a></li><li class="toc-h3"><a href="#81-基准测试-1默认块大小bs-16随矩阵规模变化">8.1 基准测试 1：默认块大小（bs = 16）随矩阵规模变化</a></li><li class="toc-h3"><a href="#82-基准测试-2固定矩阵规模512-512扫描不同块大小">8.2 基准测试 2：固定矩阵规模（512 × 512）扫描不同块大小</a></li><li class="toc-h3"><a href="#83-基准测试-3使用更大块大小bs-64与-pytorch-重新对比">8.3 基准测试 3：使用更大块大小（bs = 64）与 PyTorch 重新对比</a></li><li class="toc-h2"><a href="#九自动调优auto-tuning">九、自动调优（Auto-Tuning）</a></li><li class="toc-h3"><a href="#91-自动调优分组矩阵乘法内核与启动器">9.1 自动调优分组矩阵乘法内核与启动器</a></li><li class="toc-h3"><a href="#92-小矩阵测试与偶发错误现象">9.2 小矩阵测试与偶发错误现象</a></li><li class="toc-h3"><a href="#93-基准测试-4加入自动调优内核的完整对比">9.3 基准测试 4：加入自动调优内核的完整对比</a></li><li class="toc-h2"><a href="#十进阶学习资源与作者简介">十、进阶学习资源与作者简介</a></li><li class="toc-h2"><a href="#十一配套源码tritonutilpy">十一、配套源码：triton_util.py</a></li><li class="toc-h2"><a href="#十二课后问答补充qsmd">十二、课后问答补充（Qs.md）</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/widgets.js"></script>
+</body>
+</html>

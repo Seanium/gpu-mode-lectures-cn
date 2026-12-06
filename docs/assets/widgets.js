@@ -3,32 +3,62 @@
   const REGISTRY = {
     'gm-lecture-index'(el) {
       const TRACKS = [
-        { k: 'all', t: '全部模块' },
-        { k: 'cuda', t: 'CUDA & 性能' },
-        { k: 'attn', t: 'Attention & Triton' },
-        { k: 'quant', t: '量化 & SASS & CuTe' },
-        { k: 'dist', t: '分布式 & 前沿 DSL' }
+        { k: 'all', t: '全部 36 讲' },
+        { k: 'cuda', t: 'CUDA 与性能' },
+        { k: 'attn', t: '注意力与长序列' },
+        { k: 'dsl', t: 'Triton 与现代 DSL' },
+        { k: 'quant', t: '稀疏量化数值学' },
+        { k: 'uarch', t: 'SASS / CuTe / 形式化' },
+        { k: 'dist', t: '分布式与跨平台' }
       ];
       const MODS = [
-        { tr: 'cuda', u: 'cuda-basics-profiling/', n: 'Part 1 · L1–L5 CUDA 入门与 Profiling', d: 'PyTorch load_inline、PTX、PMPP 内存模型与矩阵乘' },
-        { tr: 'cuda', u: 'cuda-perf-reductions/', n: 'Part 2 · L8–L9 性能优化清单与归约', d: 'Coalescing、Tiling、Coarsening、Occupancy、Warp Reduction' },
-        { tr: 'attn', u: 'attention-kernels/', n: 'Part 3 · L12/13/36/72 注意力极限优化', d: '手写 FlashAttention、寄存器溢出、FA3 Hopper 与 Ring Attention' },
-        { tr: 'attn', u: 'triton-compiler-fused/', n: 'Part 4 · L14/18/29/104 Triton 与编译器', d: 'Triton L2 Swizzling、MLIR 流水线、torch.compile 融合与 Gluon' },
-        { tr: 'quant', u: 'quantization-numerics/', n: 'Part 5 · L11/30/38/42/84 量化与数值学', d: '2:4 稀疏、FP8/INT8 量化训练、低比特核函数与数值稳定性' },
-        { tr: 'quant', u: 'uarch-cute-dsl/', n: 'Part 6 · L37/57/86/103/114/125 SASS 与 CuTe', d: 'SASS 指令微架构、CuTe 布局代数、PyCuTe 与 Lean 形式化 PTX' },
-        { tr: 'dist', u: 'distributed-serving/', n: 'Part 7 · L17/35/71/78 NCCL 与推理优化', d: 'NCCL 集合通信、SGLang 调优、FlexOlmo 与 Iris 多卡编程' },
-        { tr: 'dist', u: 'nextgen-dsl-backends/', n: 'Part 8 · L25/31/33/74/75/79 前沿 DSL 与后端', d: 'ThunderKittens、Mirage 超优化器、ROCm CK 与 Apple Metal' }
+        { tr: 'cuda', u: 'lecture-001/', n: 'L01 Profiling & PyTorch CUDA', d: 'load_inline、PyTorch Profiler、ncu/nsys、Triton/Numba 与 PTX' },
+        { tr: 'cuda', u: 'lecture-002/', n: 'L02 PMPP Ch.1–3 精讲', d: '异构计算、网格线程映射、灰度图与均值滤波内核' },
+        { tr: 'cuda', u: 'lecture-003/', n: 'L03 Getting Started With CUDA', d: 'Python 到 CUDA/Numba 渐进式矩阵乘与图像处理实战' },
+        { tr: 'cuda', u: 'lecture-004/', n: 'L04 计算与内存架构导论', d: 'PMPP Ch.4–5、SM 调度、Global/Shared Memory 与 Roofline' },
+        { tr: 'cuda', u: 'lecture-005/', n: 'L05 CUDA Matmul 进阶', d: 'Shared Memory 分块矩阵乘、Bank 冲突与调优演进' },
+        { tr: 'cuda', u: 'lecture-008/', n: 'L08 CUDA 性能优化清单', d: 'Coalescing、Tiling、Coarsening、Occupancy、Divergence、Privatization' },
+        { tr: 'cuda', u: 'lecture-009/', n: 'L09 Reductions 归约算子', d: '树形归约、分支消除、分段/多流归约与浮点非确定性' },
+        { tr: 'attn', u: 'lecture-012/', n: 'L12 FlashAttention 手写实现', d: 'Online Softmax 分块推导、完整 CUDA 源码与寄存器溢出剖析' },
+        { tr: 'attn', u: 'lecture-013/', n: 'L13 Ring Attention', d: '环形 KV 通信隐藏、稳定 LogSumExp 合并与超长序列缩放' },
+        { tr: 'attn', u: 'lecture-036/', n: 'L36 CUTLASS & FlashAttention-3', d: 'Hopper TMA、WGMMA、Warp Specialization、Ping-Pong 与 FP8' },
+        { tr: 'attn', u: 'lecture-072/', n: 'L72 StreamingLLM 长上下文', d: 'Attention Sink 机制、滚动 KV Cache 与无限流式推理' },
+        { tr: 'attn', u: 'lecture-074/', n: 'L74 位置编码与 PaTH Attention', d: 'RoPE 局限、Householder 状态转移与 PaTH 块并行算法' },
+        { tr: 'dsl', u: 'lecture-014/', n: 'L14 Triton 实战指南', d: 'CUDA vs Triton、2D Offset、L2 Cache Swizzling 与调试' },
+        { tr: 'dsl', u: 'lecture-018/', n: 'L18 Fused Kernels 融合算子', d: 'DLRM Index Hash、LoRA on MLP 融合与 torch.compile 剖析' },
+        { tr: 'dsl', u: 'lecture-029/', n: 'L29 Triton 编译器内部原理', d: 'Python AST → TTIR → TTGIR → LLVM IR → PTX 编译管线' },
+        { tr: 'dsl', u: 'lecture-075/', n: 'L75 GPU 基础与 ThunderKittens', d: '现代 GPU 瓶颈与 Tile-based CUDA C++ DSL（TK）设计' },
+        { tr: 'dsl', u: 'lecture-079/', n: 'L79 Mirage (MPK) 超大核', d: '整张 LLM 编译为持久化 Mega Kernel 与多级代数超优化' },
+        { tr: 'dsl', u: 'lecture-104/', n: 'L104 Gluon 底层方言', d: '显式布局、TMA、WGMMA/tcgen05、TMEM 与 Warp Specialization' },
+        { tr: 'quant', u: 'lecture-011/', n: 'L11 Sparsity 2:4 稀疏加速', d: '2:4 半结构化稀疏 Tensor Core 编码与 PyTorch 加速实战' },
+        { tr: 'quant', u: 'lecture-030/', n: 'L30 Quantized Training 量化训练', d: 'INT8/FP8 前反向量化矩阵乘、动态缩放与梯度数值稳定性' },
+        { tr: 'quant', u: 'lecture-033/', n: 'L33 BitBLAS 混合精度计算', d: '异构位宽 GEMM、LOP3 快速反量化与跨平台代码生成' },
+        { tr: 'quant', u: 'lecture-038/', n: 'L38 ARM CPU 低比特内核', d: 'ARM NEON/SDOT/I8MM 指令集、4-bit 打包与缓存分块' },
+        { tr: 'quant', u: 'lecture-042/', n: 'L42 Turing INT8 矩阵乘', d: '无内联汇编驱动 Turing Tensor Core（WMMA vs dp4a）' },
+        { tr: 'quant', u: 'lecture-084/', n: 'L84 Numerics and AI 数值学', d: 'TF32/BF16/FP16/FP8/MXFP4 表示、舍入误差与累加精度' },
+        { tr: 'uarch', u: 'lecture-037/', n: 'L37 SASS 与 GPU 微架构', d: 'SASS 控制码（Stall/Yield/Barrier）、寄存器 Bank 冲突与双发射' },
+        { tr: 'uarch', u: 'lecture-057/', n: 'L57 CuTe 核心概念与张量抽象', d: 'Layout/Tensor、local_tile/partition 与 TiledCopy/TiledMMA' },
+        { tr: 'uarch', u: 'lecture-086/', n: 'L86 CuTeDSL 入门实战', d: 'Python 编写高性能 CUTLASS/CuTe 内核与 Blackwell 调优' },
+        { tr: 'uarch', u: 'lecture-103/', n: 'L103 CuTe 布局代数与范畴论', d: 'Coalesce、Complement、Composition 与 Logical Product 证明' },
+        { tr: 'uarch', u: 'lecture-114/', n: 'L114 PyCuTe 深度解析', d: 'PyCuTe 语义模型、布局推导可视化与静态/动态混合元编程' },
+        { tr: 'uarch', u: 'lecture-125/', n: 'L125 Lean 形式化验证 PTX', d: '在 Lean 4 中形式化建模 PTX 语义与证明 GPU 内核等价性' },
+        { tr: 'dist', u: 'lecture-017/', n: 'L17 GPU 集合通信 (NCCL)', d: 'Ring/Tree AllReduce 带宽延迟模型、NVLink 与 PyTorch DDP' },
+        { tr: 'dist', u: 'lecture-025/', n: 'L25 AMD ROCm Composable Kernel', d: 'CDNA/MI300 MFMA、CK 张量坐标变换与融合算子设计' },
+        { tr: 'dist', u: 'lecture-031/', n: 'L31 Apple Metal 内核编程', d: 'Apple Silicon 统一内存、Simdgroup 矩阵原语与 Metal GEMM' },
+        { tr: 'dist', u: 'lecture-035/', n: 'L35 SGLang 性能优化', d: 'RadixAttention、零开销 CPU 调度器、CUDA Graphs 与 FSM' },
+        { tr: 'dist', u: 'lecture-071/', n: 'L71 FlexOlmo 灵活数据 MoE', d: '独立专家训练、免重训专家拼装与数据授权隔离' },
+        { tr: 'dist', u: 'lecture-078/', n: 'L78 Iris 多卡 Triton 编程', d: '对称内存堆、单核计算通信融合与多卡 GEMM+AllReduce' }
       ];
       let cur = 'all';
       function render() {
         const list = cur === 'all' ? MODS : MODS.filter(m => m.tr === cur);
         el.innerHTML = `
           <div class="w-header">
-            <div class="w-title">交互路线图 · 按技术专题筛选 GPU MODE 核心模块</div>
+            <div class="w-title">交互索引 · 按专题筛选全部 36 讲独立双版本页面</div>
             <div class="w-btn-group">${TRACKS.map(t => `<button type="button" class="w-btn ${t.k === cur ? 'active' : ''}" data-k="${t.k}">${t.t}</button>`).join('')}</div>
           </div>
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:0.6rem;">
-            ${list.map(m => `<a href="${m.u}" style="display:block;padding:0.75rem 0.85rem;border-radius:8px;border:1px solid var(--border);background:var(--bg);text-decoration:none;color:var(--text);"><div style="font-weight:700;font-size:0.86rem;color:var(--primary);margin-bottom:0.2rem;">${m.n} →</div><div style="font-size:0.78rem;color:var(--text-muted);line-height:1.5;">${m.d}</div></a>`).join('')}
+            ${list.map(m => `<a href="${m.u}" style="display:block;padding:0.72rem 0.85rem;border-radius:8px;border:1px solid var(--border);background:var(--bg);text-decoration:none;color:var(--text);"><div style="font-weight:700;font-size:0.84rem;color:var(--primary);margin-bottom:0.2rem;">${m.n} →</div><div style="font-size:0.77rem;color:var(--text-muted);line-height:1.5;">${m.d}</div></a>`).join('')}
           </div>
         `;
         el.querySelectorAll('[data-k]').forEach(b => b.addEventListener('click', () => { cur = b.dataset.k; render(); }));
