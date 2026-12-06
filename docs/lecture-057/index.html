@@ -91,86 +91,239 @@
           <a href="../guide/lecture-057/">切换至交互精学版 →</a>
         </div>
       </header>
-      <article class="prose"><p>本讲由 NVIDIA 首席研究科学家（Principal Research Scientist）、CuTe 核心作者 <strong>Cris Cecka</strong> 主讲，系统阐述了 CUTLASS 3.x / 4.0 的底层核心抽象 <strong>CuTe（CUDA Tensors）</strong>。全讲围绕 69 页核心课件展开，从 CuTe 的演进历程与 CUTLASS 4.0 Python DSL（<code>nvidia-cutlass-dsl</code>）出发，深入剖析<strong>布局表示（Representation）</strong>、<strong>布局代数（Algebra）</strong>、<strong>层次化多模态张量折叠（Hierarchical Tensor Folding）</strong>、<strong>泛型算法（<code>copy</code> 与 <code>gemm</code>）</strong>、<strong>基于函数复合与切片的线程-数据分区（TV-Layout Partitioning）</strong>，以及跨代 GPU 硬件的 <strong><code>MMA_Atom</code> / <code>TiledMMA</code> / <code>ThrMMA</code></strong> 与完整矩阵乘执行流。</p>
-<blockquote>
-<p>原始资料来源：<code>upstream/lecture_057/CuTe - Copy for GPUMode.pdf</code>（共 69 页幻灯片）与 <code>upstream/lecture_057/README.md</code>。</p>
-</blockquote>
+      <article class="prose"><p>本讲由 NVIDIA 首席研究科学家（Principal Research Scientist）、CuTe 核心作者 Cris Cecka 主讲，系统阐述 CUDA 张量抽象库 <strong>CuTe</strong>（CUDA Tensors）的演进背景、CUTLASS 4.0 Python DSL、布局表示与布局代数、层次化多模态张量折叠、泛型 <code>copy</code> 与 <code>gemm</code> 算法、基于函数复合与切片的 TV-Layout 分区机制，以及跨代 GPU 硬件的 <code>MMA_Atom</code> / <code>TiledMMA</code> / <code>ThrMMA</code> 分层抽象体系。</p>
 <hr>
-<h2 id="一cute-演进历程与-cutlass-架构体系slides-18">一、CuTe 演进历程与 CUTLASS 架构体系（Slides 1–8）</h2>
-<h3 id="11-cute-的诞生与成熟slide-2">1.1 CuTe 的诞生与成熟（Slide 2）</h3>
-<p>CuTe 并非凭空设计的通用 C++ 模板库，而是源于多年高性能数值计算与张量缩并（Tensor Contraction）研究的直接工程痛点：</p>
+<h2 id="一背景cutlass-生态与-cutlass-40-python-dslslides-0109">一、背景、CUTLASS 生态与 CUTLASS 4.0 Python DSL（Slides 01–09）</h2>
+<h3 id="slide-01-封面cute-cuda-tensors">Slide 01 · 封面：CuTe — CUDA Tensors</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-01.jpg" alt="Slide 01：CuTe — CUDA Tensors 封面" loading="lazy" /><figcaption>Slide 01：CuTe — CUDA Tensors 封面</figcaption></figure>
 <ul>
-<li><strong>FFT 研究阶段</strong>：围绕快速傅里叶变换与高维张量缩并，探索 BLAS 接口的扩展形式。</li>
-<li><strong>低秩机器学习（Low-rank ML）研究</strong>：面临的核心疑问是——“我需要更多张量缩并算子，而张量缩并本质上就是 GEMM，为什么实现起来如此困难？”</li>
-<li><strong>与 cuTensor 合作（Paul Springer）</strong>：在深度使用 <strong>CUTLASS 2.x</strong> 时遭遇了严重的布局与迭代器维护痛点。</li>
-<li><strong>“这本来不该这么难”的攻坚阶段</strong>：横跨 <strong>Volta、Ampere、Hopper</strong> 三代 Tensor Core 架构，协同 <strong>Mohammad Osama</strong> 推进 <strong>StreamK</strong> 调度，并实现接近硬件光速（Speed-of-Light, SoL）的通用张量缩并（GETT）。</li>
-<li><strong>CUTLASS 3.x 与未来架构（Vijay Thakkar）</strong>：全面融入 CUTLASS 3.x，原生支撑 <strong>Hopper</strong> 与 <strong>Blackwell</strong> 架构及 <strong>TMA（Tensor Memory Accelerator）</strong>、<strong>TMEM（Tensor Memory）</strong> 等新硬件特性。</li>
+<li><strong>标题</strong>：CuTe — CUDA Tensors</li>
+<li><strong>主讲人</strong>：Cris Cecka，首席研究科学家（Principal Research Scientist）</li>
+<li><strong>机构</strong>：NVIDIA</li>
 </ul>
-<h3 id="12-cutlass-开源生态与分层架构slide-3">1.2 CUTLASS 开源生态与分层架构（Slide 3）</h3>
-<p>CUTLASS（<code>https://github.com/NVIDIA/cutlass</code>）定位为“在所有作用域与尺度上兼顾开发效率与极致性能的抽象体系”，曾在 GTC 2018 至 GTC 2025 连续发布演进，目前已累计 7,500+ GitHub Stars、180+ 贡献者、月均 420 万次下载，成为 NVIDIA 最受欢迎的开源项目。</p>
-<p>CUTLASS 面向不同需求提供了多层级的编程入口：</p>
+<hr>
+<h3 id="slide-02-cute-的诞生与演进历程">Slide 02 · CuTe 的诞生与演进历程</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-02.jpg" alt="Slide 02：CuTe 的诞生与演进历程" loading="lazy" /><figcaption>Slide 02：CuTe 的诞生与演进历程</figcaption></figure>
+<p><strong>主标题</strong>：CuTe 发展史（CuTe History）<br>
+<strong>副标题</strong>：CuTe 的萌芽与成熟（CuTe baby and CuTe maturity）</p>
+<p><strong>左侧演进脉络</strong>：</p>
 <ul>
-<li><strong>CuTe 级示例</strong>：直接编写裸核（bare naked）GEMM 与 GETT 内核，精细操控 MMA、TMA、TMEM。</li>
-<li><strong>CUTLASS 级示例</strong>：涵盖 GETT、CONV、FastAttention、FMHA、GroupedGEMM，以及 FP4、StreamK、融合 Epilogue、分布式并行等完整优化配方。</li>
+<li><strong>FFT 研究阶段（FFT Research）</strong>
+<ul>
+<li>面向张量缩并（tensor contractions）的 BLAS 扩展接口探索。</li>
 </ul>
-<p>其自底向上的五层抽象栈在<strong>更强底层控制力（More Control）</strong>与<strong>更多预调优配方（More pre-tuned recipes）</strong>之间形成清晰光谱：</p>
+</li>
+<li><strong>低秩机器学习研究（Low-rank ML research）</strong>
+<ul>
+<li>核心追问：“我需要更多张量缩并算子，而张量缩并本质上就是 GEMM，为什么实现起来如此困难？”</li>
+</ul>
+</li>
+<li><strong>与 cuTensor 团队合作 — Paul Springer</strong>
+<ul>
+<li>在工程实践中遭遇 <strong>CUTLASS 2.x</strong> 的严重维护与表达痛点。</li>
+</ul>
+</li>
+<li><strong>“这本来不该这么难”（&quot;Oh, this shouldn't be hard.&quot;）</strong>
+<ul>
+<li>横跨 Volta、Ampere、Hopper 三代架构；</li>
+<li>StreamK 调度算法 — Mohammad Osama；</li>
+<li>Tensor Core 硬件编程；</li>
+<li>逼近硬件光速（Speed-of-Light, SoL）的通用张量缩并（GETT）。</li>
+</ul>
+</li>
+<li><strong>CUTLASS 3.x — Vijay Thakkar</strong>
+<ul>
+<li>全面支撑 Hopper 与 Blackwell 架构；</li>
+<li>原生集成 TMA（Tensor Memory Accelerator）。</li>
+</ul>
+</li>
+</ul>
+<p><strong>右侧图示说明</strong>：</p>
+<ul>
+<li><strong>右上</strong>：快速多极子方法（FMM）的源树（Source Tree）与目标树（Target Tree）算子关系图（包含 <code>S2M</code>、<code>M2M</code>、<code>M2L</code>、<code>L2L</code>、<code>L2T</code>、<code>S2L</code>、<code>M2T</code>、<code>S2T</code>）以及下方对应的 FFT 蝶形通信网络，呼应 CuTe 最初的科学计算研究渊源。</li>
+<li><strong>中右</strong>：低秩张量网络（Tensor Network）缩并示意图，以及 Volta 架构 HMMA 8×8×4 的线程-值（Thread-Value）矩阵分布图。</li>
+<li><strong>右下</strong>：四格趣味漫画，以不同体型和形态的犬类形象类比 <strong>Scalar</strong>（标量）、<strong>Vector</strong>（向量）、<strong>Matrix</strong>（矩阵）与 <strong>Tensor</strong>（张量）在维度与复杂度上的跃升。</li>
+</ul>
+<hr>
+<h3 id="slide-03-cutlass-开源生态与五层抽象栈">Slide 03 · CUTLASS 开源生态与五层抽象栈</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-03.jpg" alt="Slide 03：CUTLASS 开源生态与五层抽象栈" loading="lazy" /><figcaption>Slide 03：CUTLASS 开源生态与五层抽象栈</figcaption></figure>
+<p><strong>主标题</strong>：CUTLASS<br>
+<strong>副标题</strong>：在所有作用域与尺度上兼顾开发效率与极致性能的抽象体系（Abstractions for productivity and performance at all scopes and scales）</p>
+<p><strong>左侧五层软件抽象架构（自上而下，由“更多预调优配方”过渡至“更强底层控制力”）</strong>：</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:left">抽象层级（由高到低）</th>
-<th style="text-align:left">核心组件与典型实例</th>
-<th style="text-align:left">控制粒度定位</th>
+<th style="text-align:left">抽象层级</th>
+<th style="text-align:left">核心模块与典型组件</th>
+<th style="text-align:left">定位光谱</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td style="text-align:left"><strong>Device Layer</strong></td>
 <td style="text-align:left"><code>Gemm Universal</code>、<code>Conv</code> 等设备级调度封装</td>
-<td style="text-align:left">最多预调优配方</td>
+<td style="text-align:left">更多预调优配方（More pre-tuned recipes）</td>
 </tr>
 <tr>
 <td style="text-align:left"><strong>CUTLASS Kernel Layer</strong></td>
-<td style="text-align:left">SM90 GEMM TMA Warp Specialized（Ping-pong / Cooperative）、SM100 GEMM TMA Warp Specialized、SM100 GEMM TMA（A 来自 TMEM）等</td>
-<td style="text-align:left">核函数级流水与调度</td>
+<td style="text-align:left"><code>SM90 GEMM TMA Warp Specialized Ping-pong</code>、<code>SM90 GEMM TMA Warp Specialized Cooperative</code>、<code>SM100 GEMM TMA Warp Specialized</code>、<code>SM100 GEMM TMA A from TMEM</code> 等</td>
+<td style="text-align:left">核函数级流水与 Warp 专业化调度</td>
 </tr>
 <tr>
 <td style="text-align:left"><strong>Collective Layer</strong></td>
 <td style="text-align:left"><code>Collective MMA SM90 TMA SS</code>、<code>Collective MMA SM100 TMA</code>、<code>Collective MMA SM100 ATMEM</code>、<code>Collective Epilogue TMA</code> 等</td>
-<td style="text-align:left">CTA / Cluster 协作主循环</td>
+<td style="text-align:left">CTA / Cluster 协作主循环与收尾（Epilogue）</td>
 </tr>
 <tr>
 <td style="text-align:left"><strong>CuTe 层</strong></td>
-<td style="text-align:left"><code>Tiled Copy</code> &amp; <code>Tiled MMA</code>、<code>Layout</code>、<code>Tensor</code></td>
-<td style="text-align:left">线程与数据布局统一抽象</td>
+<td style="text-align:left"><code>Tiled Copy &amp; Tiled MMA</code></td>
+<td style="text-align:left">统一线程与数据布局抽象</td>
 </tr>
 <tr>
 <td style="text-align:left"><strong>CuTe Atoms 层</strong></td>
-<td style="text-align:left"><code>TMEM store</code>、<code>TMEM load</code>、<code>TMA</code>、<code>SM90 MMA</code>、<code>SM100 MMA</code></td>
-<td style="text-align:left">最强底层硬件指令控制</td>
+<td style="text-align:left"><code>TMEM load</code>、<code>TMEM store</code>、<code>TMA</code>、<code>MMA SM90</code>、<code>MMA SM100</code> 等</td>
+<td style="text-align:left">更强底层控制力（More Control）</td>
 </tr>
 </tbody>
 </table></div>
-<h3 id="13-c-模板的工程痛点与-cutlass-40-python-dslslides-48">1.3 C++ 模板的工程痛点与 CUTLASS 4.0 Python DSL（Slides 4–8）</h3>
-<p>Slide 4 直指传统 C++ 模板元编程在深度学习系统中的四大痛点：</p>
-<ol>
-<li><strong>C++ 模板使用不便</strong>：编写编译期逻辑带来沉重的心智负担，模板报错信息往往“比长篇小说还长”。</li>
-<li><strong>编译时间极其缓慢</strong>：通用 C++ 前端对于 GPU 内核元编程过于笨重，严重阻碍快速迭代，也无法支持大规模 JIT（即时编译）与暴力自动调优（brute-force auto-tuning）。</li>
-<li><strong>深度学习生态全面拥抱 Python</strong>：开发者普遍反感手写 C++/Python 绑定代码；强依赖 <code>nvcc</code> 限制了部署灵活性。</li>
-<li><strong>代码生成趋势</strong>：大语言模型（LLM）在生成 Python 程序方面显著优于复杂 C++ 模板代码。</li>
-</ol>
-<p>为此，Slides 5–8 正式引入了 <strong>CUTLASS 4.0：Python 中的 Tensor Core 编程（CuTe DSL）</strong>：</p>
+<p><strong>右侧要点</strong>：</p>
 <ul>
-<li><strong>首发范围（Slide 6）</strong>：CUTLASS 4.0 首个版本首先开放成熟的 <strong>CuTe</strong> 与 <strong>CuTe Atoms</strong> 底层张量编程模型，使开发者能够在 Python 中以完全控制权直接驱动 Tensor Core，核心原语与 C++ 保持一一对应：
+<li>开源仓库：https://github.com/NVIDIA/cutlass</li>
+<li>历届大会发布记录：GTC'18、GTC'19、GTC'20、GTC'21、GTC'22（原页列举两次）、GTC'23、GTC'24、GTC'25。</li>
+<li>依据工程需求提供多层级接入入口（Multiple entry points depending on your needs）：
 <ul>
-<li><code>make_shape(Int&lt;1&gt;{}, Int&lt;2&gt;{}, x) -&gt; (1, 2, x)</code></li>
-<li><code>make_layout</code>、<code>make_identity_tensor</code></li>
-<li><code>zipped_divide</code>、<code>local_tile</code></li>
-<li><code>tiled_mma.get_slice</code>、<code>thr_mma.partition_A</code>、<code>thr_copy.partition_S</code></li>
+<li><strong>CuTe 级示例（CuTe examples）</strong>
+<ul>
+<li>裸核（Bare naked）GEMM 与 GETT 内核；</li>
+<li>直接使用 MMA、TMA、TMEM 硬件原语。</li>
 </ul>
 </li>
-<li><strong>性能与编译收益（Slide 7）</strong>：在 $8192 \times 8192 \times 8192$ 规模的 GEMM 基准测试中，Python 版 CUTLASS 实现了与 C++ 版持平的<strong>峰值算力性能（Peak Performance）</strong>，同时将<strong>编译时间缩短超过 $100\times$</strong>。</li>
-<li><strong>快速上手示例（Slide 8）</strong>：通过 <code>pip install nvidia-cutlass-dsl</code> 安装后即可直接运行原生 Python CUDA 内核：</li>
+<li><strong>CUTLASS 级示例（CUTLASS examples）</strong>
+<ul>
+<li>GETT、CONV、FastAttention、FMHA、GroupedGEMM；</li>
+<li>FP4、StreamK、Epilogues、Distributed（分布式并行）、各类性能优化技术。</li>
 </ul>
+</li>
+</ul>
+</li>
+<li>社区指标：
+<ul>
+<li>7,500 GitHub Stars；</li>
+<li>180 位 GitHub 贡献者；</li>
+<li>月均下载量 420 万次（4.2M downloads per month）；</li>
+<li>NVIDIA 最受欢迎的开源项目。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-04-c-模板的四大工程痛点">Slide 04 · C++ 模板的四大工程痛点</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-04.jpg" alt="Slide 04：C++ 模板的四大工程痛点" loading="lazy" /><figcaption>Slide 04：C++ 模板的四大工程痛点</figcaption></figure>
+<p><strong>主标题</strong>：C++ 的主要痛点（Major pain points with C++）<br>
+<strong>副标题</strong>：C++ 模板及其令人头疼的后果（C++ templates and unfortunate consequences）</p>
+<p><strong>左侧要点</strong>：</p>
+<ul>
+<li><strong>C++ 模板使用极不便利</strong>
+<ul>
+<li>编写编译期逻辑带来额外的沉重心智负担；</li>
+<li>模板编译报错信息动辄比长篇小说还长。</li>
+</ul>
+</li>
+<li><strong>C++ 模板编译时间极其缓慢</strong>
+<ul>
+<li>通用 C++ 前端对于 GPU 内核元编程而言过于庞大；</li>
+<li>严重阻碍快速开发迭代；</li>
+<li>无法支撑大规模即时编译（JIT-ting at scale）与暴力自动调优（brute force auto-tuning）。</li>
+</ul>
+</li>
+<li><strong>深度学习领域本就全面拥抱 Python 生态</strong>
+<ul>
+<li>所有开发者都厌恶手写 C++/Python 胶水绑定代码；</li>
+<li>强依赖 <code>nvcc</code> 编译工具链。</li>
+</ul>
+</li>
+<li><strong>大语言模型（LLM）大概率更擅长生成 Python 程序</strong>。</li>
+</ul>
+<p><strong>右侧配图</strong>：经典 xkcd 漫画（“程序员合法摸鱼的头号借口：‘我的代码正在编译。’”——两名程序员踩在办公椅上用塑料剑对决，门外同事呵斥“嘿！快回去干活！”，一人回应“正在编译！”，同事立刻表示理解“哦，那你们继续。”）。</p>
+<p><strong>底部设问</strong>：使用 CUTLASS 就必须忍受这一切吗？（Do I have to tolerate all of this to use CUTLASS?）</p>
+<hr>
+<h3 id="slide-05-发布-cutlass-40python-中的-tensor-core-编程">Slide 05 · 发布 CUTLASS 4.0：Python 中的 Tensor Core 编程</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-05.jpg" alt="Slide 05：发布 CUTLASS 4.0：Python 中的 Tensor Core 编程" loading="lazy" /><figcaption>Slide 05：发布 CUTLASS 4.0：Python 中的 Tensor Core 编程</figcaption></figure>
+<ul>
+<li><strong>主标题</strong>：正式推出 CUTLASS 4.0（Introducing CUTLASS 4.0）</li>
+<li><strong>副标题</strong>：在 Python 中进行 Tensor Core 编程（Tensor core programming in Python）</li>
+</ul>
+<hr>
+<h3 id="slide-06-python-版-cutlass首发包含完整-cute-层">Slide 06 · Python 版 CUTLASS：首发包含完整 CuTe 层</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-06.jpg" alt="Slide 06：Python 版 CUTLASS：首发包含完整 CuTe 层" loading="lazy" /><figcaption>Slide 06：Python 版 CUTLASS：首发包含完整 CuTe 层</figcaption></figure>
+<p><strong>主标题</strong>：Python 中的 CUTLASS（CUTLASS in Python）<br>
+<strong>副标题</strong>：首发版本将包含 CuTe（Initial launch to include CuTe）</p>
+<p><strong>左侧架构高亮说明</strong>：与 Slide 03 的五层架构栈相比，上层三个层级（<code>Device Layer</code>、<code>CUTLASS Kernel Layer</code>、<code>Collective Layer</code>）当前呈灰化状态，底层两层高亮开放：</p>
+<ul>
+<li><strong>CuTe</strong>：<code>Tiled Copy &amp; Tiled MMA</code></li>
+<li><strong>CuTe Atoms</strong>：<code>TMEM load</code>、<code>TMEM store</code>、<code>TMA</code>、<code>MMA SM90</code>、<code>MMA SM100</code> 等</li>
+</ul>
+<p><strong>右侧说明与核心原语列表</strong>：</p>
+<ul>
+<li>首个发布版本提供一个<strong>成熟</strong>（mature）的底层张量编程模型，让开发者在 Python 中即可获得对 Tensor Core 的完全控制权。</li>
+<li>更高层级的抽象将在后续版本陆续推出（More to come later…）。</li>
+<li>首发即提供的核心 CuTe 原语：
+<ul>
+<li><code>make_shape(Int&lt;1&gt;{}, Int&lt;2&gt;{}, x) -&gt; (1, 2, x)</code></li>
+<li><code>make_layout</code></li>
+<li><code>make_identity_tensor</code></li>
+<li><code>zipped_divide</code></li>
+<li><code>local_tile</code></li>
+<li><code>tiled_mma.get_slice</code></li>
+<li><code>thr_mma.partition_A</code></li>
+<li><code>thr_copy.partition_S</code></li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-07-python-版-cutlass-的收益峰值性能与百倍编译提速">Slide 07 · Python 版 CUTLASS 的收益：峰值性能与百倍编译提速</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-07.jpg" alt="Slide 07：Python 版 CUTLASS 的收益：峰值性能与百倍编译提速" loading="lazy" /><figcaption>Slide 07：Python 版 CUTLASS 的收益：峰值性能与百倍编译提速</figcaption></figure>
+<p><strong>主标题</strong>：Python 中的 CUTLASS（CUTLASS in Python）<br>
+<strong>副标题</strong>：你能获得什么？（What do you get?）<br>
+<strong>测试基准</strong>：<code>8k x 8k x 8k GEMM</code>（$8192 \times 8192 \times 8192$ 矩阵乘法）</p>
+<p><strong>双柱状图量化对比</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">对比维度</th>
+<th style="text-align:center">C++ 版 CUTLASS</th>
+<th style="text-align:center">Python 版 CUTLASS</th>
+<th style="text-align:left">结论</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>峰值性能（Peak Performance，越高越好）</strong></td>
+<td style="text-align:center">约 $100\%\ \text{SOL}$</td>
+<td style="text-align:center">约 $99\%\text{–}100\%\ \text{SOL}$</td>
+<td style="text-align:left">与 C++ 持平，均触及硬件光速（SOL）峰值性能</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>编译时间（Compilation time [ms]，越低越好）</strong></td>
+<td style="text-align:center"><code>27,997 ms</code>（约 28 秒）</td>
+<td style="text-align:center"><code>241 ms</code>（约 0.24 秒）</td>
+<td style="text-align:left">编译提速超过 <strong>100 倍</strong>（<code>&gt;100x</code>，实测约 $116\times$）</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h3 id="slide-08-python-版-cutlass-快速上手三步流">Slide 08 · Python 版 CUTLASS 快速上手三步流</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-08.jpg" alt="Slide 08：Python 版 CUTLASS 快速上手三步流" loading="lazy" /><figcaption>Slide 08：Python 版 CUTLASS 快速上手三步流</figcaption></figure>
+<p><strong>主标题</strong>：Python 中的 CUTLASS（CUTLASS in Python）<br>
+<strong>副标题</strong>：如何快速开始？（How will you get started?）</p>
+<p>页面以绿色箭头串联起极简的三步工作流：</p>
+<ol>
+<li>
+<p><strong>安装软件包</strong>：</p>
+<pre><code class="hljs language-bash">pip install nvidia-cutlass-dsl
+</code></pre>
+</li>
+<li>
+<p><strong>编写 <code>hello_world.py</code> 内核与宿主启动代码</strong>：</p>
 <pre><code class="hljs language-python"><span class="hljs-keyword">import</span> cutlass
 <span class="hljs-keyword">import</span> cutlass.cute <span class="hljs-keyword">as</span> cute
 
@@ -190,103 +343,188 @@
 
 host()
 </code></pre>
-<p>通过 <code>python3 hello_world.py</code> 即可完成 JIT 编译与 GPU 启动。</p>
+</li>
+<li>
+<p><strong>直接运行</strong>：</p>
+<pre><code class="hljs language-bash">python3 hello_world.py
+</code></pre>
+</li>
+</ol>
 <hr>
-<h2 id="二cute-核心哲学表示representation与代数algebraslides-916">二、CuTe 核心哲学：表示（Representation）与代数（Algebra）（Slides 9–16）</h2>
-<h3 id="21-一页看懂-cuteslide-9">2.1 一页看懂 CuTe（Slide 9）</h3>
-<p>CuTe 的全部设计可以浓缩为两大支柱：</p>
+<h3 id="slide-09-一页看懂-cute表示与代数">Slide 09 · 一页看懂 CuTe：表示与代数</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-09.jpg" alt="Slide 09：一页看懂 CuTe：表示与代数" loading="lazy" /><figcaption>Slide 09：一页看懂 CuTe：表示与代数</figcaption></figure>
+<p><strong>主标题</strong>：一页看懂 CuTe（CuTe in a Slide）<br>
+<strong>副标题</strong>：表示 + 代数（Representation + Algebra）</p>
+<p><strong>左侧核心理念</strong>：</p>
 <ul>
-<li><strong>CuTe Layout 是一种表示（Representation）</strong>：
+<li><strong>CuTe Layout 是一种表示（representation）</strong>
 <ul>
-<li>表达远超行主序（row-major）与列主序（col-major）的复杂数据布局；</li>
-<li>支撑 <code>copy</code>、<code>gemm</code>、<code>reduce</code> 等高度泛型的张量算法；</li>
-<li>完整封装多维元数据（形状、步长、静态/动态属性）。</li>
+<li>表达远超行主序（row-major）与列主序（col-major）的数据布局；</li>
+<li>支撑 <code>copy</code>、<code>gemm</code>、<code>reduce</code> 等泛型算法；</li>
+<li>完整封装张量元数据（metadata）。</li>
 </ul>
 </li>
-<li><strong>CuTe Layout 是一套代数（Algebra）</strong>：
+<li><strong>CuTe Layout 是一套代数（algebra）</strong>
 <ul>
-<li>通过代数运算将已有 Layout 组合成新 Layout；</li>
-<li>用统一数学机制实现通用的分块（tiling）与分区（partitioning）。</li>
+<li>通过代数运算组合已有 Layout 以构造全新 Layout；</li>
+<li>实现通用的分块（tiling）与分区（partitioning）。</li>
 </ul>
 </li>
 </ul>
-<h3 id="22-循环哲学与规范形式loop-philosophy-canonical-formslides-1112">2.2 循环哲学与规范形式（Loop Philosophy: Canonical Form，Slides 11–12）</h3>
-<p>CuTe 将任意仿射索引循环（affine-indexed loop）归约为<strong>基指针（Base Pointer）+ 规范零起点循环（Shape）+ 步长（Stride）</strong>的标准形式。</p>
-<p><strong>一维循环规范化（Slide 11）</strong>：
-原始循环包含 5 个参数（<code>start=2</code>, <code>end=50</code> 闭区间, <code>step=3</code>, <code>base-ptr=A</code>, 仿射变换 <code>7*i + 5</code>）：</p>
+<p><strong>右侧图示说明</strong>：</p>
+<ul>
+<li><strong>右上（表示示例）</strong>：Figure 1 展示了 5 种与形状 <code>(4, 8)</code> 兼容的布局在二维坐标网格上的索引排布：
+<ul>
+<li>(a) Col-Major：<code>(4, 8) : (1, 4)</code></li>
+<li>(b) Row-Major：<code>(4, 8) : (8, 1)</code></li>
+<li>(c) Col-Major Padded：<code>(4, 8) : (1, 5)</code></li>
+<li>(d) Col-Major Interleave：<code>(4, (4, 2)) : (4, (1, 16))</code></li>
+<li>(e) Mixed：<code>((2, 2), (4, 2)) : ((1, 8), (2, 16))</code></li>
+</ul>
+</li>
+<li><strong>右下（代数运算示例）</strong>：
+<ul>
+<li><strong>逻辑积（Logical product）</strong>：
+\[f_A \otimes g_B = (f_A, f_A^* \circ g_B) \to (f_A, h_{B'})\]
+语义：“构造一个新布局，使布局 $B$ 中的每一个元素本身都是一个布局 $A$。”图中展示了一个 $4 \times 2$ 布局与 $2 \times 2$ 布局做逻辑积，按 $2 \times 2$ 格点平铺展开为 $8 \times 4$ 布局。</li>
+<li><strong>逻辑除（Logical divide）</strong>：
+\[f_A \oslash g_B = f_A \circ (g_B, g_B^*) \to (h_{B'}, \ell_C)\]
+语义：“将布局 $A$ 切分为由多个布局 $B$ 组成的布局。”图中展示了长度为 12 的一维布局除以 3 元素跨步布局 <code>[0, 4, 8]</code>，得到 $3 \times 4$ 的二维分块布局。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h2 id="二cute-基础循环规范化layout-表示与-c-接口slides-1016">二、CuTe 基础：循环规范化、Layout 表示与 C++ 接口（Slides 10–16）</h2>
+<h3 id="slide-10-章节过渡introduction导论">Slide 10 · 章节过渡：Introduction（导论）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-10.jpg" alt="Slide 10：Introduction 章节导览" loading="lazy" /><figcaption>Slide 10：Introduction 章节导览</figcaption></figure>
+<p><strong>主标题</strong>：导论（Introduction）</p>
+<p><strong>本节目录</strong>：</p>
+<ul>
+<li>基础概念（Basics）</li>
+<li>设计动机（Motivation）</li>
+<li>布局示例（Example Layouts）</li>
+<li>CUTLASS 集成（CUTLASS）</li>
+</ul>
+<hr>
+<h3 id="slide-11-循环哲学一维循环的规范形式">Slide 11 · 循环哲学：一维循环的规范形式</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-11.jpg" alt="Slide 11：循环哲学：一维循环的规范形式" loading="lazy" /><figcaption>Slide 11：循环哲学：一维循环的规范形式</figcaption></figure>
+<p><strong>主标题</strong>：循环哲学（Loop Philosophy）<br>
+<strong>副标题</strong>：规范形式（Canonical form）</p>
+<p>考虑如下一维循环：</p>
 <pre><code class="hljs language-cpp"><span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">2</span>; i &lt;= <span class="hljs-number">50</span>; i += <span class="hljs-number">3</span>) {
     A[<span class="hljs-number">7</span>*i + <span class="hljs-number">5</span>] = <span class="hljs-number">0</span>;
 }
 </code></pre>
-<p>令 $i = 2 + 3i'$，由于 $(50 - 2)/3 + 1 = 17$，且 $7(2 + 3i') + 5 = 19 + 21i'$，可等价重写为仅需 3 个核心量（<code>Base-ptr = A+19</code>, <code>Size = 17</code>, <code>Stride = 21</code>）的规范形式：</p>
+<p>该原始循环包含 <strong>5 个参数</strong>：</p>
+<ul>
+<li><code>for-start</code>：<code>2</code></li>
+<li><code>for-end</code>：<code>50</code>（闭区间 incl）</li>
+<li><code>for-step</code>：<code>3</code></li>
+<li><code>base-ptr</code>：<code>A</code></li>
+<li>仿射索引变换（affine idx transform）：<code>7*i + 5</code></li>
+</ul>
+<p>令 $i = 2 + 3 i'$（循环次数为 $\lfloor (50 - 2) / 3 \rfloor + 1 = 17$，偏移为 $7(2 + 3i') + 5 = 14 + 5 + 21 i'$），该循环可等价重写为从 0 开始、步进为 1 的规范形式：</p>
 <pre><code class="hljs language-cpp"><span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; <span class="hljs-number">17</span>; ++i) {
-    (A + <span class="hljs-number">14</span> + <span class="hljs-number">5</span>)[<span class="hljs-number">3</span> * <span class="hljs-number">7</span> * i] = <span class="hljs-number">0</span>;
+    (A<span class="hljs-number">+14</span><span class="hljs-number">+5</span>)[<span class="hljs-number">3</span>*<span class="hljs-number">7</span>*i] = <span class="hljs-number">0</span>;
 }
 </code></pre>
-<p><strong>二维嵌套循环规范化（Slide 12）</strong>：
-原始二维循环（<code>j</code> 从 3 到 43 开区间步长 2；<code>i</code> 从 4 到 20 闭区间步长 5；仿射索引 <code>10*i - j + 1</code>）：</p>
+<p>规范化后只需 <strong>3 个核心量</strong>：</p>
+<ul>
+<li><code>Base-ptr</code>：<code>A + 19</code></li>
+<li><code>Size</code>：<code>17</code></li>
+<li><code>Stride</code>：<code>21</code></li>
+</ul>
+<hr>
+<h3 id="slide-12-循环哲学二维嵌套循环的规范形式">Slide 12 · 循环哲学：二维嵌套循环的规范形式</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-12.jpg" alt="Slide 12：循环哲学：二维嵌套循环的规范形式" loading="lazy" /><figcaption>Slide 12：循环哲学：二维嵌套循环的规范形式</figcaption></figure>
+<p><strong>主标题</strong>：循环哲学（Loop Philosophy）<br>
+<strong>副标题</strong>：规范形式（Canonical form）</p>
+<p>考虑如下二维嵌套循环：</p>
 <pre><code class="hljs language-cpp"><span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> j = <span class="hljs-number">3</span>; j &lt; <span class="hljs-number">43</span>; j += <span class="hljs-number">2</span>) {
     <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">4</span>; i &lt;= <span class="hljs-number">20</span>; i += <span class="hljs-number">5</span>) {
         A[<span class="hljs-number">10</span>*i - j + <span class="hljs-number">1</span>] = <span class="hljs-number">0</span>;
     }
 }
 </code></pre>
-<p>令 $j = 3 + 2j'$（$j' \in [0, 20)$）、$i = 4 + 5i'$（$i' \in [0, 4)$），代入得 $10(4+5i') - (3+2j') + 1 = 38 + 50i' - 2j'$，归约后仅有 <code>Base-ptr = A+38</code>、<code>Shape = (4, 20)</code>、<code>Stride = (50, -2)</code>：</p>
+<p>原始循环包含 <strong>8 个参数</strong>：</p>
+<ul>
+<li><code>for-start-j</code>：<code>3</code>，<code>for-end-j</code>：<code>43</code>（开区间 excl），<code>for-step-j</code>：<code>2</code></li>
+<li><code>for-start-i</code>：<code>4</code>，<code>for-end-i</code>：<code>20</code>（闭区间 incl），<code>for-step-i</code>：<code>5</code></li>
+<li><code>base-ptr</code>：<code>A</code></li>
+<li>仿射索引变换：<code>10*i - j + 1</code></li>
+</ul>
+<p>令 $j = 3 + 2j'$（$j' \in [0, 20)$）、$i = 4 + 5i'$（$i' \in [0, 4)$），代入偏移式 $10(4 + 5i') - (3 + 2j') + 1 = 38 + 50i' - 2j'$，可等价重写为规范形式：</p>
 <pre><code class="hljs language-cpp"><span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> j = <span class="hljs-number">0</span>; j &lt; <span class="hljs-number">20</span>; ++j) {
     <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; <span class="hljs-number">4</span>; ++i) {
-        (A + <span class="hljs-number">4</span>*<span class="hljs-number">10</span> - <span class="hljs-number">3</span> + <span class="hljs-number">1</span>)[<span class="hljs-number">5</span>*<span class="hljs-number">10</span>*i - <span class="hljs-number">2</span>*j] = <span class="hljs-number">0</span>;
+        (A<span class="hljs-number">+4</span>*<span class="hljs-number">10</span><span class="hljs-number">-3</span><span class="hljs-number">+1</span>)[<span class="hljs-number">5</span>*<span class="hljs-number">10</span>*i - <span class="hljs-number">2</span>*j] = <span class="hljs-number">0</span>;
     }
 }
 </code></pre>
-<p>可见，<strong>任意规则仿射内存访问模式都可以无损抽象为 <code>(Pointer, Shape, Stride)</code></strong>，而步长甚至可以为负数或零。</p>
-<h3 id="23-layout-的数学定义从坐标到索引的函数slide-13">2.3 Layout 的数学定义：从坐标到索引的函数（Slide 13）</h3>
-<p><strong>Layout</strong> 是从逻辑坐标（Coordinate）到物理偏移索引（Index）的映射函数，其核心计算即坐标与步长的内积：</p>
-<p>\[\text{idx} = \langle \text{coord}, \text{stride} \rangle = \text{inner\_product}(\text{coord}, \text{stride})\]</p>
-<p>Slide 13 给出了四种基础布局的逻辑视图与物理存储对照（以元素 <code>a, b, c, d, e, f, g, h</code> 为例）：</p>
+<p>规范化后同样归约为 <strong>3 个核心量</strong>（步长允许为负）：</p>
+<ul>
+<li><code>Base-ptr</code>：<code>A + 38</code></li>
+<li><code>Shape</code>：<code>(4, 20)</code></li>
+<li><code>Stride</code>：<code>(50, -2)</code></li>
+</ul>
+<hr>
+<h3 id="slide-13-布局表示从逻辑坐标到物理索引的函数">Slide 13 · 布局表示：从逻辑坐标到物理索引的函数</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-13.jpg" alt="Slide 13：布局表示：从逻辑坐标到物理索引的函数" loading="lazy" /><figcaption>Slide 13：布局表示：从逻辑坐标到物理索引的函数</figcaption></figure>
+<p><strong>主标题</strong>：布局表示（Layout Representation）<br>
+<strong>副标题</strong>：从坐标到索引的函数（Function from Coordinate to Index）</p>
+<p>页面左侧展示逻辑（Logical）多维网格，中间箭头标注 <code>Shape</code>、<code>Stride</code> 与布局名称，右侧展示物理（Physical）线性存储序列及索引公式：</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:left">布局类型</th>
+<th style="text-align:left">布局名称</th>
+<th style="text-align:left">逻辑视图（Logical）</th>
 <th style="text-align:left">Shape</th>
 <th style="text-align:left">Stride</th>
+<th style="text-align:left">物理线性存储（Physical）</th>
 <th style="text-align:left">索引公式</th>
-<th style="text-align:left">物理线性存储序列</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td style="text-align:left"><strong>列主序（Column-major）</strong></td>
+<td style="text-align:left">$2 \times 3$ 矩阵 $\begin{bmatrix} a & b & c \\ d & e & f \end{bmatrix}$</td>
 <td style="text-align:left"><code>(2, 3)</code></td>
 <td style="text-align:left"><code>(1, 2)</code></td>
-<td style="text-align:left">$i \cdot 1 + j \cdot 2$</td>
 <td style="text-align:left"><code>a d b e c f</code></td>
+<td style="text-align:left">$\text{idx} = i \cdot 1 + j \cdot 2$</td>
 </tr>
 <tr>
 <td style="text-align:left"><strong>行主序（Row-major）</strong></td>
+<td style="text-align:left">$2 \times 3$ 矩阵 $\begin{bmatrix} a & b & c \\ d & e & f \end{bmatrix}$</td>
 <td style="text-align:left"><code>(2, 3)</code></td>
 <td style="text-align:left"><code>(3, 1)</code></td>
-<td style="text-align:left">$i \cdot 3 + j \cdot 1$</td>
 <td style="text-align:left"><code>a b c d e f</code></td>
+<td style="text-align:left">$\text{idx} = i \cdot 3 + j \cdot 1$</td>
 </tr>
 <tr>
 <td style="text-align:left"><strong>带填充列主序（Padded Col-major）</strong></td>
+<td style="text-align:left">$2 \times 3$ 矩阵 $\begin{bmatrix} a & b & c \\ d & e & f \end{bmatrix}$</td>
 <td style="text-align:left"><code>(2, 3)</code></td>
 <td style="text-align:left"><code>(1, 4)</code></td>
-<td style="text-align:left">$i \cdot 1 + j \cdot 4$</td>
-<td style="text-align:left"><code>a d _ _ b e _ _ c f _ _</code></td>
+<td style="text-align:left"><code>a d _ _ b e _ _ c f _ _</code>（每列后留 2 个空槽）</td>
+<td style="text-align:left">$\text{idx} = i \cdot 1 + j \cdot 4$</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>三维张量（3D Tensor）</strong></td>
+<td style="text-align:left"><strong>三维张量布局（Tensor layout）</strong></td>
+<td style="text-align:left">前片 <code>(_,_,0)</code>: $\begin{bmatrix} a & b \\ c & d \end{bmatrix}$；后片 <code>(_,_,1)</code>: $\begin{bmatrix} e & f \\ g & h \end{bmatrix}$</td>
 <td style="text-align:left"><code>(2, 2, 2)</code></td>
 <td style="text-align:left"><code>(4, 1, 2)</code></td>
-<td style="text-align:left">$i \cdot 4 + j \cdot 1 + k \cdot 2$</td>
 <td style="text-align:left"><code>a b e f c d g h</code></td>
+<td style="text-align:left">$\text{idx} = \text{inner\_product}(\text{coord}, \text{stride})$</td>
 </tr>
 </tbody>
 </table></div>
-<p>对于上述三维张量，切片 <code>(_, _, 0)</code> 为 $\begin{bmatrix} a & b \\ c & d \end{bmatrix}$，切片 <code>(_, _, 1)</code> 为 $\begin{bmatrix} e & f \\ g & h \end{bmatrix}$，在物理内存中按 <code>a b e f c d g h</code> 交错排布。</p>
-<h3 id="24-c-基础接口动态维度静态整数-intltngt-与自定义步长slides-1416">2.4 C++ 基础接口：动态维度、静态整数 <code>Int&lt;N&gt;</code> 与自定义步长（Slides 14–16）</h3>
-<p><strong>动态 Shape 与默认列主序（Slide 14）</strong>：</p>
+<p>所有布局的索引计算均可统一写为坐标与步长的内积：</p>
+<p>\[\text{idx} = \text{inner\_product}(\text{coord}, \text{stride})\]</p>
+<hr>
+<h3 id="slide-14-cute-基础接口动态-shape-与默认列主序">Slide 14 · CuTe 基础接口：动态 Shape 与默认列主序</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-14.jpg" alt="Slide 14：CuTe 基础接口：动态 Shape 与默认列主序" loading="lazy" /><figcaption>Slide 14：CuTe 基础接口：动态 Shape 与默认列主序</figcaption></figure>
+<p><strong>主标题</strong>：导论（Introduction）<br>
+<strong>副标题</strong>：基础用法（Basics）</p>
 <pre><code class="hljs language-cpp"><span class="hljs-type">int</span> n_rows = <span class="hljs-number">22</span>;
 <span class="hljs-type">int</span> n_cols = <span class="hljs-number">19</span>;
 <span class="hljs-function">thrust::host_vector&lt;<span class="hljs-type">float</span>&gt; <span class="hljs-title">storage</span><span class="hljs-params">(n_rows * n_cols)</span></span>;
@@ -301,37 +539,56 @@ Tensor matrix = <span class="hljs-built_in">make_tensor</span>(storage.<span cla
     }
 }
 </code></pre>
-<p>核心概念说明：</p>
+<p><strong>核心概念注释</strong>：</p>
 <ul>
-<li><strong><code>Tensor</code> 是视图（view），而非容器（container）</strong>：它不管理内存生命周期，仅将底层指针/迭代器（Engine）与 <code>Layout</code> 绑定。</li>
-<li><strong><code>rank</code></strong>：模态（mode）数量（即顶层维度数）。</li>
-<li><strong><code>size</code></strong>：某一模态的长度（extent）。</li>
-<li><strong><code>stride</code></strong>：某一模态中相邻元素之间的物理偏移量。</li>
-<li><code>print(matrix)</code> 输出：<code>ptr[32b](0x559ecbf182b0) o (22,19):(_1,22)</code>（其中 <code>_1</code> 表示编译期静态常量 1，默认采用列主序 <code>LayoutLeft</code>）。</li>
+<li><strong>Tensor 是视图，而非容器</strong>（<code>Tensor is a view, not a container</code>）：它只持有指向底层存储的指针或迭代器以及 <code>Layout</code>，不负责内存分配与释放。</li>
+<li><code>rank</code>：模态（mode）的数量。</li>
+<li><code>size</code>：某一模态的范围/长度（extent of a mode）。</li>
+<li><code>stride</code>：同一模态中相邻元素之间的偏移步距（elements between consecutive elements of a mode）。</li>
 </ul>
-<p><strong>混合编译期静态整数 <code>Int&lt;N&gt;</code>（Slide 15）</strong>：</p>
-<pre><code class="hljs language-cpp"><span class="hljs-keyword">auto</span> n_rows = Int&lt;<span class="hljs-number">22</span>&gt;{};   <span class="hljs-comment">// 亦支持 cute::C&lt;22&gt;{} 或字面量 22_c</span>
-<span class="hljs-type">int</span>  n_cols = <span class="hljs-number">19</span>;
+<p><strong>调试输出</strong> <code>print(matrix)</code>：</p>
+<pre><code class="hljs language-text">ptr[32b](0x559ecbf182b0) o (22,19):(_1,22)
+</code></pre>
+<p>（未显式指定步长时，默认按列主序构造，第 0 维步长为编译期静态常量 <code>_1</code>，第 1 维步长为动态值 <code>22</code>。）</p>
+<hr>
+<h3 id="slide-15-cute-基础接口编译期静态整数维度">Slide 15 · CuTe 基础接口：编译期静态整数维度</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-15.jpg" alt="Slide 15：CuTe 基础接口：编译期静态整数维度" loading="lazy" /><figcaption>Slide 15：CuTe 基础接口：编译期静态整数维度</figcaption></figure>
+<p><strong>主标题</strong>：导论（Introduction）<br>
+<strong>副标题</strong>：基础用法（Basics）</p>
+<pre><code class="hljs language-cpp"><span class="hljs-keyword">auto</span> n_rows = Int&lt;<span class="hljs-number">22</span>&gt;{};
+<span class="hljs-type">int</span> n_cols = <span class="hljs-number">19</span>;
 <span class="hljs-function">thrust::host_vector&lt;<span class="hljs-type">float</span>&gt; <span class="hljs-title">storage</span><span class="hljs-params">(n_rows * n_cols)</span></span>;
 
 Layout layout = <span class="hljs-built_in">make_layout</span>(<span class="hljs-built_in">make_shape</span>(n_rows, n_cols));
 Tensor matrix = <span class="hljs-built_in">make_tensor</span>(storage.<span class="hljs-built_in">data</span>(), layout);
 
 <span class="hljs-keyword">static_assert</span>(<span class="hljs-built_in">rank</span>(matrix) == <span class="hljs-number">2</span>);
-<span class="hljs-keyword">static_assert</span>(<span class="hljs-built_in">size</span>&lt;<span class="hljs-number">0</span>&gt;(matrix) == <span class="hljs-number">22</span>); <span class="hljs-comment">// 第 0 维长度在编译期完全已知</span>
+<span class="hljs-keyword">static_assert</span>(<span class="hljs-built_in">size</span>&lt;<span class="hljs-number">0</span>&gt;(matrix) == <span class="hljs-number">22</span>);
 <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; <span class="hljs-built_in">size</span>&lt;<span class="hljs-number">0</span>&gt;(matrix); ++i) {
     <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> j = <span class="hljs-number">0</span>; j &lt; <span class="hljs-built_in">size</span>&lt;<span class="hljs-number">1</span>&gt;(matrix); ++j) {
         <span class="hljs-built_in">matrix</span>(i, j) = i * <span class="hljs-built_in">stride</span>&lt;<span class="hljs-number">0</span>&gt;(matrix) + j * <span class="hljs-built_in">stride</span>&lt;<span class="hljs-number">1</span>&gt;(matrix);
     }
 }
 </code></pre>
-<p>此时 <code>print(matrix)</code> 输出：<code>ptr[32b](0x559ecbf182b0) o (_22,19):(_1,_22)</code>。由于 <code>n_rows</code> 为静态类型 <code>Int&lt;22&gt;</code>，不仅 <code>size&lt;0&gt;</code> 是编译期常量，连列主序推导出的 <code>stride&lt;1&gt;</code> 也自动成为编译期静态常量 <code>_22</code>。</p>
-<p><strong>自定义步长与主序标签（Slide 16）</strong>：</p>
+<p><strong>关键变化与注释</strong>：</p>
+<ul>
+<li>使用静态整数表示维度长度（Static integers as extents）：可写为 <code>cute::Int&lt;N&gt;{}</code>、<code>cute::C&lt;N&gt;{}</code> 或用户定义字面量 <code>N_c</code>。</li>
+<li><code>size&lt;0&gt;(matrix)</code> 现在在编译期已知，因此可以直接通过 <code>static_assert(size&lt;0&gt;(matrix) == 22)</code> 断言校验。</li>
+</ul>
+<p><strong>调试输出</strong> <code>print(matrix)</code>：</p>
+<pre><code class="hljs language-text">ptr[32b](0x559ecbf182b0) o (_22,19):(_1,_22)
+</code></pre>
+<p>（带下划线前缀的 <code>_22</code> 与 <code>_1</code> 表示编译期静态常量，连带推导出的第 1 维步长也自动变为静态值 <code>_22</code>。）</p>
+<hr>
+<h3 id="slide-16-cute-基础接口静态步长与自定义步长">Slide 16 · CuTe 基础接口：静态步长与自定义步长</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-16.jpg" alt="Slide 16：CuTe 基础接口：静态步长与自定义步长" loading="lazy" /><figcaption>Slide 16：CuTe 基础接口：静态步长与自定义步长</figcaption></figure>
+<p><strong>主标题</strong>：导论（Introduction）<br>
+<strong>副标题</strong>：基础用法（Basics）</p>
 <pre><code class="hljs language-cpp"><span class="hljs-keyword">auto</span> n_rows = Int&lt;<span class="hljs-number">22</span>&gt;{};
-<span class="hljs-type">int</span>  n_cols = <span class="hljs-number">19</span>;
-<span class="hljs-type">int</span>  d_rows = <span class="hljs-number">47</span>;
+<span class="hljs-type">int</span> n_cols = <span class="hljs-number">19</span>;
+<span class="hljs-type">int</span> d_rows = <span class="hljs-number">47</span>;
 <span class="hljs-keyword">auto</span> d_cols = Int&lt;<span class="hljs-number">2</span>&gt;{};
-<span class="hljs-function">thrust::host_vector&lt;<span class="hljs-type">float</span>&gt; <span class="hljs-title">storage</span><span class="hljs-params">(n_rows * d_rows + n_cols * d_cols)</span></span>;
+<span class="hljs-function">thrust::host_vector&lt;<span class="hljs-type">float</span>&gt; <span class="hljs-title">storage</span><span class="hljs-params">(n_rows * d_row + n_cols * d_col)</span></span>;
 
 Layout layout = <span class="hljs-built_in">make_layout</span>(<span class="hljs-built_in">make_shape</span> (n_rows, n_cols),
                             <span class="hljs-built_in">make_stride</span>(d_rows, d_cols));
@@ -339,86 +596,254 @@ Tensor matrix = <span class="hljs-built_in">make_tensor</span>(storage.<span cla
 
 <span class="hljs-keyword">static_assert</span>(<span class="hljs-built_in">rank</span>(matrix) == <span class="hljs-number">2</span>);
 <span class="hljs-keyword">static_assert</span>(<span class="hljs-built_in">size</span>&lt;<span class="hljs-number">0</span>&gt;(matrix) == <span class="hljs-number">22</span>);
-<span class="hljs-keyword">static_assert</span>(<span class="hljs-built_in">stride</span>&lt;<span class="hljs-number">1</span>&gt;(matrix) == <span class="hljs-number">2</span>); <span class="hljs-comment">// 注：原幻灯片此处笔误写作 stride&lt;0&gt;，实际 d_cols 对应第 1 维</span>
+<span class="hljs-keyword">static_assert</span>(<span class="hljs-built_in">stride</span>&lt;<span class="hljs-number">0</span>&gt;(matrix) == <span class="hljs-number">2</span>);
+<span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; <span class="hljs-built_in">size</span>&lt;<span class="hljs-number">0</span>&gt;(matrix); ++i) {
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> j = <span class="hljs-number">0</span>; j &lt; <span class="hljs-built_in">size</span>&lt;<span class="hljs-number">1</span>&gt;(matrix); ++j) {
+        <span class="hljs-built_in">matrix</span>(i, j) = i * <span class="hljs-built_in">stride</span>&lt;<span class="hljs-number">0</span>&gt;(matrix) + j * <span class="hljs-built_in">stride</span>&lt;<span class="hljs-number">1</span>&gt;(matrix);
+    }
+}
 </code></pre>
+<blockquote>
+<p>校注：原幻灯片代码中有两处轻微笔误——第 5 行变量名 <code>d_row</code> / <code>d_col</code> 应为 <code>d_rows</code> / <code>d_cols</code>；第 13 行 <code>static_assert(stride&lt;0&gt;(matrix) == 2)</code> 实际对应的是第 1 维静态步长 <code>stride&lt;1&gt;(matrix) == 2</code>。</p>
+</blockquote>
+<p><strong>注释要点</strong>：</p>
 <ul>
-<li><code>print(matrix)</code> 输出：<code>ptr[32b](0x559ecbf182b0) o (_22,19):(47,_2)</code>。</li>
-<li>常用预定义步长构造标签：<code>LayoutLeft{}</code> 表示列主序（默认），<code>LayoutRight{}</code> 表示行主序，<code>make_stride(...)</code> 用于完全自定义步长。</li>
+<li>静态整数同样可用于步长（Static integers as strides）：<code>cute::Int&lt;2&gt;{}</code>、<code>cute::C&lt;2&gt;{}</code> 或 <code>2_c</code>。</li>
+<li>步长指定方式：
+<ul>
+<li><code>make_stride(...)</code> —— 自定义任意步长；</li>
+<li><code>LayoutLeft{}</code> —— 列主序（&quot;Col&quot;-major，默认）；</li>
+<li><code>LayoutRight{}</code> —— 行主序（&quot;Row&quot;-major）。</li>
+</ul>
+</li>
+</ul>
+<p><strong>调试输出</strong> <code>print(matrix)</code>：</p>
+<pre><code class="hljs language-text">ptr[32b](0x559ecbf182b0) o (_22,19):(47,_2)
+</code></pre>
+<hr>
+<h2 id="三层次化布局张量折叠与形状偏序集slides-1729">三、层次化布局、张量折叠与形状偏序集（Slides 17–29）</h2>
+<h3 id="slide-17-张量折叠入门将-222-张量折叠为-24-矩阵">Slide 17 · 张量折叠入门：将 2×2×2 张量折叠为 2×4 矩阵</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-17.jpg" alt="Slide 17：将 2×2×2 张量折叠为 2×4 矩阵" loading="lazy" /><figcaption>Slide 17：将 2×2×2 张量折叠为 2×4 矩阵</figcaption></figure>
+<p><strong>主标题</strong>：布局表示（Layout Representation）<br>
+<strong>副标题</strong>：逻辑视图与物理存储（Logical and Physical）</p>
+<p>考虑如下 $2 \times 2 \times 2$ 三维张量：</p>
+<ul>
+<li>逻辑切片 <code>(_,_,0)</code> 为 $\begin{bmatrix} a & b \\ c & d \end{bmatrix}$，<code>(_,_,1)</code> 为 $\begin{bmatrix} e & f \\ g & h \end{bmatrix}$；</li>
+<li><code>Shape: (2, 2, 2)</code>，<code>Stride: (4, 1, 2)</code>；</li>
+<li>物理线性存储：<code>a b e f c d g h</code>。</li>
+</ul>
+<p>将其后两维折叠，可直接视为一个 $2 \times 4$ 矩阵（物理内存完全不变）：</p>
+<ul>
+<li>逻辑矩阵：
+\[\begin{bmatrix} a & b & e & f \\ c & d & g & h \end{bmatrix}\]</li>
+<li><code>Shape: (2, 4)</code>，<code>Stride: (4, 1)</code>；</li>
+<li>物理线性存储依然为：<code>a b e f c d g h</code>。</li>
 </ul>
 <hr>
-<h2 id="三层次化布局hierarchical-layouts与通用张量折叠slides-1729">三、层次化布局（Hierarchical Layouts）与通用张量折叠（Slides 17–29）</h2>
-<h3 id="31-通用张量折叠为什么所有-gett-都是-gemmslides-1718">3.1 通用张量折叠：为什么所有 GETT 都是 GEMM（Slides 17–18）</h3>
-<p>考虑前述物理存储为 <code>a b e f c d g h</code> 的 $2\times 2\times 2$ 张量，其布局为 <code>Shape: (2, 2, 2)</code>、<code>Stride: (4, 1, 2)</code>。
-若将后两个模态折叠为列，可将其视作一个 $2\times 4$ 矩阵：</p>
-<p>\[\begin{bmatrix} a & b & e & f \\ c & d & g & h \end{bmatrix}, \quad \text{Shape: }(2, 4), \quad \text{Stride: }(4, 1)\]</p>
-<p>这一思想推广到任意高维张量缩并（GETT，General Tensor-Tensor Contraction）即为 <strong>Slide 18 的核心定理</strong>：<strong>所有张量缩并都可以规约到一个规范形式——Batched-GEMM</strong>。只需按指标归属将所有模态分组为 4 类多模态（multi-modes）：</p>
+<h3 id="slide-18-通用张量折叠所有-gett-本质上都是-gemm">Slide 18 · 通用张量折叠：所有 GETT 本质上都是 GEMM</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-18.jpg" alt="Slide 18：通用张量折叠：所有 GETT 本质上都是 GEMM" loading="lazy" /><figcaption>Slide 18：通用张量折叠：所有 GETT 本质上都是 GEMM</figcaption></figure>
+<p><strong>主标题</strong>：通用张量折叠（General Tensor Folding）<br>
+<strong>副标题</strong>：所有 GETT 都是 GEMM（All GETTs are GEMMs）</p>
+<p><strong>核心等价变换公式</strong>：</p>
+<p>\[C_{mn\ell p} = A_{mnkpr} B_{\ell nrk} \iff C_{(mp)(\ell)(n)} = A_{(mp)(kr)(n)} B_{(kr)(\ell)(n)}\]</p>
+<p>图示用彩色箭头标出各组合索引所属的模态类别：</p>
 <ul>
-<li><strong>$m$-modes（行模态）</strong>：出现在 $C$ 与 $A$ 中，不出现在 $B$ 中（$C \land A \land \neg B$）；</li>
-<li><strong>$n$-modes（列模态）</strong>：出现在 $C$ 与 $B$ 中，不出现在 $A$ 中（$C \land \neg A \land B$）；</li>
-<li><strong>$k$-modes（归约模态）</strong>：出现在 $A$ 与 $B$ 中，不出现在 $C$ 中（$\neg C \land A \land B$）；</li>
-<li><strong>$p$-modes（批处理模态）</strong>：同时出现在 $C$、$A$、$B$ 中（$C \land A \land B$）。</li>
+<li><strong>行模态（&quot;Row mode&quot;，蓝色）</strong>：<code>(mp)</code>，出现在 $C$ 与 $A$ 中；</li>
+<li><strong>列模态（&quot;Col mode&quot;，绿色）</strong>：<code>(\ell)</code>，出现在 $C$ 与 $B$ 中；</li>
+<li><strong>归约模态（&quot;Reduction mode&quot;，紫色）</strong>：<code>(kr)</code>，出现在 $A$ 与 $B$ 中；</li>
+<li><strong>批处理模态（&quot;Batch mode&quot;，红色）</strong>：<code>(n)</code>，同时出现在 $C$、$A$、$B$ 中。</li>
 </ul>
-<blockquote>
-<p>参考文献：Shi, Niranjan, Anandkumar, Cecka, <em>Tensor Contractions with Extended BLAS Kernels on CPU and GPU</em>, IEEE 2016；Cecka, <em>Low communication FMM-accelerated FFT on GPUs</em>, SuperComputing 2017。</p>
-</blockquote>
-<h3 id="32-为什么需要嵌套层次化布局slides-1923">3.2 为什么需要嵌套（层次化）布局？（Slides 19–23）</h3>
-<p>现在尝试将同一个 $2\times 2\times 2$ 张量（<code>Shape (2,2,2), Stride (4,1,2)</code>，物理存储 <code>a b e f c d g h</code>）折叠为一个 $4\times 2$ 矩阵：</p>
+<p><strong>核心结论</strong>：所有张量缩并（tensor contractions）都可以映射到一个规范缩并形式——<strong>Batched-GEMM</strong>：</p>
+<p>\[C_{\hat{m}\hat{n}\hat{p}} = A_{\hat{m}\hat{k}\hat{p}} B_{\hat{k}\hat{n}\hat{p}}\]</p>
+<p>具体方法是将模态按类型分组并定义<strong>多模态（multi-modes）</strong>：</p>
+<ul>
+<li><strong>$m$-modes（行模态）</strong>：出现在 <code>C &amp; A &amp; !B</code>；</li>
+<li><strong>$n$-modes（列模态）</strong>：出现在 <code>C &amp; !A &amp; B</code>；</li>
+<li><strong>$k$-modes（归约模态）</strong>：出现在 <code>!C &amp; A &amp; B</code>；</li>
+<li><strong>$p$-modes（批处理模态）</strong>：出现在 <code>C &amp; A &amp; B</code>。</li>
+</ul>
+<p><strong>参考文献</strong>：</p>
+<ul>
+<li>Shi, Niranjan, Anandkumar, <strong>Cecka</strong>. <em>Tensor Contractions with Extended BLAS Kernels on CPU and GPU</em>, IEEE 2016.</li>
+<li><strong>Cecka</strong>. <em>Low communication FMM-accelerated FFT on GPUs</em>, SuperComputing 2017.</li>
+</ul>
+<hr>
+<h3 id="slide-19-折叠困境为何平坦步长无法表示-42-视图">Slide 19 · 折叠困境：为何平坦步长无法表示 4×2 视图？</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-19.jpg" alt="Slide 19：为何平坦步长无法表示 4×2 视图" loading="lazy" /><figcaption>Slide 19：为何平坦步长无法表示 4×2 视图</figcaption></figure>
+<p><strong>主标题</strong>：布局表示（Layout Representation）<br>
+<strong>副标题</strong>：逻辑视图与物理存储（Logical and Physical）</p>
+<p>继续考虑同一个 $2 \times 2 \times 2$ 张量（<code>Shape: (2, 2, 2)</code>，<code>Stride: (4, 1, 2)</code>，物理内存 <code>a b e f c d g h</code>）。</p>
+<p>如果我们想将其折叠并视作一个 <strong>$4 \times 2$ 矩阵</strong>呢？（which can be folded and viewed as a 4x2 matrix...?）</p>
 <p>\[\begin{bmatrix} a & b \\ c & d \\ e & f \\ g & h \end{bmatrix}\]</p>
-<p>观察其第一列 <code>[a, c, e, g]</code> 在物理内存中的偏移序列：<code>[0, 4, 2, 6]</code>。它<strong>不是等差数列</strong>，因此任何平坦的二维步长 <code>Stride (?, 1)</code> 都无法表示这一映射（Slide 19）。</p>
-<p>CuTe 的突破在于引入<strong>嵌套（层次化）元组 <code>IntTuple</code> / <code>HTuple</code></strong>（Slides 20–21）：将第 0 维和第 2 维组合成一个层次化行模态，得到：</p>
-<p>\[\text{Shape: } ((2, 2), 2), \qquad \text{Stride: } ((4, 2), 1)\]</p>
 <ul>
-<li>逻辑上它依然是 <strong>rank-2</strong>（$4\times 2$ 矩阵），行坐标 $i \in \{0, 1, 2, 3\}$ 自动按列主序（colexicographical）展开为二维子坐标：
-\[0 \mapsto (0,0), \quad 1 \mapsto (1,0), \quad 2 \mapsto (0,1), \quad 3 \mapsto (1,1)\]</li>
-<li>偏移量依然统一遵循 <code>idx = inner_product(coord, stride)</code>：
+<li>期望逻辑形状：<code>Shape: (4, 2)</code>；</li>
+<li>步长困境：<code>Stride: (?, 1)</code>。</li>
+</ul>
+<p>观察第 0 列 <code>[a, c, e, g]</code> 在物理存储 <code>a b e f c d g h</code> 中的偏移位置分别为 <code>0, 4, 2, 6</code>——它们不构成等差数列，因此任何单个整数步长 <code>?</code> 都无法描述该行维度。</p>
+<hr>
+<h3 id="slide-20-嵌套布局破局用层次化-shape-与-stride-表示-42-矩阵">Slide 20 · 嵌套布局破局：用层次化 Shape 与 Stride 表示 4×2 矩阵</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-20.jpg" alt="Slide 20：用嵌套布局表示 4×2 矩阵" loading="lazy" /><figcaption>Slide 20：用嵌套布局表示 4×2 矩阵</figcaption></figure>
+<p><strong>主标题</strong>：布局表示（Layout Representation）<br>
+<strong>副标题</strong>：逻辑视图与物理存储（Logical and Physical）</p>
+<p>同一个 $2 \times 2 \times 2$ 张量可以借助<strong>嵌套布局</strong>（nested layout）无损折叠为一个 $4 \times 2$ 矩阵：</p>
 <ul>
-<li>$i=0 \to 0\cdot 4 + 0\cdot 2 = 0$（<code>a</code>）</li>
-<li>$i=1 \to 1\cdot 4 + 0\cdot 2 = 4$（<code>c</code>）</li>
-<li>$i=2 \to 0\cdot 4 + 1\cdot 2 = 2$（<code>e</code>）</li>
-<li>$i=3 \to 1\cdot 4 + 1\cdot 2 = 6$（<code>g</code>）</li>
+<li><code>Shape: ((2, 2), 2)</code></li>
+<li><code>Stride: ((4, 2), 1)</code></li>
+<li>物理存储仍为：<code>a b e f c d g h</code></li>
 </ul>
-</li>
-</ul>
-<p>Slides 22–23 对比了同一物理数据的两种折叠视图：</p>
+<p>逻辑矩阵的层次化坐标标注如下（行坐标为二维子元组，列坐标为 <code>0, 1</code>）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">行子坐标 \ 列坐标</th>
+<th style="text-align:center"><code>0</code></th>
+<th style="text-align:center"><code>1</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><code>(0, 0)</code></td>
+<td style="text-align:center"><code>a</code>（索引 0）</td>
+<td style="text-align:center"><code>b</code>（索引 1）</td>
+</tr>
+<tr>
+<td style="text-align:center"><code>(1, 0)</code></td>
+<td style="text-align:center"><code>c</code>（索引 4）</td>
+<td style="text-align:center"><code>d</code>（索引 5）</td>
+</tr>
+<tr>
+<td style="text-align:center"><code>(0, 1)</code></td>
+<td style="text-align:center"><code>e</code>（索引 2）</td>
+<td style="text-align:center"><code>f</code>（索引 3）</td>
+</tr>
+<tr>
+<td style="text-align:center"><code>(1, 1)</code></td>
+<td style="text-align:center"><code>g</code>（索引 6）</td>
+<td style="text-align:center"><code>h</code>（索引 7）</td>
+</tr>
+</tbody>
+</table></div>
+<p>索引计算依然统一遵循：</p>
+<p>\[\text{idx} = \text{inner\_product}(\text{coord}, \text{stride})\]</p>
+<hr>
+<h3 id="slide-21-一维行下标到层次化行坐标的自动映射">Slide 21 · 一维行下标到层次化行坐标的自动映射</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-21.jpg" alt="Slide 21：一维行下标到层次化行坐标的自动映射" loading="lazy" /><figcaption>Slide 21：一维行下标到层次化行坐标的自动映射</figcaption></figure>
+<p><strong>主标题</strong>：布局表示（Layout Representation）<br>
+<strong>副标题</strong>：逻辑视图与物理存储（Logical and Physical）</p>
+<p>在 Slide 20 的嵌套 $4 \times 2$ 布局 <code>Shape: ((2, 2), 2)</code>、<code>Stride: ((4, 2), 1)</code> 基础上，进一步揭示了<strong>一维逻辑行索引与嵌套行坐标之间的一一对应</strong>（按列主序展开）：</p>
 <ul>
-<li><strong>$2\times 4$ 视图</strong>：先嵌套为 <code>Shape (2, (2, 2)), Stride (4, (1, 2))</code>，由于内层 <code>(2, 2):(1, 2)</code> 连续且紧凑，可合并（coalesce）化简为平坦的 <code>(2, 4):(4, 1)</code>。</li>
-<li><strong>$4\times 2$ 视图</strong>：嵌套为 <code>Shape ((2, 2), 2), Stride ((4, 2), 1)</code>，因内层步长 4 与 2 不连续，必须保留层次化结构，但对外仍暴露统一的 $4\times 2$ 逻辑矩阵接口。</li>
+<li><code>0 -&gt; (0, 0)</code> 对应行 <code>[a, b]</code></li>
+<li><code>1 -&gt; (1, 0)</code> 对应行 <code>[c, d]</code></li>
+<li><code>2 -&gt; (0, 1)</code> 对应行 <code>[e, f]</code></li>
+<li><code>3 -&gt; (1, 1)</code> 对应行 <code>[g, h]</code></li>
 </ul>
-<h3 id="33-形式化类型概念与布局代数总览slide-24">3.3 形式化类型、概念与布局代数总览（Slide 24）</h3>
-<p>Slide 24 完整定义了 CuTe 的核心概念体系：</p>
-<ul>
-<li><strong><code>Shape</code></strong>：满足 <code>HTuple&lt;Int&gt;</code> 概念（即单个整数 <code>Int</code>，或由 <code>HTuple&lt;Int&gt;</code> 递归构成的元组），如 <code>N</code>、<code>(N, M)</code>、<code>(N, M, P)</code>、<code>((N0, N1), M)</code>、<code>((N0, N1), (M0, (M10, M11, M12)))</code>。</li>
-<li><strong><code>Stride</code></strong>：满足 <code>HTuple&lt;D&gt;</code> 概念，与 <code>Shape</code> <strong>同构（congruent）</strong>（具有相同的嵌套树形结构），其中 <code>D</code> 为任意支持与整数做内积的类型（通常为整数，亦可为缩放步长或特殊基元）。</li>
-<li><strong><code>Layout&lt;Shape, Stride&gt;</code></strong>：从 <code>Shape</code> 定义域内的逻辑坐标到 <code>D</code> 的数学映射函数。</li>
-<li><strong><code>Tensor&lt;Ptr, Layout&gt;</code></strong>：<code>Layout</code> 与底层存储引擎（Engine / Iterator）的复合。底层存储可以是 <code>T[]</code>、<code>T*</code>、<code>smem_ptr&lt;T&gt;</code>、<code>gmem_ptr&lt;T&gt;</code>、<code>counting_iterator</code>、<code>transform_iterator</code> 等任意随机访问迭代器。</li>
-<li><strong>布局代数核心算子（Algebra of Layouts）</strong>：
-<ul>
-<li><code>concatenation(Layouts...) -&gt; Layout</code></li>
-<li><code>composition(LayoutA, LayoutB) -&gt; Layout</code></li>
-<li><code>right_inverse(Layout) -&gt; Layout</code></li>
-<li><code>left_inverse(Layout) -&gt; Layout</code></li>
-<li><code>complement(Layout, Shape) -&gt; Layout</code></li>
-<li><code>logical_product(LayoutA, LayoutB) -&gt; Layout</code></li>
-<li><code>logical_divide(LayoutA, LayoutB) -&gt; Layout</code></li>
-</ul>
-</li>
-</ul>
-<h3 id="34-四级坐标映射机制shape-管坐标stride-管索引slide-25">3.4 四级坐标映射机制：<code>Shape</code> 管坐标，<code>Stride</code> 管索引（Slide 25）</h3>
-<p>以 <code>Shape: (4, (2, 2))</code>、<code>Stride: (2, (1, 8))</code> 为例，Slide 25 揭示了 CuTe 映射的四层流水线：</p>
+<p>因此，外部算法仍可以像访问普通 $4 \times 2$ 矩阵一样使用 <code>(i, j)</code>（其中 $i \in \{0,1,2,3\}, j \in \{0,1\}$）进行索引，内部自动将 $i$ 转换为层次化坐标再与 <code>Stride: ((4, 2), 1)</code> 做内积 <code>idx = inner_product(coord, stride)</code>。</p>
+<hr>
+<h3 id="slide-22-24-视图与-42-视图并置对比">Slide 22 · 2×4 视图与 4×2 视图并置对比</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-22.jpg" alt="Slide 22：2×4 视图与 4×2 视图并置对比" loading="lazy" /><figcaption>Slide 22：2×4 视图与 4×2 视图并置对比</figcaption></figure>
+<p><strong>主标题</strong>：布局表示（Layout Representation）<br>
+<strong>副标题</strong>：逻辑视图与物理存储（Logical and Physical）</p>
+<p>页面将同一份物理内存 <code>a b e f c d g h</code> 的两种二维折叠视图并列展示：</p>
 <ol>
-<li><strong>逻辑 1-D 坐标 <code>A(I)</code></strong>（$I \in [0, 15]$，按列主序排布为 $4\times 4$ 网格：第 0 列 <code>0..3</code>，第 1 列 <code>4..7</code>，第 2 列 <code>8..11</code>，第 3 列 <code>12..15</code>）；</li>
-<li><strong>逻辑 $n$-D 坐标 <code>A(i, j)</code></strong>（$i \in [0, 3], j \in [0, 3]$，通过 <code>idx2crd</code> 与 1-D 双向转换）；</li>
-<li><strong>逻辑 $h$-D 层次化坐标 <code>A(i, (j0, j1))</code></strong>（与 <code>Shape</code> 完全同构，其中 $j = j_0 + 2 j_1$）；</li>
-<li><strong>物理存储索引 <code>A[k]</code></strong>（$k = i\cdot 2 + j_0\cdot 1 + j_1\cdot 8$）：</li>
+<li>
+<p><strong>The 2x4 view（2×4 视图）</strong></p>
+<ul>
+<li>逻辑网格：行 <code>0, 1</code> × 列 <code>0, 1, 2, 3</code>，内容为 $\begin{bmatrix} a & b & e & f \\ c & d & g & h \end{bmatrix}$；</li>
+<li><code>Shape: (2, 4)</code>，<code>Stride: (4, 1)</code>。</li>
+</ul>
+</li>
+<li>
+<p><strong>The 4x2 view（4×2 视图）</strong></p>
+<ul>
+<li>逻辑网格：行 <code>0 -&gt; (0,0), 1 -&gt; (1,0), 2 -&gt; (0,1), 3 -&gt; (1,1)</code> × 列 <code>0, 1</code>，内容为 $\begin{bmatrix} a & b \\ c & d \\ e & f \\ g & h \end{bmatrix}$；</li>
+<li><code>Shape: ((2, 2), 2)</code>，<code>Stride: ((4, 2), 1)</code>；</li>
+<li><code>idx = inner_product(coord, stride)</code>。</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h3 id="slide-23-24-视图的嵌套本质与合并化简">Slide 23 · 2×4 视图的嵌套本质与合并化简</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-23.jpg" alt="Slide 23：2×4 视图的嵌套本质与合并化简" loading="lazy" /><figcaption>Slide 23：2×4 视图的嵌套本质与合并化简</figcaption></figure>
+<p><strong>主标题</strong>：布局表示（Layout Representation）<br>
+<strong>副标题</strong>：逻辑视图与物理存储（Logical and Physical）</p>
+<p>页面进一步展示：<strong>2×4 视图本质上也是由嵌套布局化简（coalesce）而来</strong>。</p>
+<ul>
+<li>在 <strong>The 2x4 view</strong> 中，原始嵌套形式为：
+<ul>
+<li><code>Shape: (2, (2, 2))</code>、<code>Stride: (4, (1, 2))</code>；</li>
+<li>列索引映射：<code>0 -&gt; (0,0)</code>、<code>1 -&gt; (1,0)</code>、<code>2 -&gt; (0,1)</code>、<code>3 -&gt; (1,1)</code>。</li>
+<li>因为子布局 <code>(2, 2) : (1, 2)</code> 在内存中连续且步长满足 $2 = 2 \times 1$，它可以等价化简为平坦形式 <code>Shape: (2, 4)</code>、<code>Stride: (4, 1)</code>。</li>
+</ul>
+</li>
+<li>而在 <strong>The 4x2 view</strong> 中，嵌套形式为 <code>Shape: ((2, 2), 2)</code>、<code>Stride: ((4, 2), 1)</code>，因内层子布局 <code>(2, 2) : (4, 2)</code> 步长非连续，无法压平为单个步长，因此保留嵌套结构。</li>
+</ul>
+<hr>
+<h3 id="slide-24-核心类型概念与布局代数总览">Slide 24 · 核心类型、概念与布局代数总览</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-24.jpg" alt="Slide 24：核心类型、概念与布局代数总览" loading="lazy" /><figcaption>Slide 24：核心类型、概念与布局代数总览</figcaption></figure>
+<p><strong>主标题</strong>：类型与概念（Types and Concepts）<br>
+<strong>副标题</strong>：表示与代数（Representation and Algebra）</p>
+<ol>
+<li>
+<p><strong><code>Shape</code></strong></p>
+<ul>
+<li>满足概念 <code>HTuple&lt;Int&gt;</code>：单个整数 <code>Int</code>，或由 <code>HTuple&lt;Int&gt;</code> 构成的元组（Tuple of <code>HTuple&lt;Int&gt;</code>）。</li>
+<li>合法示例：<code>N</code>、<code>(N, M)</code>、<code>(N, M, P)</code>、<code>((N0, N1), M)</code>、<code>((N0, N1), (M0, (M10, M11, M12)))</code>。</li>
+</ul>
+</li>
+<li>
+<p><strong><code>Stride</code></strong></p>
+<ul>
+<li>满足概念 <code>HTuple&lt;D&gt;</code>：单个 <code>D</code>，或由 <code>HTuple&lt;D&gt;</code> 构成的元组（Tuple of <code>HTuple&lt;D&gt;</code>）。</li>
+<li><code>D</code>：任何支持与整数做内积（inner-product with integers）的类型。</li>
+<li>必须与 <code>Shape</code> <strong>同构</strong>（Congruent with the Shape，即具有完全一致的嵌套树形结构）。</li>
+</ul>
+</li>
+<li>
+<p><strong><code>Layout&lt;Shape, Stride&gt;</code></strong></p>
+<ul>
+<li>在 <code>Shape</code> 定义域内的逻辑坐标与 <code>D</code> 之间的映射函数：
+\[I \Longleftrightarrow (i, j) \Longleftrightarrow (i, (j_0, j_1)) \longrightarrow [k]\]</li>
+</ul>
+</li>
+<li>
+<p><strong><code>Tensor&lt;Ptr, Layout&gt;</code></strong></p>
+<ul>
+<li><code>Layout</code> 与底层存储（underlying storage）的复合。</li>
+<li>支持的底层指针/迭代器示例：<code>T[]</code>、<code>T*</code>、<code>smem_ptr&lt;T&gt;</code>、<code>gmem_ptr&lt;T&gt;</code>、<code>counting_iterator</code>、<code>transform_iterator</code>。</li>
+</ul>
+</li>
+<li>
+<p><strong>布局代数（Algebra of Layouts）</strong></p>
+<pre><code class="hljs language-text">concatenation(Layouts...)          -&gt; Layout
+composition(LayoutA, LayoutB)      -&gt; Layout
+right_inverse(Layout)              -&gt; Layout
+left_inverse(Layout)               -&gt; Layout
+complement(Layout, Shape)          -&gt; Layout
+logical_product(LayoutA, LayoutB)  -&gt; Layout
+logical_divide (LayoutA, LayoutB)  -&gt; Layout
+</code></pre>
+</li>
+</ol>
+<hr>
+<h3 id="slide-25-布局的四级映射管线shape-管坐标stride-管索引">Slide 25 · 布局的四级映射管线：Shape 管坐标，Stride 管索引</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-25.jpg" alt="Slide 25：布局的四级映射管线" loading="lazy" /><figcaption>Slide 25：布局的四级映射管线</figcaption></figure>
+<p><strong>主标题</strong>：布局映射（Layout Mappings）<br>
+<strong>副标题</strong>：坐标与索引（Coordinates and Indices）</p>
+<p>以 <code>Shape: (4, (2, 2))</code>、<code>Stride: (2, (1, 8))</code> 为例，页面以 4 张 $4 \times 4$ 网格完整展示了从逻辑 1-D 坐标到物理存储索引的映射流程：</p>
+<ol>
+<li><strong>逻辑 1-D 坐标 <code>A(I)</code>（Logical 1-D coordinate）</strong>：按列主序编号 <code>0..15</code>（第 0 列 <code>0,1,2,3</code>，第 1 列 <code>4,5,6,7</code>，第 2 列 <code>8,9,10,11</code>，第 3 列 <code>12,13,14,15</code>）。</li>
+<li><strong>坐标映射（Coordinate Mapping）$\Longleftrightarrow$ 逻辑 $n$-D 坐标 <code>A(i, j)</code>（Logical n-D coordinate）</strong>：$i \in \{0..3\},\ j \in \{0..3\}$。</li>
+<li><strong>坐标映射（Coordinate Mapping）$\Longleftrightarrow$ 逻辑 $h$-D 坐标 <code>A(i, (j0, j1))</code>（Logical h-D coordinate）</strong>：将列号 $j$ 拆分为 $(j_0, j_1) \in \{(0,0), (1,0), (0,1), (1,1)\}$。</li>
+<li><strong>索引映射（Index Mapping）$\Longleftrightarrow$ 物理存储索引 <code>A[k]</code>（Physical storage index）</strong>：按 $k = 2i + j_0 + 8j_1$ 计算：</li>
 </ol>
 <div class="table-wrap"><table>
 <thead>
 <tr>
 <th style="text-align:center">$i \backslash j$</th>
-<th style="text-align:center">$0 \leftrightarrow (0,0)$</th>
-<th style="text-align:center">$1 \leftrightarrow (1,0)$</th>
-<th style="text-align:center">$2 \leftrightarrow (0,1)$</th>
-<th style="text-align:center">$3 \leftrightarrow (1,1)$</th>
+<th style="text-align:center"><code>0</code> / <code>(0,0)</code></th>
+<th style="text-align:center"><code>1</code> / <code>(1,0)</code></th>
+<th style="text-align:center"><code>2</code> / <code>(0,1)</code></th>
+<th style="text-align:center"><code>3</code> / <code>(1,1)</code></th>
 </tr>
 </thead>
 <tbody>
@@ -452,30 +877,140 @@ Tensor matrix = <span class="hljs-built_in">make_tensor</span>(storage.<span cla
 </tr>
 </tbody>
 </table></div>
-<p>核心原则：<strong><code>Shape</code> 定义所有逻辑坐标之间的双射变换（<code>idx2crd</code> / <code>crd2idx</code>），<code>Stride</code> 定义从层次化坐标到物理存储索引的映射</strong>。</p>
-<h3 id="35-典型层次化布局实例多模态与-morton-曲线slides-2628">3.5 典型层次化布局实例：多模态与 Morton 曲线（Slides 26–28）</h3>
-<p><strong>例 1：简单多模态布局（Slide 27）</strong>：</p>
+<p><strong>底部核心分工定律</strong>：</p>
+<ul>
+<li><strong><code>Shape</code> 定义坐标映射</strong>（Shape defines the <em>coordinate</em> mappings）：
+\[I \Longleftrightarrow (i, j) \Longleftrightarrow (i, (j_0, j_1))\]</li>
+<li><strong><code>Stride</code> 定义索引映射</strong>（Stride defines the <em>index</em> mapping）：
+\[(i, (j_0, j_1)) \longrightarrow [k]\]</li>
+</ul>
+<hr>
+<h3 id="slide-26-布局速览示例覆盖所有常见排布模式">Slide 26 · 布局速览示例：覆盖所有常见排布模式</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-26.jpg" alt="Slide 26：与形状 (4, 8) 兼容的五种典型布局" loading="lazy" /><figcaption>Slide 26：与形状 (4, 8) 兼容的五种典型布局</figcaption></figure>
+<p><strong>主标题</strong>：快速布局示例（Quick Layout Examples）<br>
+<strong>副标题</strong>：覆盖一切（Cover everything）</p>
+<p><strong>图注（Figure 1）</strong>：以二维坐标绘制的 5 种与形状 <code>(4, 8)</code> 兼容的布局示例（格内数字表示物理存储索引，浅灰色折线轨迹标出内存连续递增方向）：</p>
+<ol>
+<li><strong>(a) Col-Major（列主序）</strong>：<code>(4, 8) : (1, 4)</code> — 沿列连续递增（第 0 列 <code>0..3</code>，第 1 列 <code>4..7</code>，……，第 7 列 <code>28..31</code>）。</li>
+<li><strong>(b) Row-Major（行主序）</strong>：<code>(4, 8) : (8, 1)</code> — 沿行连续递增（第 0 行 <code>0..7</code>，第 1 行 <code>8..15</code>，……，第 3 行 <code>24..31</code>）。</li>
+<li><strong>(c) Col-Major Padded（带填充列主序）</strong>：<code>(4, 8) : (1, 5)</code> — 每列 4 个元素后空出 1 个填充位（第 0 列 <code>0..3</code>，第 1 列 <code>5..8</code>，……，第 7 列 <code>35..38</code>）。</li>
+<li><strong>(d) Col-Major Interleave（列主序交错）</strong>：<code>(4, (4, 2)) : (4, (1, 16))</code> — 将 8 列拆为两组 $4 \times 4$ 块，每块内部按行主序排布（左块 <code>0..15</code>，右块 <code>16..31</code>）。</li>
+<li><strong>(e) Mixed（混合层次化分块）</strong>：<code>((2, 2), (4, 2)) : ((1, 8), (2, 16))</code> — 行列双向分块，先在 $2 \times 4$ 子块内按列优先排布（<code>0..7</code>），再跨行块（<code>8..15</code>）与列块（<code>16..31</code>）。</li>
+</ol>
+<hr>
+<h3 id="slide-27-层次化布局实例-1简单多模态与子边界切片">Slide 27 · 层次化布局实例 1：简单多模态与子边界切片</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-27.jpg" alt="Slide 27：层次化布局实例 1：简单多模态与子边界切片" loading="lazy" /><figcaption>Slide 27：层次化布局实例 1：简单多模态与子边界切片</figcaption></figure>
+<p><strong>主标题</strong>：层次化布局（Hierarchical Layout）<br>
+<strong>副标题</strong>：示例：简单多模态（Example: Simple multi-mode）</p>
+<p><strong>布局参数</strong>：<code>Shape: (8, (2, 2))</code>，<code>Stride: (2, (1, 16))</code></p>
+<p><strong>构造代码</strong>：</p>
 <pre><code class="hljs language-cpp">Layout layout = <span class="hljs-built_in">make_layout</span>(<span class="hljs-built_in">make_shape</span> (<span class="hljs-number">8</span>, <span class="hljs-built_in">make_shape</span> (<span class="hljs-number">2</span>,  <span class="hljs-number">2</span>)),
                             <span class="hljs-built_in">make_stride</span>(<span class="hljs-number">2</span>, <span class="hljs-built_in">make_stride</span>(<span class="hljs-number">1</span>, <span class="hljs-number">16</span>)));
 Tensor A = <span class="hljs-built_in">make_tensor</span>(counting_iterator{}, layout);
 </code></pre>
-<p>该 $8\times 4$ 张量映射表为：</p>
+<p><strong>左侧 $8 \times 4$ 映射表</strong>：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">$i \backslash j$</th>
+<th style="text-align:center"><code>0</code> <code>(0,0)</code></th>
+<th style="text-align:center"><code>1</code> <code>(1,0)</code></th>
+<th style="text-align:center"><code>2</code> <code>(0,1)</code></th>
+<th style="text-align:center"><code>3</code> <code>(1,1)</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><strong>0</strong></td>
+<td style="text-align:center">0</td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">16</td>
+<td style="text-align:center">17</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>1</strong></td>
+<td style="text-align:center">2</td>
+<td style="text-align:center">3</td>
+<td style="text-align:center">18</td>
+<td style="text-align:center">19</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>2</strong></td>
+<td style="text-align:center">4</td>
+<td style="text-align:center">5</td>
+<td style="text-align:center">20</td>
+<td style="text-align:center">21</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>3</strong></td>
+<td style="text-align:center">6</td>
+<td style="text-align:center">7</td>
+<td style="text-align:center">22</td>
+<td style="text-align:center">23</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>4</strong></td>
+<td style="text-align:center">8</td>
+<td style="text-align:center">9</td>
+<td style="text-align:center">24</td>
+<td style="text-align:center">25</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>5</strong></td>
+<td style="text-align:center">10</td>
+<td style="text-align:center">11</td>
+<td style="text-align:center">26</td>
+<td style="text-align:center">27</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>6</strong></td>
+<td style="text-align:center">12</td>
+<td style="text-align:center">13</td>
+<td style="text-align:center">28</td>
+<td style="text-align:center">29</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>7</strong></td>
+<td style="text-align:center">14</td>
+<td style="text-align:center">15</td>
+<td style="text-align:center">30</td>
+<td style="text-align:center">31</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>右侧演示（与表格中绿/红/蓝手绘框一一对应）</strong>：</p>
 <ul>
-<li>逻辑 1D/2D/hD 坐标等价访问：<code>A(17) = A(1, 2) = A(1, (0, 1)) = 1*2 + 0*1 + 1*16 = 18</code>。</li>
-<li>沿逻辑子边界切片（<code>_</code> 为全选通配符）：
+<li><strong>逻辑坐标同时支持 1D、2D、hD</strong>（绿色方框标出单元格 <code>18</code>）：
 <ul>
-<li><code>A(3, _) = [6, 7, 22, 23]</code>（第 3 行全部 4 个元素）；</li>
-<li><code>A(5, (_, 1)) = [26, 27]</code>（第 5 行、内层第 1 个 $2$-元素子块）。</li>
+<li><code>A(17)        = 18</code></li>
+<li><code>A(1, 2)      = 18</code></li>
+<li><code>A(1, (0, 1)) = 18</code></li>
+</ul>
+</li>
+<li><strong>沿逻辑子边界进行切片</strong>（Slice along logical sub-boundaries）：
+<ul>
+<li>红色方框：<code>A(3, _)      = [6, 7, 22, 23]</code>（切出第 3 行全部 4 个元素）</li>
+<li>蓝色方框：<code>A(5, (_, 1)) = [26, 27]</code>（切出第 5 行中第 1 个 $2$-元素子块）</li>
 </ul>
 </li>
 </ul>
-<p><strong>例 2：递归构造的 8×8 Morton（Z-order）空间填充曲线（Slide 28）</strong>：</p>
+<hr>
+<h3 id="slide-28-层次化布局实例-2递归构造-88-mortonz-order曲线">Slide 28 · 层次化布局实例 2：递归构造 8×8 Morton（Z-order）曲线</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-28.jpg" alt="Slide 28：层次化布局实例 2：8×8 Morton 空间填充曲线" loading="lazy" /><figcaption>Slide 28：层次化布局实例 2：8×8 Morton 空间填充曲线</figcaption></figure>
+<p><strong>主标题</strong>：层次化布局（Hierarchical Layout）<br>
+<strong>副标题</strong>：示例：更多多模态（Example: More multi-modes）</p>
+<p><strong>布局参数</strong>：</p>
+<ul>
+<li><code>Shape:  ((2, (2, 2)), (2, (2, 2)))</code></li>
+<li><code>Stride: ((1, (4, 16)), (2, (8, 32)))</code></li>
+</ul>
+<p><strong>仅需 4 行代码的递归构造</strong>：</p>
 <pre><code class="hljs language-cpp">Layout morton1 = <span class="hljs-built_in">make_layout</span>(Shape&lt;_2, _2&gt;{}, Stride&lt;_1, _2&gt;{});
 Layout morton2 = <span class="hljs-built_in">blocked_product</span>(morton1, morton1);
 Layout morton3 = <span class="hljs-built_in">blocked_product</span>(morton1, morton2);
 Tensor A = <span class="hljs-built_in">make_tensor</span>(counting_iterator{}, morton3);
 </code></pre>
-<p>生成的布局为 <code>Shape: ((2, (2, 2)), (2, (2, 2)))</code>、<code>Stride: ((1, (4, 16)), (2, (8, 32)))</code>：</p>
+<p><strong>左侧 $8 \times 8$ 映射表</strong>：</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -582,50 +1117,243 @@ Tensor A = <span class="hljs-built_in">make_tensor</span>(counting_iterator{}, m
 </tbody>
 </table></div>
 <blockquote>
-<p>注：Slide 28 原图第 3 行前两列手填笔误为 <code>6, 8</code>，按公式 $i=3=(1,(1,0))$ 精确计算为 $1\cdot 1 + 1\cdot 4 = 5$ 与 $5+2 = 7$，上表已修正。</p>
+<p>校注：原幻灯片表格第 3 行前两列手填笔误为 <code>6, 8</code>，按公式 $i = 3 = (1, (1, 0))$ 精确计算应为 $1 \cdot 1 + 1 \cdot 4 = 5$ 与 $5 + 2 = 7$，上表已修正。</p>
 </blockquote>
-<p>其多级坐标与子块切片示例：</p>
+<p><strong>右侧演示（与表格中绿/红/蓝手绘框一一对应）</strong>：</p>
 <ul>
-<li><code>A(37) = A(5, 4) = A((1, 2), (0, 2)) = A((1, (0, 1)), (0, (0, 1))) = 49</code>；</li>
-<li>列切片：<code>A(_, 2) = [8; 9; 12; 13; 24; 25; 28; 29]</code>；</li>
-<li>层次化 $2\times 2$ 子块切片：<code>A((_, 1), (_, 2)) = [[36, 38], [37, 39]]</code>。</li>
-</ul>
-<h3 id="36-布局兼容性形状的偏序集poset-of-shapesslide-29">3.6 布局兼容性：形状的偏序集（Poset of Shapes，Slide 29）</h3>
-<p>所有总大小相同（例如大小为 <code>36</code>）的层次化 Shape 构成一个<strong>偏序集（Poset）</strong>，按模态细化关系分层展开：</p>
+<li><strong>逻辑坐标同时支持 1D、2D、中间层级与完整 hD</strong>（绿色方框标出单元格 <code>49</code>）：
 <ul>
-<li>顶层：<code>36</code></li>
-<li>平坦分解：<code>(36)</code>, <code>(1, 36)</code>, <code>(2, 18)</code>, <code>(3, 12)</code>, <code>(4, 9)</code>, <code>(6, 6)</code>, <code>(9, 4)</code>, <code>(3, 4, 3)</code>, <code>(3, 3, 4)</code>, <code>(2, 6, 3)</code>, <code>(3, 2, 3, 2)</code>, <code>(2, 2, 3, 3)</code>, ...</li>
-<li>二级嵌套：<code>((1, 6), 6)</code>, <code>((2, 3), 6)</code>, <code>((3, 2), 6)</code>, <code>((3, 2), (6))</code>, <code>(6, (6, 1))</code>, <code>(6, (2, 3))</code>, ...</li>
-<li>三级及更深嵌套：<code>((2, 3), (2, 3))</code>, <code>((3, 2), (2, 3))</code>, <code>((2, (3, 1, 1)), (2, 3))</code>, <code>((2, 3), ((1, 2, 1), 3))</code>, ...</li>
+<li><code>A(37)                    = 49</code></li>
+<li><code>A(5, 4)                  = 49</code></li>
+<li><code>A((1, 2), (0, 2))        = 49</code></li>
+<li><code>A((1, (0, 1)), (0, (0, 1))) = 49</code></li>
 </ul>
-<p>若 Shape $A$ 可通过进一步细分模态得到 Shape $B$，则称 $A$ 与 $B$ 兼容（compatible）：<strong>$A$ 的任意合法坐标均可无缝作为 $B$ 的坐标使用</strong>。</p>
+</li>
+<li><strong>沿逻辑子边界切片</strong>：
+<ul>
+<li>红色方框：<code>A(_, 2) = [8; 9; 12; 13; 24; 25; 28; 29]</code>（切出第 2 列）</li>
+<li>蓝色方框：<code>A((_, 1), (_, 2)) = [36, 38; 37, 39]</code>（切出对应 $2 \times 2$ 层次化子块）</li>
+</ul>
+</li>
+</ul>
 <hr>
-<h2 id="四为何需要-cute从-cutlass-2x-迭代器到-3x-统一布局slides-3032">四、为何需要 CuTe？从 CUTLASS 2.x 迭代器到 3.x 统一布局（Slides 30–32）</h2>
-<h3 id="41-终结命名布局与定制迭代器的组合爆炸slide-30">4.1 终结命名布局与定制迭代器的组合爆炸（Slide 30）</h3>
-<p>在 <strong>CUTLASS 2.x</strong> 中，每一种内存排布与硬件操作数格式都必须编写独立的命名类与专用迭代器，导致严重的类膨胀：
-<code>RowMajor</code>、<code>ColMajor</code>、<code>RowMajorInterleaved</code>、<code>ColumnMajorInterleaved</code>、<code>PitchLinear</code>、<code>TensorNCHW</code>、<code>VoltaTensorOpMultiplicandCongruous</code>、<code>ColumnMajorVoltaTensorOpMultiplicandCongruous</code>、<code>RowMajorVoltaTensorOpMultiplicandCongruous</code>、<code>VoltaTensorOpMultiplicandBCongruous</code>、<code>VoltaTensorOpMultiplicandCrosswise</code> 等不胜枚举。</p>
-<p><strong>CuTe + CUTLASS 3.x</strong> 用单一词汇类型 <strong><code>Layout&lt;Shape, Stride&gt;</code></strong> 彻底取代了全部定制迭代器：</p>
+<h3 id="slide-29-布局兼容性形状的偏序集poset-of-shapes">Slide 29 · 布局兼容性：形状的偏序集（Poset of Shapes）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-29.jpg" alt="Slide 29：布局兼容性：形状的偏序集" loading="lazy" /><figcaption>Slide 29：布局兼容性：形状的偏序集</figcaption></figure>
+<p><strong>主标题</strong>：布局兼容性（Layout Compatibility）<br>
+<strong>副标题</strong>：形状的偏序集（A poset of Shapes）</p>
+<p><strong>定义 3.4（Definition 3.4）</strong>：若形状 $A$ 的坐标集合满足</p>
+<p>\[\mathbb{Z}(A) \subseteq \mathbb{Z}(B)\]</p>
+<p>则称形状 $A$ 与形状 $B$ <strong>兼容</strong>（compatible），记作 $A \preceq B$。若 $A$ 与 $B$ 兼容，则 $A$ 的所有坐标列表同时也是 $B$ 的坐标列表，因此 <strong>$A$ 的任意坐标都可以直接作为 $B$ 的坐标使用</strong>。兼容性在形状集合上定义了一个偏序关系（partial order）：</p>
 <ul>
-<li>一份统一实现与词汇类型涵盖全部布局；</li>
-<li>通过形式化代数（<code>concatenation</code>、<code>composition</code>、<code>complement</code>、<code>right_inverse</code>、<code>left_inverse</code>、<code>product</code>、<code>divide</code>）自由组合与变换；</li>
-<li><strong>线程排布与数据排布使用完全相同的 <code>Layout</code> 抽象</strong>。</li>
+<li><strong>自反性（Reflexivity）</strong>：对任意形状 $A$，有 $A \preceq A$。</li>
+<li><strong>反对称性（Anti-symmetry）</strong>：对任意形状 $A, B$，若 $A \preceq B$ 且 $B \preceq A$，则 $A = B$。</li>
+<li><strong>传递性（Transitivity）</strong>：对任意形状 $A, B, C$，若 $A \preceq B$ 且 $B \preceq C$，则 $A \preceq C$。</li>
+<li><strong>极小元（Minimal Elements）</strong>：对任意整数 $n$ 及满足 $n = |S|$ 的任意形状 $S$，均有 $n \preceq S$。</li>
+<li><strong>极大元（Maximal Elements）</strong>：若形状 $P$ 的所有元素均为素数（prime），则不存在满足 $A \neq P$ 且 $P \preceq A$ 的形状 $A$（注：忽略因子 1 的平凡展开）。</li>
 </ul>
-<h3 id="42-复杂索引与无-bank-冲突-swizzle-布局slides-3132">4.2 复杂索引与无 Bank 冲突 Swizzle 布局（Slides 31–32）</h3>
-<p>在 CUTLASS 2.x 中，线程/数据布局隐式硬编码在迭代器内部，复杂索引极难维护且无法组合。而在 CuTe 中，即便是最复杂的共享内存 XOR Swizzle 布局（用于消除共享内存 Bank Conflict 并适配 Tensor Core 宽指令加载），也只需 5 行可组合代数代码：</p>
+<p><strong>下方 Hasse 偏序层级图（以总大小 36 为例，箭头由更细化的下层形状指向更粗粒度的上层形状，表示上层兼容于下层）</strong>：</p>
+<ul>
+<li><strong>第 1 层（极小元）</strong>：<code>36</code></li>
+<li><strong>第 2 层（平坦分解，指向 <code>36</code>）</strong>：<code>(36)</code>、<code>(1,36)</code>、<code>(2,18)</code>、<code>(3,12)</code>、<code>(4,9)</code>、<code>(6,6)</code>、<code>(9,4)</code>、<code>(3,4,3)</code>、<code>(3,3,4)</code>、<code>(2,6,3)</code>、<code>(3,2,3,2)</code>、<code>(2,2,3,3)</code> <code>...</code></li>
+<li><strong>第 3 层（细化 <code>(6,6)</code>，箭头指向 <code>(6,6)</code>）</strong>：<code>((1,6),6)</code>、<code>((2,3),6)</code>、<code>((3,2),6)</code>、<code>((3,2),(6))</code>、<code>(6,(6,1))</code>、<code>(6,(2,3))</code>、<code>((6),(3,2))</code>、<code>((6,1),(1,6))</code> <code>...</code></li>
+<li><strong>第 4 层（细化 <code>(6,(2,3))</code>，箭头指向 <code>(6,(2,3))</code>）</strong>：<code>((2,3),(2,3))</code>、<code>((3,2),(2,3))</code>、<code>((6,1),(2,3))</code> <code>...</code></li>
+<li><strong>第 5 层（继续嵌入单元维度 1，箭头指向 <code>((2,3),(2,3))</code>）</strong>：<code>((2,(3,1,1)),(2,3))</code>、<code>((2,3),((1,2,1),3))</code> <code>...</code></li>
+</ul>
+<hr>
+<h2 id="四为何需要-cute告别-cutlass-2x-定制迭代器slides-3032">四、为何需要 CuTe：告别 CUTLASS 2.x 定制迭代器（Slides 30–32）</h2>
+<h3 id="slide-30-为什么需要-cutecutlass-2x-与-3x-的范式跃迁">Slide 30 · 为什么需要 CuTe？CUTLASS 2.x 与 3.x 的范式跃迁</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-30.jpg" alt="Slide 30：为什么需要 CuTe？CUTLASS 2.x 与 3.x 对比" loading="lazy" /><figcaption>Slide 30：为什么需要 CuTe？CUTLASS 2.x 与 3.x 对比</figcaption></figure>
+<p><strong>主标题</strong>：CuTe CUTLASS<br>
+<strong>副标题</strong>：为何需要 CuTe？（Why CuTe?）</p>
+<p><strong>左侧核心优势</strong>：</p>
+<ul>
+<li><strong><code>Layout</code> 统一涵盖了每一种迭代器</strong>（<code>Layout</code> subsumes every iterator）
+<ul>
+<li>单一实现与单一词汇类型（A single impl. and vocab type）。</li>
+</ul>
+</li>
+<li><strong>操纵 <code>Layout</code> 的形式化代数</strong>（Formal algebra to manipulate <code>Layout</code>）
+<ul>
+<li><code>concatenation</code></li>
+<li><code>composition</code></li>
+<li><code>complement</code></li>
+<li><code>right_inverse</code>, <code>left_inverse</code></li>
+<li><code>&quot;product&quot;</code></li>
+<li><code>&quot;divide&quot;</code></li>
+</ul>
+</li>
+<li><strong>线程与数据采用完全相同的 <code>Layout</code> 抽象</strong>（<code>Layout</code> for both threads and data）。</li>
+</ul>
+<p><strong>左下角社区反馈截图（Tri Dao，FlashAttention 作者在 GitHub 上的留言）</strong>：</p>
+<blockquote>
+<p><code>tridao commented 3 weeks ago</code><br>
+“太赞了！非常感谢 @thakkarV 的详细解释。我一直觉得编写高性能 GEMM 时最棘手的部分就是共享内存 Swizzle（smem swizzling）。难以置信，现在只需几行设计精良且可组合的抽象，就能取代过去成千上万行的 smem swizzling 代码。我已经迫不及待要开始折腾 CuTe 了！”</p>
+</blockquote>
+<p><strong>中间图示</strong>：展示历史上各类难以手写维护的 GPU 内存与寄存器映射图谱——包括 <code>LDG.128</code> 寄存器四元组与 <code>STS.128</code> 经 XOR Swizzle 后的共享内存映射、Maxwell A/B 矩阵的 <code>LDS-U</code> 线程分配图、Volta <code>HMMA.884.F32.TN</code> 数据布局图，以及底部复杂的共享内存地址视图电子表格。</p>
+<p><strong>右侧范式对比（绿色大箭头表示整体收束）</strong>：</p>
+<ul>
+<li><strong>CUTLASS 2.x（爆炸式命名的专用布局类）</strong>：
+<ul>
+<li><code>RowMajor</code></li>
+<li><code>ColMajor</code></li>
+<li><code>RowMajorInterleaved</code></li>
+<li><code>ColumnMajorInterleaved</code></li>
+<li><code>PitchLinear</code></li>
+<li><code>TensorNCHW</code></li>
+<li><code>VoltaTensorOpMultiplicandCongruous</code></li>
+<li><code>ColumnMajorVoltaTensorOpMultiplicandCongruous</code></li>
+<li><code>RowMajorVoltaTensorOpMultiplicandCongruous</code></li>
+<li><code>VoltaTensorOpMultiplicandBCongruous</code></li>
+<li><code>ColumnMajorVoltaTensorOpMultiplicandBCongruous</code></li>
+<li><code>RowMajorVoltaTensorOpMultiplicandBCongruous</code></li>
+<li><code>VoltaTensorOpMultiplicandCrosswise</code></li>
+<li><code>ColumnMajorVoltaTensorOpMultiplicandCrosswise</code></li>
+<li><code>RowMajorVoltaTensorOpMultiplicandCrosswise</code></li>
+<li>还有许许多多……（Many, many more...）</li>
+</ul>
+</li>
+<li><strong>CuTe + CUTLASS 3.x（统一收束为唯一类型）</strong>：
+<ul>
+<li><code>Layout&lt;Shape, Stride&gt;</code></li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-31-狂野索引对比cutlass-2x-手写仿函数-vs-cute-五行代数">Slide 31 · 狂野索引对比：CUTLASS 2.x 手写仿函数 vs. CuTe 五行代数</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-31.jpg" alt="Slide 31：CUTLASS 2.x 手写索引仿函数对比 CuTe 五行 Swizzle 代码" loading="lazy" /><figcaption>Slide 31：CUTLASS 2.x 手写索引仿函数对比 CuTe 五行 Swizzle 代码</figcaption></figure>
+<p><strong>主标题</strong>：狂野的索引计算（Wild Indexing）<br>
+<strong>副标题</strong>：迭代器 vs. 布局（Iterators vs Layouts）</p>
+<p><strong>左侧痛点分析</strong>：</p>
+<ul>
+<li>CUTLASS 2.x 需要实现各种自定义布局仿函数（custom layout functors）
+<ul>
+<li>负责将逻辑坐标映射到物理索引（Mapping logical coord -&gt; index）。</li>
+</ul>
+</li>
+<li>线程布局与数据布局被写死并隐式耦合在实现代码内部（Thread/Data layouts fixed and implicit in implementations）。</li>
+<li>索引逻辑<strong>极难实现，几乎无法维护</strong>（Indexing is <strong>hard</strong> to implement, <strong>impossible</strong> to maintain）。</li>
+<li>布局的可组合性极差（Composability of layouts suffers）
+<ul>
+<li>每种布局都是独立的命名类型（Named types for each layout）；</li>
+<li>接口僵硬且绑定特定目标硬件（Rigid interfaces and specific targets）。</li>
+</ul>
+</li>
+</ul>
+<p><strong>左下角 CuTe 实现（仅 5 行声明式组合）</strong>：</p>
 <pre><code class="hljs language-cpp"><span class="hljs-keyword">auto</span> swizzle_atom = <span class="hljs-built_in">composition</span>(
-    Swizzle&lt;<span class="hljs-number">3</span>, <span class="hljs-number">3</span>, <span class="hljs-number">3</span>&gt;{},
+    Swizzle&lt;<span class="hljs-number">3</span>,<span class="hljs-number">3</span>,<span class="hljs-number">3</span>&gt;{},
     Layout&lt;Shape &lt;Shape &lt;_2,  _4,  _2&gt;, Shape &lt;_8,  _2&gt;&gt;,
            Stride&lt;Stride&lt;_8, _64, _32&gt;, Stride&lt;_1, _16&gt;&gt;&gt;{});
 
 <span class="hljs-keyword">auto</span> swizzle_layout = <span class="hljs-built_in">tile_to_shape</span>(swizzle_atom, Shape&lt;_128, _64&gt;{});
+</code></pre>
+<p><strong>右侧 CUTLASS 2.x 等价手写索引代码（完整对比）</strong>：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-comment">/// Returns the offset of a coordinate in linear memory.</span>
+<span class="hljs-function">CUTLASS_HOST_DEVICE
+LongIndex <span class="hljs-title">operator</span><span class="hljs-params">()</span><span class="hljs-params">(TensorCoord <span class="hljs-type">const</span> &amp;coord)</span> <span class="hljs-type">const</span> </span>{
+  <span class="hljs-type">int</span> vec_contiguous_idx = coord.<span class="hljs-built_in">contiguous</span>() / kElementsPerAccess;
+  <span class="hljs-type">int</span> vec_strided_idx = coord.<span class="hljs-built_in">strided</span>() / kFactor;
+
+  <span class="hljs-type">int</span> tile_contiguous_idx =
+      vec_contiguous_idx / (TileShape::kContiguous / kFactor);
+  <span class="hljs-type">int</span> tile_contiguous_residual =
+      vec_contiguous_idx % (TileShape::kContiguous / kFactor) +
+      ((coord.<span class="hljs-built_in">strided</span>() % kFactor) * (TileShape::kContiguous / kFactor));
+  <span class="hljs-type">int</span> tile_strided_residual = vec_strided_idx % TileShape::kStrided;
+
+  <span class="hljs-type">int</span> partition_contiguous_idx =
+      tile_contiguous_residual / PartitionShape::kContiguous;
+  <span class="hljs-type">int</span> partition_strided_idx =
+      tile_strided_residual / PartitionShape::kStrided;
+  <span class="hljs-type">int</span> partition_contiguous_residual =
+      tile_contiguous_residual % PartitionShape::kContiguous;
+  <span class="hljs-type">int</span> partition_strided_residual =
+      tile_strided_residual % PartitionShape::kStrided;
+
+  <span class="hljs-type">int</span> permuted_vec_contiguous_within_partition =
+      partition_contiguous_residual ^ (partition_strided_residual % <span class="hljs-number">4</span>);
+  <span class="hljs-type">int</span> permuted_partition_contiguous_within_tile =
+      partition_contiguous_idx ^ (partition_strided_idx % <span class="hljs-number">2</span>);
+
+  <span class="hljs-type">int</span> element_contiguous = (tile_contiguous_idx * TileShape::kContiguous +
+                            permuted_partition_contiguous_within_tile *
+                                PartitionShape::kContiguous +
+                            permuted_vec_contiguous_within_partition) *
+                               kElementsPerAccess +
+                           (coord.<span class="hljs-built_in">contiguous</span>() % kElementsPerAccess);
+
+  <span class="hljs-type">int</span> element_strided = vec_strided_idx;
+  <span class="hljs-keyword">return</span> element_contiguous + element_strided * stride_[<span class="hljs-number">0</span>] * kFactor;
+}
+</code></pre>
+<hr>
+<h3 id="slide-32-用-printlatex-一键可视化复杂-swizzle-布局">Slide 32 · 用 <code>print_latex</code> 一键可视化复杂 Swizzle 布局</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-32.jpg" alt="Slide 32：使用 print_latex 可视化 16×16 Swizzle Atom" loading="lazy" /><figcaption>Slide 32：使用 print_latex 可视化 16×16 Swizzle Atom</figcaption></figure>
+<p><strong>主标题</strong>：狂野的索引计算（Wild Indexing）<br>
+<strong>副标题</strong>：迭代器 vs. 布局（Iterators vs Layouts）</p>
+<p>本页在 Slide 31 的基础上，于左下角绿色代码框末尾追加一行：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-keyword">auto</span> swizzle_atom = <span class="hljs-built_in">composition</span>(
+    Swizzle&lt;<span class="hljs-number">3</span>,<span class="hljs-number">3</span>,<span class="hljs-number">3</span>&gt;{},
+    Layout&lt;Shape &lt;Shape &lt;_2,  _4,  _2&gt;, Shape &lt;_8,  _2&gt;&gt;,
+           Stride&lt;Stride&lt;_8, _64, _32&gt;, Stride&lt;_1, _16&gt;&gt;&gt;{});
+
+<span class="hljs-keyword">auto</span> swizzle_layout = <span class="hljs-built_in">tile_to_shape</span>(swizzle_atom, Shape&lt;_128, _64&gt;{});
+
 <span class="hljs-built_in">print_latex</span>(swizzle_atom);
 </code></pre>
-<p>借助 <code>print_latex(...)</code>，开发者还能一键生成 LaTeX/TikZ 矢量可视化图表以直观验证任意复杂布局的映射关系。</p>
+<p><strong>右侧覆盖层可视化图说明</strong>：<code>print_latex(swizzle_atom)</code> 直接生成了该 $16 \times 16$（共 256 个元素）Swizzle Atom 的 TikZ 彩色映射表，覆盖在原先冗长的 CUTLASS 2.x 索引代码之上：</p>
+<ul>
+<li>逻辑行号 <code>0..15</code>、列号 <code>0..15</code>；</li>
+<li>每行被划分为两个连续 8 元素向量块（列 <code>0..7</code> 与列 <code>8..15</code>）；</li>
+<li>经 <code>Swizzle&lt;3,3,3&gt;</code>（对 3 位高位地址与 3 位低位 bank 索引做异或置换）后，蓝、绿、黄、红四种颜色代表的内存 Bank 组在纵横方向上均实现交错错位（例如第 0 行左半为 <code>0..7</code> 蓝、右半为 <code>16..23</code> 黄；第 4 行左半置换为 <code>144..151</code> 黄、右半为 <code>128..135</code> 蓝），从而直观验证该布局可消除共享内存 Bank Conflict。</li>
+</ul>
 <hr>
-<h2 id="五泛型张量算法copy-与-gemmslides-3340">五、泛型张量算法：<code>copy</code> 与 <code>gemm</code>（Slides 33–40）</h2>
-<h3 id="51-tile-的通用性与-rank-1-cutecopyslides-3438">5.1 Tile 的通用性与 Rank-1 <code>cute::copy</code>（Slides 34–38）</h3>
-<p>将一个 $M\times N$ 张量划分为 $4\times 8$ 子张量（Tile）有无数种物理排布方式：例如紧凑块 <code>&lt;4:1, 8:1&gt;</code>、行方向交错 <code>&lt;(2,2):(1,4), 8:1&gt;</code>、行列双向跨步 <code>&lt;(2,2):(1,4), 8:2&gt;</code> 或 <code>&lt;4:2, 8:2&gt;</code>。然而在 CuTe 中，所有情况只需<strong>唯一一个拷贝接口</strong>：<code>cute::copy(src_4x8_tensor, dst_4x8_tensor);</code>。</p>
-<p>其最基础实现令人惊讶地简洁——无论输入张量是多少维，<strong>拷贝本质上都是 Rank-1 算法</strong>：</p>
+<h2 id="五泛型张量算法copy-与-gemmslides-3340">五、泛型张量算法：copy 与 gemm（Slides 33–40）</h2>
+<h3 id="slide-33-章节过渡algorithms泛型算法">Slide 33 · 章节过渡：Algorithms（泛型算法）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-33.jpg" alt="Slide 33：Algorithms 章节过渡页" loading="lazy" /><figcaption>Slide 33：Algorithms 章节过渡页</figcaption></figure>
+<ul>
+<li><strong>主标题</strong>：算法（Algorithms）</li>
+</ul>
+<hr>
+<h3 id="slide-34-tile-的通用性为何需要统一的-copy-接口">Slide 34 · Tile 的通用性：为何需要统一的 <code>copy</code> 接口</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-34.jpg" alt="Slide 34：Tile 的通用性与统一 copy 接口动机" loading="lazy" /><figcaption>Slide 34：Tile 的通用性与统一 copy 接口动机</figcaption></figure>
+<p><strong>主标题</strong>：分块的通用性（Generality of a Tile）<br>
+<strong>副标题</strong>：Copy 算法的动机（Motivation for Copy）</p>
+<p><strong>上半部分：将一个 $M \times N$ 张量划分为 $4 \times 8$ 子张量（subtensors）的方式千差万别</strong>（Many ways to &quot;tile&quot; a $M \times N$ tensor into $4 \times 8$ subtensors），图中以深灰色高亮格点在 $8 \times 16$ 网格上展示了 4 种分块模式：</p>
+<ol>
+<li><code>&lt;4, 8&gt;</code> / <code>&lt;4:1, 8:1&gt;</code>：左上角连续紧凑的 $4 \times 8$ 矩形块；</li>
+<li><code>&lt;(2,2):(1,4), 8:1&gt;</code>：行方向每隔 2 行间隔抽取 2 行，列方向连续 8 列；</li>
+<li><code>&lt;(2,2):(1,4), 8:2&gt;</code>：行方向每 2 行隔 2 行抽取，列方向按步长 2 隔列抽取；</li>
+<li><code>&lt;4:2, 8:2&gt;</code>：行列双向均按步长 2 呈棋盘式等距采样。</li>
+</ol>
+<p><strong>下半部分：构造一个 $4 \times 8$ 布局的方式同样多种多样</strong>（Many ways to construct a $4 \times 8$ layout）：</p>
+<ul>
+<li><code>(a) Col-Major</code>：<code>(4, 8) : (1, 4)</code></li>
+<li><code>(b) Row-Major</code>：<code>(4, 8) : (8, 1)</code></li>
+<li><code>(c) Col-Major Padded</code>：<code>(4, 8) : (1, 5)</code></li>
+<li><code>(e) Mixed</code>：<code>((2, 2), (4, 2)) : ((1, 8), (2, 16))</code></li>
+</ul>
+<p><strong>底部结论：只需唯一一个拷贝接口</strong>（One copy interface）：</p>
+<pre><code class="hljs language-cpp">cute::<span class="hljs-built_in">copy</span>(src_4x8_tensor, dst_4x8_tensor);
+</code></pre>
+<hr>
+<h3 id="slide-35-泛型张量操作cutecopy-函数签名">Slide 35 · 泛型张量操作：<code>cute::copy</code> 函数签名</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-35.jpg" alt="Slide 35：cute::copy 函数签名" loading="lazy" /><figcaption>Slide 35：cute::copy 函数签名</figcaption></figure>
+<p><strong>主标题</strong>：拷贝（Copy）<br>
+<strong>副标题</strong>：泛型张量操作（Generic Tensor Operations）</p>
+<pre><code class="hljs language-cpp"><span class="hljs-keyword">template</span> &lt;<span class="hljs-keyword">class</span> <span class="hljs-title class_">SrcEngine</span>, <span class="hljs-keyword">class</span> <span class="hljs-title class_">SrcLayout</span>,
+          <span class="hljs-keyword">class</span> <span class="hljs-title class_">DstEngine</span>, <span class="hljs-keyword">class</span> <span class="hljs-title class_">DstLayout</span>&gt;
+<span class="hljs-function">CUTE_HOST_DEVICE <span class="hljs-type">void</span>
+<span class="hljs-title">copy</span><span class="hljs-params">(Tensor&lt;SrcEngine, SrcLayout&gt; <span class="hljs-type">const</span>&amp; src,
+     Tensor&lt;DstEngine, DstLayout&gt;      &amp; dst)</span>
+</span>{
+}
+</code></pre>
+<hr>
+<h3 id="slide-36-copy-基础实现三行-rank-1-循环">Slide 36 · <code>copy</code> 基础实现：三行 Rank-1 循环</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-36.jpg" alt="Slide 36：copy 基础实现：三行 Rank-1 循环" loading="lazy" /><figcaption>Slide 36：copy 基础实现：三行 Rank-1 循环</figcaption></figure>
+<p><strong>主标题</strong>：Copy 基础（Copy Basics）<br>
+<strong>副标题</strong>：一阶算法（Rank-1）</p>
 <pre><code class="hljs language-cpp"><span class="hljs-keyword">template</span> &lt;<span class="hljs-keyword">class</span> <span class="hljs-title class_">SrcEngine</span>, <span class="hljs-keyword">class</span> <span class="hljs-title class_">SrcLayout</span>,
           <span class="hljs-keyword">class</span> <span class="hljs-title class_">DstEngine</span>, <span class="hljs-keyword">class</span> <span class="hljs-title class_">DstLayout</span>&gt;
 <span class="hljs-function">CUTE_HOST_DEVICE <span class="hljs-type">void</span>
@@ -637,20 +1365,58 @@ Tensor A = <span class="hljs-built_in">make_tensor</span>(counting_iterator{}, m
     }
 }
 </code></pre>
-<p>对于编译期静态形状（GPU 内核中寄存器 <code>rmem</code>、共享内存 <code>smem</code>、张量内存 <code>tmem</code> 及全局内存 <code>gmem</code> 的 Tile 均满足此条件），该实现达到硬件最优：</p>
-<ol>
-<li>编译器完全展开循环（Loop unrolled）；</li>
-<li>1D 到层次化坐标的转换在编译期静态计算完成；</li>
-<li>与步长的内积物理偏移常在编译期直接折叠为立即数偏移。</li>
-</ol>
-<p>仅凭这 3 行 <code>copy</code> 代码，配合不同源/目的 Layout 即可统一表达 7 类经典数据搬运模式（Slide 38）：</p>
+<hr>
+<h3 id="slide-37-为何-rank-1-copy-对静态形状达到硬件最优">Slide 37 · 为何 Rank-1 <code>copy</code> 对静态形状达到硬件最优</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-37.jpg" alt="Slide 37：为何 Rank-1 copy 对静态形状达到硬件最优" loading="lazy" /><figcaption>Slide 37：为何 Rank-1 copy 对静态形状达到硬件最优</figcaption></figure>
+<p><strong>主标题</strong>：Copy 基础（Copy Basics）<br>
+<strong>副标题</strong>：一阶算法（Rank-1）</p>
+<pre><code class="hljs language-cpp"><span class="hljs-keyword">template</span> &lt;<span class="hljs-keyword">class</span> <span class="hljs-title class_">SrcEngine</span>, <span class="hljs-keyword">class</span> <span class="hljs-title class_">SrcLayout</span>,
+          <span class="hljs-keyword">class</span> <span class="hljs-title class_">DstEngine</span>, <span class="hljs-keyword">class</span> <span class="hljs-title class_">DstLayout</span>&gt;
+<span class="hljs-function">CUTE_HOST_DEVICE <span class="hljs-type">void</span>
+<span class="hljs-title">copy</span><span class="hljs-params">(Tensor&lt;SrcEngine, SrcLayout&gt; <span class="hljs-type">const</span>&amp; src,
+     Tensor&lt;DstEngine, DstLayout&gt;      &amp; dst)</span>
+</span>{
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; <span class="hljs-built_in">size</span>(dst); ++i) {
+        <span class="hljs-built_in">dst</span>(i) = <span class="hljs-built_in">src</span>(i);
+    }
+}
+</code></pre>
+<p><strong>核心原理说明</strong>：</p>
+<ul>
+<li>无论传入张量的阶数（rank）有多高，<strong>Copy 本质上都是一个 Rank-1 算法</strong>（Copy is a rank-1 algorithm regardless of the argument tensors' rank）。</li>
+<li>对于<strong>编译期静态形状</strong>（static shapes），这一极简实现即可达到最优性能：
+<ul>
+<li>这在 GPU 内核中极为常见：寄存器内存（<code>rmem</code>）、共享内存（<code>smem</code>）、张量内存（<code>tmem</code>）以及全局内存分块（tiles of <code>gmem</code>）均具有静态形状；</li>
+<li>循环会被编译器完全展开（Loop unrolled）；</li>
+<li>1D 下标到多维/层次化坐标的变换在编译期静态计算完成（Coordinate transform computed statically）；</li>
+<li>求解物理偏移的内积运算也通常在编译期直接折叠为常量偏移（Inner product to get physical offset often computed statically）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-38-一份-copy-代码覆盖七类数据搬运模式">Slide 38 · 一份 <code>copy</code> 代码覆盖七类数据搬运模式</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-38.jpg" alt="Slide 38：一份 copy 代码覆盖七类数据搬运模式" loading="lazy" /><figcaption>Slide 38：一份 copy 代码覆盖七类数据搬运模式</figcaption></figure>
+<p><strong>主标题</strong>：Copy 基础（Copy Basics）<br>
+<strong>副标题</strong>：一阶算法（Rank-1）</p>
+<pre><code class="hljs language-cpp"><span class="hljs-keyword">template</span> &lt;<span class="hljs-keyword">class</span> <span class="hljs-title class_">SrcEngine</span>, <span class="hljs-keyword">class</span> <span class="hljs-title class_">SrcLayout</span>,
+          <span class="hljs-keyword">class</span> <span class="hljs-title class_">DstEngine</span>, <span class="hljs-keyword">class</span> <span class="hljs-title class_">DstLayout</span>&gt;
+<span class="hljs-function">CUTE_HOST_DEVICE <span class="hljs-type">void</span>
+<span class="hljs-title">copy</span><span class="hljs-params">(Tensor&lt;SrcEngine, SrcLayout&gt; <span class="hljs-type">const</span>&amp; src,
+     Tensor&lt;DstEngine, DstLayout&gt;      &amp; dst)</span>
+</span>{
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; <span class="hljs-built_in">size</span>(dst); ++i) {
+        <span class="hljs-built_in">dst</span>(i) = <span class="hljs-built_in">src</span>(i);
+    }
+}
+</code></pre>
+<p>仅通过传入不同的源（Source）与目的（Destination）布局，上述 3 行代码即可零修改表达以下 7 类数据搬运应用：</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:left">应用模式</th>
-<th style="text-align:left">Source Layout</th>
-<th style="text-align:left">Destination Layout</th>
-<th style="text-align:left">说明</th>
+<th style="text-align:left">应用模式（Applications）</th>
+<th style="text-align:left">Source 布局</th>
+<th style="text-align:left">Destination 布局</th>
+<th style="text-align:left">语义说明</th>
 </tr>
 </thead>
 <tbody>
@@ -658,7 +1424,7 @@ Tensor A = <span class="hljs-built_in">make_tensor</span>(counting_iterator{}, m
 <td style="text-align:left"><strong>1D Arrays</strong></td>
 <td style="text-align:left"><code>8:1</code></td>
 <td style="text-align:left"><code>8:1</code></td>
-<td style="text-align:left">连续一维拷贝</td>
+<td style="text-align:left">连续一维数组拷贝</td>
 </tr>
 <tr>
 <td style="text-align:left"><strong>ND Arrays</strong></td>
@@ -667,46 +1433,49 @@ Tensor A = <span class="hljs-built_in">make_tensor</span>(counting_iterator{}, m
 <td style="text-align:left">任意高维张量拷贝</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>GATHER</strong></td>
+<td style="text-align:left"><strong>GATHER（聚集）</strong></td>
 <td style="text-align:left"><code>(2,2,2):(42,1,128)</code></td>
 <td style="text-align:left"><code>8:1</code></td>
-<td style="text-align:left">非连续步长聚集至紧凑内存</td>
+<td style="text-align:left">从离散步长地址聚集至连续内存</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>SCATTER</strong></td>
+<td style="text-align:left"><strong>SCATTER（分散）</strong></td>
 <td style="text-align:left"><code>8:1</code></td>
 <td style="text-align:left"><code>(2,2,2):(42,1,128)</code></td>
-<td style="text-align:left">紧凑内存分散写入非连续位置</td>
+<td style="text-align:left">从连续内存分散写入离散地址</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>BROADCAST</strong></td>
+<td style="text-align:left"><strong>BROADCAST（广播）</strong></td>
 <td style="text-align:left"><code>8:0</code></td>
 <td style="text-align:left"><code>8:1</code></td>
-<td style="text-align:left">步长为 0 实现单元素广播</td>
+<td style="text-align:left">源步长为 0，将单个值广播至 8 个元素</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>CONSTANT</strong></td>
+<td style="text-align:left"><strong>CONSTANT（常量赋值）</strong></td>
 <td style="text-align:left"><code>8:0</code></td>
 <td style="text-align:left"><code>8:0</code></td>
-<td style="text-align:left">常数标量赋值</td>
+<td style="text-align:left">常量/标量位置映射</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>TRANSPOSE</strong></td>
+<td style="text-align:left"><strong>TRANSPOSE（转置）</strong></td>
 <td style="text-align:left"><code>(8,3):(1,8)</code></td>
 <td style="text-align:left"><code>(8,3):(3,1)</code></td>
-<td style="text-align:left">列主序到行主序原位语义转置</td>
+<td style="text-align:left">列主序读入、行主序写出实现转置</td>
 </tr>
 </tbody>
 </table></div>
-<h3 id="52-rank-3-泛型-cutegemmslides-3940">5.2 Rank-3 泛型 <code>cute::gemm</code>（Slides 39–40）</h3>
-<p>同理，最基础的矩阵乘法是一个 Rank-3 算法（约定 $A:(M,K)$、$B:(N,K)$、$C:(M,N)$）：</p>
+<hr>
+<h3 id="slide-39-gemm-基础实现三阶泛型矩阵乘法">Slide 39 · <code>gemm</code> 基础实现：三阶泛型矩阵乘法</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-39.jpg" alt="Slide 39：gemm 基础实现：三阶泛型矩阵乘法" loading="lazy" /><figcaption>Slide 39：gemm 基础实现：三阶泛型矩阵乘法</figcaption></figure>
+<p><strong>主标题</strong>：Gemm 基础（Gemm Basics）<br>
+<strong>副标题</strong>：三阶算法（Rank-3）</p>
 <pre><code class="hljs language-cpp"><span class="hljs-keyword">template</span> &lt;<span class="hljs-keyword">class</span> <span class="hljs-title class_">AEngine</span>, <span class="hljs-keyword">class</span> <span class="hljs-title class_">ALayout</span>,
           <span class="hljs-keyword">class</span> <span class="hljs-title class_">BEngine</span>, <span class="hljs-keyword">class</span> <span class="hljs-title class_">BLayout</span>,
           <span class="hljs-keyword">class</span> <span class="hljs-title class_">CEngine</span>, <span class="hljs-keyword">class</span> <span class="hljs-title class_">CLayout</span>&gt;
 <span class="hljs-function">CUTE_HOST_DEVICE <span class="hljs-keyword">constexpr</span> <span class="hljs-type">void</span>
-<span class="hljs-title">gemm</span><span class="hljs-params">(Tensor&lt;AEngine, ALayout&gt; <span class="hljs-type">const</span>&amp; A, <span class="hljs-comment">// (M, K)</span>
-     Tensor&lt;BEngine, BLayout&gt; <span class="hljs-type">const</span>&amp; B, <span class="hljs-comment">// (N, K)</span>
-     Tensor&lt;CEngine, CLayout&gt;      &amp; C)</span> <span class="hljs-comment">// (M, N)</span>
+<span class="hljs-title">gemm</span><span class="hljs-params">(Tensor&lt;AEngine, ALayout&gt; <span class="hljs-type">const</span>&amp; A,  <span class="hljs-comment">// (M,K)</span>
+     Tensor&lt;BEngine, BLayout&gt; <span class="hljs-type">const</span>&amp; B,  <span class="hljs-comment">// (N,K)</span>
+     Tensor&lt;CEngine, CLayout&gt;      &amp; C)</span>  <span class="hljs-comment">// (M,N)</span>
 </span>{
     <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> k = <span class="hljs-number">0</span>; k &lt; <span class="hljs-built_in">size</span>&lt;<span class="hljs-number">1</span>&gt;(A); ++k) {
         <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> m = <span class="hljs-number">0</span>; m &lt; <span class="hljs-built_in">size</span>&lt;<span class="hljs-number">0</span>&gt;(A); ++m) {
@@ -717,11 +1486,33 @@ Tensor A = <span class="hljs-built_in">make_tensor</span>(counting_iterator{}, m
     }
 }
 </code></pre>
-<p>仅通过替换张量的 Layout，同一份 <code>gemm</code> 代码可以零修改覆盖以下全部算子家族（Slide 40）：</p>
+<hr>
+<h3 id="slide-40-一份-gemm-代码覆盖-gemmgett-与卷积">Slide 40 · 一份 <code>gemm</code> 代码覆盖 GEMM、GETT 与卷积</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-40.jpg" alt="Slide 40：一份 gemm 代码覆盖 GEMM、GETT 与卷积" loading="lazy" /><figcaption>Slide 40：一份 gemm 代码覆盖 GEMM、GETT 与卷积</figcaption></figure>
+<p><strong>主标题</strong>：Gemm 基础（Gemm Basics）<br>
+<strong>副标题</strong>：三阶算法（Rank-3）</p>
+<pre><code class="hljs language-cpp"><span class="hljs-keyword">template</span> &lt;<span class="hljs-keyword">class</span> <span class="hljs-title class_">AEngine</span>, <span class="hljs-keyword">class</span> <span class="hljs-title class_">ALayout</span>,
+          <span class="hljs-keyword">class</span> <span class="hljs-title class_">BEngine</span>, <span class="hljs-keyword">class</span> <span class="hljs-title class_">BLayout</span>,
+          <span class="hljs-keyword">class</span> <span class="hljs-title class_">CEngine</span>, <span class="hljs-keyword">class</span> <span class="hljs-title class_">CLayout</span>&gt;
+<span class="hljs-function">CUTE_HOST_DEVICE <span class="hljs-keyword">constexpr</span> <span class="hljs-type">void</span>
+<span class="hljs-title">gemm</span><span class="hljs-params">(Tensor&lt;AEngine, ALayout&gt; <span class="hljs-type">const</span>&amp; A,  <span class="hljs-comment">// (M,K)</span>
+     Tensor&lt;BEngine, BLayout&gt; <span class="hljs-type">const</span>&amp; B,  <span class="hljs-comment">// (N,K)</span>
+     Tensor&lt;CEngine, CLayout&gt;      &amp; C)</span>  <span class="hljs-comment">// (M,N)</span>
+</span>{
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> k = <span class="hljs-number">0</span>; k &lt; <span class="hljs-built_in">size</span>&lt;<span class="hljs-number">1</span>&gt;(A); ++k) {
+        <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> m = <span class="hljs-number">0</span>; m &lt; <span class="hljs-built_in">size</span>&lt;<span class="hljs-number">0</span>&gt;(A); ++m) {
+            <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> n = <span class="hljs-number">0</span>; n &lt; <span class="hljs-built_in">size</span>&lt;<span class="hljs-number">0</span>&gt;(B); ++n) {
+                <span class="hljs-built_in">C</span>(m, n) += <span class="hljs-built_in">A</span>(m, k) * <span class="hljs-built_in">B</span>(n, k);
+            }
+        }
+    }
+}
+</code></pre>
+<p>仅凭替换输入张量的 <code>Layout</code>，上述同一份 Rank-3 <code>gemm</code> 算法即可无缝覆盖如下算子家族：</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:left">应用场景</th>
+<th style="text-align:left">应用场景（Applications）</th>
 <th style="text-align:left">A Layout</th>
 <th style="text-align:left">B Layout</th>
 <th style="text-align:left">C Layout</th>
@@ -729,7 +1520,7 @@ Tensor A = <span class="hljs-built_in">make_tensor</span>(counting_iterator{}, m
 </thead>
 <tbody>
 <tr>
-<td style="text-align:left"><strong>NT / TN / NN / TT GEMM</strong></td>
+<td style="text-align:left"><strong>NT, TN, NN, TT GEMM</strong></td>
 <td style="text-align:left"><code>(M,K):(1,lda)</code> 等组合</td>
 <td style="text-align:left"><code>(N,K):(1,ldb)</code> 等组合</td>
 <td style="text-align:left"><code>(M,N):(1,ldc)</code></td>
@@ -741,7 +1532,7 @@ Tensor A = <span class="hljs-built_in">make_tensor</span>(counting_iterator{}, m
 <td style="text-align:left"><code>(M,N):(ldc,1)</code></td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>BLIS 通用步长 GEMM</strong></td>
+<td style="text-align:left"><strong>BLIS GEMM（通用双步长）</strong></td>
 <td style="text-align:left"><code>(M,K):(dma,dka)</code></td>
 <td style="text-align:left"><code>(N,K):(dnb,dkb)</code></td>
 <td style="text-align:left"><code>(M,N):(dmc,dnc)</code></td>
@@ -759,7 +1550,7 @@ Tensor A = <span class="hljs-built_in">make_tensor</span>(counting_iterator{}, m
 <td style="text-align:left"><code>(M,N)</code></td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>3D 卷积（CONV）</strong></td>
+<td style="text-align:left"><strong>CONV（3D 卷积）</strong></td>
 <td style="text-align:left"><code>(K,(C,T,R,S))</code></td>
 <td style="text-align:left"><code>((N,Z,P,Q),(C,T,R,S))</code></td>
 <td style="text-align:left"><code>(K,(N,Z,P,Q))</code></td>
@@ -768,335 +1559,615 @@ Tensor A = <span class="hljs-built_in">make_tensor</span>(counting_iterator{}, m
 </table></div>
 <hr>
 <h2 id="六布局复合-cutecomposition-与-tv-layout-分区原理slides-4158">六、布局复合 <code>cute::composition</code> 与 TV-Layout 分区原理（Slides 41–58）</h2>
-<h3 id="61-布局复合的代数公理slides-4244">6.1 布局复合的代数公理（Slides 42–44）</h3>
-<p>将任意 <code>Layout</code> 视为定义在逻辑 1-D 坐标整数域上的函数 $A: \mathbb{Z}_M \to \mathbb{Z}$（Slides 42–43）。<strong>布局复合（Composition）</strong>构造一个新布局 $R = A \circ B = \text{composition}(A, B)$，满足函数复合语义：</p>
-<p>\[R(c) = (A \circ B)(c) = A(B(c))\]</p>
-<p>Slide 44 指出复合算子满足的核心代数性质：</p>
+<h3 id="slide-41-章节过渡cutecomposition">Slide 41 · 章节过渡：<code>cute::composition</code></h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-41.jpg" alt="Slide 41：cute::composition 章节导览" loading="lazy" /><figcaption>Slide 41：cute::composition 章节导览</figcaption></figure>
+<p><strong>主标题</strong>：<code>cute::composition</code></p>
+<p><strong>本节目录</strong>：</p>
 <ul>
-<li><strong>兼容性（Compatibility）</strong>：结果布局 $R$ 与 $B$ 兼容，$B$ 的所有合法逻辑坐标均可直接作为 $R$ 的坐标；</li>
-<li><strong>左右单位元（Left and Right Identities）</strong>：存在单位布局 $I$ 使 $I \circ A = A \circ I = A$；</li>
-<li><strong>结合律（Associativity）</strong>：$(A \circ B) \circ C = A \circ (B \circ C)$；</li>
-<li><strong>左分配律（Left Distributivity）</strong>：当 $B$ 为满射（surjective）时满足左分配律。</li>
+<li>设计动机（Motivation）</li>
+<li>数学定义（Definition）</li>
+<li>典型应用（Applications）</li>
 </ul>
-<h3 id="62-复合的威力构造线程-数据分区tv-layoutslides-4555">6.2 复合的威力：构造线程-数据分区（TV-Layout，Slides 45–55）</h3>
-<p>Slides 45–55 通过一个 $4\times 6$（共 24 元素）的数据数组，分步演示了如何用纯布局代数描述“哪些线程持有哪几个元素”：</p>
-<ol>
-<li><strong>单线程持有的值布局（Values）</strong>：每个线程持有 6 个逻辑元素，排布为 <code>Shape ((2, 3))</code>、<code>Stride ((1, 4))</code>，即线程 0 持有的 1D 坐标集合为 <code>{0, 1, 4, 5, 8, 9}</code>（Slide 47）。</li>
-<li><strong>线程间的偏移布局（Threads）</strong>：共有 4 个线程，其起始偏移排布为 <code>Shape ((2, 2))</code>、<code>Stride ((2, 12))</code>，四个线程的起始位置分别为 <code>0, 2, 12, 14</code>（Slides 48–50）：
+<hr>
+<h3 id="slide-42-回顾布局映射完整四级坐标到索引视图">Slide 42 · 回顾布局映射：完整四级坐标到索引视图</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-42.jpg" alt="Slide 42：回顾布局映射完整四级管线" loading="lazy" /><figcaption>Slide 42：回顾布局映射完整四级管线</figcaption></figure>
+<p><strong>主标题</strong>：布局映射（Layout Mappings）<br>
+<strong>副标题</strong>：坐标与索引（Coordinates and Indices）</p>
+<p>本页复现 Slide 25 的完整四级映射图（<code>Shape: (4, (2, 2))</code>、<code>Stride: (2, (1, 8))</code>），作为推导布局复合的出发点：</p>
 <ul>
-<li>线程 0：<code>0, 1, 4, 5, 8, 9</code></li>
-<li>线程 1：<code>2, 3, 6, 7, 10, 11</code></li>
-<li>线程 2：<code>12, 13, 16, 17, 20, 21</code></li>
-<li>线程 3：<code>14, 15, 18, 19, 22, 23</code></li>
+<li><strong>逻辑 1-D 坐标 <code>A(I)</code></strong> $\Longleftrightarrow$ <strong>逻辑 $n$-D 坐标 <code>A(i, j)</code></strong> $\Longleftrightarrow$ <strong>逻辑 $h$-D 坐标 <code>A(i, (j0, j1))</code></strong> $\longrightarrow$ <strong>物理存储索引 <code>A[k]</code></strong>；</li>
+<li><code>Shape</code> 定义坐标映射：$I \Leftrightarrow (i,j) \Leftrightarrow (i,(j_0,j_1))$；</li>
+<li><code>Stride</code> 定义索引映射：$(i,(j_0,j_1)) \to [k]$。</li>
+</ul>
+<hr>
+<h3 id="slide-43-抽象化简将-layout-直接视作-1d-整数域上的函数">Slide 43 · 抽象化简：将 Layout 直接视作 1D 整数域上的函数</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-43.jpg" alt="Slide 43：将 Layout 视作逻辑 1-D 坐标到物理索引的函数" loading="lazy" /><figcaption>Slide 43：将 Layout 视作逻辑 1-D 坐标到物理索引的函数</figcaption></figure>
+<p><strong>主标题</strong>：布局映射（Layout Mappings）<br>
+<strong>副标题</strong>：坐标与索引（Coordinates and Indices）</p>
+<p>隐去中间的 $n$-D 与 $h$-D 坐标展开步骤后，<code>Shape: (4, (2, 2))</code>、<code>Stride: (2, (1, 8))</code> 可以直接抽象为一个从<strong>逻辑 1-D 坐标 <code>A(I)</code></strong>（$I \in \{0..15\}$）到<strong>物理存储索引 <code>A[k]</code></strong>（$k \in \{0..15\}$）的一元整数函数：</p>
+<p>\[A : I \longmapsto k\]</p>
+<p>由于任意 <code>Layout</code> 都是整数集合到整数集合的函数，两个 <code>Layout</code> 之间自然可以进行<strong>函数复合（functional composition）</strong>。</p>
+<hr>
+<h3 id="slide-44-布局复合的形式化定义与代数性质">Slide 44 · 布局复合的形式化定义与代数性质</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-44.jpg" alt="Slide 44：布局复合的形式化定义与代数性质" loading="lazy" /><figcaption>Slide 44：布局复合的形式化定义与代数性质</figcaption></figure>
+<p><strong>主标题</strong>：布局复合（Layout Composition）<br>
+<strong>副标题</strong>：代数构造（Algebra Construction）</p>
+<p><strong>形式化定义</strong>：布局 $\mathbf{A}$ 与布局 $\mathbf{B}$ 的复合生成一个新布局 $\mathbf{R}$：</p>
+<p>\[\mathbf{A} \circ \mathbf{B} \longrightarrow \mathbf{R}\]</p>
+<p>满足兼容性条件</p>
+<p>\[\mathbf{B} \preceq \mathbf{R}\]</p>
+<p>使得对定义域中的每一个坐标 $c$ 均有：</p>
+<p>\[\forall c \in \mathbb{Z}(\mathbf{B}), \qquad \mathbf{R}(c) = \mathbf{A}(\mathbf{B}(c))\]</p>
+<p><strong>核心代数性质</strong>：</p>
+<ul>
+<li><strong>兼容性（Compatibility）</strong>：结果布局 $\mathbf{R}$ 与布局 $\mathbf{B}$ 兼容，即布局 $\mathbf{B}$ 的所有坐标均可直接作为布局 $\mathbf{R}$ 的坐标使用。</li>
+<li><strong>左单位元与右单位元（Left and Right Identities）</strong>：
+\[\mathbf{I} \circ \mathbf{B} = \mathbf{B}, \qquad \mathbf{A} \circ \mathbf{I}_A = \mathbf{A}\]</li>
+<li><strong>结合律（Associativity）</strong>：
+\[(\mathbf{A} \circ \mathbf{B}) \circ \mathbf{C} = \mathbf{A} \circ (\mathbf{B} \circ \mathbf{C})\]</li>
+<li><strong>左分配律（Left Distributivity，要求 $\mathbf{B}$ 为满射 $B$-surjective）</strong>：
+\[\mathbf{A} \circ \mathbf{B} = \mathbf{A} \circ (\mathbf{B}_1, \mathbf{B}_2) = (\mathbf{A} \circ \mathbf{B}_1, \mathbf{A} \circ \mathbf{B}_2)\]</li>
+</ul>
+<hr>
+<h3 id="slide-45-复合的威力步骤-1长度为-24-的一维逻辑数组">Slide 45 · 复合的威力（步骤 1）：长度为 24 的一维逻辑数组</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-45.jpg" alt="Slide 45：复合的威力步骤 1：长度为 24 的一维逻辑数组" loading="lazy" /><figcaption>Slide 45：复合的威力步骤 1：长度为 24 的一维逻辑数组</figcaption></figure>
+<p><strong>主标题</strong>：复合的威力（Compositional Power）<br>
+<strong>副标题</strong>：示例（Example）</p>
+<p><strong>动画步骤 1</strong>：展示一条包含 24 个连续空白单元格的一维数组（逻辑 1D 坐标为 <code>0</code> 至 <code>23</code>），接下来将逐步演示如何用单个 CuTe 布局描述多线程对该数组的分工与分区。</p>
+<hr>
+<h3 id="slide-46-复合的威力步骤-2标出线程-0-负责的-6-个元素">Slide 46 · 复合的威力（步骤 2）：标出线程 0 负责的 6 个元素</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-46.jpg" alt="Slide 46：复合的威力步骤 2：标出线程 0 负责的元素" loading="lazy" /><figcaption>Slide 46：复合的威力步骤 2：标出线程 0 负责的元素</figcaption></figure>
+<p><strong>主标题</strong>：复合的威力（Compositional Power）<br>
+<strong>副标题</strong>：示例（Example）</p>
+<p><strong>动画步骤 2</strong>：在 24 格数组中以深蓝、中蓝、浅蓝三组双格高亮标出 <strong>线程 0</strong> 所负责访问的 6 个位置：</p>
+<ul>
+<li>索引 <code>{0, 1}</code>（深蓝）；</li>
+<li>索引 <code>{4, 5}</code>（中蓝）；</li>
+<li>索引 <code>{8, 9}</code>（浅蓝）。</li>
+</ul>
+<p>即线程 0 每次连续访问 2 个元素，并以步长 4 重复 3 次。</p>
+<hr>
+<h3 id="slide-47-复合的威力步骤-3抽象单线程的-values-布局">Slide 47 · 复合的威力（步骤 3）：抽象单线程的 Values 布局</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-47.jpg" alt="Slide 47：复合的威力步骤 3：单线程 Values 布局" loading="lazy" /><figcaption>Slide 47：复合的威力步骤 3：单线程 Values 布局</figcaption></figure>
+<p><strong>主标题</strong>：复合的威力（Compositional Power）<br>
+<strong>副标题</strong>：示例（Example）</p>
+<p><strong>动画步骤 3</strong>：将线程 0 负责的 6 个坐标抽离为一行 <code>Values</code> 表格，并用层次化布局精确表达：</p>
+<ul>
+<li><code>Values</code> 布局：<code>Shape: ((2, 3))</code>，<code>Stride: ((1, 4))</code>；</li>
+<li>依次生成的 6 个数组 1D 坐标为：<code>[0, 1, 4, 5, 8, 9]</code>。</li>
+</ul>
+<hr>
+<h3 id="slide-48-复合的威力步骤-4加入线程-1-交错覆盖前-12-个元素">Slide 48 · 复合的威力（步骤 4）：加入线程 1 交错覆盖前 12 个元素</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-48.jpg" alt="Slide 48：复合的威力步骤 4：加入线程 1 的元素分配" loading="lazy" /><figcaption>Slide 48：复合的威力步骤 4：加入线程 1 的元素分配</figcaption></figure>
+<p><strong>主标题</strong>：复合的威力（Compositional Power）<br>
+<strong>副标题</strong>：示例（Example）</p>
+<p><strong>动画步骤 4</strong>：在上方 24 格数组和下方表格中加入 <strong>线程 1</strong>（绿色三阶渐深/浅），负责访问起始偏移为 <code>2</code>、同样遵循 <code>Values</code> 布局 <code>((2,3)):((1,4))</code> 的 6 个元素：</p>
+<ul>
+<li>线程 0（蓝）：<code>[0, 1, 4, 5, 8, 9]</code></li>
+<li>线程 1（绿）：<code>[2, 3, 6, 7, 10, 11]</code></li>
+</ul>
+<p>此时线程 0 与线程 1 恰好以 2 元素为单位交替铺满前 12 个元素（<code>0..11</code>）。</p>
+<hr>
+<h3 id="slide-49-复合的威力步骤-5加入线程-2-与线程-3-铺满全部-24-个元素">Slide 49 · 复合的威力（步骤 5）：加入线程 2 与线程 3 铺满全部 24 个元素</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-49.jpg" alt="Slide 49：复合的威力步骤 5：4 个线程铺满全部 24 个元素" loading="lazy" /><figcaption>Slide 49：复合的威力步骤 5：4 个线程铺满全部 24 个元素</figcaption></figure>
+<p><strong>主标题</strong>：复合的威力（Compositional Power）<br>
+<strong>副标题</strong>：示例（Example）</p>
+<p><strong>动画步骤 5</strong>：继续加入 <strong>线程 2</strong>（黄色，起始偏移 <code>12</code>）与 <strong>线程 3</strong>（红色，起始偏移 <code>14</code>），四个线程各持 6 个元素，完整无重叠地覆盖全部 24 个数组位置：</p>
+<ul>
+<li>线程 0（蓝）：<code>[0, 1, 4, 5, 8, 9]</code></li>
+<li>线程 1（绿）：<code>[2, 3, 6, 7, 10, 11]</code></li>
+<li>线程 2（黄）：<code>[12, 13, 16, 17, 20, 21]</code></li>
+<li>线程 3（红）：<code>[14, 15, 18, 19, 22, 23]</code></li>
+</ul>
+<hr>
+<h3 id="slide-50-复合的威力步骤-6合并为统一的-tv-layout">Slide 50 · 复合的威力（步骤 6）：合并为统一的 TV-Layout</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-50.jpg" alt="Slide 50：复合的威力步骤 6：合并为统一的 TV-Layout" loading="lazy" /><figcaption>Slide 50：复合的威力步骤 6：合并为统一的 TV-Layout</figcaption></figure>
+<p><strong>主标题</strong>：复合的威力（Compositional Power）<br>
+<strong>副标题</strong>：示例（Example）</p>
+<p><strong>动画步骤 6</strong>：为 4 个线程的起始偏移序列 <code>[0, 2, 12, 14]</code> 也赋予一个布局 <code>Threads</code>：</p>
+<ul>
+<li><code>Threads</code> 布局：<code>Shape: ((2, 2))</code>，<code>Stride: ((2, 12))</code>；</li>
+<li><code>Values</code> 布局：<code>Shape: ((2, 3))</code>，<code>Stride: ((1, 4))</code>。</li>
+</ul>
+<p>将 <code>Threads</code> 与 <code>Values</code> 拼接（concatenate）为一个二模态的 <strong>Thr-Val（TV）布局</strong>：</p>
+<pre><code class="hljs language-text">  Thr     Val
+((2, 2), (2, 3))
+((2,12), (1, 4))
+</code></pre>
+<p>其数学语义极为清晰：<strong>一个从 <code>(thread_idx, value_idx)</code> 到数组 1D 坐标的函数</strong>（A function from <code>(thread_idx, value_idx)</code> to 1D coord of array）。</p>
+<hr>
+<h3 id="slide-51-复合的威力步骤-7引入任意布局的底层输入数据">Slide 51 · 复合的威力（步骤 7）：引入任意布局的底层输入数据</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-51.jpg" alt="Slide 51：复合的威力步骤 7：引入任意布局的底层输入数据" loading="lazy" /><figcaption>Slide 51：复合的威力步骤 7：引入任意布局的底层输入数据</figcaption></figure>
+<p><strong>主标题</strong>：复合的威力（Compositional Power）<br>
+<strong>副标题</strong>：示例（Example）</p>
+<p><strong>动画步骤 7</strong>：在紫红色分隔线下方引入一个真实的 24 元素输入张量 <code>input</code>（图中以白、中灰、浅灰、深灰四段交错色块示意其背后可以具有任意复杂的数据布局或物理内存排布）。</p>
+<hr>
+<h3 id="slide-52-复合的威力步骤-8将输入张量与-tv-layout-做函数复合">Slide 52 · 复合的威力（步骤 8）：将输入张量与 TV-Layout 做函数复合</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-52.jpg" alt="Slide 52：复合的威力步骤 8：输入张量与 TV-Layout 复合" loading="lazy" /><figcaption>Slide 52：复合的威力步骤 8：输入张量与 TV-Layout 复合</figcaption></figure>
+<p><strong>主标题</strong>：复合的威力（Compositional Power）<br>
+<strong>副标题</strong>：示例（Example）</p>
+<p><strong>动画步骤 8</strong>：在底部分隔线下方，将输入张量 <code>input</code> 与刚刚构造的 $4 \times 6$ TV-Layout 做函数复合（<code>input o thr_val</code>）：</p>
+<ul>
+<li>左项：24 元素输入张量 <code>input</code>（逻辑 1D 坐标 $\to$ 数据元素）；</li>
+<li>中项：<code>thr_val</code> 布局（<code>(thread_idx, value_idx)</code> $\to$ 逻辑 1D 坐标）；</li>
+<li>右项（<code>=&gt;</code> 结果）：一个新的 $4 \times 6$ 张量，直接将 <code>(thread_idx, value_idx)</code> 映射到对应的底层数据元素，其中每一行（蓝、绿、黄、红）即对应一位线程所持有的 6 个元素。</li>
+</ul>
+<hr>
+<h3 id="slide-53-复合的威力步骤-9按当前线程-id-切片提取专属视图">Slide 53 · 复合的威力（步骤 9）：按当前线程 ID 切片提取专属视图</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-53.jpg" alt="Slide 53：复合的威力步骤 9：按线程 ID 切片提取专属视图" loading="lazy" /><figcaption>Slide 53：复合的威力步骤 9：按线程 ID 切片提取专属视图</figcaption></figure>
+<p><strong>主标题</strong>：复合的威力（Compositional Power）<br>
+<strong>副标题</strong>：示例（Example）</p>
+<p><strong>动画步骤 9</strong>：</p>
+<ul>
+<li>中间文字加粗强调：A <strong>function</strong> from (<code>thread_idx</code>, <code>value_idx</code>) to 1D <strong>coord</strong> of array（原页将 <code>function</code>、<code>thread_idx</code>、<code>value_idx</code>、<code>coord</code> 同步加粗突出）；</li>
+<li>底部管线末尾追加第二个 <code>=&gt;</code> 箭头：在复合得到的 $4 \times 6$ 张量上沿第 0 维（线程维）按当前线程编号切片（图中高亮第 1 行绿色，即线程 1 专属的 6 个元素，其余 3 行置空），即直接获得当前线程的局部数据张量。</li>
+</ul>
+<hr>
+<h3 id="slide-54-复合的威力步骤-10三行-cute-代码完成分区">Slide 54 · 复合的威力（步骤 10）：三行 CuTe 代码完成分区</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-54.jpg" alt="Slide 54：复合的威力步骤 10：三行 CuTe 代码完成分区" loading="lazy" /><figcaption>Slide 54：复合的威力步骤 10：三行 CuTe 代码完成分区</figcaption></figure>
+<p><strong>主标题</strong>：复合的威力（Compositional Power）<br>
+<strong>副标题</strong>：示例（Example）</p>
+<p><strong>动画步骤 10</strong>：绿色方框揭示了底部整条可视化管线对应的真实 C++ 代码——仅仅需要三行：</p>
+<pre><code class="hljs language-cpp">Tensor input     = <span class="hljs-built_in">make_tensor</span>(. . .);
+Tensor tv_input  = <span class="hljs-built_in">composition</span>(input, thr_val);
+Tensor thr_input = <span class="hljs-built_in">tv_input</span>(tid, _);
+</code></pre>
+<ul>
+<li>第 1 行：构造任意底层布局的输入张量 <code>input</code>；</li>
+<li>第 2 行：通过 <code>composition(input, thr_val)</code> 将数据张量转换为 <code>(Thr, Val)</code> 视角；</li>
+<li>第 3 行：通过 <code>tv_input(tid, _)</code> 切出线程 <code>tid</code> 专属的 6 个元素视图 <code>thr_input</code>。</li>
+</ul>
+<hr>
+<h3 id="slide-55-复合的威力总结分区的数学本质">Slide 55 · 复合的威力（总结）：分区的数学本质</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-55.jpg" alt="Slide 55：复合的威力总结：分区 = 复合 + 切片" loading="lazy" /><figcaption>Slide 55：复合的威力总结：分区 = 复合 + 切片</figcaption></figure>
+<p><strong>主标题</strong>：复合的威力（Compositional Power）<br>
+<strong>副标题</strong>：示例（Example）</p>
+<p><strong>动画步骤 11（最终定格）</strong>：右侧给出本节的终极箴言（Moral of the story）：</p>
+<blockquote>
+<p><strong>核心启示（Moral of the story）</strong>：给定任意布局，<strong>分区（partitioning）的本质就是先做函数复合（functional composition），再做切片（slicing）</strong>。</p>
+</blockquote>
+<p>底部对应三行代码与完整图示流程：</p>
+<pre><code class="hljs language-cpp">Tensor input     = <span class="hljs-built_in">make_tensor</span>(. . .);
+Tensor tv_input  = <span class="hljs-built_in">composition</span>(input, thr_val);
+Tensor thr_input = <span class="hljs-built_in">tv_input</span>(tid, _);
+</code></pre>
+<hr>
+<h3 id="slide-56-二维矩阵上的-tv-layout-复合48-数据与-84-线程-值映射">Slide 56 · 二维矩阵上的 TV-Layout 复合：4×8 数据与 8×4 线程-值映射</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-56.jpg" alt="Slide 56：4×8 数据张量与 8×4 TV-Layout 的复合" loading="lazy" /><figcaption>Slide 56：4×8 数据张量与 8×4 TV-Layout 的复合</figcaption></figure>
+<p>页面展示二维 $4 \times 8$ 数据张量（任意布局）与 $8 \times 4$ TV-Layout 复合的完整元素级追踪：</p>
+<ol>
+<li><strong>左图 — <code>4x8 data</code>（<code>Any layout</code>）</strong>：32 个逻辑元素按列主序依次记为 <code>a..d</code>（第 0 列）、<code>e..h</code>（第 1 列）、<code>i..l</code>（第 2 列）、<code>m..p</code>（第 3 列）、<code>q..t</code>（第 4 列）、<code>u..x</code>（第 5 列）、<code>y, z, \alpha, \beta</code>（第 6 列）、<code>\gamma, \delta, \epsilon, \eta</code>（第 7 列）。</li>
+<li><strong>中图 — <code>8x4 thr-val -&gt; 4x8 1d coord</code></strong>：
+<ul>
+<li><code>Shape:  ((2, 4), (2, 2))</code>（8 个线程 <code>0..7</code> × 每线程 4 个值 <code>0..3</code>）</li>
+<li><code>Stride: ((8, 1), (4, 16))</code></li>
+<li>各线程映射到的 1D 坐标：
+<ul>
+<li>线程 0（蓝）：<code>[0, 4, 16, 20]</code></li>
+<li>线程 1（绿）：<code>[8, 12, 24, 28]</code></li>
+<li>线程 2（黄）：<code>[1, 5, 17, 21]</code></li>
+<li>线程 3（红）：<code>[9, 13, 25, 29]</code></li>
+<li>线程 4（蓝）：<code>[2, 6, 18, 22]</code></li>
+<li>线程 5（绿）：<code>[10, 14, 26, 30]</code></li>
+<li>线程 6（黄）：<code>[3, 7, 19, 23]</code></li>
+<li>线程 7（红）：<code>[11, 15, 27, 31]</code></li>
 </ul>
 </li>
-<li><strong>合并为统一的 TV-Layout（Thread-Value Layout）</strong>：将其拼合为一个从 <code>(thread_idx, value_idx)</code> 映射到数组 1D 逻辑坐标的双模态布局：
-\[\text{thr\_val} = \big((2, 2), (2, 3)\big) : \big((2, 12), (1, 4)\big)\]</li>
-<li><strong>分区只需两行代码（Slides 54–55）</strong>：</li>
-</ol>
-<pre><code class="hljs language-cpp">Tensor input     = <span class="hljs-built_in">make_tensor</span>(...);                 <span class="hljs-comment">// 任意底层物理布局的数据张量</span>
-Tensor tv_input  = <span class="hljs-built_in">composition</span>(input, thr_val);      <span class="hljs-comment">// (Thr, Val) -&gt; 物理数据地址</span>
-Tensor thr_input = <span class="hljs-built_in">tv_input</span>(tid, _);                 <span class="hljs-comment">// 切出当前线程 tid 专属的 6 个元素视图</span>
-</code></pre>
-<p>Slide 55 给出了贯穿整个 CuTe 的核心箴言（Moral of the story）：</p>
-<blockquote>
-<p><strong>给定任意数据布局，分区（Partitioning）的数学本质就是“函数复合（Functional Composition）”紧接“切片（Slicing）”。</strong></p>
-</blockquote>
-<h3 id="63-线程-值布局与其右逆slides-5658">6.3 线程-值布局与其右逆（Slides 56–58）</h3>
-<p>Slides 56–58 进一步展示了 $4\times 8$ 数据张量与 $8\times 4$（8 线程、每线程 4 值）TV-Layout 的双向映射：</p>
+</ul>
+</li>
+<li><strong>右图（绿色箭头 <code>o</code> 复合结果）— <code>8x4 thr-val -&gt; 4x8 data</code></strong>：
 <ul>
-<li><strong>正向 TV-Layout</strong>（<code>8×4 thr-val -&gt; 4×8 1D coord</code>）：
-\[\text{Shape: } ((2, 4), (2, 2)), \quad \text{Stride: } ((8, 1), (4, 16))\]
-与任意 $4\times 8$ 数据张量做复合，即得到 <code>8×4 thr-val -&gt; 4×8 data</code> 的直接寻址张量。</li>
-<li><strong>逆向映射（<code>right_inverse</code>）</strong>（<code>4×8 2D coord -&gt; thr-val idx</code>）：
-\[\text{Shape: } (4, (2, 2, 2)), \quad \text{Stride: } (2, (8, 1, 16))\]
-给定逻辑矩阵中的任意位置 $(r, c)$，逆布局直接告诉你该元素归属哪一个线程的哪一个寄存器槽位（<code>thr + 8 * val</code>）。人类通常习惯用逆布局（<code>MNK -&gt; (thr, val)</code>）绘制二维矩阵归属图，而 CuTe 内部以正向布局（<code>(thr, val) -&gt; MNK</code>）驱动 <code>composition</code> 复合分区。</li>
+<li>线程 0：<code>[a, e, q, u]</code>；线程 1：<code>[i, m, y, \gamma]</code>；</li>
+<li>线程 2：<code>[b, f, r, v]</code>；线程 3：<code>[j, n, z, \delta]</code>；</li>
+<li>线程 4：<code>[c, g, s, w]</code>；线程 5：<code>[k, o, \alpha, \epsilon]</code>；</li>
+<li>线程 6：<code>[d, h, t, x]</code>；线程 7：<code>[l, p, \beta, \eta]</code>。</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h3 id="slide-57-tv-layout-的逆视角从-48-矩阵坐标到-t-v-归属图">Slide 57 · TV-Layout 的逆视角：从 4×8 矩阵坐标到 <code>(T, V)</code> 归属图</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-57.jpg" alt="Slide 57：4×8 矩阵坐标到 thr-val 索引的逆映射视图" loading="lazy" /><figcaption>Slide 57：4×8 矩阵坐标到 thr-val 索引的逆映射视图</figcaption></figure>
+<p>上方保留 <code>4x8 data</code> 与 <code>8x4 thr-val -&gt; 4x8 1d coord</code> 的复合关系，下方展示该 TV-Layout 的<strong>逆布局（<code>right_inverse</code>）</strong>：</p>
+<ul>
+<li><strong>语义</strong>：<code>4x8 2d coord -&gt; thr-val idx</code></li>
+<li><strong>布局</strong>：<code>Shape: (4, (2, 2, 2))</code>，<code>Stride: (2, (8, 1, 16))</code></li>
+<li><strong>网格直观视图（4 行 × 8 列）</strong>：
+<ul>
+<li>第 0 行：<code>T0 V0</code>, <code>T0 V1</code>, <code>T1 V0</code>, <code>T1 V1</code>, <code>T0 V2</code>, <code>T0 V3</code>, <code>T1 V2</code>, <code>T1 V3</code></li>
+<li>第 1 行：<code>T2 V0</code>, <code>T2 V1</code>, <code>T3 V0</code>, <code>T3 V1</code>, <code>T2 V2</code>, <code>T2 V3</code>, <code>T3 V2</code>, <code>T3 V3</code></li>
+<li>第 2 行：<code>T4 V0</code>, <code>T4 V1</code>, <code>T5 V0</code>, <code>T5 V1</code>, <code>T4 V2</code>, <code>T4 V3</code>, <code>T5 V2</code>, <code>T5 V3</code></li>
+<li>第 3 行：<code>T6 V0</code>, <code>T6 V1</code>, <code>T7 V0</code>, <code>T7 V1</code>, <code>T6 V2</code>, <code>T6 V3</code>, <code>T7 V2</code>, <code>T7 V3</code></li>
+</ul>
+</li>
+</ul>
+<p>这种 <code>MN -&gt; (T, V)</code> 的矩阵归属图正是人类阅读 CUDA / Tensor Core 线程数据划分时最直观的可视化形式。</p>
+<hr>
+<h3 id="slide-58-正向-tv-layout-复合与逆向归属视图的完整对照">Slide 58 · 正向 TV-Layout 复合与逆向归属视图的完整对照</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-58.jpg" alt="Slide 58：正向 TV-Layout 复合与逆向矩阵归属视图完整对照" loading="lazy" /><figcaption>Slide 58：正向 TV-Layout 复合与逆向矩阵归属视图完整对照</figcaption></figure>
+<p>本页将 Slide 56 与 Slide 57 合并为一张全景对照图：</p>
+<ul>
+<li><strong>上方（计算执行视角）</strong>：<code>4x8 data (Any Layout)</code> $\circ$ <code>8x4 TV -&gt; 4x8 1D coord (TV Layout)</code> $\Longrightarrow$ <code>8x4 TV -&gt; 4x8 data</code>。CuTe 内部始终以正向 <strong>TV Layout</strong> 存储线程-值映射，以便直接通过 <code>composition(data, tv_layout)</code> 完成分区。</li>
+<li><strong>下方（人类可视化视角）</strong>：<code>4x8 2d coord -&gt; thr-val idx</code>，<code>Shape: (4, (2, 2, 2))</code>、<code>Stride: (2, (8, 1, 16))</code>，即正向 TV Layout 的逆映射，直观呈现矩阵中每个元素归属哪条线程（<code>T0..T7</code>）的哪个寄存器值槽位（<code>V0..V3</code>）。</li>
 </ul>
 <hr>
 <h2 id="七跨代硬件-mma-atomstiledmma-与-thrmmaslides-5969">七、跨代硬件 MMA Atoms、<code>TiledMMA</code> 与 <code>ThrMMA</code>（Slides 59–69）</h2>
-<h3 id="71-标量与-simd-级-mma-atomslides-5960">7.1 标量与 SIMD 级 MMA Atom（Slides 59–60）</h3>
-<ul>
-<li><strong>通用标量 FMA（Slide 59）</strong>：<code>UniversalFMA&lt;double&gt;</code>，单线程处理 $1\times 1\times 1$ 乘加。Slide 59 再次强调：CuTe 的 <code>ALayout/BLayout/CLayout</code> 均从 <code>(thr, val)</code> 映射到 <code>MNK</code> 逻辑坐标，可视化时通常观察其 <code>inverse(): MNK -&gt; (thr, val)</code>。</li>
-<li><strong>Pascal SM61 打包 INT8 点积指令 <code>SM61_DP4A</code>（Slide 60）</strong>：明确区分了<strong>硬件架构寄存器接口（<code>uint32_t[1]</code>）</strong>与<strong>逻辑元素类型（4 个 <code>int8_t</code>）</strong>：</li>
-</ul>
-<pre><code class="hljs language-cpp"><span class="hljs-keyword">struct</span> <span class="hljs-title class_">SM61_DP4A</span>
+<h3 id="slide-59-通用标量-fmauniversalfma-与-mmatraits">Slide 59 · 通用标量 FMA：<code>UniversalFMA</code> 与 <code>MMA_Traits</code></h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-59.jpg" alt="Slide 59：通用标量 FMA：UniversalFMA 与 MMA_Traits" loading="lazy" /><figcaption>Slide 59：通用标量 FMA：UniversalFMA 与 MMA_Traits</figcaption></figure>
+<p><strong>主标题</strong>：通用 FMA（Generic FMA）</p>
+<p><strong>左侧：<code>MMA_Traits&lt;UniversalFMA&lt;D,A,B,C&gt;&gt;</code> 元数据定义</strong></p>
+<pre><code class="hljs language-cpp"><span class="hljs-keyword">template</span> &lt;<span class="hljs-keyword">class</span> <span class="hljs-title class_">D</span>, <span class="hljs-keyword">class</span> <span class="hljs-title class_">A</span>, <span class="hljs-keyword">class</span> <span class="hljs-title class_">B</span>, <span class="hljs-keyword">class</span> <span class="hljs-title class_">C</span>&gt;
+<span class="hljs-keyword">struct</span> <span class="hljs-title class_">MMA_Traits</span>&lt;UniversalFMA&lt;D, A, B, C&gt;&gt;
 {
-    <span class="hljs-keyword">using</span> DRegisters = <span class="hljs-type">int32_t</span>[<span class="hljs-number">1</span>];
-    <span class="hljs-keyword">using</span> ARegisters = <span class="hljs-type">uint32_t</span>[<span class="hljs-number">1</span>];
-    <span class="hljs-keyword">using</span> BRegisters = <span class="hljs-type">uint32_t</span>[<span class="hljs-number">1</span>];
-    <span class="hljs-keyword">using</span> CRegisters = <span class="hljs-type">int32_t</span>[<span class="hljs-number">1</span>];
+  <span class="hljs-keyword">using</span> ElementDVal = D;
+  <span class="hljs-keyword">using</span> ElementAVal = A;
+  <span class="hljs-keyword">using</span> ElementBVal = B;
+  <span class="hljs-keyword">using</span> ElementCVal = C;
 
-    <span class="hljs-comment">// Arch register view</span>
-    <span class="hljs-function">CUTE_HOST_DEVICE <span class="hljs-type">static</span> <span class="hljs-type">void</span>
-    <span class="hljs-title">fma</span><span class="hljs-params">(<span class="hljs-type">int32_t</span>       &amp; d,
-        <span class="hljs-type">uint32_t</span> <span class="hljs-type">const</span>&amp; a,
-        <span class="hljs-type">uint32_t</span> <span class="hljs-type">const</span>&amp; b,
-        <span class="hljs-type">int32_t</span>  <span class="hljs-type">const</span>&amp; c)</span>
-    </span>{
-        <span class="hljs-function"><span class="hljs-keyword">asm</span> <span class="hljs-title">volatile</span><span class="hljs-params">(<span class="hljs-string">&quot;dp4a.s32.s32 %0, %1, %2, %3;&quot;</span>
-                     : <span class="hljs-string">&quot;=r&quot;</span>(d)
-                     : <span class="hljs-string">&quot;r&quot;</span>(a), <span class="hljs-string">&quot;r&quot;</span>(b), <span class="hljs-string">&quot;r&quot;</span>(c))</span></span>;
-    }
-};
+  <span class="hljs-comment">// Logical shape of the MMA</span>
+  <span class="hljs-keyword">using</span> Shape_MNK = Shape&lt;_1, _1, _1&gt;;
 
-<span class="hljs-keyword">template</span> &lt;&gt;
-<span class="hljs-keyword">struct</span> <span class="hljs-title class_">MMA_Traits</span>&lt;SM61_DP4A&gt;
-{
-    <span class="hljs-keyword">using</span> ElementDVal = <span class="hljs-type">int32_t</span>;
-    <span class="hljs-keyword">using</span> ElementAVal = <span class="hljs-type">int8_t</span>;
-    <span class="hljs-keyword">using</span> ElementBVal = <span class="hljs-type">int8_t</span>;
-    <span class="hljs-keyword">using</span> ElementCVal = <span class="hljs-type">int32_t</span>;
+  <span class="hljs-comment">// Logical thread id (tid) -&gt; tidx</span>
+  <span class="hljs-keyword">using</span> ThrID   = Layout&lt;_1&gt;;
 
-    <span class="hljs-keyword">using</span> ThrID   = Layout&lt;Shape&lt;_1&gt;&gt;;
-    <span class="hljs-keyword">using</span> ALayout = Layout&lt;Shape&lt;_1, _4&gt;&gt;;
-    <span class="hljs-keyword">using</span> BLayout = Layout&lt;Shape&lt;_1, _4&gt;&gt;;
-    <span class="hljs-keyword">using</span> CLayout = Layout&lt;Shape&lt;_1, _1&gt;&gt;;
+  <span class="hljs-comment">// (Logical thread id (tid), Logical value id (vid)) -&gt; coord</span>
+
+  <span class="hljs-comment">// (tid, vid) -&gt; (m, k)</span>
+  <span class="hljs-keyword">using</span> ALayout = Layout&lt;Shape&lt;_1, _1&gt;&gt;;
+  <span class="hljs-comment">// (tid, vid) -&gt; (n, k)</span>
+  <span class="hljs-keyword">using</span> BLayout = Layout&lt;Shape&lt;_1, _1&gt;&gt;;
+  <span class="hljs-comment">// (tid, vid) -&gt; (m, n)</span>
+  <span class="hljs-keyword">using</span> CLayout = Layout&lt;Shape&lt;_1, _1&gt;&gt;;
 };
 </code></pre>
-<h3 id="72-跨四代-tensor-core-的-mmatraits-全景slides-6164">7.2 跨四代 Tensor Core 的 <code>MMA_Traits</code> 全景（Slides 61–64）</h3>
-<p>CuTe 将 Volta、Turing/Ampere 直到 Hopper WGMMA 的奇异寄存器分布全部统一编码为极简的 <code>MMA_Traits</code> 元数据：</p>
-<p><strong>1. Volta FP16 $8\times 8\times 4$ MMA（Slide 61：<code>SM70_8x8x4_F32F16F16F32_NT</code>）</strong>：
-Volta HMMA 以 8 线程（Quadpair，跨 Warp 步长 16）协作完成一个 $8\times 8\times 4$ 矩阵乘：</p>
+<p><strong>右侧：<code>UniversalFMA</code> 硬件执行封装</strong></p>
+<pre><code class="hljs language-cpp"><span class="hljs-keyword">template</span> &lt;<span class="hljs-keyword">class</span> <span class="hljs-title class_">D</span>, <span class="hljs-keyword">class</span> <span class="hljs-title class_">A</span> = D, <span class="hljs-keyword">class</span> B = A, <span class="hljs-keyword">class</span> C = D&gt;
+<span class="hljs-keyword">struct</span> UniversalFMA
+{
+  <span class="hljs-keyword">using</span> DRegisters = D[<span class="hljs-number">1</span>];
+  <span class="hljs-keyword">using</span> ARegisters = A[<span class="hljs-number">1</span>];
+  <span class="hljs-keyword">using</span> BRegisters = B[<span class="hljs-number">1</span>];
+  <span class="hljs-keyword">using</span> CRegisters = C[<span class="hljs-number">1</span>];
+
+  <span class="hljs-function">CUTE_HOST_DEVICE <span class="hljs-type">static</span> <span class="hljs-keyword">constexpr</span> <span class="hljs-type">void</span>
+  <span class="hljs-title">fma</span><span class="hljs-params">(D      &amp; d,
+      A <span class="hljs-type">const</span>&amp; a,
+      B <span class="hljs-type">const</span>&amp; b,
+      C <span class="hljs-type">const</span>&amp; c)</span>
+  </span>{
+    <span class="hljs-comment">// Forward to an ADL/cute free function for these types</span>
+    <span class="hljs-keyword">using</span> cute::fma;
+    <span class="hljs-built_in">fma</span>(d, a, b, c);
+  }
+};
+</code></pre>
+<p><strong>右下角图示</strong>：<code>UniversalFMA&lt;double&gt;</code> 的 $1 \times 1 \times 1$ 布局图，A（$1 \times 1$）、B（$1 \times 1$）、C（$1 \times 1$）均仅含单个蓝色方格 <code>T0 V0</code>。</p>
+<p><strong>左下角重要提示（NOTE）</strong>：这些布局将<strong>线程/值编号</strong>（定义域）映射到 <strong>MNK 逻辑坐标</strong>；在日常思维和画图时，我们通常看的是它们的逆映射 <code>inverse() : MNK -&gt; thr, val</code>。</p>
+<hr>
+<h3 id="slide-60-simd-mma-atompascal-sm61-打包-int8-点积-sm61dp4a">Slide 60 · SIMD MMA Atom：Pascal SM61 打包 INT8 点积 <code>SM61_DP4A</code></h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-60.jpg" alt="Slide 60：SIMD MMA Atom：SM61_DP4A" loading="lazy" /><figcaption>Slide 60：SIMD MMA Atom：SM61_DP4A</figcaption></figure>
+<p><strong>主标题</strong>：SIMD MMA 原子 — SM61 打包 int8 FMA（SIMD MMA Atoms – SM61 packed int8 FMA）</p>
+<p><strong>左侧：<code>MMA_Traits&lt;SM61_DP4A&gt;</code> 逻辑元素与布局定义</strong></p>
+<pre><code class="hljs language-cpp"><span class="hljs-keyword">template</span> &lt;&gt;
+<span class="hljs-keyword">struct</span> <span class="hljs-title class_">MMA_Traits</span>&lt;SM61_DP4A&gt;
+{
+  <span class="hljs-keyword">using</span> ElementDVal = <span class="hljs-type">int32_t</span>;
+  <span class="hljs-keyword">using</span> ElementAVal = <span class="hljs-type">int8_t</span>;
+  <span class="hljs-keyword">using</span> ElementBVal = <span class="hljs-type">int8_t</span>;
+  <span class="hljs-keyword">using</span> ElementCVal = <span class="hljs-type">int32_t</span>;
+
+  <span class="hljs-keyword">using</span> ThrID   = Layout&lt;Shape&lt;_1&gt;&gt;;
+  <span class="hljs-keyword">using</span> ALayout = Layout&lt;Shape&lt;_1, _4&gt;&gt;;
+  <span class="hljs-keyword">using</span> BLayout = Layout&lt;Shape&lt;_1, _4&gt;&gt;;
+  <span class="hljs-keyword">using</span> CLayout = Layout&lt;Shape&lt;_1, _1&gt;&gt;;
+};
+</code></pre>
+<p><strong>右侧：<code>struct SM61_DP4A</code> 架构寄存器视图与内联 PTX</strong></p>
+<pre><code class="hljs language-cpp"><span class="hljs-keyword">struct</span> <span class="hljs-title class_">SM61_DP4A</span>
+{
+  <span class="hljs-keyword">using</span> DRegisters = <span class="hljs-type">int32_t</span>[<span class="hljs-number">1</span>];
+  <span class="hljs-keyword">using</span> ARegisters = <span class="hljs-type">uint32_t</span>[<span class="hljs-number">1</span>];
+  <span class="hljs-keyword">using</span> BRegisters = <span class="hljs-type">uint32_t</span>[<span class="hljs-number">1</span>];
+  <span class="hljs-keyword">using</span> CRegisters = <span class="hljs-type">int32_t</span>[<span class="hljs-number">1</span>];
+
+  <span class="hljs-comment">// Arch register view</span>
+  <span class="hljs-function">CUTE_HOST_DEVICE <span class="hljs-type">static</span> <span class="hljs-type">void</span>
+  <span class="hljs-title">fma</span><span class="hljs-params">(<span class="hljs-type">int32_t</span>       &amp; d,
+      <span class="hljs-type">uint32_t</span> <span class="hljs-type">const</span>&amp; a,
+      <span class="hljs-type">uint32_t</span> <span class="hljs-type">const</span>&amp; b,
+      <span class="hljs-type">int32_t</span>  <span class="hljs-type">const</span>&amp; c)</span> </span>{
+    <span class="hljs-function"><span class="hljs-keyword">asm</span> <span class="hljs-title">volatile</span><span class="hljs-params">(<span class="hljs-string">&quot;dp4a.s32.s32 %0, %1, %2, %3;&quot;</span>
+                 : <span class="hljs-string">&quot;=r&quot;</span>(d)
+                 : <span class="hljs-string">&quot;r&quot;</span>(a), <span class="hljs-string">&quot;r&quot;</span>(b), <span class="hljs-string">&quot;r&quot;</span>(c))</span></span>;
+  }
+};
+</code></pre>
+<p><strong>右下角图示</strong>：<code>SM61_DP4A</code> 执行 $M=1, N=1, K=4$ 的单线程 4 路 INT8 点积累加——A 为 $1 \times 4$ 行向量（<code>T0 V0..V3</code>），B 为 $4 \times 1$ 列向量（<code>T0 V0..V3</code>），C 为 $1 \times 1$ 标量累加器（<code>T0 V0</code>）。</p>
+<p><strong>左下角注释</strong>：请注意<strong>硬件架构寄存器接口</strong>（<code>ARegisters = uint32_t[1]</code>，单个 32 位寄存器打包 4 字节）与<strong>逻辑元素类型</strong>（<code>ElementAVal = int8_t</code>，4 个逻辑值）之间的区分。</p>
+<hr>
+<h3 id="slide-61-volta-fp16-884-mmasm708x8x4f32f16f16f32nt">Slide 61 · Volta FP16 8×8×4 MMA：<code>SM70_8x8x4_F32F16F16F32_NT</code></h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-61.jpg" alt="Slide 61：Volta FP16 8×8×4 MMA 布局与 Traits" loading="lazy" /><figcaption>Slide 61：Volta FP16 8×8×4 MMA 布局与 Traits</figcaption></figure>
+<p><strong>主标题</strong>：Volta FP16 8x8x4 MMA</p>
+<p><strong>左侧 <code>MMA_Traits</code> 代码</strong>：</p>
 <pre><code class="hljs language-cpp"><span class="hljs-keyword">template</span> &lt;&gt;
 <span class="hljs-keyword">struct</span> <span class="hljs-title class_">MMA_Traits</span>&lt;SM70_8x8x4_F32F16F16F32_NT&gt;
 {
-    <span class="hljs-keyword">using</span> ElementDVal = <span class="hljs-type">float</span>;
-    <span class="hljs-keyword">using</span> ElementAVal = <span class="hljs-type">half_t</span>;
-    <span class="hljs-keyword">using</span> ElementBVal = <span class="hljs-type">half_t</span>;
-    <span class="hljs-keyword">using</span> ElementCVal = <span class="hljs-type">float</span>;
+  <span class="hljs-keyword">using</span> ElementDVal = <span class="hljs-type">float</span>;
+  <span class="hljs-keyword">using</span> ElementAVal = <span class="hljs-type">half_t</span>;
+  <span class="hljs-keyword">using</span> ElementBVal = <span class="hljs-type">half_t</span>;
+  <span class="hljs-keyword">using</span> ElementCVal = <span class="hljs-type">float</span>;
 
-    <span class="hljs-keyword">using</span> Shape_MNK = Shape&lt;_8, _8, _4&gt;;
-    <span class="hljs-keyword">using</span> ThrID     = Layout&lt;Shape &lt;_4,  _2&gt;,
-                             Stride&lt;_1, _16&gt;&gt;;
-    <span class="hljs-comment">// (T8, V4) -&gt; (M8, K4)</span>
-    <span class="hljs-keyword">using</span> ALayout   = Layout&lt;Shape &lt;Shape &lt;_4, _2&gt;, _4&gt;,
-                             Stride&lt;Stride&lt;_8, _4&gt;, _1&gt;&gt;;
-    <span class="hljs-comment">// (T8, V4) -&gt; (N8, K4)   (注：原幻灯片此处印刷笔误重复写作 ALayout)</span>
-    <span class="hljs-keyword">using</span> BLayout   = Layout&lt;Shape &lt;Shape &lt;_4, _2&gt;, _4&gt;,
-                             Stride&lt;Stride&lt;_8, _4&gt;, _1&gt;&gt;;
-    <span class="hljs-comment">// (T8, V8) -&gt; (M8, N8)</span>
-    <span class="hljs-keyword">using</span> CLayout   = Layout&lt;Shape &lt;Shape &lt;_2,  _2, _2&gt;, Shape &lt;_2, _2,  _2&gt;&gt;,
-                             Stride&lt;Stride&lt;_1, _16, _4&gt;, Stride&lt;_8, _2, _32&gt;&gt;&gt;;
+  <span class="hljs-keyword">using</span> Shape_MNK = Shape&lt;_8, _8, _4&gt;;
+
+  <span class="hljs-keyword">using</span> ThrID = Layout&lt;Shape &lt;_4,  _2&gt;,
+                       Stride&lt;_1, _16&gt;&gt;;
+
+  <span class="hljs-comment">// (T8,V4) -&gt; (M8,K4)</span>
+  <span class="hljs-keyword">using</span> ALayout = Layout&lt;Shape &lt;Shape &lt;_4, _2&gt;, _4&gt;,
+                         Stride&lt;Stride&lt;_8, _4&gt;, _1&gt;&gt;;
+
+  <span class="hljs-comment">// (T8,V4) -&gt; (N8,K4)</span>
+  <span class="hljs-keyword">using</span> ALayout = Layout&lt;Shape &lt;Shape &lt;_4, _2&gt;, _4&gt;,
+                         Stride&lt;Stride&lt;_8, _4&gt;, _1&gt;&gt;;
+
+  <span class="hljs-comment">// (T8,V8) -&gt; (M8,N8)</span>
+  <span class="hljs-keyword">using</span> CLayout = Layout&lt;Shape &lt;Shape &lt;_2,  _2, _2&gt;, Shape &lt;_2, _2,  _2&gt;&gt;,
+                         Stride&lt;Stride&lt;_1, _16, _4&gt;, Stride&lt;_8, _2, _32&gt;&gt;&gt;;
 };
 </code></pre>
-<p><strong>2. Ampere FP64 $8\times 8\times 4$ MMA（Slide 62：<code>SM80_8x8x4_F64F64F64F64_TN</code>）</strong>：
-Warp 级 32 线程协作，每线程持有 1 个 A 元素、1 个 B 元素与 2 个 C 元素：</p>
+<blockquote>
+<p>校注：原幻灯片中第 2 个 <code>ALayout</code> 为排版笔误，实际应为 <code>using BLayout = ...;</code>（上方注释已标明 <code>(T8,V4) -&gt; (N8,K4)</code>）。</p>
+</blockquote>
+<p><strong>右侧 <code>SM70_8x8x4_F32F16F16F32_NT</code> 线程-值分布图解析</strong>：</p>
+<ul>
+<li>协作线程集合由 <code>ThrID = (_4, _2) : (_1, _16)</code> 确定，共 <strong>8 条线程</strong>（Quadpair：<code>T0, T1, T2, T3</code> 与 <code>T16, T17, T18, T19</code>），图中按颜色分为蓝（T0/T16）、绿（T1/T17）、黄（T2/T18）、红（T3/T19）；</li>
+<li><strong>A（$8 \times 4$）</strong>：每列对应同一对线程（如第 0 列前 4 行为 <code>T0 V0..V3</code>，后 4 行为 <code>T16 V0..V3</code>）；</li>
+<li><strong>B（$4 \times 8$，即 $K \times N$ 视图）</strong>：每行对应同一对线程（如第 0 行前 4 列为 <code>T0 V0..V3</code>，后 4 列为 <code>T16 V0..V3</code>）；</li>
+<li><strong>C（$8 \times 8$）</strong>：每条线程持有 8 个 FP32 累加器（<code>V0..V7</code>），按交错 $2 \times 2$ 象限排布在 $8 \times 8$ 输出块中。</li>
+</ul>
+<hr>
+<h3 id="slide-62-ampere-fp64-884-mmasm808x8x4f64f64f64f64tn">Slide 62 · Ampere FP64 8×8×4 MMA：<code>SM80_8x8x4_F64F64F64F64_TN</code></h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-62.jpg" alt="Slide 62：Ampere FP64 8×8×4 MMA 布局与 Traits" loading="lazy" /><figcaption>Slide 62：Ampere FP64 8×8×4 MMA 布局与 Traits</figcaption></figure>
+<p><strong>主标题</strong>：Ampere FP64 MMA</p>
+<p><strong>左侧 <code>MMA_Traits</code> 代码</strong>：</p>
 <pre><code class="hljs language-cpp"><span class="hljs-keyword">template</span> &lt;&gt;
 <span class="hljs-keyword">struct</span> <span class="hljs-title class_">MMA_Traits</span>&lt;SM80_8x8x4_F64F64F64F64_TN&gt;
 {
-    <span class="hljs-keyword">using</span> ElementDVal = <span class="hljs-type">double</span>;
-    <span class="hljs-keyword">using</span> ElementAVal = <span class="hljs-type">double</span>;
-    <span class="hljs-keyword">using</span> ElementBVal = <span class="hljs-type">double</span>;
-    <span class="hljs-keyword">using</span> ElementCVal = <span class="hljs-type">double</span>;
+  <span class="hljs-keyword">using</span> ElementDVal = <span class="hljs-type">double</span>;
+  <span class="hljs-keyword">using</span> ElementAVal = <span class="hljs-type">double</span>;
+  <span class="hljs-keyword">using</span> ElementBVal = <span class="hljs-type">double</span>;
+  <span class="hljs-keyword">using</span> ElementCVal = <span class="hljs-type">double</span>;
 
-    <span class="hljs-keyword">using</span> Shape_MNK = Shape&lt;_8, _8, _4&gt;;
-    <span class="hljs-keyword">using</span> ThrID     = Layout&lt;_32&gt;;
-    <span class="hljs-comment">// (T32, V1) -&gt; (M8, K4)</span>
-    <span class="hljs-keyword">using</span> ALayout   = Layout&lt;Shape &lt;Shape &lt;_4, _8&gt;, _1&gt;,
-                             Stride&lt;Stride&lt;_8, _1&gt;, _0&gt;&gt;;
-    <span class="hljs-comment">// (T32, V1) -&gt; (N8, K4)</span>
-    <span class="hljs-keyword">using</span> BLayout   = Layout&lt;Shape &lt;Shape &lt;_4, _8&gt;, _1&gt;,
-                             Stride&lt;Stride&lt;_8, _1&gt;, _0&gt;&gt;;
-    <span class="hljs-comment">// (T32, V2) -&gt; (M8, N8)</span>
-    <span class="hljs-keyword">using</span> CLayout   = Layout&lt;Shape &lt;Shape &lt; _4, _8&gt;, _2&gt;,
-                             Stride&lt;Stride&lt;_16, _1&gt;, _8&gt;&gt;;
+  <span class="hljs-keyword">using</span> Shape_MNK = Shape&lt;_8, _8, _4&gt;;
+
+  <span class="hljs-keyword">using</span> ThrID = Layout&lt;_32&gt;;
+
+  <span class="hljs-comment">// (T32,V1) -&gt; (M8,K4)</span>
+  <span class="hljs-keyword">using</span> ALayout = Layout&lt;Shape &lt;Shape &lt; _4, _8&gt;, _1&gt;,
+                         Stride&lt;Stride&lt; _8, _1&gt;, _0&gt;&gt;;
+
+  <span class="hljs-comment">// (T32,V1) -&gt; (N8,K4)</span>
+  <span class="hljs-keyword">using</span> BLayout = Layout&lt;Shape &lt;Shape &lt; _4, _8&gt;, _1&gt;,
+                         Stride&lt;Stride&lt; _8, _1&gt;, _0&gt;&gt;;
+
+  <span class="hljs-comment">// (T32,V2) -&gt; (M8,N8)</span>
+  <span class="hljs-keyword">using</span> CLayout = Layout&lt;Shape &lt;Shape &lt; _4, _8&gt;, _2&gt;,
+                         Stride&lt;Stride&lt;_16, _1&gt;, _8&gt;&gt;;
 };
 </code></pre>
-<p><strong>3. Turing/Ampere FP16 $16\times 8\times 8$ MMA（Slide 63：<code>SM80_16x8x8_F32F16F16F32_TN</code>）</strong>：
-Warp 级 32 线程完成 $16\times 8\times 8$ 乘加，每线程持有 <code>(T32, V4) -&gt; (M16, K8)</code> 的 A、<code>(T32, V2) -&gt; (N8, K8)</code> 的 B 与 <code>(T32, V4) -&gt; (M16, N8)</code> 的 C（注：Slide 63 幻灯片正文中模板体复制了上页 FP64 布局代码，而注释标明了真实逻辑维度；在 CUTLASS 源码中 <code>ALayout</code> 为 <code>((_4,_8),(_2,_2)):((_32,_1),(_16,_8))</code>，<code>BLayout</code> 为 <code>((_4,_8),_2):((_16,_1),_8)</code>，<code>CLayout</code> 为 <code>((_4,_8),(_2,_2)):((_32,_1),(_16,_8))</code>）。</p>
-<p><strong>4. Hopper FP16 Warpgroup MMA（Slide 64：<code>SM90_64x16x16_F32F16F16_SS</code>）</strong>：
-Hopper WGMMA 将协作粒度提升至 <strong>128 线程（Warpgroup = 4 Warps）</strong>，且 <code>SS</code> 模式表示操作数 A 与 B 直接从 <strong>Shared Memory 描述符（<code>GMMA::smem_desc</code>）</strong> 馈入，无需先加载进寄存器，仅累加器 C 驻留在 128 个线程的寄存器文件中：</p>
+<p><strong>右侧 <code>SM80_8x8x4_F64F64F64F64_TN</code> 线程-值分布图解析</strong>：</p>
+<ul>
+<li>由整个 Warp 的 <strong>32 条线程</strong>（<code>T0..T31</code>）协作执行；</li>
+<li><strong>A（$8 \times 4$）</strong>：每行 4 条连续线程（第 0 行为 <code>T0..T3</code>，第 1 行为 <code>T4..T7</code>，……，第 7 行为 <code>T28..T31</code>），每线程持有 1 个 <code>double</code>（<code>V0</code>）；</li>
+<li><strong>B（$4 \times 8$，$K \times N$ 视图）</strong>：每列 4 条连续线程（第 0 列为 <code>T0..T3</code>，第 1 列为 <code>T4..T7</code>，……，第 7 列为 <code>T28..T31</code>），每线程持有 1 个 <code>double</code>（<code>V0</code>）；</li>
+<li><strong>C（$8 \times 8$）</strong>：每行 4 条线程各持相邻 2 个元素（<code>V0, V1</code>），例如第 0 行为 <code>T0 V0, T0 V1, T1 V0, T1 V1, T2 V0, T2 V1, T3 V0, T3 V1</code>。</li>
+</ul>
+<hr>
+<h3 id="slide-63-ampere-turing-fp16-1688-mmasm8016x8x8f32f16f16f32tn">Slide 63 · Ampere / Turing FP16 16×8×8 MMA：<code>SM80_16x8x8_F32F16F16F32_TN</code></h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-63.jpg" alt="Slide 63：Ampere/Turing FP16 16×8×8 MMA 布局与 Traits" loading="lazy" /><figcaption>Slide 63：Ampere/Turing FP16 16×8×8 MMA 布局与 Traits</figcaption></figure>
+<p><strong>主标题</strong>：Ampere/Turing FP16 MMA</p>
+<p><strong>左侧幻灯片代码</strong>：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-keyword">template</span> &lt;&gt;
+<span class="hljs-keyword">struct</span> <span class="hljs-title class_">MMA_Traits</span>&lt;SM80_16x8x8_F32F16F16F32_TN&gt;
+{
+  <span class="hljs-keyword">using</span> ElementDVal = <span class="hljs-type">float</span>;
+  <span class="hljs-keyword">using</span> ElementAVal = <span class="hljs-type">half_t</span>;
+  <span class="hljs-keyword">using</span> ElementBVal = <span class="hljs-type">half_t</span>;
+  <span class="hljs-keyword">using</span> ElementCVal = <span class="hljs-type">float</span>;
+
+  <span class="hljs-keyword">using</span> Shape_MNK = Shape&lt;_16, _8, _8&gt;;
+
+  <span class="hljs-keyword">using</span> ThrID = Layout&lt;_32&gt;;
+
+  <span class="hljs-comment">// (T32,V4) -&gt; (M16,K8)</span>
+  <span class="hljs-keyword">using</span> ALayout = Layout&lt;Shape &lt;Shape &lt; _4, _8&gt;, _1&gt;,
+                         Stride&lt;Stride&lt; _8, _1&gt;, _0&gt;&gt;;
+
+  <span class="hljs-comment">// (T32,V2) -&gt; (N8,K8)</span>
+  <span class="hljs-keyword">using</span> BLayout = Layout&lt;Shape &lt;Shape &lt; _4, _8&gt;, _1&gt;,
+                         Stride&lt;Stride&lt; _8, _1&gt;, _0&gt;&gt;;
+
+  <span class="hljs-comment">// (T32,V4) -&gt; (M16,N8)</span>
+  <span class="hljs-keyword">using</span> CLayout = Layout&lt;Shape &lt;Shape &lt; _4, _8&gt;, _2&gt;,
+                         Stride&lt;Stride&lt;_16, _1&gt;, _8&gt;&gt;;
+};
+</code></pre>
+<blockquote>
+<p>校注：原幻灯片中 <code>ALayout / BLayout / CLayout</code> 的模板体误保留了上一页 FP64 8×8×4 的步长文本，但上方注释与右侧 <code>SM80_16x8x8_F32F16F16F32_TN</code> 矢量分布图展示了真实的 $16 \times 8 \times 8$ 排布（CUTLASS 真实源码中 <code>ALayout</code> 为 <code>((_4,_8),(_2,_2)):((_32,_1),(_16,_8))</code>，<code>BLayout</code> 为 <code>((_4,_8),_2):((_16,_1),_8)</code>，<code>CLayout</code> 为 <code>((_4,_8),(_2,_2)):((_32,_1),(_16,_8))</code>）。</p>
+</blockquote>
+<p><strong>右侧 <code>SM80_16x8x8_F32F16F16F32_TN</code> 线程-值分布图解析</strong>：</p>
+<ul>
+<li>32 条线程（<code>T0..T31</code>）协作执行 $16 \times 8 \times 8$ 乘加；</li>
+<li><strong>A（$16 \times 8$）</strong>：每线程持有 4 个 <code>half_t</code>（<code>V0..V3</code>），上半 $8 \times 8$ 为每线程沿 K 连续的 <code>V0, V1</code>，下半 $8 \times 8$（行 <code>8..15</code>）为同一线程的 <code>V2, V3</code>；</li>
+<li><strong>B（$8 \times 8$，$K \times N$ 视图）</strong>：每线程持有 2 个 <code>half_t</code>（沿 K 方向连续的 <code>V0, V1</code>）；</li>
+<li><strong>C（$16 \times 8$）</strong>：每线程持有 4 个 <code>float</code>（上半 $8 \times 8$ 为沿 N 连续的 <code>V0, V1</code>，下半 $8 \times 8$ 为 <code>V2, V3</code>）。</li>
+</ul>
+<hr>
+<h3 id="slide-64-hopper-fp16-warpgroup-mmasm9064x16x16f32f16f16ss">Slide 64 · Hopper FP16 Warpgroup MMA：<code>SM90_64x16x16_F32F16F16_SS</code></h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-64.jpg" alt="Slide 64：Hopper FP16 Warpgroup SS MMA 布局与 Traits" loading="lazy" /><figcaption>Slide 64：Hopper FP16 Warpgroup SS MMA 布局与 Traits</figcaption></figure>
+<p><strong>主标题</strong>：Hopper FP16 SS MMA</p>
+<p><strong>左侧 <code>MMA_Traits</code> 代码</strong>：</p>
 <pre><code class="hljs language-cpp"><span class="hljs-keyword">template</span> &lt;GMMA::Major tnspA, GMMA::Major tnspB&gt;
 <span class="hljs-keyword">struct</span> <span class="hljs-title class_">MMA_Traits</span>&lt;SM90_64x16x16_F32F16F16_SS&lt;tnspA, tnspB&gt;&gt;
 {
-    <span class="hljs-keyword">using</span> ElementDVal = <span class="hljs-type">float</span>;
-    <span class="hljs-keyword">using</span> ElementAVal = <span class="hljs-type">half_t</span>;
-    <span class="hljs-keyword">using</span> ElementBVal = <span class="hljs-type">half_t</span>;
-    <span class="hljs-keyword">using</span> ElementCVal = <span class="hljs-type">float</span>;
+  <span class="hljs-keyword">using</span> ElementDVal = <span class="hljs-type">float</span>;
+  <span class="hljs-keyword">using</span> ElementAVal = <span class="hljs-type">half_t</span>;
+  <span class="hljs-keyword">using</span> ElementBVal = <span class="hljs-type">half_t</span>;
+  <span class="hljs-keyword">using</span> ElementCVal = <span class="hljs-type">float</span>;
 
-    <span class="hljs-keyword">using</span> ElementAFrg = GMMA::smem_desc&lt;tnspA&gt;;
-    <span class="hljs-keyword">using</span> ElementBFrg = GMMA::smem_desc&lt;tnspB&gt;;
+  <span class="hljs-keyword">using</span> ElementAFrg = GMMA::smem_desc&lt;tnspA&gt;;
+  <span class="hljs-keyword">using</span> ElementBFrg = GMMA::smem_desc&lt;tnspB&gt;;
 
-    <span class="hljs-keyword">using</span> Shape_MNK = Shape&lt;_64, _16, _16&gt;;
-    <span class="hljs-keyword">using</span> ThrID     = Layout&lt;_128&gt;;
-    <span class="hljs-keyword">using</span> ALayout   = GMMA::ABLayout&lt;<span class="hljs-number">64</span>, <span class="hljs-number">16</span>&gt;;
-    <span class="hljs-keyword">using</span> BLayout   = GMMA::ABLayout&lt;<span class="hljs-number">16</span>, <span class="hljs-number">16</span>&gt;;
-    <span class="hljs-keyword">using</span> CLayout   = Layout&lt;Shape &lt;Shape &lt;  _4, _8,  _4&gt;, Shape &lt; _2, _2,   _2&gt;&gt;,
-                             Stride&lt;Stride&lt;_128, _1, _16&gt;, Stride&lt;_64, _8, _512&gt;&gt;&gt;;
+  <span class="hljs-keyword">using</span> Shape_MNK = Shape&lt;_64, _16, _16&gt;;
+
+  <span class="hljs-keyword">using</span> ThrID = Layout&lt;_128&gt;;
+
+  <span class="hljs-keyword">using</span> ALayout = GMMA::ABLayout&lt;<span class="hljs-number">64</span>, <span class="hljs-number">16</span>&gt;;
+  <span class="hljs-keyword">using</span> BLayout = GMMA::ABLayout&lt;<span class="hljs-number">16</span>, <span class="hljs-number">16</span>&gt;;
+  <span class="hljs-keyword">using</span> CLayout = Layout&lt;Shape &lt;Shape &lt;  _4, _8,  _4&gt;, Shape &lt; _2, _2,   _2&gt;&gt;,
+                         Stride&lt;Stride&lt;_128, _1, _16&gt;, Stride&lt;_64, _8, _512&gt;&gt;&gt;;
 };
 </code></pre>
 <blockquote>
-<p>Slide 64 特别注明：工程实践中不会选用如此小的 $N=16$ 指令形状，而是应选取与分块形状匹配的较大 $N$（例如 $N=128$）以最大化共享内存复用率与指令吞吐。</p>
+<p>校注：原幻灯片第 4 行首词印刷为大写 <code>Using</code>，此处按标准 C++ 语法写作 <code>using</code>。</p>
 </blockquote>
-<h3 id="73-四层-mma-抽象栈mmaop-mmatraits-mmaatom-tiledmma-thrmmaslides-6569">7.3 四层 MMA 抽象栈：<code>MMA_Op → MMA_Traits → MMA_Atom → TiledMMA → ThrMMA</code>（Slides 65–69）</h3>
-<p>CuTe 将底层 PTX 矩阵指令逐层封装为 4 个清晰层次：</p>
-<ol>
-<li><strong><code>MMA_Op</code></strong>：原始内联 PTX 指令封装；</li>
-<li><strong><code>MMA_Traits</code></strong>：该 PTX 指令的元数据（数据类型、<code>Shape_MNK</code>、<code>ThrID</code>、<code>ALayout/BLayout/CLayout</code>）；</li>
-<li><strong><code>MMA_Atom</code>（Slide 65）</strong>：提供类型检查调用接口与单指令级寄存器片段（Fragment）生成：<pre><code class="hljs language-cpp">MMA_Atom mma = MMA_Atom&lt;SM90_16x8x4_F64F64F64F64_TN&gt;{};
+<p><strong>右侧 <code>SM90_64x16x16_F32F16F16_SS</code> 布局图解析</strong>：</p>
+<ul>
+<li>协作粒度升级为 <strong>128 条线程（一个 Warpgroup = 4 个 Warp）</strong>；</li>
+<li><code>SS</code> 表示操作数 A 与 B 均直接来自<strong>共享内存描述符</strong>（<code>GMMA::smem_desc</code>），无需先加载到寄存器，因此在右侧图中 A（$64 \times 16$）与 B（$16 \times 16$）呈统一的蓝紫色块（由整个 Warpgroup 共享访问，并非逐线程私有寄存器）；</li>
+<li>累加器 C（$64 \times 16$）仍驻留在 128 条线程的寄存器中，每条线程持有 8 个 FP32 值（<code>(_2, _2, _2)</code>），图中纵向切分为 4 个 16 行 Warp 条带、横向呈现四色线程循环排布。</li>
+</ul>
+<p><strong>左下角工程说明（NOTE）</strong>：在实际工程中，我们不会为指令形状选用如此小的 $N$ 维度（16）——理想情况下，应选择与分块形状匹配的大 $N$ 模式，例如 <code>128</code>。</p>
+<hr>
+<h3 id="slide-65-mmaatom基本构造积木">Slide 65 · <code>MMA_Atom</code>：基本构造积木</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-65.jpg" alt="Slide 65：MMA_Atom 基本构造积木" loading="lazy" /><figcaption>Slide 65：MMA_Atom 基本构造积木</figcaption></figure>
+<p><strong>主标题</strong>：<code>MMA_Atom</code><br>
+<strong>副标题</strong>：基本构造积木（The basic building block）</p>
+<p><strong>左侧架构流</strong>：</p>
+<ul>
+<li><strong><code>MMA_Op</code></strong>（原始 PTX 指令，Raw PTX）+ <strong><code>MMA_Traits</code></strong>（PTX 元信息，PTX meta-info）</li>
+<li>$\Downarrow$ 汇聚构成 <strong><code>MMA_Atom</code></strong>
+<ul>
+<li>带类型检查的调用接口（Checked call interfaces）；</li>
+<li>寄存器片段生成（Fragment generation）。</li>
+</ul>
+</li>
+</ul>
+<p><strong>中间代码示例</strong>：</p>
+<pre><code class="hljs language-cpp">MMA_Atom mma = MMA_Atom&lt;SM90_16x8x4_F64F64F64F64_TN&gt;{};
+
 <span class="hljs-built_in">print_latex</span>(mma);
 </code></pre>
+<p><strong>右侧 <code>print_latex(mma)</code> 矢量图解析</strong>：展示 Hopper 架构 32 线程 FP64 $16 \times 8 \times 4$ 原子指令的寄存器布局——A（$16 \times 4$）中每条线程在行 $r$ 与行 $r+8$ 各持 1 个值（<code>V0, V1</code>）；B（$4 \times 8$）中每条线程持 1 个值（<code>V0</code>）；C（$16 \times 8$）中每条线程在行 $r$ 持相邻 2 个值（<code>V0, V1</code>）、在行 $r+8$ 持相邻 2 个值（<code>V2, V3</code>）。</p>
+<hr>
+<h3 id="slide-66-tiledmma以-22-warp-平铺构造更大矩阵乘">Slide 66 · <code>TiledMMA</code>：以 2×2 Warp 平铺构造更大矩阵乘</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-66.jpg" alt="Slide 66：TiledMMA 以 2×2 Warp 平铺构造更大运算" loading="lazy" /><figcaption>Slide 66：TiledMMA 以 2×2 Warp 平铺构造更大运算</figcaption></figure>
+<p><strong>主标题</strong>：<code>TiledMMA</code><br>
+<strong>副标题</strong>：构造更大规模的运算（Construct larger operations）</p>
+<p><strong>左侧架构流新增一层</strong>：</p>
+<ul>
+<li><code>MMA_Op</code>（Raw PTX）+ <code>MMA_Traits</code>（PTX meta-info）$\to$ <code>MMA_Atom</code>（Checked call interfaces, Fragment generation）$\to$ <strong><code>TiledMMA</code></strong>
+<ul>
+<li><code>MMA_Atom</code> 的布局（Layout of <code>MMA_Atoms</code>）；</li>
+<li>分区工具集（Partition utilities）。</li>
+</ul>
 </li>
-<li><strong><code>TiledMMA</code>（Slides 66–67）</strong>：通过 <code>Layout of MMA_Atoms</code> 将单个原子在多 Warp / 多值维度上平铺放大，并支持可选的置换布局（Permutation Tile）来优化寄存器或共享内存排布：<pre><code class="hljs language-cpp"><span class="hljs-comment">// 在 M、N 方向以 2x2 个 Warp 复制平铺 MMA_Atom</span>
-TiledMMA mma = <span class="hljs-built_in">make_tiled_mma</span>(SM90_16x8x4_F64F64F64F64_TN{},
-                              Layout&lt;Shape&lt;_2, _2&gt;&gt;{});
+</ul>
+<p><strong>底部代码示例</strong>：</p>
+<pre><code class="hljs language-cpp">Tiled_MMA mma = <span class="hljs-built_in">make_tiled_mma</span>(SM90_16x8x4_F64F64F64F64_TN{},
+                               Layout&lt;Shape&lt;_2, _2&gt;&gt;{}); <span class="hljs-comment">// 2x2 warps</span>
 
-<span class="hljs-comment">// 进一步在 M 方向施加置换布局 Tile&lt;Layout&lt;_8, _2&gt;&gt;{}（重排线程覆盖的行顺序）</span>
-TiledMMA mma_perm = <span class="hljs-built_in">make_tiled_mma</span>(SM90_16x8x4_F64F64F64F64_TN{},
-                                   Layout&lt;Shape&lt;_2, _2&gt;&gt;{},
-                                   Tile&lt;Layout&lt;_8, _2&gt;&gt;{});
+<span class="hljs-built_in">print_latex</span>(mma);
 </code></pre>
+<p><strong>右侧 <code>print_latex(mma)</code> 矢量图解析</strong>：将 $16 \times 8 \times 4$ 原子按 <code>2×2</code> 个 Warp（共 4 个 Warp = 128 条线程 <code>T0..T127</code>）在 M、N 方向平铺，整体 MMA 形状扩大至 <strong>$32 \times 16 \times 4$</strong>：</p>
+<ul>
+<li><strong>A（$32 \times 4$）</strong>：沿 M 方向堆叠 2 个 Warp（上半 16 行由 <code>T0..T31</code> 负责，下半 16 行由 <code>T32..T63</code> 负责；N 方向的另一组 2 个 Warp 复用相同的 A 数据）；</li>
+<li><strong>B（$4 \times 16$）</strong>：沿 N 方向并排 2 个 Warp（左 8 列由 <code>T0..T31</code>，右 8 列由 <code>T64..T95</code>；M 方向的另一组 Warp 复用相同的 B 数据）；</li>
+<li><strong>C（$32 \times 16$）</strong>：划分为 $2 \times 2$ 四个 $16 \times 8$ 象限，分别由 4 个 Warp 独立累加。</li>
+</ul>
+<hr>
+<h3 id="slide-67-tiledmma-进阶施加-m-维置换优化行局部性">Slide 67 · <code>TiledMMA</code> 进阶：施加 M 维置换优化行局部性</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-67.jpg" alt="Slide 67：TiledMMA 进阶：对 M 维施加置换布局" loading="lazy" /><figcaption>Slide 67：TiledMMA 进阶：对 M 维施加置换布局</figcaption></figure>
+<p><strong>主标题</strong>：<code>TiledMMA</code><br>
+<strong>副标题</strong>：构造更大规模的运算（Construct larger operations）</p>
+<p><strong>左侧架构流</strong>：保持 <code>MMA_Op</code> + <code>MMA_Traits</code> $\to$ <code>MMA_Atom</code> $\to$ <code>TiledMMA</code>。</p>
+<p><strong>底部代码示例（新增第 3 个置换参数 <code>Permute M</code>）</strong>：</p>
+<pre><code class="hljs language-cpp">Tiled_MMA mma = <span class="hljs-built_in">make_tiled_mma</span>(SM90_16x8x4_F64F64F64F64_TN{},
+                               Layout&lt;Shape&lt;_2, _2&gt;&gt;{},  <span class="hljs-comment">// 2x2 warps</span>
+                               Tile&lt;Layout&lt;_8, _2&gt;&gt;{});  <span class="hljs-comment">// Permute M</span>
+
+<span class="hljs-built_in">print_latex</span>(mma);
+</code></pre>
+<p><strong>右侧 <code>print_latex(mma)</code> 矢量图变化解析</strong>：对比 Slide 66，在 M 维度施加置换 <code>Tile&lt;Layout&lt;_8, _2&gt;&gt;{}</code> 后，原本相隔 8 行的同一线程元素被重排为<strong>相邻行</strong>——例如线程 <code>T0</code> 在 A 中的 <code>V0</code> 与 <code>V1</code> 从原先的第 0 行和第 8 行变为紧邻的第 0 行和第 1 行，在 C 中的 <code>V0, V1</code> 与 <code>V2, V3</code> 同样从第 0 行和第 8 行变为第 0 行和第 1 行；<code>T4</code> 紧随其后占据第 2、3 行，依此类推。这种置换使单线程访问的行片段变得连续紧凑，便于向量化读写并减少指令发射开销。</p>
+<hr>
+<h3 id="slide-68-thrmma获取单线程的分区切片视角">Slide 68 · <code>ThrMMA</code>：获取单线程的分区切片视角</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-68.jpg" alt="Slide 68：ThrMMA 获取单线程分区切片视角" loading="lazy" /><figcaption>Slide 68：ThrMMA 获取单线程分区切片视角</figcaption></figure>
+<p><strong>主标题</strong>：<code>ThrMMA</code><br>
+<strong>副标题</strong>：单个线程视角的分区（A thread's view of the partition）</p>
+<p><strong>左侧完整四层架构流</strong>：</p>
+<ul>
+<li><code>MMA_Op</code>（Raw PTX）+ <code>MMA_Traits</code>（PTX meta-info）</li>
+<li>$\to$ <code>MMA_Atom</code>（Checked call interfaces, Fragment generation）</li>
+<li>$\to$ <code>TiledMMA</code>（Layout of <code>MMA_Atoms</code>, Partition utilities）</li>
+<li>$\to$ <strong><code>ThrMMA</code></strong>
+<ul>
+<li><code>TiledMMA</code> 的单线程切片（Thread slice of a <code>TiledMMA</code>）；</li>
+<li>分区 + 切片工具集（Partition+Slicing utilities）。</li>
+</ul>
 </li>
-<li><strong><code>ThrMMA</code> 与完整内核循环（Slides 68–69）</strong>：通过 <code>mma.get_slice(threadIdx.x)</code> 获取当前线程的视角，一次性完成分区（<code>partition_A/B/C</code>）、寄存器片段分配（<code>make_fragment_A/B/C</code>）、拷贝与 MMA 主循环：</li>
-</ol>
-<pre><code class="hljs language-cpp">Tensor sA = <span class="hljs-built_in">make_tensor</span>(ptrA, Shape&lt;_64, _16&gt;{}); <span class="hljs-comment">// (64, 16)</span>
-Tensor sB = <span class="hljs-built_in">make_tensor</span>(ptrB, Shape&lt;_32, _16&gt;{}); <span class="hljs-comment">// (32, 16)</span>
-Tensor gC = <span class="hljs-built_in">make_tensor</span>(ptrC, Shape&lt;_64, _32&gt;{}); <span class="hljs-comment">// (64, 32)</span>
+</ul>
+<p><strong>中间代码示例</strong>：</p>
+<pre><code class="hljs language-cpp">ThrMMA thr_mma = tiled_mma.<span class="hljs-built_in">get_slice</span>(threadIdx.x);
+</code></pre>
+<p><strong>右侧矢量图解析</strong>：在 $32 \times 16 \times 4$ 的 <code>TiledMMA</code> 全局网格中，其余 127 条线程全部灰化，仅用蓝紫色高亮单个线程 <strong><code>T24</code></strong> 的视角：</p>
+<ul>
+<li>在 <strong>A（$32 \times 4$）</strong> 中：仅占用第 12–13 行第 0 列的 2 个单元格（<code>T24 V0</code>, <code>T24 V1</code>）；</li>
+<li>在 <strong>B（$4 \times 16$）</strong> 中：仅占用第 0 行第 6 列的 1 个单元格（<code>T24 V0</code>）；</li>
+<li>在 <strong>C（$32 \times 16$）</strong> 中：仅占用第 12–13 行第 0–1 列的 4 个单元格（<code>T24 V0, V1, V2, V3</code>）。</li>
+</ul>
+<hr>
+<h3 id="slide-69-thrmma-实战完整分区寄存器片段与主循环代码">Slide 69 · <code>ThrMMA</code> 实战：完整分区、寄存器片段与主循环代码</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-057/slide-69.jpg" alt="Slide 69：ThrMMA 完整分区、寄存器片段分配与主循环代码" loading="lazy" /><figcaption>Slide 69：ThrMMA 完整分区、寄存器片段分配与主循环代码</figcaption></figure>
+<p><strong>主标题</strong>：<code>ThrMMA</code><br>
+<strong>副标题</strong>：单个线程视角的分区（A thread's view of the partition）</p>
+<p><strong>左侧架构流与右侧图示</strong>：与 Slide 68 一致，展示完整四层抽象栈及线程 <code>T24</code> 在 A、B、C 中的局部视图。</p>
+<p><strong>中间完整内核执行代码（原幻灯片全文）</strong>：</p>
+<pre><code class="hljs language-cpp">Tensor sA = <span class="hljs-built_in">make_tensor</span>(ptrA, Shape&lt;_64, _16&gt;{})); <span class="hljs-comment">// (64,16)</span>
+Tensor sB = <span class="hljs-built_in">make_tensor</span>(ptrB, Shape&lt;_32, _16&gt;{})); <span class="hljs-comment">// (32,16)</span>
+Tensor gC = <span class="hljs-built_in">make_tensor</span>(ptrC, Shape&lt;_64, _32&gt;{})); <span class="hljs-comment">// (64,32)</span>
 
 ThrMMA thr_mma = mma.<span class="hljs-built_in">get_slice</span>(threadIdx.x);
 
-<span class="hljs-comment">// 1. 按当前线程切分视图：(MMA_Val, MMA_M, MMA_K/N)</span>
-Tensor tCsA = thr_mma.<span class="hljs-built_in">partition_A</span>(sA);            <span class="hljs-comment">// (2, M&#x27;, K&#x27;)</span>
-Tensor tCsB = thr_mma.<span class="hljs-built_in">partition_B</span>(sB);            <span class="hljs-comment">// (1, N&#x27;, K&#x27;)</span>
-Tensor tCgC = thr_mma.<span class="hljs-built_in">partition_C</span>(gC);            <span class="hljs-comment">// (4, M&#x27;, N&#x27;)</span>
+Tensor tCsA = thr_mma.<span class="hljs-built_in">partition_A</span>(sA);             <span class="hljs-comment">// (2,M&#x27;,K&#x27;)</span>
+Tensor tCsB = thr_mma.<span class="hljs-built_in">partition_B</span>(sB);             <span class="hljs-comment">// (1,N&#x27;,K&#x27;)</span>
+Tensor tCgC = thr_mma.<span class="hljs-built_in">partition_C</span>(gC);             <span class="hljs-comment">// (4,M&#x27;,N&#x27;)</span>
 
-<span class="hljs-comment">// 2. 在寄存器文件中分配与指令格式完全匹配的 Fragment</span>
-Tensor tCrA = thr_mma.<span class="hljs-built_in">make_fragment_A</span>(tCsA);      <span class="hljs-comment">// (2, M&#x27;, K&#x27;)</span>
-Tensor tCrB = thr_mma.<span class="hljs-built_in">make_fragment_B</span>(tCsB);      <span class="hljs-comment">// (1, N&#x27;, K&#x27;)</span>
-Tensor tCrC = thr_mma.<span class="hljs-built_in">make_fragment_C</span>(tCgC);      <span class="hljs-comment">// (4, M&#x27;, N&#x27;)</span>
+Tensor tCrA = thr_mma.<span class="hljs-built_in">make_fragment_A</span>(tCsA);       <span class="hljs-comment">// (2,M&#x27;,K&#x27;)</span>
+Tensor tCrB = thr_mma.<span class="hljs-built_in">make_fragment_B</span>(tCsB);       <span class="hljs-comment">// (1,N&#x27;,K&#x27;)</span>
+Tensor tCrC = thr_mma.<span class="hljs-built_in">make_fragment_C</span>(tCgC);       <span class="hljs-comment">// (4,M&#x27;,N&#x27;)</span>
 
-<span class="hljs-comment">// 3. Shared -&gt; Register 拷贝并清零累加器</span>
 <span class="hljs-built_in">copy</span>(tCsA, tCrA);
-<span class="hljs-built_in">copy</span>(tCsB, tCrB); <span class="hljs-comment">// 注：Slide 69 原文此处笔误写作 rCrB</span>
+<span class="hljs-built_in">copy</span>(tCsB, rCrB);
 <span class="hljs-built_in">clear</span>(tCrC);
 
-<span class="hljs-comment">// 4. 逐子块发射硬件 MMA 指令（亦可直接简写为 cute::gemm(mma, tCrA, tCrB, tCrC)）</span>
-<span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> m = <span class="hljs-number">0</span>; m &lt; <span class="hljs-built_in">size</span>&lt;<span class="hljs-number">1</span>&gt;(tCrC); ++m) {
-    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> n = <span class="hljs-number">0</span>; n &lt; <span class="hljs-built_in">size</span>&lt;<span class="hljs-number">2</span>&gt;(tCrC); ++n) {
-        <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> k = <span class="hljs-number">0</span>; k &lt; <span class="hljs-built_in">size</span>&lt;<span class="hljs-number">2</span>&gt;(tCrA); ++k) {
-            mma.<span class="hljs-built_in">call</span>(<span class="hljs-built_in">tCrA</span>(_, m, k), <span class="hljs-built_in">tCrB</span>(_, n, k), <span class="hljs-built_in">tCrC</span>(_, m, n));
-        }
-    }
-}
+<span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> m = <span class="hljs-number">0</span>; m &lt; <span class="hljs-built_in">size</span>&lt;<span class="hljs-number">1</span>&gt;(rC); ++m) {
+  <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> n = <span class="hljs-number">0</span>; n &lt; <span class="hljs-built_in">size</span>&lt;<span class="hljs-number">2</span>&gt;(rC); ++n) {
+    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> k = <span class="hljs-number">0</span>; k &lt; <span class="hljs-built_in">size</span>&lt;<span class="hljs-number">2</span>&gt;(rA); ++k) {
+      mma.<span class="hljs-built_in">call</span>(<span class="hljs-built_in">tCrA</span>(_, m, k), <span class="hljs-built_in">tCrB</span>(_, n, k), <span class="hljs-built_in">tCrC</span>(_, m, n));
+} } }
 
-<span class="hljs-comment">// 5. Register -&gt; Global 写回结果</span>
 <span class="hljs-built_in">copy</span>(tCrC, tCgC);
 </code></pre>
-<hr>
-<h2 id="八配套完整体系分块原语copyatom-tiledcopy-与端到端-cute-gemm">八、配套完整体系：分块原语、<code>Copy_Atom</code> / <code>TiledCopy</code> 与端到端 CuTe GEMM</h2>
 <blockquote>
-<p>注：Slide 3 与 Slide 6 列出了完整的 CuTe 生产级原语栈（<code>zipped_divide</code>、<code>local_tile</code>、<code>TiledCopy</code>、<code>thr_copy.partition_S</code> 等），下面将其与 Slides 68–69 的 <code>ThrMMA</code> 衔接，给出完整的端到端 CuTe GEMM 参考骨架，以便读者直接落地 CUTLASS 3.x / 4.0 内核。</p>
+<p>校注：原幻灯片代码存在几处笔误——前 3 行 <code>make_tensor(...)</code> 末尾多出一个右括号 <code>)</code>；第 16 行 <code>rCrB</code> 应为 <code>tCrB</code>；循环边界中的 <code>rC</code> 与 <code>rA</code> 分别对应前文定义的 <code>tCrC</code> 与 <code>tCrA</code>。此外，三层 <code>mma.call</code> 循环在生产代码中可直接等价调用泛型算法 <code>cute::gemm(mma, tCrA, tCrB, tCrC)</code>。</p>
 </blockquote>
-<h3 id="81-核心分块与划分算子tiling-amp-partitioning-api">8.1 核心分块与划分算子（Tiling &amp; Partitioning API）</h3>
-<div class="table-wrap"><table>
-<thead>
-<tr>
-<th style="text-align:left">原语</th>
-<th style="text-align:left">底层代数构造</th>
-<th style="text-align:left">输出张量模态结构</th>
-<th style="text-align:left">典型用途</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td style="text-align:left"><code>logical_divide(A, Tiler)</code></td>
-<td style="text-align:left">$A \circ (T, T^\perp)$</td>
-<td style="text-align:left"><code>(Tile, Rest)</code>（逐模态保留）</td>
-<td style="text-align:left">基础分块划分</td>
-</tr>
-<tr>
-<td style="text-align:left"><code>zipped_divide(A, Tiler)</code></td>
-<td style="text-align:left"><code>logical_divide</code> 后将 Tile 与 Rest 各自打包</td>
-<td style="text-align:left"><code>((Tile_M, Tile_N), (Rest_M, Rest_N))</code></td>
-<td style="text-align:left">将全部块内维度集中到 mode-0，全部块间索引集中到 mode-1</td>
-</tr>
-<tr>
-<td style="text-align:left"><code>tiled_divide(A, Tiler)</code></td>
-<td style="text-align:left">类似 <code>zipped_divide</code>，但展开 Rest 模态</td>
-<td style="text-align:left"><code>((Tile_M, Tile_N), Rest_M, Rest_N)</code></td>
-<td style="text-align:left">便于按 <code>(blockIdx.x, blockIdx.y)</code> 直接索引</td>
-</tr>
-<tr>
-<td style="text-align:left"><code>local_tile(A, Tiler, Coord)</code></td>
-<td style="text-align:left"><code>zipped_divide(A, Tiler)(_, Coord)</code></td>
-<td style="text-align:left"><code>(bM, bN, ...)</code></td>
-<td style="text-align:left">切出当前 CTA 负责的全局内存分块（如 <code>gA</code>, <code>gB</code>, <code>gC</code>）</td>
-</tr>
-<tr>
-<td style="text-align:left"><code>local_partition(A, Layout, tid)</code></td>
-<td style="text-align:left">将线程布局映射到张量并按 <code>tid</code> 切片</td>
-<td style="text-align:left">当前线程所持元素视图</td>
-<td style="text-align:left">简单的逐线程静态分区</td>
-</tr>
-</tbody>
-</table></div>
-<h3 id="82-copyatom-与-tiledcopy与-tiledmma-完全对称的搬运抽象">8.2 <code>Copy_Atom</code> 与 <code>TiledCopy</code>：与 <code>TiledMMA</code> 完全对称的搬运抽象</h3>
-<p>正如 <code>MMA_Atom</code> 封装一条矩阵乘指令（如 <code>mma.sync</code>），<strong><code>Copy_Atom</code></strong> 封装一条硬件搬运指令（例如 <code>SM80_CP_ASYNC_CACHEALWAYS&lt;uint128_t&gt;</code>、<code>SM75_U32x4_LDSM_N</code> 或 Hopper <code>SM90_TMA_LOAD</code>），并用 <code>Copy_Traits</code> 描述其单次指令的源/目的 TV-Layout。通过 <strong><code>make_tiled_copy</code></strong>，可以将单条指令在线程布局 <code>ThrLayout</code> 与每线程向量值布局 <code>ValLayout</code> 上平铺，构成 CTA 级协作搬运引擎：</p>
-<pre><code class="hljs language-cpp"><span class="hljs-comment">// 构造 CTA 级 128-bit 异步全局-&gt;共享内存拷贝引擎：32x4 线程阵列，每线程 8 个 half（128 bit）</span>
-TiledCopy copyA = <span class="hljs-built_in">make_tiled_copy</span>(
-    Copy_Atom&lt;SM80_CP_ASYNC_CACHEALWAYS&lt;<span class="hljs-type">uint128_t</span>&gt;, <span class="hljs-type">half_t</span>&gt;{},
-    Layout&lt;Shape&lt;_32, _4&gt;&gt;{},          <span class="hljs-comment">// Thr layout: 128 线程</span>
-    Layout&lt;Shape&lt; _8, _1&gt;&gt;{}           <span class="hljs-comment">// Val layout: 每线程沿 M 连续搬运 8 个 half</span>
-);
-
-ThrCopy thr_copy_a = copyA.<span class="hljs-built_in">get_slice</span>(threadIdx.x);
-Tensor tAgA = thr_copy_a.<span class="hljs-built_in">partition_S</span>(gA); <span class="hljs-comment">// (CPY, CPY_M, CPY_K, k_tiles) 源视角</span>
-Tensor tAsA = thr_copy_a.<span class="hljs-built_in">partition_D</span>(sA); <span class="hljs-comment">// (CPY, CPY_M, CPY_K)          目的视角</span>
-</code></pre>
-<h3 id="83-端到端-cute-gemm-四阶段主循环骨架">8.3 端到端 CuTe GEMM 四阶段主循环骨架</h3>
-<p>将全局分块（<code>local_tile</code>）、协作加载（<code>TiledCopy</code>）、寄存器矩阵乘（<code>TiledMMA</code>）与结果写回串联，即得到完整的硬件无关 CuTe GEMM 核函数骨架：</p>
-<pre><code class="hljs language-cpp"><span class="hljs-comment">// 阶段 1：CTA 级全局内存分块（Global Memory -&gt; CTA Tile）</span>
-Tensor mA = <span class="hljs-built_in">make_tensor</span>(<span class="hljs-built_in">make_gmem_ptr</span>(A_ptr), <span class="hljs-built_in">make_shape</span>(M, K), <span class="hljs-built_in">make_stride</span>(dA, _1{}));
-Tensor mB = <span class="hljs-built_in">make_tensor</span>(<span class="hljs-built_in">make_gmem_ptr</span>(B_ptr), <span class="hljs-built_in">make_shape</span>(N, K), <span class="hljs-built_in">make_stride</span>(dB, _1{}));
-Tensor mC = <span class="hljs-built_in">make_tensor</span>(<span class="hljs-built_in">make_gmem_ptr</span>(C_ptr), <span class="hljs-built_in">make_shape</span>(M, N), <span class="hljs-built_in">make_stride</span>(dC, _1{}));
-
-<span class="hljs-keyword">auto</span> cta_tiler = <span class="hljs-built_in">make_shape</span>(Int&lt;<span class="hljs-number">128</span>&gt;{}, Int&lt;<span class="hljs-number">128</span>&gt;{}, Int&lt;<span class="hljs-number">32</span>&gt;{}); <span class="hljs-comment">// (bM, bN, bK)</span>
-<span class="hljs-keyword">auto</span> cta_coord = <span class="hljs-built_in">make_coord</span>(blockIdx.x, blockIdx.y, _);
-Tensor gA = <span class="hljs-built_in">local_tile</span>(mA, cta_tiler, cta_coord, Step&lt;_1,  X, _1&gt;{}); <span class="hljs-comment">// (bM, bK, k_tiles)</span>
-Tensor gB = <span class="hljs-built_in">local_tile</span>(mB, cta_tiler, cta_coord, Step&lt; X, _1, _1&gt;{}); <span class="hljs-comment">// (bN, bK, k_tiles)</span>
-Tensor gC = <span class="hljs-built_in">local_tile</span>(mC, cta_tiler, cta_coord, Step&lt;_1, _1,  X&gt;{}); <span class="hljs-comment">// (bM, bN)</span>
-
-<span class="hljs-comment">// 阶段 2：声明带 Swizzle 的共享内存张量并构造 TiledCopy 分区</span>
-Tensor sA = <span class="hljs-built_in">make_tensor</span>(<span class="hljs-built_in">make_smem_ptr</span>(smemA), sA_swizzle_layout);
-Tensor sB = <span class="hljs-built_in">make_tensor</span>(<span class="hljs-built_in">make_smem_ptr</span>(smemB), sB_swizzle_layout);
-
-ThrCopy thr_copy_a = copyA.<span class="hljs-built_in">get_slice</span>(threadIdx.x);
-ThrCopy thr_copy_b = copyB.<span class="hljs-built_in">get_slice</span>(threadIdx.x);
-Tensor tAgA = thr_copy_a.<span class="hljs-built_in">partition_S</span>(gA);  <span class="hljs-comment">// (CPY, CPY_M, CPY_K, k_tiles)</span>
-Tensor tAsA = thr_copy_a.<span class="hljs-built_in">partition_D</span>(sA);  <span class="hljs-comment">// (CPY, CPY_M, CPY_K)</span>
-Tensor tBgB = thr_copy_b.<span class="hljs-built_in">partition_S</span>(gB);  <span class="hljs-comment">// (CPY, CPY_N, CPY_K, k_tiles)</span>
-Tensor tBsB = thr_copy_b.<span class="hljs-built_in">partition_D</span>(sB);  <span class="hljs-comment">// (CPY, CPY_N, CPY_K)</span>
-
-<span class="hljs-comment">// 阶段 3：构造 TiledMMA 线程分区与寄存器 Fragment</span>
-ThrMMA thr_mma = tiled_mma.<span class="hljs-built_in">get_slice</span>(threadIdx.x);
-Tensor tCsA = thr_mma.<span class="hljs-built_in">partition_A</span>(sA);     <span class="hljs-comment">// (MMA, MMA_M, MMA_K)</span>
-Tensor tCsB = thr_mma.<span class="hljs-built_in">partition_B</span>(sB);     <span class="hljs-comment">// (MMA, MMA_N, MMA_K)</span>
-Tensor tCgC = thr_mma.<span class="hljs-built_in">partition_C</span>(gC);     <span class="hljs-comment">// (MMA, MMA_M, MMA_N)</span>
-
-Tensor tCrA = thr_mma.<span class="hljs-built_in">make_fragment_A</span>(tCsA);
-Tensor tCrB = thr_mma.<span class="hljs-built_in">make_fragment_B</span>(tCsB);
-Tensor tCrC = thr_mma.<span class="hljs-built_in">make_fragment_C</span>(tCgC);
-<span class="hljs-built_in">clear</span>(tCrC);
-
-<span class="hljs-comment">// 主循环：沿 K 维度迭代（实际工程常配合多级流水线 cp_async_fence/wait）</span>
-<span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> k_tile = <span class="hljs-number">0</span>; k_tile &lt; <span class="hljs-built_in">size</span>&lt;<span class="hljs-number">3</span>&gt;(tAgA); ++k_tile) {
-    <span class="hljs-built_in">copy</span>(copyA, <span class="hljs-built_in">tAgA</span>(_, _, _, k_tile), tAsA);
-    <span class="hljs-built_in">copy</span>(copyB, <span class="hljs-built_in">tBgB</span>(_, _, _, k_tile), tBsB);
-    <span class="hljs-built_in">cp_async_fence</span>();
-    <span class="hljs-built_in">cp_async_wait</span>&lt;<span class="hljs-number">0</span>&gt;();
-    __syncthreads();
-
-    <span class="hljs-comment">// Shared -&gt; Register + Tensor Core MMA</span>
-    <span class="hljs-built_in">copy</span>(tCsA, tCrA); <span class="hljs-comment">// 或使用 ldmatrix 的 TiledCopy 进行向量化 SMEM-&gt;RMEM 加载</span>
-    <span class="hljs-built_in">copy</span>(tCsB, tCrB);
-    <span class="hljs-built_in">gemm</span>(tiled_mma, tCrA, tCrB, tCrC);
-    __syncthreads();
-}
-
-<span class="hljs-comment">// 阶段 4：Epilogue（Register -&gt; Global 写回）</span>
-<span class="hljs-built_in">copy</span>(tCrC, tCgC);
-</code></pre>
-<p>通过 CuTe 的布局代数与 TV-Layout 统一体系，开发者彻底摆脱了手写多层嵌套索引与硬编码 Warp/Lane 掩码的泥潭：无论是从 Ampere <code>cp.async + mma.sync</code> 迁移至 Hopper <code>TMA + WGMMA</code> 还是 Blackwell <code>TMEM + tcgen05</code>，主循环的高层张量算法结构都保持高度一致。</p>
+<p><strong>执行流程拆解</strong>：</p>
+<ol>
+<li><strong>构造块级张量视图</strong>：<code>sA</code>（$64 \times 16$）、<code>sB</code>（$32 \times 16$）、<code>gC</code>（$64 \times 32$）；</li>
+<li><strong>获取线程视角</strong>：<code>mma.get_slice(threadIdx.x)</code> 得到 <code>thr_mma</code>；</li>
+<li><strong>张量分区（Partition）</strong>：<code>partition_A/B/C</code> 将源张量重排为 <code>(MMA_Val, MMA_M/N, MMA_K/N)</code> 形状，使第 0 维精确匹配单条 MMA 指令每线程所需的值数量（A 为 2、B 为 1、C 为 4），后两维为平铺重复次数 <code>M', N', K'</code>；</li>
+<li><strong>分配寄存器片段（Fragment）</strong>：<code>make_fragment_A/B/C</code> 在寄存器文件中创建与指令寄存器格式完全同构的 <code>tCrA</code>、<code>tCrB</code>、<code>tCrC</code>；</li>
+<li><strong>搬运、清零、计算与写回</strong>：先用 <code>copy</code> 将 A、B 从共享内存搬入寄存器并 <code>clear(tCrC)</code>，再逐 <code>(m, n, k)</code> 迭代调用 <code>mma.call</code> 发射硬件矩阵乘指令，最终用 <code>copy(tCrC, tCgC)</code> 将累加结果写回全局内存。</li>
+</ol>
 </article>
       
       <nav class="chapter-pager" aria-label="章节导航">
@@ -1104,7 +2175,7 @@ Tensor tCrC = thr_mma.<span class="hljs-built_in">make_fragment_C</span>(tCgC);
         <a class="pager-card next" href="../lecture-086/"><span class="pager-dir">下一讲 (L86) →</span><span class="pager-title">L86 CuTeDSL 入门与竞赛实战</span></a>
       </nav>
     </main>
-    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一cute-演进历程与-cutlass-架构体系slides-18">一、CuTe 演进历程与 CUTLASS 架构体系（Slides 1–8）</a></li><li class="toc-h3"><a href="#11-cute-的诞生与成熟slide-2">1.1 CuTe 的诞生与成熟（Slide 2）</a></li><li class="toc-h3"><a href="#12-cutlass-开源生态与分层架构slide-3">1.2 CUTLASS 开源生态与分层架构（Slide 3）</a></li><li class="toc-h3"><a href="#13-c-模板的工程痛点与-cutlass-40-python-dslslides-48">1.3 C++ 模板的工程痛点与 CUTLASS 4.0 Python DSL（Slides 4–8）</a></li><li class="toc-h2"><a href="#二cute-核心哲学表示representation与代数algebraslides-916">二、CuTe 核心哲学：表示（Representation）与代数（Algebra）（Slides 9–16）</a></li><li class="toc-h3"><a href="#21-一页看懂-cuteslide-9">2.1 一页看懂 CuTe（Slide 9）</a></li><li class="toc-h3"><a href="#22-循环哲学与规范形式loop-philosophy-canonical-formslides-1112">2.2 循环哲学与规范形式（Loop Philosophy: Canonical Form，Slides 11–12）</a></li><li class="toc-h3"><a href="#23-layout-的数学定义从坐标到索引的函数slide-13">2.3 Layout 的数学定义：从坐标到索引的函数（Slide 13）</a></li><li class="toc-h3"><a href="#24-c-基础接口动态维度静态整数-intltngt-与自定义步长slides-1416">2.4 C++ 基础接口：动态维度、静态整数 Int&amp;lt;N&amp;gt; 与自定义步长（Slides 14–16）</a></li><li class="toc-h2"><a href="#三层次化布局hierarchical-layouts与通用张量折叠slides-1729">三、层次化布局（Hierarchical Layouts）与通用张量折叠（Slides 17–29）</a></li><li class="toc-h3"><a href="#31-通用张量折叠为什么所有-gett-都是-gemmslides-1718">3.1 通用张量折叠：为什么所有 GETT 都是 GEMM（Slides 17–18）</a></li><li class="toc-h3"><a href="#32-为什么需要嵌套层次化布局slides-1923">3.2 为什么需要嵌套（层次化）布局？（Slides 19–23）</a></li><li class="toc-h3"><a href="#33-形式化类型概念与布局代数总览slide-24">3.3 形式化类型、概念与布局代数总览（Slide 24）</a></li><li class="toc-h3"><a href="#34-四级坐标映射机制shape-管坐标stride-管索引slide-25">3.4 四级坐标映射机制：Shape 管坐标，Stride 管索引（Slide 25）</a></li><li class="toc-h3"><a href="#35-典型层次化布局实例多模态与-morton-曲线slides-2628">3.5 典型层次化布局实例：多模态与 Morton 曲线（Slides 26–28）</a></li><li class="toc-h3"><a href="#36-布局兼容性形状的偏序集poset-of-shapesslide-29">3.6 布局兼容性：形状的偏序集（Poset of Shapes，Slide 29）</a></li><li class="toc-h2"><a href="#四为何需要-cute从-cutlass-2x-迭代器到-3x-统一布局slides-3032">四、为何需要 CuTe？从 CUTLASS 2.x 迭代器到 3.x 统一布局（Slides 30–32）</a></li><li class="toc-h3"><a href="#41-终结命名布局与定制迭代器的组合爆炸slide-30">4.1 终结命名布局与定制迭代器的组合爆炸（Slide 30）</a></li><li class="toc-h3"><a href="#42-复杂索引与无-bank-冲突-swizzle-布局slides-3132">4.2 复杂索引与无 Bank 冲突 Swizzle 布局（Slides 31–32）</a></li><li class="toc-h2"><a href="#五泛型张量算法copy-与-gemmslides-3340">五、泛型张量算法：copy 与 gemm（Slides 33–40）</a></li><li class="toc-h3"><a href="#51-tile-的通用性与-rank-1-cutecopyslides-3438">5.1 Tile 的通用性与 Rank-1 cute::copy（Slides 34–38）</a></li><li class="toc-h3"><a href="#52-rank-3-泛型-cutegemmslides-3940">5.2 Rank-3 泛型 cute::gemm（Slides 39–40）</a></li><li class="toc-h2"><a href="#六布局复合-cutecomposition-与-tv-layout-分区原理slides-4158">六、布局复合 cute::composition 与 TV-Layout 分区原理（Slides 41–58）</a></li><li class="toc-h3"><a href="#61-布局复合的代数公理slides-4244">6.1 布局复合的代数公理（Slides 42–44）</a></li><li class="toc-h3"><a href="#62-复合的威力构造线程-数据分区tv-layoutslides-4555">6.2 复合的威力：构造线程-数据分区（TV-Layout，Slides 45–55）</a></li><li class="toc-h3"><a href="#63-线程-值布局与其右逆slides-5658">6.3 线程-值布局与其右逆（Slides 56–58）</a></li><li class="toc-h2"><a href="#七跨代硬件-mma-atomstiledmma-与-thrmmaslides-5969">七、跨代硬件 MMA Atoms、TiledMMA 与 ThrMMA（Slides 59–69）</a></li><li class="toc-h3"><a href="#71-标量与-simd-级-mma-atomslides-5960">7.1 标量与 SIMD 级 MMA Atom（Slides 59–60）</a></li><li class="toc-h3"><a href="#72-跨四代-tensor-core-的-mmatraits-全景slides-6164">7.2 跨四代 Tensor Core 的 MMA_Traits 全景（Slides 61–64）</a></li><li class="toc-h3"><a href="#73-四层-mma-抽象栈mmaop-mmatraits-mmaatom-tiledmma-thrmmaslides-6569">7.3 四层 MMA 抽象栈：MMA_Op → MMA_Traits → MMA_Atom → TiledMMA → ThrMMA（Slides 65–69）</a></li><li class="toc-h2"><a href="#八配套完整体系分块原语copyatom-tiledcopy-与端到端-cute-gemm">八、配套完整体系：分块原语、Copy_Atom / TiledCopy 与端到端 CuTe GEMM</a></li><li class="toc-h3"><a href="#81-核心分块与划分算子tiling-amp-partitioning-api">8.1 核心分块与划分算子（Tiling &amp;amp; Partitioning API）</a></li><li class="toc-h3"><a href="#82-copyatom-与-tiledcopy与-tiledmma-完全对称的搬运抽象">8.2 Copy_Atom 与 TiledCopy：与 TiledMMA 完全对称的搬运抽象</a></li><li class="toc-h3"><a href="#83-端到端-cute-gemm-四阶段主循环骨架">8.3 端到端 CuTe GEMM 四阶段主循环骨架</a></li></ul></aside>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一背景cutlass-生态与-cutlass-40-python-dslslides-0109">一、背景、CUTLASS 生态与 CUTLASS 4.0 Python DSL（Slides 01–09）</a></li><li class="toc-h3"><a href="#slide-01-封面cute-cuda-tensors">Slide 01 · 封面：CuTe — CUDA Tensors</a></li><li class="toc-h3"><a href="#slide-02-cute-的诞生与演进历程">Slide 02 · CuTe 的诞生与演进历程</a></li><li class="toc-h3"><a href="#slide-03-cutlass-开源生态与五层抽象栈">Slide 03 · CUTLASS 开源生态与五层抽象栈</a></li><li class="toc-h3"><a href="#slide-04-c-模板的四大工程痛点">Slide 04 · C++ 模板的四大工程痛点</a></li><li class="toc-h3"><a href="#slide-05-发布-cutlass-40python-中的-tensor-core-编程">Slide 05 · 发布 CUTLASS 4.0：Python 中的 Tensor Core 编程</a></li><li class="toc-h3"><a href="#slide-06-python-版-cutlass首发包含完整-cute-层">Slide 06 · Python 版 CUTLASS：首发包含完整 CuTe 层</a></li><li class="toc-h3"><a href="#slide-07-python-版-cutlass-的收益峰值性能与百倍编译提速">Slide 07 · Python 版 CUTLASS 的收益：峰值性能与百倍编译提速</a></li><li class="toc-h3"><a href="#slide-08-python-版-cutlass-快速上手三步流">Slide 08 · Python 版 CUTLASS 快速上手三步流</a></li><li class="toc-h3"><a href="#slide-09-一页看懂-cute表示与代数">Slide 09 · 一页看懂 CuTe：表示与代数</a></li><li class="toc-h2"><a href="#二cute-基础循环规范化layout-表示与-c-接口slides-1016">二、CuTe 基础：循环规范化、Layout 表示与 C++ 接口（Slides 10–16）</a></li><li class="toc-h3"><a href="#slide-10-章节过渡introduction导论">Slide 10 · 章节过渡：Introduction（导论）</a></li><li class="toc-h3"><a href="#slide-11-循环哲学一维循环的规范形式">Slide 11 · 循环哲学：一维循环的规范形式</a></li><li class="toc-h3"><a href="#slide-12-循环哲学二维嵌套循环的规范形式">Slide 12 · 循环哲学：二维嵌套循环的规范形式</a></li><li class="toc-h3"><a href="#slide-13-布局表示从逻辑坐标到物理索引的函数">Slide 13 · 布局表示：从逻辑坐标到物理索引的函数</a></li><li class="toc-h3"><a href="#slide-14-cute-基础接口动态-shape-与默认列主序">Slide 14 · CuTe 基础接口：动态 Shape 与默认列主序</a></li><li class="toc-h3"><a href="#slide-15-cute-基础接口编译期静态整数维度">Slide 15 · CuTe 基础接口：编译期静态整数维度</a></li><li class="toc-h3"><a href="#slide-16-cute-基础接口静态步长与自定义步长">Slide 16 · CuTe 基础接口：静态步长与自定义步长</a></li><li class="toc-h2"><a href="#三层次化布局张量折叠与形状偏序集slides-1729">三、层次化布局、张量折叠与形状偏序集（Slides 17–29）</a></li><li class="toc-h3"><a href="#slide-17-张量折叠入门将-222-张量折叠为-24-矩阵">Slide 17 · 张量折叠入门：将 2×2×2 张量折叠为 2×4 矩阵</a></li><li class="toc-h3"><a href="#slide-18-通用张量折叠所有-gett-本质上都是-gemm">Slide 18 · 通用张量折叠：所有 GETT 本质上都是 GEMM</a></li><li class="toc-h3"><a href="#slide-19-折叠困境为何平坦步长无法表示-42-视图">Slide 19 · 折叠困境：为何平坦步长无法表示 4×2 视图？</a></li><li class="toc-h3"><a href="#slide-20-嵌套布局破局用层次化-shape-与-stride-表示-42-矩阵">Slide 20 · 嵌套布局破局：用层次化 Shape 与 Stride 表示 4×2 矩阵</a></li><li class="toc-h3"><a href="#slide-21-一维行下标到层次化行坐标的自动映射">Slide 21 · 一维行下标到层次化行坐标的自动映射</a></li><li class="toc-h3"><a href="#slide-22-24-视图与-42-视图并置对比">Slide 22 · 2×4 视图与 4×2 视图并置对比</a></li><li class="toc-h3"><a href="#slide-23-24-视图的嵌套本质与合并化简">Slide 23 · 2×4 视图的嵌套本质与合并化简</a></li><li class="toc-h3"><a href="#slide-24-核心类型概念与布局代数总览">Slide 24 · 核心类型、概念与布局代数总览</a></li><li class="toc-h3"><a href="#slide-25-布局的四级映射管线shape-管坐标stride-管索引">Slide 25 · 布局的四级映射管线：Shape 管坐标，Stride 管索引</a></li><li class="toc-h3"><a href="#slide-26-布局速览示例覆盖所有常见排布模式">Slide 26 · 布局速览示例：覆盖所有常见排布模式</a></li><li class="toc-h3"><a href="#slide-27-层次化布局实例-1简单多模态与子边界切片">Slide 27 · 层次化布局实例 1：简单多模态与子边界切片</a></li><li class="toc-h3"><a href="#slide-28-层次化布局实例-2递归构造-88-mortonz-order曲线">Slide 28 · 层次化布局实例 2：递归构造 8×8 Morton（Z-order）曲线</a></li><li class="toc-h3"><a href="#slide-29-布局兼容性形状的偏序集poset-of-shapes">Slide 29 · 布局兼容性：形状的偏序集（Poset of Shapes）</a></li><li class="toc-h2"><a href="#四为何需要-cute告别-cutlass-2x-定制迭代器slides-3032">四、为何需要 CuTe：告别 CUTLASS 2.x 定制迭代器（Slides 30–32）</a></li><li class="toc-h3"><a href="#slide-30-为什么需要-cutecutlass-2x-与-3x-的范式跃迁">Slide 30 · 为什么需要 CuTe？CUTLASS 2.x 与 3.x 的范式跃迁</a></li><li class="toc-h3"><a href="#slide-31-狂野索引对比cutlass-2x-手写仿函数-vs-cute-五行代数">Slide 31 · 狂野索引对比：CUTLASS 2.x 手写仿函数 vs. CuTe 五行代数</a></li><li class="toc-h3"><a href="#slide-32-用-printlatex-一键可视化复杂-swizzle-布局">Slide 32 · 用 print_latex 一键可视化复杂 Swizzle 布局</a></li><li class="toc-h2"><a href="#五泛型张量算法copy-与-gemmslides-3340">五、泛型张量算法：copy 与 gemm（Slides 33–40）</a></li><li class="toc-h3"><a href="#slide-33-章节过渡algorithms泛型算法">Slide 33 · 章节过渡：Algorithms（泛型算法）</a></li><li class="toc-h3"><a href="#slide-34-tile-的通用性为何需要统一的-copy-接口">Slide 34 · Tile 的通用性：为何需要统一的 copy 接口</a></li><li class="toc-h3"><a href="#slide-35-泛型张量操作cutecopy-函数签名">Slide 35 · 泛型张量操作：cute::copy 函数签名</a></li><li class="toc-h3"><a href="#slide-36-copy-基础实现三行-rank-1-循环">Slide 36 · copy 基础实现：三行 Rank-1 循环</a></li><li class="toc-h3"><a href="#slide-37-为何-rank-1-copy-对静态形状达到硬件最优">Slide 37 · 为何 Rank-1 copy 对静态形状达到硬件最优</a></li><li class="toc-h3"><a href="#slide-38-一份-copy-代码覆盖七类数据搬运模式">Slide 38 · 一份 copy 代码覆盖七类数据搬运模式</a></li><li class="toc-h3"><a href="#slide-39-gemm-基础实现三阶泛型矩阵乘法">Slide 39 · gemm 基础实现：三阶泛型矩阵乘法</a></li><li class="toc-h3"><a href="#slide-40-一份-gemm-代码覆盖-gemmgett-与卷积">Slide 40 · 一份 gemm 代码覆盖 GEMM、GETT 与卷积</a></li><li class="toc-h2"><a href="#六布局复合-cutecomposition-与-tv-layout-分区原理slides-4158">六、布局复合 cute::composition 与 TV-Layout 分区原理（Slides 41–58）</a></li><li class="toc-h3"><a href="#slide-41-章节过渡cutecomposition">Slide 41 · 章节过渡：cute::composition</a></li><li class="toc-h3"><a href="#slide-42-回顾布局映射完整四级坐标到索引视图">Slide 42 · 回顾布局映射：完整四级坐标到索引视图</a></li><li class="toc-h3"><a href="#slide-43-抽象化简将-layout-直接视作-1d-整数域上的函数">Slide 43 · 抽象化简：将 Layout 直接视作 1D 整数域上的函数</a></li><li class="toc-h3"><a href="#slide-44-布局复合的形式化定义与代数性质">Slide 44 · 布局复合的形式化定义与代数性质</a></li><li class="toc-h3"><a href="#slide-45-复合的威力步骤-1长度为-24-的一维逻辑数组">Slide 45 · 复合的威力（步骤 1）：长度为 24 的一维逻辑数组</a></li><li class="toc-h3"><a href="#slide-46-复合的威力步骤-2标出线程-0-负责的-6-个元素">Slide 46 · 复合的威力（步骤 2）：标出线程 0 负责的 6 个元素</a></li><li class="toc-h3"><a href="#slide-47-复合的威力步骤-3抽象单线程的-values-布局">Slide 47 · 复合的威力（步骤 3）：抽象单线程的 Values 布局</a></li><li class="toc-h3"><a href="#slide-48-复合的威力步骤-4加入线程-1-交错覆盖前-12-个元素">Slide 48 · 复合的威力（步骤 4）：加入线程 1 交错覆盖前 12 个元素</a></li><li class="toc-h3"><a href="#slide-49-复合的威力步骤-5加入线程-2-与线程-3-铺满全部-24-个元素">Slide 49 · 复合的威力（步骤 5）：加入线程 2 与线程 3 铺满全部 24 个元素</a></li><li class="toc-h3"><a href="#slide-50-复合的威力步骤-6合并为统一的-tv-layout">Slide 50 · 复合的威力（步骤 6）：合并为统一的 TV-Layout</a></li><li class="toc-h3"><a href="#slide-51-复合的威力步骤-7引入任意布局的底层输入数据">Slide 51 · 复合的威力（步骤 7）：引入任意布局的底层输入数据</a></li><li class="toc-h3"><a href="#slide-52-复合的威力步骤-8将输入张量与-tv-layout-做函数复合">Slide 52 · 复合的威力（步骤 8）：将输入张量与 TV-Layout 做函数复合</a></li><li class="toc-h3"><a href="#slide-53-复合的威力步骤-9按当前线程-id-切片提取专属视图">Slide 53 · 复合的威力（步骤 9）：按当前线程 ID 切片提取专属视图</a></li><li class="toc-h3"><a href="#slide-54-复合的威力步骤-10三行-cute-代码完成分区">Slide 54 · 复合的威力（步骤 10）：三行 CuTe 代码完成分区</a></li><li class="toc-h3"><a href="#slide-55-复合的威力总结分区的数学本质">Slide 55 · 复合的威力（总结）：分区的数学本质</a></li><li class="toc-h3"><a href="#slide-56-二维矩阵上的-tv-layout-复合48-数据与-84-线程-值映射">Slide 56 · 二维矩阵上的 TV-Layout 复合：4×8 数据与 8×4 线程-值映射</a></li><li class="toc-h3"><a href="#slide-57-tv-layout-的逆视角从-48-矩阵坐标到-t-v-归属图">Slide 57 · TV-Layout 的逆视角：从 4×8 矩阵坐标到 (T, V) 归属图</a></li><li class="toc-h3"><a href="#slide-58-正向-tv-layout-复合与逆向归属视图的完整对照">Slide 58 · 正向 TV-Layout 复合与逆向归属视图的完整对照</a></li><li class="toc-h2"><a href="#七跨代硬件-mma-atomstiledmma-与-thrmmaslides-5969">七、跨代硬件 MMA Atoms、TiledMMA 与 ThrMMA（Slides 59–69）</a></li><li class="toc-h3"><a href="#slide-59-通用标量-fmauniversalfma-与-mmatraits">Slide 59 · 通用标量 FMA：UniversalFMA 与 MMA_Traits</a></li><li class="toc-h3"><a href="#slide-60-simd-mma-atompascal-sm61-打包-int8-点积-sm61dp4a">Slide 60 · SIMD MMA Atom：Pascal SM61 打包 INT8 点积 SM61_DP4A</a></li><li class="toc-h3"><a href="#slide-61-volta-fp16-884-mmasm708x8x4f32f16f16f32nt">Slide 61 · Volta FP16 8×8×4 MMA：SM70_8x8x4_F32F16F16F32_NT</a></li><li class="toc-h3"><a href="#slide-62-ampere-fp64-884-mmasm808x8x4f64f64f64f64tn">Slide 62 · Ampere FP64 8×8×4 MMA：SM80_8x8x4_F64F64F64F64_TN</a></li><li class="toc-h3"><a href="#slide-63-ampere-turing-fp16-1688-mmasm8016x8x8f32f16f16f32tn">Slide 63 · Ampere / Turing FP16 16×8×8 MMA：SM80_16x8x8_F32F16F16F32_TN</a></li><li class="toc-h3"><a href="#slide-64-hopper-fp16-warpgroup-mmasm9064x16x16f32f16f16ss">Slide 64 · Hopper FP16 Warpgroup MMA：SM90_64x16x16_F32F16F16_SS</a></li><li class="toc-h3"><a href="#slide-65-mmaatom基本构造积木">Slide 65 · MMA_Atom：基本构造积木</a></li><li class="toc-h3"><a href="#slide-66-tiledmma以-22-warp-平铺构造更大矩阵乘">Slide 66 · TiledMMA：以 2×2 Warp 平铺构造更大矩阵乘</a></li><li class="toc-h3"><a href="#slide-67-tiledmma-进阶施加-m-维置换优化行局部性">Slide 67 · TiledMMA 进阶：施加 M 维置换优化行局部性</a></li><li class="toc-h3"><a href="#slide-68-thrmma获取单线程的分区切片视角">Slide 68 · ThrMMA：获取单线程的分区切片视角</a></li><li class="toc-h3"><a href="#slide-69-thrmma-实战完整分区寄存器片段与主循环代码">Slide 69 · ThrMMA 实战：完整分区、寄存器片段与主循环代码</a></li></ul></aside>
   </div>
   <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
   <script src="../assets/app.js"></script>

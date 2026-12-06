@@ -91,52 +91,68 @@
           <a href="../guide/lecture-001/">切换至交互精学版 →</a>
         </div>
       </header>
-      <article class="prose"><p>本讲是 <strong>GPU MODE（原 CUDA MODE）</strong> 系列课程的开篇第 1 讲，由 PyTorch 核心工程师 <strong>Mark Saroufim</strong> 主讲。全讲围绕两条核心主线展开：<strong>将自定义 CUDA 内核无缝集成到 PyTorch 程序中</strong>，以及<strong>使用多层次性能剖析工具（PyTorch Profiler、Nsight Systems、Nsight Compute）建立以实测数据为准的 GPU 优化方法论</strong>。本文完整忠实呈现全部 23 页原版幻灯片内容，并逐行收录官方仓库 <a href="https://github.com/msaroufim/cudamodelecture1"><code>msaroufim/cudamodelecture1</code></a> 中的核心脚本、编译产物（<code>main.cpp</code>、<code>cuda.cu</code>、<code>build.ninja</code>、<code>square_kernel.ptx</code>）以及真实硬件剖析日志（<code>ncu_logs</code>、<code>triton_profile</code>）。</p>
-<h2 id="1-课程组织与第-1-讲目标slides-13">1. 课程组织与第 1 讲目标（Slides 1–3）</h2>
-<h3 id="课程基本信息slide-2-logistics">课程基本信息（Slide 2: Logistics）</h3>
+      <article class="prose"><p>本讲为 <strong>GPU MODE</strong>（原 CUDA MODE）系列课程第 1 讲，由 PyTorch 核心工程师 Mark Saroufim 主讲。全讲聚焦两大工程主线：将自定义 CUDA/Triton 内核集成到 PyTorch 程序中，以及结合 PyTorch Profiler、PTX 反汇编与 Nsight Compute（<code>ncu</code>）建立以硬件实测数据为准的性能剖析工作流。</p>
+<h2 id="1-课程导论与第-1-讲目标">1. 课程导论与第 1 讲目标</h2>
+<h3 id="slide-01-封面cuda-mode-第-1-讲">Slide 01 · 封面：CUDA MODE 第 1 讲</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-001/slide-01.jpg" alt="Slide 01：CUDA MODE 第 1 讲封面" loading="lazy" /><figcaption>Slide 01：CUDA MODE 第 1 讲封面</figcaption></figure>
 <ul>
-<li><strong>主讲与组织者（Hosts）</strong>：Andreas Köpf、Thomas Viehmann、Mark Saroufim</li>
-<li><strong>课程节奏</strong>：每两周 1 讲，围绕一个 CUDA 核心专题展开，形式涵盖教材章节精讲、结对编程（Pair Programming）或工程实战项目</li>
-<li><strong>目标受众</strong>：已经熟悉 PyTorch、厌倦了碎片化 &quot;CUDA Tutorial Hell&quot; 的开发者与系统工程师</li>
-<li><strong>核心教材</strong>：<em>Programming Massively Parallel Processors</em>（PMPP，第 4 版）</li>
-<li><strong>社区与录播</strong>：资料发布于 Discord <code>resource-stream</code> 频道，所有讨论在 Discord 进行，课程录播归档于 <code>https://www.youtube.com/@CUDAMODE</code></li>
+<li><strong>课程标题</strong>：CUDA MODE: Lecture 1</li>
+<li><strong>主讲人</strong>：Mark Saroufim</li>
 </ul>
-<h3 id="第-1-讲核心目标slide-3-goal-of-lecture-1">第 1 讲核心目标（Slide 3: Goal of Lecture 1）</h3>
-<ol>
-<li><strong>在 PyTorch 程序中集成一个 CUDA 内核</strong>（覆盖原生 C++/CUDA 扩展 <code>load_inline</code>、Numba、Triton 与 <code>torch.compile</code>）</li>
-<li><strong>学习如何对 GPU 内核进行系统化性能剖析（Profiling）</strong></li>
-<li><strong>代码仓库</strong>：<code>https://github.com/msaroufim/cudamodelecture1</code></li>
-<li><strong>核心工程原则（&quot;I believe thing I see&quot;）</strong>：一切性能判断必须以 Profiler 实测证据为依据，而非凭直觉猜测。</li>
-</ol>
+<p>本讲开启 CUDA MODE 社区硬核共学系列，直接面向已有 PyTorch 工程经验的开发者，跳过冗长的理论铺垫，从零完成“内核集成—基准测试—硬件级剖析”的完整闭环。</p>
 <hr>
-<h2 id="2-从最简单的算子起步torchsquarea-a-与-a-2slides-46">2. 从最简单的算子起步：<code>torch.square</code>、<code>a * a</code> 与 <code>a ** 2</code>（Slides 4–6）</h2>
-<h3 id="21-gpu-计时与三种平方写法对比slide-4-amp-pytorchsquarepy">2.1 GPU 计时与三种平方写法对比（Slide 4 &amp; <code>pytorch_square.py</code>）</h3>
-<p>为了剥离复杂模型干扰，课程从最基础的逐元素平方算子出发，对比 PyTorch 中三种等价写法：<code>torch.square(a)</code>、<code>a * a</code> 与 <code>a ** 2</code>。由于 CUDA 内核在主机端（Host）是<strong>异步发射（Asynchronous Launch）</strong>的，直接使用 Python <code>time.time()</code> 只能测得 CPU 入队耗时，必须使用 <code>torch.cuda.Event(enable_timing=True)</code> 配合预热（Warmup）和 <code>torch.cuda.synchronize()</code>。</p>
-<p>以下为官方脚本 <code>pytorch_square.py</code> 的完整逐字源码及技术注释：</p>
-<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
-
-a = torch.tensor([<span class="hljs-number">1.</span>, <span class="hljs-number">2.</span>, <span class="hljs-number">3.</span>])
-
-<span class="hljs-built_in">print</span>(torch.square(a))
-<span class="hljs-built_in">print</span>(a ** <span class="hljs-number">2</span>)
-<span class="hljs-built_in">print</span>(a * a)
-
-<span class="hljs-keyword">def</span> <span class="hljs-title function_">time_pytorch_function</span>(<span class="hljs-params">func, <span class="hljs-built_in">input</span></span>):
+<h3 id="slide-02-课程组织与社区资源">Slide 02 · 课程组织与社区资源</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-001/slide-02.jpg" alt="Slide 02：课程组织与社区资源" loading="lazy" /><figcaption>Slide 02：课程组织与社区资源</figcaption></figure>
+<p><strong>课程安排（Logistics）</strong></p>
+<ul>
+<li><strong>组织与主讲人（Hosts）</strong>：Andreas Köpf、Thomas Viehmann、Mark Saroufim</li>
+<li><strong>课程频率与形式</strong>：每两周 1 期，围绕一个 CUDA 核心专题展开，形式包括教材章节精讲、结对编程（Pair Programming）环节或实战项目</li>
+<li><strong>目标受众</strong>：熟悉 PyTorch、厌倦了碎片化“CUDA 教程地狱”（CUDA tutorial hell）的程序员</li>
+<li><strong>指定教材</strong>：<em>Programming Massively Parallel Processors</em>（《大规模并行处理器编程》，简称 PMPP）</li>
+<li><strong>补充资料</strong>：发布于社区 <code>resource-stream</code> 频道</li>
+<li><strong>交流渠道</strong>：所有课程讨论均在社区 Discord 进行</li>
+<li><strong>课程录播</strong>：所有场次均录屏并归档于 <code>https://www.youtube.com/@CUDAMODE</code></li>
+</ul>
+<hr>
+<h3 id="slide-03-第-1-讲核心目标与实证原则">Slide 03 · 第 1 讲核心目标与实证原则</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-001/slide-03.jpg" alt="Slide 03：第 1 讲核心目标与实证原则" loading="lazy" /><figcaption>Slide 03：第 1 讲核心目标与实证原则</figcaption></figure>
+<p><strong>第 1 讲目标（Goal of Lecture 1）</strong></p>
+<ol>
+<li>在 PyTorch 程序中集成一个 CUDA 内核（Integrate a CUDA kernel inside a pytorch program）</li>
+<li>学习如何对该内核进行性能剖析（Learn how to profile it）</li>
+</ol>
+<p><strong>配套代码仓库</strong></p>
+<ul>
+<li>本讲大部分源码托管于：<code>https://github.com/msaroufim/cudamodelecture1</code></li>
+</ul>
+<p><strong>右侧配图与核心原则</strong></p>
+<ul>
+<li>配文：“I believe thing I see”（“我只相信亲眼看到的数据”）</li>
+<li>画面以一位扛着木棒的原始人 Wojak 表情包自嘲式地强调 GPU 性能工程的第一铁律：不要依赖直觉、传说或二手经验猜测瓶颈，一切判断必须以 Profiler 的实测时间线和硬件性能计数器为依据。</li>
+</ul>
+<hr>
+<h2 id="2-pytorch-基线测试与-profiler-时间线剖析">2. PyTorch 基线测试与 Profiler 时间线剖析</h2>
+<h3 id="slide-04-从最简单的平方算子起步">Slide 04 · 从最简单的平方算子起步</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-001/slide-04.jpg" alt="Slide 04：从最简单的平方算子起步" loading="lazy" /><figcaption>Slide 04：从最简单的平方算子起步</figcaption></figure>
+<p><strong>代码链接</strong>：<code>https://github.com/msaroufim/cudamodelecture1/blob/main/pytorch_square.py</code></p>
+<p><strong>标题</strong>：Start with something simple（从简单的例子开始）</p>
+<h4>右侧源码逐行还原（<code>pytorch_square.py</code> 第 9–39 行）</h4>
+<p>CUDA 内核从主机端（CPU）发射后在设备端（GPU）异步执行，因此不能直接用 Python 标准库 <code>time</code> 模块计时，必须使用 <code>torch.cuda.Event(enable_timing=True)</code> 配合预热（Warmup）和 <code>torch.cuda.synchronize()</code> 同步等待：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">time_pytorch_function</span>(<span class="hljs-params">func, <span class="hljs-built_in">input</span></span>):
     <span class="hljs-comment"># CUDA 是异步执行的，因此不能使用 Python 的 time 模块直接计时</span>
     start = torch.cuda.Event(enable_timing=<span class="hljs-literal">True</span>)
     end = torch.cuda.Event(enable_timing=<span class="hljs-literal">True</span>)
 
-    <span class="hljs-comment"># 预热（Warmup）：消除 CUDA 上下文初始化、缓存分配器冷启动与时钟升频影响</span>
+    <span class="hljs-comment"># 预热（Warmup）</span>
     <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">5</span>):
         func(<span class="hljs-built_in">input</span>)
 
-    start.record()       <span class="hljs-comment"># 在当前 CUDA Stream 中插入起始时间戳事件</span>
-    func(<span class="hljs-built_in">input</span>)          <span class="hljs-comment"># 异步向 GPU 提交内核</span>
-    end.record()         <span class="hljs-comment"># 在当前 CUDA Stream 中插入结束时间戳事件</span>
-    torch.cuda.synchronize()  <span class="hljs-comment"># 阻塞 CPU，直到 GPU 完成该 Stream 上的所有任务</span>
-    <span class="hljs-keyword">return</span> start.elapsed_time(end)  <span class="hljs-comment"># 返回毫秒（ms）级精确 GPU 执行时长</span>
+    start.record()
+    func(<span class="hljs-built_in">input</span>)
+    end.record()
+    torch.cuda.synchronize()
+    <span class="hljs-keyword">return</span> start.elapsed_time(end)
 
-<span class="hljs-comment"># 在 CPU 上创建 10000x10000 的 FP32 随机张量（约 400 MB）并拷贝至 GPU</span>
 b = torch.randn(<span class="hljs-number">10000</span>, <span class="hljs-number">10000</span>).cuda()
 
 <span class="hljs-keyword">def</span> <span class="hljs-title function_">square_2</span>(<span class="hljs-params">a</span>):
@@ -152,101 +168,294 @@ time_pytorch_function(square_3, b)
 <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;=============&quot;</span>)
 <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Profiling torch.square&quot;</span>)
 <span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;=============&quot;</span>)
-
-<span class="hljs-comment"># 使用 PyTorch Profiler 分别剖析三种平方实现</span>
-<span class="hljs-keyword">with</span> torch.profiler.profile() <span class="hljs-keyword">as</span> prof:
-    torch.square(b)
-
-<span class="hljs-built_in">print</span>(prof.key_averages().table(sort_by=<span class="hljs-string">&quot;cuda_time_total&quot;</span>, row_limit=<span class="hljs-number">10</span>))
-
-<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;=============&quot;</span>)
-<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Profiling a * a&quot;</span>)
-<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;=============&quot;</span>)
-
-<span class="hljs-keyword">with</span> torch.profiler.profile() <span class="hljs-keyword">as</span> prof:
-    square_2(b)
-
-<span class="hljs-built_in">print</span>(prof.key_averages().table(sort_by=<span class="hljs-string">&quot;cuda_time_total&quot;</span>, row_limit=<span class="hljs-number">10</span>))
-
-<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;=============&quot;</span>)
-<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;Profiling a ** 2&quot;</span>)
-<span class="hljs-built_in">print</span>(<span class="hljs-string">&quot;=============&quot;</span>)
-
-<span class="hljs-keyword">with</span> torch.profiler.profile() <span class="hljs-keyword">as</span> prof:
-    square_3(b)
-
-<span class="hljs-built_in">print</span>(prof.key_averages().table(sort_by=<span class="hljs-string">&quot;cuda_time_total&quot;</span>, row_limit=<span class="hljs-number">10</span>))
 </code></pre>
-<p>Slide 4 展示了上述脚本在终端输出的完整 PyTorch Profiler 表格，精准揭示了三种写法在 ATen 分发层与底层 CUDA 执行上的细微差异：</p>
+<p>随后脚本分别使用 <code>with torch.profiler.profile() as prof:</code> 对 <code>torch.square(b)</code>、<code>square_2(b)</code> 与 <code>square_3(b)</code> 进行剖析并按 <code>cuda_time_total</code> 排序打印统计表。</p>
+<h4>左侧终端剖析输出完整还原</h4>
+<p>三种等价平方写法在 $10000 \times 10000$ 的 FP32 张量（约 400 MB）上的实测 PyTorch Profiler 输出如下：</p>
+<p><strong>1. Profiling <code>torch.square</code></strong></p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:left">测试算子</th>
-<th style="text-align:left">关键算子 / API 调用链</th>
+<th style="text-align:left">Name</th>
+<th style="text-align:center">Self CPU %</th>
 <th style="text-align:center">Self CPU</th>
-<th style="text-align:center">CPU Total</th>
+<th style="text-align:center">CPU total %</th>
+<th style="text-align:center">CPU total</th>
+<th style="text-align:center">CPU time avg</th>
 <th style="text-align:center">Self CUDA</th>
-<th style="text-align:center">CUDA Total</th>
-<th style="text-align:left">汇总（Self CPU / Self CUDA）</th>
+<th style="text-align:center">Self CUDA %</th>
+<th style="text-align:center">CUDA total</th>
+<th style="text-align:center">CUDA time avg</th>
+<th style="text-align:center"># of Calls</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td style="text-align:left"><strong><code>torch.square(b)</code></strong></td>
-<td style="text-align:left"><code>aten::square</code> → <code>aten::pow</code> → <code>aten::result_type</code> → <code>aten::to</code> → <code>cudaLaunchKernel</code> → <code>cudaDeviceSynchronize</code></td>
-<td style="text-align:center"><code>aten::square</code>: 20.0 μs<br><code>aten::pow</code>: 72.0 μs<br><code>cudaLaunchKernel</code>: 15.0 μs<br><code>cudaDeviceSynchronize</code>: 3.332 ms (96.66%)</td>
-<td style="text-align:center"><code>aten::square</code>: 115.0 μs<br><code>aten::pow</code>: 95.0 μs</td>
-<td style="text-align:center"><code>aten::square</code>: 17.0 μs<br><code>aten::pow</code>: 3.480 ms (99.26%)</td>
-<td style="text-align:center"><code>aten::square</code>: 3.506 ms<br><code>aten::pow</code>: 3.489 ms</td>
-<td style="text-align:left">Self CPU: <strong>3.447 ms</strong><br>Self CUDA: <strong>3.506 ms</strong></td>
+<td style="text-align:left"><code>aten::square</code></td>
+<td style="text-align:center">0.58%</td>
+<td style="text-align:center">20.000us</td>
+<td style="text-align:center">3.34%</td>
+<td style="text-align:center">115.000us</td>
+<td style="text-align:center">115.000us</td>
+<td style="text-align:center">17.000us</td>
+<td style="text-align:center">0.48%</td>
+<td style="text-align:center">3.506ms</td>
+<td style="text-align:center">3.506ms</td>
+<td style="text-align:center">1</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong><code>a * a</code></strong></td>
-<td style="text-align:left"><code>aten::mul</code> → <code>cudaLaunchKernel</code> → <code>cudaDeviceSynchronize</code></td>
-<td style="text-align:center"><code>aten::mul</code>: 33.0 μs<br><code>cudaLaunchKernel</code>: 15.0 μs<br><code>cudaDeviceSynchronize</code>: 3.363 ms (98.59%)</td>
-<td style="text-align:center"><code>aten::mul</code>: 48.0 μs</td>
-<td style="text-align:center"><code>aten::mul</code>: 3.455 ms (100.00%)</td>
-<td style="text-align:center"><code>aten::mul</code>: 3.455 ms</td>
-<td style="text-align:left">Self CPU: <strong>3.411 ms</strong><br>Self CUDA: <strong>3.455 ms</strong></td>
+<td style="text-align:left"><code>aten::pow</code></td>
+<td style="text-align:center">2.09%</td>
+<td style="text-align:center">72.000us</td>
+<td style="text-align:center">2.76%</td>
+<td style="text-align:center">95.000us</td>
+<td style="text-align:center">95.000us</td>
+<td style="text-align:center">3.480ms</td>
+<td style="text-align:center">99.26%</td>
+<td style="text-align:center">3.489ms</td>
+<td style="text-align:center">3.489ms</td>
+<td style="text-align:center">1</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong><code>a ** 2</code></strong></td>
-<td style="text-align:left"><code>aten::pow</code> → <code>aten::result_type</code> → <code>aten::to</code> → <code>cudaLaunchKernel</code> → <code>cudaDeviceSynchronize</code></td>
-<td style="text-align:center"><code>aten::pow</code>: 47.0 μs<br><code>cudaLaunchKernel</code>: 10.0 μs<br><code>cudaDeviceSynchronize</code>: 3.378 ms (98.31%)</td>
-<td style="text-align:center"><code>aten::pow</code>: 58.0 μs</td>
-<td style="text-align:center"><code>aten::pow</code>: 3.461 ms (99.74%)</td>
-<td style="text-align:center"><code>aten::pow</code>: 3.470 ms</td>
-<td style="text-align:left">Self CPU: <strong>3.436 ms</strong><br>Self CUDA: <strong>3.470 ms</strong></td>
+<td style="text-align:left"><code>aten::result_type</code></td>
+<td style="text-align:center">0.06%</td>
+<td style="text-align:center">2.000us</td>
+<td style="text-align:center">0.06%</td>
+<td style="text-align:center">2.000us</td>
+<td style="text-align:center">2.000us</td>
+<td style="text-align:center">5.000us</td>
+<td style="text-align:center">0.14%</td>
+<td style="text-align:center">5.000us</td>
+<td style="text-align:center">5.000us</td>
+<td style="text-align:center">1</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>aten::to</code></td>
+<td style="text-align:center">0.00%</td>
+<td style="text-align:center">0.000us</td>
+<td style="text-align:center">0.00%</td>
+<td style="text-align:center">0.000us</td>
+<td style="text-align:center">0.000us</td>
+<td style="text-align:center">4.000us</td>
+<td style="text-align:center">0.11%</td>
+<td style="text-align:center">4.000us</td>
+<td style="text-align:center">4.000us</td>
+<td style="text-align:center">1</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>cudaLaunchKernel</code></td>
+<td style="text-align:center">0.61%</td>
+<td style="text-align:center">21.000us</td>
+<td style="text-align:center">0.61%</td>
+<td style="text-align:center">21.000us</td>
+<td style="text-align:center">21.000us</td>
+<td style="text-align:center">0.000us</td>
+<td style="text-align:center">0.00%</td>
+<td style="text-align:center">0.000us</td>
+<td style="text-align:center">0.000us</td>
+<td style="text-align:center">1</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>cudaDeviceSynchronize</code></td>
+<td style="text-align:center">96.66%</td>
+<td style="text-align:center">3.332ms</td>
+<td style="text-align:center">96.66%</td>
+<td style="text-align:center">3.332ms</td>
+<td style="text-align:center">3.332ms</td>
+<td style="text-align:center">0.000us</td>
+<td style="text-align:center">0.00%</td>
+<td style="text-align:center">0.000us</td>
+<td style="text-align:center">0.000us</td>
+<td style="text-align:center">1</td>
 </tr>
 </tbody>
 </table></div>
-<p><strong>关键观察</strong>：</p>
-<ol>
-<li><code>torch.square(b)</code> 在 ATen 层并非独立内核，而是转发调用 <code>aten::pow</code>，并触发 <code>aten::result_type</code> 与 <code>aten::to</code> 的标量类型推导路径，CPU 总调度开销为 <strong>115 μs</strong>；</li>
-<li><code>a * a</code> 直接进入 <code>aten::mul</code>，绕过了 <code>aten::square</code> / <code>aten::pow</code> / <code>aten::result_type</code> 链路，CPU 总调度开销降至 <strong>48 μs</strong>，CUDA 耗时也略微领先（<strong>3.455 ms</strong> vs <strong>3.506 ms</strong>）；</li>
-<li>三者的 CPU 时间绝大部分（96.66%–98.59%）都消耗在 <code>with torch.profiler.profile()</code> 退出时隐式触发的 <code>cudaDeviceSynchronize</code> 上，等待 GPU 完成 $10^8$ 个 FP32 元素的读写。</li>
-</ol>
+<ul>
+<li><code>Self CPU time total: 3.447ms</code></li>
+<li><code>Self CUDA time total: 3.506ms</code></li>
+</ul>
+<p><strong>2. Profiling <code>a * a</code></strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">Name</th>
+<th style="text-align:center">Self CPU %</th>
+<th style="text-align:center">Self CPU</th>
+<th style="text-align:center">CPU total %</th>
+<th style="text-align:center">CPU total</th>
+<th style="text-align:center">CPU time avg</th>
+<th style="text-align:center">Self CUDA</th>
+<th style="text-align:center">Self CUDA %</th>
+<th style="text-align:center">CUDA total</th>
+<th style="text-align:center">CUDA time avg</th>
+<th style="text-align:center"># of Calls</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>aten::mul</code></td>
+<td style="text-align:center">0.97%</td>
+<td style="text-align:center">33.000us</td>
+<td style="text-align:center">1.41%</td>
+<td style="text-align:center">48.000us</td>
+<td style="text-align:center">48.000us</td>
+<td style="text-align:center">3.455ms</td>
+<td style="text-align:center">100.00%</td>
+<td style="text-align:center">3.455ms</td>
+<td style="text-align:center">3.455ms</td>
+<td style="text-align:center">1</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>cudaLaunchKernel</code></td>
+<td style="text-align:center">0.44%</td>
+<td style="text-align:center">15.000us</td>
+<td style="text-align:center">0.44%</td>
+<td style="text-align:center">15.000us</td>
+<td style="text-align:center">15.000us</td>
+<td style="text-align:center">0.000us</td>
+<td style="text-align:center">0.00%</td>
+<td style="text-align:center">0.000us</td>
+<td style="text-align:center">0.000us</td>
+<td style="text-align:center">1</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>cudaDeviceSynchronize</code></td>
+<td style="text-align:center">98.59%</td>
+<td style="text-align:center">3.363ms</td>
+<td style="text-align:center">98.59%</td>
+<td style="text-align:center">3.363ms</td>
+<td style="text-align:center">3.363ms</td>
+<td style="text-align:center">0.000us</td>
+<td style="text-align:center">0.00%</td>
+<td style="text-align:center">0.000us</td>
+<td style="text-align:center">0.000us</td>
+<td style="text-align:center">1</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><code>Self CPU time total: 3.411ms</code></li>
+<li><code>Self CUDA time total: 3.455ms</code></li>
+</ul>
+<p><strong>3. Profiling <code>a ** 2</code></strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">Name</th>
+<th style="text-align:center">Self CPU %</th>
+<th style="text-align:center">Self CPU</th>
+<th style="text-align:center">CPU total %</th>
+<th style="text-align:center">CPU total</th>
+<th style="text-align:center">CPU time avg</th>
+<th style="text-align:center">Self CUDA</th>
+<th style="text-align:center">Self CUDA %</th>
+<th style="text-align:center">CUDA total</th>
+<th style="text-align:center">CUDA time avg</th>
+<th style="text-align:center"># of Calls</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>aten::pow</code></td>
+<td style="text-align:center">1.37%</td>
+<td style="text-align:center">47.000us</td>
+<td style="text-align:center">1.69%</td>
+<td style="text-align:center">58.000us</td>
+<td style="text-align:center">58.000us</td>
+<td style="text-align:center">3.461ms</td>
+<td style="text-align:center">99.74%</td>
+<td style="text-align:center">3.470ms</td>
+<td style="text-align:center">3.470ms</td>
+<td style="text-align:center">1</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>aten::result_type</code></td>
+<td style="text-align:center">0.03%</td>
+<td style="text-align:center">1.000us</td>
+<td style="text-align:center">0.03%</td>
+<td style="text-align:center">1.000us</td>
+<td style="text-align:center">1.000us</td>
+<td style="text-align:center">5.000us</td>
+<td style="text-align:center">0.14%</td>
+<td style="text-align:center">5.000us</td>
+<td style="text-align:center">5.000us</td>
+<td style="text-align:center">1</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>aten::to</code></td>
+<td style="text-align:center">0.00%</td>
+<td style="text-align:center">0.000us</td>
+<td style="text-align:center">0.00%</td>
+<td style="text-align:center">0.000us</td>
+<td style="text-align:center">0.000us</td>
+<td style="text-align:center">4.000us</td>
+<td style="text-align:center">0.12%</td>
+<td style="text-align:center">4.000us</td>
+<td style="text-align:center">4.000us</td>
+<td style="text-align:center">1</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>cudaLaunchKernel</code></td>
+<td style="text-align:center">0.29%</td>
+<td style="text-align:center">10.000us</td>
+<td style="text-align:center">0.29%</td>
+<td style="text-align:center">10.000us</td>
+<td style="text-align:center">10.000us</td>
+<td style="text-align:center">0.000us</td>
+<td style="text-align:center">0.00%</td>
+<td style="text-align:center">0.000us</td>
+<td style="text-align:center">0.000us</td>
+<td style="text-align:center">1</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>cudaDeviceSynchronize</code></td>
+<td style="text-align:center">98.31%</td>
+<td style="text-align:center">3.378ms</td>
+<td style="text-align:center">98.31%</td>
+<td style="text-align:center">3.378ms</td>
+<td style="text-align:center">3.378ms</td>
+<td style="text-align:center">0.000us</td>
+<td style="text-align:center">0.00%</td>
+<td style="text-align:center">0.000us</td>
+<td style="text-align:center">0.000us</td>
+<td style="text-align:center">1</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><code>Self CPU time total: 3.436ms</code></li>
+<li><code>Self CUDA time total: 3.470ms</code></li>
+</ul>
+<p><strong>关键工程发现</strong>：</p>
+<ul>
+<li><code>torch.square(b)</code> 并非独立算子，而是转发给 <code>aten::pow</code>，并附带 <code>aten::result_type</code> 与 <code>aten::to</code> 类型推导路径，CPU 总调度耗时达 <strong>115 μs</strong>。</li>
+<li><code>a * a</code> 直接路由到 <code>aten::mul</code>，省去幂运算分发与标量类型检查，CPU 总调度耗时降至 <strong>48 μs</strong>，CUDA 耗时也略优（3.455 ms 对比 3.506 ms）。</li>
+<li>三个算子 96%–99% 的 CPU 时间都消耗在 Profiler 退出上下文时触发的 <code>cudaDeviceSynchronize</code> 同步等待上。</li>
+</ul>
 <hr>
-<h3 id="22-pytorch-profiler-调度器与-chrome-trace-分析slide-56-amp-ptprofilerpy">2.2 PyTorch Profiler 调度器与 Chrome Trace 分析（Slide 5–6 &amp; <code>pt_profiler.py</code>）</h3>
-<p>为了生成可视化时间线（Chrome Trace，可在 <code>chrome://tracing</code> 或 Perfetto UI 中打开）并跳过冷启动步骤，官方脚本 <code>pt_profiler.py</code> 演示了带 <code>schedule</code> 的标准剖析配置：</p>
-<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
-<span class="hljs-keyword">from</span> torch.profiler <span class="hljs-keyword">import</span> profile, record_function, ProfilerActivity
-
-
-<span class="hljs-comment"># ## 默认剖析写法（无 warmup / skip）</span>
-<span class="hljs-comment"># with profile(activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA]) as prof:</span>
-<span class="hljs-comment">#     for _ in range(10):</span>
-<span class="hljs-comment">#         a = torch.square(torch.randn(10000, 10000).cuda())</span>
-
-<span class="hljs-comment"># prof.export_chrome_trace(&quot;trace.json&quot;)</span>
-
-
-<span class="hljs-comment">## 带 warmup 与 skip 的标准剖析调度（参考 https://pytorch.org/docs/stable/profiler.html）</span>
-
-<span class="hljs-comment"># 自定义 trace_handler：每次一个 active 周期结束时自动打印表格并导出 JSON 轨迹</span>
-<span class="hljs-keyword">def</span> <span class="hljs-title function_">trace_handler</span>(<span class="hljs-params">prof</span>):
-    <span class="hljs-built_in">print</span>(prof.key_averages().table(
-        sort_by=<span class="hljs-string">&quot;self_cuda_time_total&quot;</span>, row_limit=-<span class="hljs-number">1</span>))
+<h3 id="slide-05-pytorch-profiler-时间线与-host-to-device-拷贝瓶颈">Slide 05 · PyTorch Profiler 时间线与 Host-to-Device 拷贝瓶颈</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-001/slide-05.jpg" alt="Slide 05：PyTorch Profiler 时间线与 HtoD 拷贝瓶颈" loading="lazy" /><figcaption>Slide 05：PyTorch Profiler 时间线与 HtoD 拷贝瓶颈</figcaption></figure>
+<p><strong>标题</strong>：PyTorch profiler</p>
+<p><strong>核心说明</strong></p>
+<ul>
+<li><code>Memcpy HtoD (Pageable -&gt; Device)</code>
+<ul>
+<li>主机到设备的内存拷贝（Host to device copy）</li>
+<li>可分页内存（Pageable memory）位于主机端，但操作系统可以自由将其在主存（RAM）中换入换出</li>
+</ul>
+</li>
+</ul>
+<p><strong>代码链接</strong>：<code>https://github.com/msaroufim/cudamodelecture1/blob/main/pt_profiler.py</code></p>
+<h4>Chrome Trace 时间线截图解读</h4>
+<p>将 <code>pt_profiler.py</code> 导出的 JSON 轨迹文件加载至 Chrome Trace（<code>chrome://tracing</code> 或 Perfetto）后，图中上下三条轨道揭示了显著的性能陷阱：</p>
+<ol>
+<li><strong>CPU 轨道</strong>（<code>python (pid 39259): CPU</code> / <code>thread 39259 (python)</code>）：在 <code>ProfilerStep#1</code> 跨度内，前大半段时间被 <code>aten::randn</code> 与其底层的 <code>aten::normal_</code> 占据——因为 <code>torch.randn(10000, 10000).cuda()</code> 默认先在 CPU 上生成 400 MB 随机数；随后 <code>.cuda()</code> 触发调用链 <code>aten::to</code> → <code>aten::_to_copy</code> → <code>aten::copy_</code> → <code>cudaMemcpyAsync</code>。紧接着 <code>ProfilerStep#2</code> 再次重复 CPU 随机数生成。</li>
+<li><strong>GPU 轨道</strong>（<code>python (pid 0): GPU 0</code> / <code>stream 7</code>）：在 <code>cudaMemcpyAsync</code> 下方对应出现一条明显的黄褐色条块 <strong><code>Memcpy HtoD (Pageable -&gt; Device)</code></strong>；而真正执行 <code>torch.square</code> 计算的蓝色内核条块仅在 <code>ProfilerStep#1</code> 末尾占据极窄的一小段。</li>
+<li><strong>采集跨度轨道</strong>（<code>Process Spans</code> / <code>PyTorch Profiler</code>）：底部青色长条标记整个 <code>PyTorch Profiler (0)</code> 采集周期。</li>
+</ol>
+<p><strong>工程要点</strong>：可分页主机内存无法被 GPU DMA 引擎直接零拷贝读取，驱动必须先将其拷贝至内部锁页（Pinned）缓冲区，再经 PCIe 传输至显存。工程上应直接调用 <code>torch.randn(10000, 10000, device='cuda')</code> 在 GPU 上原地生成随机张量；采集轨迹时推荐配合 <code>torch.profiler.schedule(wait=1, warmup=1, active=2, repeat=1)</code> 跳过冷启动步并导出 Chrome Trace：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">trace_handler</span>(<span class="hljs-params">prof</span>):
+    <span class="hljs-built_in">print</span>(prof.key_averages().table(sort_by=<span class="hljs-string">&quot;self_cuda_time_total&quot;</span>, row_limit=-<span class="hljs-number">1</span>))
     prof.export_chrome_trace(<span class="hljs-string">&quot;/tmp/test_trace_&quot;</span> + <span class="hljs-built_in">str</span>(prof.step_num) + <span class="hljs-string">&quot;.json&quot;</span>)
 
 <span class="hljs-keyword">with</span> torch.profiler.profile(
@@ -254,72 +463,41 @@ time_pytorch_function(square_3, b)
         torch.profiler.ProfilerActivity.CPU,
         torch.profiler.ProfilerActivity.CUDA,
     ],
-
-    <span class="hljs-comment"># wait=1, warmup=1, active=2, repeat=1 的含义：</span>
-    <span class="hljs-comment"># 第 1 步（iter=0）跳过（wait）；</span>
-    <span class="hljs-comment"># 第 2 步（iter=1）预热（warmup）；</span>
-    <span class="hljs-comment"># 第 3、4 步（iter=2, 3）正式采集（active）；</span>
-    <span class="hljs-comment"># 随后触发 on_trace_ready 回调并导出轨迹文件</span>
-    schedule=torch.profiler.schedule(
-        wait=<span class="hljs-number">1</span>,
-        warmup=<span class="hljs-number">1</span>,
-        active=<span class="hljs-number">2</span>,
-        repeat=<span class="hljs-number">1</span>),
-    on_trace_ready=trace_handler
-    <span class="hljs-comment"># 若需导入 TensorBoard，可替换为：</span>
-    <span class="hljs-comment"># on_trace_ready=torch.profiler.tensorboard_trace_handler(&#x27;./log&#x27;)</span>
-    ) <span class="hljs-keyword">as</span> p:
-        <span class="hljs-keyword">for</span> <span class="hljs-built_in">iter</span> <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">10</span>):
-            torch.square(torch.randn(<span class="hljs-number">10000</span>, <span class="hljs-number">10000</span>).cuda())
-            <span class="hljs-comment"># 显式通知 Profiler 当前迭代步结束，推进状态机</span>
-            p.step()
+    schedule=torch.profiler.schedule(wait=<span class="hljs-number">1</span>, warmup=<span class="hljs-number">1</span>, active=<span class="hljs-number">2</span>, repeat=<span class="hljs-number">1</span>),
+    on_trace_ready=trace_handler,
+) <span class="hljs-keyword">as</span> p:
+    <span class="hljs-keyword">for</span> <span class="hljs-built_in">iter</span> <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">10</span>):
+        torch.square(torch.randn(<span class="hljs-number">10000</span>, <span class="hljs-number">10000</span>).cuda())
+        p.step()
 </code></pre>
-<p>同时，仓库还提供了用于配合 Nsight Systems（<code>nsys</code>）运行的最小化脚本 <code>nsys_square.py</code>（后半段保留了 PyTorch Profiler 的导出片段作为对照）：</p>
-<pre><code class="hljs language-python"><span class="hljs-comment"># https://dev-discuss.pytorch.org/t/using-nsight-systems-to-profile-gpu-workload/59/2</span>
-<span class="hljs-keyword">import</span> torch
-<span class="hljs-keyword">from</span> torch.profiler <span class="hljs-keyword">import</span> profile, record_function, ProfilerActivity
-<span class="hljs-keyword">def</span> <span class="hljs-title function_">main</span>():
-    <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-number">100</span>):
-        a = torch.square(torch.randn(<span class="hljs-number">10000</span>, <span class="hljs-number">10000</span>).cuda())
-
-<span class="hljs-keyword">if</span> __name__ == <span class="hljs-string">&quot;__main__&quot;</span>:
-    main()
-
-
-<span class="hljs-keyword">with</span> profile(activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA]) <span class="hljs-keyword">as</span> prof:
-    model(inputs)
-
-prof.export_chrome_trace(<span class="hljs-string">&quot;trace.json&quot;</span>)
-</code></pre>
-<h4>从 Chrome Trace 中看到的两个关键硬件真相（Slides 5–6）</h4>
-<ol>
-<li>
-<p><strong>Slide 5 — <code>Memcpy HtoD (Pageable -&gt; Device)</code> 陷阱</strong>：
-在 <code>pt_profiler.py</code> 导出的时间线中，<code>ProfilerStep#1</code> 的绝大部分时间并不是 GPU 计算，而是：</p>
-<ul>
-<li>CPU 线程耗时极长地执行 <code>aten::randn</code> → <code>aten::normal_</code>（因为 <code>torch.randn(10000, 10000)</code> 默认在 <strong>Host CPU 内存</strong>上生成 400 MB 随机数）；</li>
-<li>随后 <code>.cuda()</code> 触发 <code>aten::to</code> → <code>aten::_to_copy</code> → <code>aten::copy_</code> → <code>cudaMemcpyAsync</code>，在 GPU <code>stream 7</code> 上呈现为一条显眼的 <strong><code>Memcpy HtoD (Pageable -&gt; Device)</code></strong>；</li>
-<li><strong>Pageable Memory（可分页内存）</strong>：位于主机 RAM 中、允许操作系统自由换出/换入虚拟页的内存区域。GPU DMA 引擎无法直接对可分页内存执行零拷贝传输，驱动必须先将数据拷贝到内部的锁页（Pinned）暂存缓冲区，再经 PCIe 传至显存；</li>
-<li>真正执行 <code>torch.square</code> 的蓝色 GPU 内核条在整条时间线上仅仅占据末尾极小的一段！工程上应直接写成 <code>torch.randn(10000, 10000, device='cuda')</code> 在 GPU 上原地生成随机张量。</li>
-</ul>
-</li>
-<li>
-<p><strong>Slide 6 — 放大观察 <code>aten::square</code> 的底层 CUDA 内核</strong>：
-将 Chrome Trace 放大到 <code>torch.square</code> 的发射时刻，可以清晰追踪到跨设备调用关系：</p>
-<ul>
-<li>CPU 侧依次进入 <code>aten::square</code> → <code>aten::pow</code> → <code>cudaLaunchKernel</code>，随后进入漫长的 <code>cudaDeviceSynchronize</code> 等待；</li>
-<li>从 <code>cudaLaunchKernel</code> 射出一条关联箭头指向 GPU <code>stream 7</code> 上的实际核函数：
-<code>void at::native::vectorized_elementwise_kernel&lt;4, at::native::(anonymous namespace)::pow_tensor_scalar_kernel_impl&lt;float, float&gt;(at::TensorIteratorBase&amp;, ...)&gt;</code></li>
-<li>课件指向 PyTorch 源码参考路径：<code>https://github.com/pytorch/pytorch/blob/main/caffe2/utils/math/elementwise.cu</code>。</li>
-<li><strong>原课件勘误注记</strong>：Slide 6 文字写到 <em>&quot;4 is the number of blocks&quot;</em>。需要特别勘误的是，在 PyTorch ATen 源码（<code>aten/src/ATen/native/cuda/Loops.cuh</code>）中，<code>vectorized_elementwise_kernel&lt;int vec_size, ...&gt;</code> 的第一个模板参数 <code>4</code> 实际上是<strong>向量化宽度 <code>vec_size = 4</code></strong>（即每个线程通过 128-bit 向量化指令一次读写 4 个 <code>float</code> 元素，等价于 <code>float4</code> 访存），而非线程块数量（Grid Size）。</li>
-</ul>
-</li>
-</ol>
 <hr>
-<h2 id="3-使用-loadinline-在-pytorch-中集成自定义-c-与-cuda-扩展slides-79">3. 使用 <code>load_inline</code> 在 PyTorch 中集成自定义 C++ 与 CUDA 扩展（Slides 7–9）</h2>
-<p>PyTorch 的 <code>torch.utils.cpp_extension.load_inline</code> 允许开发者直接把 C++ / CUDA 源码字符串嵌入 Python 脚本中，在运行时自动完成 Pybind11 胶水代码生成、Ninja 构建脚本生成、<code>g++</code>/<code>nvcc</code> 编译与 <code>.so</code> 动态库加载，无需手动编写复杂的 <code>setup.py</code> 或 <code>CMakeLists.txt</code>。</p>
-<h3 id="31-最小-c-扩展示例与自动代码生成slides-78-amp-helloloadinlinepy">3.1 最小 C++ 扩展示例与自动代码生成（Slides 7–8 &amp; <code>hello_load_inline.py</code>）</h3>
-<p>官方脚本 <code>hello_load_inline.py</code> 源码：</p>
+<h3 id="slide-06-放大-chrome-trace揭开-atensquare-底层内核">Slide 06 · 放大 Chrome Trace：揭开 <code>aten::square</code> 底层内核</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-001/slide-06.jpg" alt="Slide 06：放大 Chrome Trace 查看 aten::square 底层内核" loading="lazy" /><figcaption>Slide 06：放大 Chrome Trace 查看 aten::square 底层内核</figcaption></figure>
+<p><strong>标题</strong>：What can we learn?（我们能从时间线中学到什么？）</p>
+<p><strong>幻灯片要点翻译</strong></p>
+<ul>
+<li><code>aten::square</code> 本质上是对 <code>aten::pow</code> 的一次调用（原文：<code>Aten::square is a call to aten:pow</code>）</li>
+<li>底层会启动一个名为 <code>native_vectorized_elementwise_kernel&lt;4, ..&gt;</code> 的 CUDA 内核</li>
+<li>原文标注：“<code>4</code> 是线程块数量”（<code>4 is the number of blocks</code>）</li>
+<li>PyTorch 源码参考链接：<code>https://github.com/pytorch/pytorch/blob/main/caffe2/utils/math/elementwise.cu</code></li>
+</ul>
+<h4>局部放大时间线解读</h4>
+<p>将 Chrome Trace 放大到 <code>torch.square</code> 的发射时刻：</p>
+<ul>
+<li><strong>CPU 侧</strong>：依次进入 <code>aten::square</code> → <code>aten::pow</code> → <code>cudaLaunchKernel</code>（图中因极短仅显示前三个字符 <code>cud</code>），随后跨过一段空白进入漫长的紫色长条 <code>cudaDeviceSynchronize</code>。</li>
+<li><strong>跨设备流向箭头</strong>：从 <code>cudaLaunchKernel</code> 引出一条细线，精确关联到 GPU 轨道上紧接着开始执行的蓝色内核条：
+<code>void at::native::vectorized_elementwise_kernel&lt;4, at::native::(anonymous namespace)::pow_tensor_scalar_kernel_impl&lt;float, float&gt;(at::TensorIteratorBase&amp;, ...</code></li>
+</ul>
+<blockquote>
+<p><strong>技术勘误注记</strong>：原幻灯片将模板参数 <code>4</code> 口误写为线程块数量（number of blocks）。在 PyTorch ATen 源码（<code>aten/src/ATen/native/cuda/Loops.cuh</code>）中，<code>vectorized_elementwise_kernel&lt;int vec_size, ...&gt;</code> 的第一个模板参数 <code>4</code> 实际上是 <strong>向量化宽度</strong> <code>vec_size = 4</code>——即每个线程借助 128-bit 向量化访存指令单次读写 4 个 FP32 元素（等价于 <code>float4</code>），以充分利用显存总线带宽。</p>
+</blockquote>
+<hr>
+<h2 id="3-使用-loadinline-集成自定义-c-与-cuda-扩展">3. 使用 <code>load_inline</code> 集成自定义 C++ 与 CUDA 扩展</h2>
+<h3 id="slide-07-自定义-c-扩展loadinline">Slide 07 · 自定义 C++ 扩展（<code>load_inline</code>）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-001/slide-07.jpg" alt="Slide 07：使用 load_inline 编写自定义 C++ 扩展" loading="lazy" /><figcaption>Slide 07：使用 load_inline 编写自定义 C++ 扩展</figcaption></figure>
+<p><strong>标题</strong>：Custom cpp extensions（自定义 C++ 扩展）</p>
+<p><strong>构建产物目录链接</strong>：<code>https://github.com/msaroufim/cudamodelecture1/tree/main/tmp</code></p>
+<h4>截图源码完整还原（<code>hello_load_inline.py</code> 第 1–17 行）</h4>
 <pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
 <span class="hljs-keyword">from</span> torch.utils.cpp_extension <span class="hljs-keyword">import</span> load_inline
 
@@ -333,14 +511,17 @@ my_module = load_inline(
     name=<span class="hljs-string">&#x27;my_module&#x27;</span>,
     cpp_sources=[cpp_source],
     functions=[<span class="hljs-string">&#x27;hello_world&#x27;</span>],
-    verbose=<span class="hljs-literal">True</span>,
-    build_directory=<span class="hljs-string">&#x27;./tmp&#x27;</span>
+    verbose=<span class="hljs-literal">True</span>
 )
 
 <span class="hljs-built_in">print</span>(my_module.hello_world())
 </code></pre>
-<p>指定 <code>build_directory='./tmp'</code> 后，我们可以直接查看 <code>load_inline</code> 自动生成的底层文件（Slide 8: Codegen）。</p>
-<p>自动生成的 <code>tmp/main.cpp</code>：</p>
+<p>通过 <code>torch.utils.cpp_extension.load_inline</code>，开发者可以直接在 Python 脚本内联 C++ 字符串，无需编写 <code>setup.py</code> 或 <code>CMakeLists.txt</code>。若额外传入 <code>build_directory='./tmp'</code>，即可在 <code>./tmp</code> 目录中直接检查自动生成的 C++ 源文件、Ninja 构建脚本与 <code>.so</code> 共享库。</p>
+<hr>
+<h3 id="slide-08-loadinline-自动代码生成codegen">Slide 08 · <code>load_inline</code> 自动代码生成（Codegen）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-001/slide-08.jpg" alt="Slide 08：load_inline 自动生成的 C++ 与 Pybind11 胶水代码" loading="lazy" /><figcaption>Slide 08：load_inline 自动生成的 C++ 与 Pybind11 胶水代码</figcaption></figure>
+<p><strong>标题</strong>：Codegen（代码生成）</p>
+<p><code>load_inline</code> 会在构建目录中自动生成如下 <code>main.cpp</code> 文件：</p>
 <pre><code class="hljs language-cpp"><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;torch/extension.h&gt;</span></span>
 
 <span class="hljs-function">std::string <span class="hljs-title">hello_world</span><span class="hljs-params">()</span> </span>{
@@ -348,42 +529,25 @@ my_module = load_inline(
 }
 
 <span class="hljs-built_in">PYBIND11_MODULE</span>(TORCH_EXTENSION_NAME, m) {
-m.<span class="hljs-built_in">def</span>(<span class="hljs-string">&quot;hello_world&quot;</span>, torch::<span class="hljs-built_in">wrap_pybind_function</span>(hello_world), <span class="hljs-string">&quot;hello_world&quot;</span>);
+  m.<span class="hljs-built_in">def</span>(<span class="hljs-string">&quot;hello_world&quot;</span>, torch::<span class="hljs-built_in">wrap_pybind_function</span>(hello_world), <span class="hljs-string">&quot;hello_world&quot;</span>);
 }
 </code></pre>
-<p>自动生成的 <code>tmp/build.ninja</code>（揭示了 PyTorch C++ 扩展的实际编译参数、头文件搜索路径、ABI 标志 <code>-D_GLIBCXX_USE_CXX11_ABI=0</code> 以及链接的共享库 <code>-lc10 -ltorch_cpu -ltorch -ltorch_python</code>）：</p>
-<pre><code class="hljs">ninja_required_version = 1.3
-cxx = c++
-
-cflags = -DTORCH_EXTENSION_NAME=my_module -DTORCH_API_INCLUDE_EXTENSION_H -DPYBIND11_COMPILER_TYPE=\&quot;_gcc\&quot; -DPYBIND11_STDLIB=\&quot;_libstdcpp\&quot; -DPYBIND11_BUILD_ABI=\&quot;_cxxabi1011\&quot; -isystem /opt/conda/envs/cudamode/lib/python3.10/site-packages/torch/include -isystem /opt/conda/envs/cudamode/lib/python3.10/site-packages/torch/include/torch/csrc/api/include -isystem /opt/conda/envs/cudamode/lib/python3.10/site-packages/torch/include/TH -isystem /opt/conda/envs/cudamode/lib/python3.10/site-packages/torch/include/THC -isystem /opt/conda/envs/cudamode/include/python3.10 -D_GLIBCXX_USE_CXX11_ABI=0 -fPIC -std=c++17
-post_cflags = 
-cuda_dlink_post_cflags = 
-ldflags = -shared -L/opt/conda/envs/cudamode/lib/python3.10/site-packages/torch/lib -lc10 -ltorch_cpu -ltorch -ltorch_python
-
-rule compile
-  command = $cxx -MMD -MF $out.d $cflags -c $in -o $out $post_cflags
-  depfile = $out.d
-  deps = gcc
-
-rule link
-  command = $cxx $in $ldflags -o $out
-
-build main.o: compile /home/ubuntu/cudamode/cudamodelecture1/tmp/main.cpp
-build my_module.so: link main.o
-
-default my_module.so
-</code></pre>
+<p><strong>生成机制解析</strong></p>
+<ul>
+<li>自动在文件头部插入 <code>#include &lt;torch/extension.h&gt;</code>，引入 PyTorch C++ API、ATen 张量类型与 Pybind11 头文件。</li>
+<li>自动将用户传入的 <code>cpp_sources</code> 拼接到文件中。</li>
+<li>根据 <code>functions=['hello_world']</code> 列表自动生成 <code>PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)</code> 宏，并通过 <code>torch::wrap_pybind_function</code> 完成 Python/C++ 绑定。</li>
+<li>随后生成 <code>build.ninja</code>，调用系统 C++ 编译器按 PyTorch ABI 参数编译 <code>main.o</code> 并链接 <code>-lc10 -ltorch_cpu -ltorch -ltorch_python</code> 输出 <code>my_module.so</code>。</li>
+</ul>
 <hr>
-<h3 id="32-在-pytorch-中运行自定义-cuda-内核slide-9-amp-loadinlinepy">3.2 在 PyTorch 中运行自定义 CUDA 内核（Slide 9 &amp; <code>load_inline.py</code>）</h3>
-<p>要运行真正的 GPU 内核，只需将 CUDA 核函数（<code>__global__</code>）与启动该核函数的 C++ 宿主封装函数（Host Wrapper）放入 <code>cuda_sources</code>，同时在 <code>cpp_sources</code> 中提供该宿主封装函数的前向声明，以便 <code>main.cpp</code> 生成 Pybind11 绑定。</p>
-<p>以下为官方脚本 <code>load_inline.py</code> 的完整逐字源码（含实测运行输出与文末记录的 <code>ncu</code> 交互报错日志）：</p>
-<pre><code class="hljs language-python"><span class="hljs-comment"># Look at this test for inspiration</span>
-<span class="hljs-comment"># https://github.com/pytorch/pytorch/blob/main/test/test_cpp_extensions_jit.py</span>
-
-<span class="hljs-keyword">import</span> torch
+<h3 id="slide-09-在-pytorch-中运行自定义-cuda-内核">Slide 09 · 在 PyTorch 中运行自定义 CUDA 内核</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-001/slide-09.jpg" alt="Slide 09：在 PyTorch 中通过 load_inline 运行自定义 CUDA 内核" loading="lazy" /><figcaption>Slide 09：在 PyTorch 中通过 load_inline 运行自定义 CUDA 内核</figcaption></figure>
+<p><strong>标题</strong>：How to run a CUDA kernel from pytorch（如何在 PyTorch 中运行 CUDA 内核）</p>
+<p><strong>代码链接</strong>：<code>https://github.com/msaroufim/cudamodelecture1/blob/main/load_inline.py</code></p>
+<p>要通过 <code>load_inline</code> 运行真正的 GPU 核函数，必须将设备端 <code>__global__</code> 核函数与启动该核函数的 C++ 宿主包装函数（Host Wrapper）写入 <code>cuda_sources</code>，同时在 <code>cpp_sources</code> 中提供该宿主包装函数的前向声明，以便 Pybind11 绑定调用（Pybind11 无法直接绑定 <code>__global__</code> 设备核函数，也无法直接用 <code>&lt;&lt;&lt;grid, block&gt;&gt;&gt;</code> 语法从 Python 发射）：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">import</span> torch
 <span class="hljs-keyword">from</span> torch.utils.cpp_extension <span class="hljs-keyword">import</span> load_inline
 
-<span class="hljs-comment"># 定义 CUDA 内核与 C++ 宿主包装函数</span>
 cuda_source = <span class="hljs-string">&#x27;&#x27;&#x27;
 __global__ void square_matrix_kernel(const float* matrix, float* result, int width, int height) {
     int row = blockIdx.y * blockDim.y + threadIdx.y;
@@ -409,13 +573,11 @@ torch::Tensor square_matrix(torch::Tensor matrix) {
         matrix.data_ptr&lt;float&gt;(), result.data_ptr&lt;float&gt;(), width, height);
 
     return result;
-    }
+}
 &#x27;&#x27;&#x27;</span>
 
-<span class="hljs-comment"># 仅需在 cpp_sources 中声明宿主函数原型，供 Pybind11 绑定使用</span>
 cpp_source = <span class="hljs-string">&quot;torch::Tensor square_matrix(torch::Tensor matrix);&quot;</span>
 
-<span class="hljs-comment"># 将 CUDA 内核实时编译并加载为 PyTorch 扩展模块</span>
 square_matrix_extension = load_inline(
     name=<span class="hljs-string">&#x27;square_matrix_extension&#x27;</span>,
     cpp_sources=cpp_source,
@@ -424,199 +586,52 @@ square_matrix_extension = load_inline(
     with_cuda=<span class="hljs-literal">True</span>,
     extra_cuda_cflags=[<span class="hljs-string">&quot;-O2&quot;</span>],
     build_directory=<span class="hljs-string">&#x27;./load_inline_cuda&#x27;</span>,
-    <span class="hljs-comment"># extra_cuda_cflags=[&#x27;--expt-relaxed-constexpr&#x27;]</span>
 )
 
 a = torch.tensor([[<span class="hljs-number">1.</span>, <span class="hljs-number">2.</span>, <span class="hljs-number">3.</span>], [<span class="hljs-number">4.</span>, <span class="hljs-number">5.</span>, <span class="hljs-number">6.</span>]], device=<span class="hljs-string">&#x27;cuda&#x27;</span>)
 <span class="hljs-built_in">print</span>(square_matrix_extension.square_matrix(a))
-
-<span class="hljs-comment"># 运行输出：</span>
-<span class="hljs-comment"># (cudamode) ubuntu@ip-172-31-9-217:~/cudamode/cudamodelecture1$ python load_inline.py </span>
-<span class="hljs-comment"># tensor([[ 1.,  4.,  9.],</span>
-<span class="hljs-comment">#         [16., 25., 36.]], device=&#x27;cuda:0&#x27;)</span>
-
-
-<span class="hljs-comment">## No great interaction with ncu（脚本末尾记录的 ncu 环境冲突日志）</span>
-
-<span class="hljs-comment"># (cudamode) ubuntu@ip-172-31-9-217:~/cudamode/cudamodelecture1$ ncu python load_inline.py </span>
-<span class="hljs-comment"># ==PROF== Connected to process 55916 (/opt/conda/envs/cudamode/bin/python3.10)</span>
-<span class="hljs-comment"># UserWarning: CUDA initialization: Unexpected error from cudaGetDeviceCount()... Error 36: API call is not supported in the installed CUDA driver</span>
-<span class="hljs-comment"># No CUDA runtime is found, using CUDA_HOME=&#x27;/usr/local/cuda&#x27;</span>
-<span class="hljs-comment"># RuntimeError: Unexpected error from cudaGetDeviceCount()... Error 36: API call is not supported in the installed CUDA driver</span>
-<span class="hljs-comment"># ==ERROR== The application returned an error code (1).</span>
-<span class="hljs-comment"># ==WARNING== No kernels were profiled.</span>
-<span class="hljs-comment"># ==WARNING== Profiling kernels launched by child processes requires the --target-processes all option.</span>
 </code></pre>
-<p>检查 <code>./load_inline_cuda/</code> 目录中的自动生成产物，可以清晰看到 <code>load_inline</code> 如何将 C++ 绑定与 NVCC 设备编译分离并在链接阶段合并：</p>
-<p><strong>1. 自动生成的 <code>load_inline_cuda/main.cpp</code>（由 <code>g++</code> 编译为 <code>main.o</code>）</strong>：</p>
-<pre><code class="hljs language-cpp"><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;torch/extension.h&gt;</span></span>
-<span class="hljs-function">torch::Tensor <span class="hljs-title">square_matrix</span><span class="hljs-params">(torch::Tensor matrix)</span></span>;
-<span class="hljs-built_in">PYBIND11_MODULE</span>(TORCH_EXTENSION_NAME, m) {
-m.<span class="hljs-built_in">def</span>(<span class="hljs-string">&quot;square_matrix&quot;</span>, torch::<span class="hljs-built_in">wrap_pybind_function</span>(square_matrix), <span class="hljs-string">&quot;square_matrix&quot;</span>);
-}
-</code></pre>
-<p><strong>2. 自动生成的 <code>load_inline_cuda/cuda.cu</code>（由 <code>nvcc</code> 编译为 <code>cuda.cuda.o</code>，自动注入三个必需头文件）</strong>：</p>
-<pre><code class="hljs">#include &lt;torch/types.h&gt;
-#include &lt;cuda.h&gt;
-#include &lt;cuda_runtime.h&gt;
-
-__global__ void square_matrix_kernel(const float* matrix, float* result, int width, int height) {
-    int row = blockIdx.y * blockDim.y + threadIdx.y;
-    int col = blockIdx.x * blockDim.x + threadIdx.x;
-
-    if (row &lt; height &amp;&amp; col &lt; width) {
-        int idx = row * width + col;
-        result[idx] = matrix[idx] * matrix[idx];
-    }
-}
-
-torch::Tensor square_matrix(torch::Tensor matrix) {
-    const auto height = matrix.size(0);
-    const auto width = matrix.size(1);
-
-    auto result = torch::empty_like(matrix);
-
-    dim3 threads_per_block(16, 16);
-    dim3 number_of_blocks((width + threads_per_block.x - 1) / threads_per_block.x,
-                          (height + threads_per_block.y - 1) / threads_per_block.y);
-
-    square_matrix_kernel&lt;&lt;&lt;number_of_blocks, threads_per_block&gt;&gt;&gt;(
-        matrix.data_ptr&lt;float&gt;(), result.data_ptr&lt;float&gt;(), width, height);
-
-    return result;
-    }
-</code></pre>
-<p><strong>3. 自动生成的 <code>load_inline_cuda/build.ninja</code> 关键编译规则</strong>：</p>
-<pre><code class="hljs">nvcc = /usr/local/cuda/bin/nvcc
-cuda_cflags = ... -D__CUDA_NO_HALF_OPERATORS__ -D__CUDA_NO_HALF_CONVERSIONS__ \
-  -D__CUDA_NO_BFLOAT16_CONVERSIONS__ -D__CUDA_NO_HALF2_OPERATORS__ \
-  --expt-relaxed-constexpr -gencode=arch=compute_86,code=compute_86 \
-  -gencode=arch=compute_86,code=sm_86 --compiler-options '-fPIC' -std=c++17
-ldflags = -shared -L/.../torch/lib -lc10 -lc10_cuda -ltorch_cpu -ltorch_cuda -ltorch -ltorch_python -L/usr/local/cuda/lib64 -lcudart
-
-build main.o: compile .../load_inline_cuda/main.cpp
-build cuda.cuda.o: cuda_compile .../load_inline_cuda/cuda.cu
-build square_matrix_extension.so: link main.o cuda.cuda.o
-</code></pre>
-<blockquote>
-<p><strong>仓库补充对照（<code>main.py</code> 常见错误示例）</strong>：仓库中还留存了一份实验草稿 <code>main.py</code>，试图直接把 <code>__global__ void square_kernel(...)</code> 传给 <code>functions=['square_kernel']</code> 并从 Python 直接传递 <code>blocks_per_grid</code> 与 <code>threads_per_block</code>：</p>
-<pre><code class="hljs language-python">cuda_kernel = <span class="hljs-string">&quot;&quot;&quot;
-extern &quot;C&quot; __global__
-void square_kernel(const float* __restrict__ input, float* __restrict__ output, int size) {
-    const int index = blockIdx.x * blockDim.x + threadIdx.x;
-    if (index &lt; size) {
-        output[index] = input[index] * input[index];
-    }
-}
-&quot;&quot;&quot;</span>
-
-<span class="hljs-keyword">import</span> torch
-<span class="hljs-keyword">import</span> torch.utils.cpp_extension
-
-device = torch.device(<span class="hljs-string">&#x27;cuda&#x27;</span> <span class="hljs-keyword">if</span> torch.cuda.is_available() <span class="hljs-keyword">else</span> <span class="hljs-string">&#x27;cpu&#x27;</span>)
-module = torch.utils.cpp_extension.load_inline(
-    name=<span class="hljs-string">&#x27;square&#x27;</span>,
-    cpp_sources=<span class="hljs-string">&#x27;&#x27;</span>,
-    cuda_sources=cuda_kernel,
-    functions=[<span class="hljs-string">&#x27;square_kernel&#x27;</span>]
-)
-
-<span class="hljs-keyword">def</span> <span class="hljs-title function_">square</span>(<span class="hljs-params"><span class="hljs-built_in">input</span></span>):
-    output = torch.empty_like(<span class="hljs-built_in">input</span>)
-    threads_per_block = <span class="hljs-number">1024</span>
-    blocks_per_grid = (<span class="hljs-built_in">input</span>.numel() + (threads_per_block - <span class="hljs-number">1</span>)) // threads_per_block
-    module.square_kernel(blocks_per_grid, threads_per_block, <span class="hljs-built_in">input</span>, output, <span class="hljs-built_in">input</span>.numel())
-    <span class="hljs-keyword">return</span> output
-
-input_tensor = torch.randn(<span class="hljs-number">100</span>, device=device)
-output_tensor = square(input_tensor)
-</code></pre>
-<p>该草稿展示了初学者（及早期 LLM 生成代码）的典型误区：<strong>Pybind11 无法直接绑定 <code>__global__</code> 设备核函数</strong>（<code>main.cpp</code> 中既没有函数声明，也不能用普通 C++ 函数指针语法调用需要 <code>&lt;&lt;&lt;grid, block&gt;&gt;&gt;</code> 启动配置的内核，也不能直接把 <code>torch::Tensor</code> 映射为 <code>float*</code>）。正确做法必须像 <code>load_inline.py</code> 那样编写一个接受 <code>torch::Tensor</code> 的 C++ 宿主封装函数。</p>
-</blockquote>
+<p>在底层生成目录 <code>./load_inline_cuda/</code> 中，<code>load_inline</code> 会分别产出 <code>main.cpp</code>（由 <code>g++</code> 编译为 <code>main.o</code>）和自动注入 <code>#include &lt;torch/types.h&gt;</code>、<code>#include &lt;cuda.h&gt;</code>、<code>#include &lt;cuda_runtime.h&gt;</code> 的 <code>cuda.cu</code>（由 <code>nvcc</code> 编译为 <code>cuda.cuda.o</code>），最终链接为 <code>square_matrix_extension.so</code>。</p>
 <hr>
-<h2 id="4-python-gpu-编程方案对比numbatriton-与-torchcompileslides-1016">4. Python GPU 编程方案对比：Numba、Triton 与 <code>torch.compile</code>（Slides 10–16）</h2>
-<h3 id="41-numba-cuda-实现slide-10-amp-numbasquarepy">4.1 Numba CUDA 实现（Slide 10 &amp; <code>numba_square.py</code>）</h3>
-<p>如果希望纯用 Python 语法编写 SIMT 线程级 CUDA 内核，Numba 提供了 <code>@cuda.jit</code> 装饰器（底层经 LLVM NVPTX 后端编译为 PTX）：</p>
+<h2 id="4-python-gpu-编程方案与性能基准numbatriton-与-torchcompile">4. Python GPU 编程方案与性能基准：Numba、Triton 与 <code>torch.compile</code></h2>
+<h3 id="slide-10-使用-numba-编写-cuda-内核">Slide 10 · 使用 Numba 编写 CUDA 内核</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-001/slide-10.jpg" alt="Slide 10：使用 Numba 编写 CUDA 内核" loading="lazy" /><figcaption>Slide 10：使用 Numba 编写 CUDA 内核</figcaption></figure>
+<p><strong>标题</strong>：numba</p>
+<p><strong>Gist 代码链接</strong>：<code>https://gist.github.com/msaroufim/6673c9e5c0c3d58740472601eac6d4df</code></p>
+<p>除原生 CUDA C++ 外，Numba 允许开发者直接以纯 Python 语法编写 SIMT 线程级内核（底层通过 LLVM NVPTX 后端即时编译为 PTX）。上述 Gist 对应的完整示例实现如下：</p>
 <pre><code class="hljs language-python"><span class="hljs-keyword">from</span> numba <span class="hljs-keyword">import</span> cuda
-
-<span class="hljs-comment"># CUDA 内核：直接操作二维线程坐标</span>
-<span class="hljs-meta">@cuda.jit</span>
-<span class="hljs-keyword">def</span> <span class="hljs-title function_">square_matrix_kernel</span>(<span class="hljs-params">matrix, result</span>):
-    <span class="hljs-comment"># 计算每个线程对应的全局行、列索引</span>
-    row, col = cuda.grid(<span class="hljs-number">2</span>)
-
-    <span class="hljs-comment"># 边界保护，防止越界访问</span>
-    <span class="hljs-keyword">if</span> row &lt; matrix.shape[<span class="hljs-number">0</span>] <span class="hljs-keyword">and</span> col &lt; matrix.shape[<span class="hljs-number">1</span>]:
-        <span class="hljs-comment"># 执行平方运算</span>
-        result[row, col] = matrix[row, col] ** <span class="hljs-number">2</span>
-
-<span class="hljs-comment"># 使用示例</span>
 <span class="hljs-keyword">import</span> numpy <span class="hljs-keyword">as</span> np
 
-<span class="hljs-comment"># 创建样本矩阵（Host 端 NumPy 数组）</span>
-matrix = np.array([[<span class="hljs-number">1</span>, <span class="hljs-number">2</span>, <span class="hljs-number">3</span>], [<span class="hljs-number">4</span>, <span class="hljs-number">5</span>, <span class="hljs-number">6</span>]], dtype=np.float32)
+<span class="hljs-meta">@cuda.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">square_matrix_kernel</span>(<span class="hljs-params">matrix, result</span>):
+    row, col = cuda.grid(<span class="hljs-number">2</span>)
+    <span class="hljs-keyword">if</span> row &lt; matrix.shape[<span class="hljs-number">0</span>] <span class="hljs-keyword">and</span> col &lt; matrix.shape[<span class="hljs-number">1</span>]:
+        result[row, col] = matrix[row, col] ** <span class="hljs-number">2</span>
 
-<span class="hljs-comment"># 在设备端分配显存并拷贝输入数据</span>
+matrix = np.array([[<span class="hljs-number">1</span>, <span class="hljs-number">2</span>, <span class="hljs-number">3</span>], [<span class="hljs-number">4</span>, <span class="hljs-number">5</span>, <span class="hljs-number">6</span>]], dtype=np.float32)
 d_matrix = cuda.to_device(matrix)
 d_result = cuda.device_array(matrix.shape, dtype=np.float32)
 
-<span class="hljs-comment"># 配置线程块与网格维度（16x16 线程块）</span>
 threads_per_block = (<span class="hljs-number">16</span>, <span class="hljs-number">16</span>)
 blocks_per_grid_x = <span class="hljs-built_in">int</span>(np.ceil(matrix.shape[<span class="hljs-number">0</span>] / threads_per_block[<span class="hljs-number">0</span>]))
 blocks_per_grid_y = <span class="hljs-built_in">int</span>(np.ceil(matrix.shape[<span class="hljs-number">1</span>] / threads_per_block[<span class="hljs-number">1</span>]))
 blocks_per_grid = (blocks_per_grid_x, blocks_per_grid_y)
 
-<span class="hljs-comment"># 启动内核</span>
 square_matrix_kernel[blocks_per_grid, threads_per_block](d_matrix, d_result)
-
-<span class="hljs-comment"># 将结果拷回主机端</span>
 result = d_result.copy_to_host()
-
-<span class="hljs-comment"># 打印结果</span>
-<span class="hljs-built_in">print</span>(matrix)
-<span class="hljs-built_in">print</span>(result)
 </code></pre>
-<blockquote>
-<p><strong>技术细节注记</strong>：上述 <code>numba_square.py</code> 第 26–27 行中 <code>cuda.grid(2)</code> 返回的 <code>(row, col)</code> 分别对应 <code>(x, y)</code> 维度，因此在计算网格维度时 <code>blocks_per_grid_x</code> 按 <code>shape[0]</code>（行数）、<code>blocks_per_grid_y</code> 按 <code>shape[1]</code>（列数）配置，与 CUDA C++ 习惯中将 <code>x</code> 映射为列、<code>y</code> 映射为行的惯例相反——在编写大矩阵内核时需注意内存合并访问方向（让相邻 <code>threadIdx.x</code> 访问相邻列元素）。</p>
-</blockquote>
+<p>Numba 适合快速原型验证，但仍需手动管理线程坐标与边界保护；在大矩阵访存时需留意 <code>cuda.grid(2)</code> 中第一维 <code>x</code> 对应连续线程（Warp 内相邻线程），应映射到内存连续的列维度以保证合并访存。</p>
 <hr>
-<h3 id="42-triton-内核集成与带宽基准测试slide-11-amp-tritonsquarepy">4.2 Triton 内核集成与带宽基准测试（Slide 11 &amp; <code>triton_square.py</code>）</h3>
-<p>Triton 采用<strong>块级编程模型（Block-level / Tile-based Programming）</strong>：程序员编写针对整个数据块（Program Instance）的向量化操作，由 Triton 编译器自动负责线程映射、内存合并与片上缓存管理。官方脚本 <code>triton_square.py</code> 改编自 Triton 官方 Fused Softmax 教程，完整逐字源码如下：</p>
-<pre><code class="hljs language-python"><span class="hljs-comment"># Adapted straight from https://triton-lang.org/main/getting-started/tutorials/02-fused-softmax.html</span>
-<span class="hljs-keyword">import</span> triton
-<span class="hljs-keyword">import</span> triton.language <span class="hljs-keyword">as</span> tl
-<span class="hljs-keyword">import</span> torch
-
-<span class="hljs-comment"># 若 @triton.jit(interpret=True) 不可用，可通过环境变量启用解释器调试模式</span>
-<span class="hljs-comment"># import os</span>
-<span class="hljs-comment"># os.environ[&quot;TRITON_INTERPRET&quot;] = &quot;1&quot;</span>
-
-<span class="hljs-meta">@triton.jit</span>
-<span class="hljs-keyword">def</span> <span class="hljs-title function_">square_kernel</span>(<span class="hljs-params">output_ptr, input_ptr, input_row_stride, output_row_stride, n_cols, BLOCK_SIZE: tl.constexpr</span>):
-    <span class="hljs-comment"># 矩阵各行相互独立，沿行维度并行启动 Program</span>
-    row_idx = tl.program_id(<span class="hljs-number">0</span>)
-    <span class="hljs-comment"># stride 表示在内存中前进 1 行所需的指针步长（元素数）</span>
-    row_start_ptr = input_ptr + row_idx * input_row_stride
-    <span class="hljs-comment"># BLOCK_SIZE 取大于等于 n_cols 的最小 2 的幂，使单个 Block 处理一整行</span>
-    col_offsets = tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE)
-    input_ptrs = row_start_ptr + col_offsets
-    <span class="hljs-comment"># 使用掩码将整行加载到片上存储（因 BLOCK_SIZE 可能大于 n_cols）</span>
-    row = tl.load(input_ptrs, mask=col_offsets &lt; n_cols, other=-<span class="hljs-built_in">float</span>(<span class="hljs-string">&#x27;inf&#x27;</span>))
-
-    square_output = row * row
-    
-    <span class="hljs-comment"># 将结果写回全局显存（DRAM）</span>
-    output_row_start_ptr = output_ptr + row_idx * output_row_stride
-    output_ptrs = output_row_start_ptr + col_offsets
-    tl.store(output_ptrs, square_output, mask=col_offsets &lt; n_cols)
-
-
-<span class="hljs-keyword">def</span> <span class="hljs-title function_">square</span>(<span class="hljs-params">x</span>):
+<h3 id="slide-11-集成-triton-内核">Slide 11 · 集成 Triton 内核</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-001/slide-11.jpg" alt="Slide 11：集成 Triton 内核" loading="lazy" /><figcaption>Slide 11：集成 Triton 内核</figcaption></figure>
+<p><strong>标题</strong>：Integrate a triton kernel（集成一个 Triton 内核）</p>
+<h4>截图源码完整还原（<code>triton_square.py</code> 第 27–53 行，附中文注释）</h4>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">square</span>(<span class="hljs-params">x</span>):
     n_rows, n_cols = x.shape
-    <span class="hljs-comment"># 取大于等于列数 n_cols 的最小 2 的幂作为 BLOCK_SIZE</span>
+    <span class="hljs-comment"># BLOCK_SIZE 取大于等于输入矩阵 x 列数的最小 2 的幂</span>
     BLOCK_SIZE = triton.next_power_of_2(n_cols)
-    <span class="hljs-comment"># 启发式策略：当行宽增大时，提高每个 Block 分配的 Warp 数（num_warps）</span>
-    <span class="hljs-comment"># 后续可通过 @triton.autotune 自动搜索最优配置</span>
+    <span class="hljs-comment"># 另一项实用技巧：通过增大每行分配的 Warp 数量（num_warps）让编译器为每行调度更多线程</span>
+    <span class="hljs-comment"># 在后续教程中，可以通过自动调优（auto-tune）更自然地确定该参数，无需手工编写启发式规则</span>
     num_warps = <span class="hljs-number">4</span>
     <span class="hljs-keyword">if</span> BLOCK_SIZE &gt;= <span class="hljs-number">2048</span>:
         num_warps = <span class="hljs-number">8</span>
@@ -624,7 +639,7 @@ result = d_result.copy_to_host()
         num_warps = <span class="hljs-number">16</span>
     <span class="hljs-comment"># 预分配输出张量</span>
     y = torch.empty_like(x)
-    <span class="hljs-comment"># 发射内核：1D Grid，每行对应 1 个 Triton Program 实例</span>
+    <span class="hljs-comment"># 启动内核：1D 启动网格十分直观，输入矩阵的每一行对应一个内核实例</span>
     square_kernel[(n_rows, )](
         y,
         x,
@@ -635,211 +650,130 @@ result = d_result.copy_to_host()
         BLOCK_SIZE=BLOCK_SIZE,
     )
     <span class="hljs-keyword">return</span> y
-
-
-<span class="hljs-comment"># 正确性验证（使用非 2 的幂的素数/不规则尺寸 1823 x 781 测试掩码逻辑）</span>
-torch.manual_seed(<span class="hljs-number">0</span>)
-x = torch.randn(<span class="hljs-number">1823</span>, <span class="hljs-number">781</span>, device=<span class="hljs-string">&#x27;cuda&#x27;</span>)
-y_triton = square(x)
-y_torch = torch.square(x)
-<span class="hljs-keyword">assert</span> torch.allclose(y_triton, y_torch), (y_triton, y_torch)
-
-<span class="hljs-meta">@triton.testing.perf_report(<span class="hljs-params">
-    triton.testing.Benchmark(<span class="hljs-params">
-        x_names=[<span class="hljs-string">&#x27;N&#x27;</span>],  <span class="hljs-comment"># 横轴参数名</span>
-        x_vals=[<span class="hljs-number">128</span> * i <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(<span class="hljs-params"><span class="hljs-number">2</span>, <span class="hljs-number">100</span></span>)],  <span class="hljs-comment"># 列数 N 从 256 扫描至 12672</span>
-        line_arg=<span class="hljs-string">&#x27;provider&#x27;</span>,  <span class="hljs-comment"># 曲线分组参数</span>
-        line_vals=[
-            <span class="hljs-string">&#x27;triton&#x27;</span>,
-            <span class="hljs-string">&#x27;torch-native&#x27;</span>,
-            <span class="hljs-string">&#x27;torch-compile&#x27;</span>
-        ],
-        line_names=[
-            <span class="hljs-string">&quot;Triton&quot;</span>,
-            <span class="hljs-string">&quot;Torch (native)&quot;</span>,
-            <span class="hljs-string">&quot;Torch (compiled)&quot;</span>
-        ],
-        styles=[(<span class="hljs-params"><span class="hljs-string">&#x27;blue&#x27;</span>, <span class="hljs-string">&#x27;-&#x27;</span></span>), (<span class="hljs-params"><span class="hljs-string">&#x27;green&#x27;</span>, <span class="hljs-string">&#x27;-&#x27;</span></span>), (<span class="hljs-params"><span class="hljs-string">&#x27;green&#x27;</span>, <span class="hljs-string">&#x27;--&#x27;</span></span>)],
-        ylabel=<span class="hljs-string">&quot;GB/s&quot;</span>,  <span class="hljs-comment"># 纵轴：有效显存带宽（GB/s）</span>
-        plot_name=<span class="hljs-string">&quot;square() performance&quot;</span>,
-        args={<span class="hljs-string">&#x27;M&#x27;</span>: <span class="hljs-number">4096</span>},  <span class="hljs-comment"># 固定行数 M = 4096</span>
-    </span>)</span>)</span>
-<span class="hljs-keyword">def</span> <span class="hljs-title function_">benchmark</span>(<span class="hljs-params">M, N, provider</span>):
-    x = torch.randn(M, N, device=<span class="hljs-string">&#x27;cuda&#x27;</span>, dtype=torch.float32)
-    quantiles = [<span class="hljs-number">0.5</span>, <span class="hljs-number">0.2</span>, <span class="hljs-number">0.8</span>]
-    <span class="hljs-keyword">if</span> provider == <span class="hljs-string">&#x27;torch-native&#x27;</span>:
-        ms, min_ms, max_ms = triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: torch.square(x), quantiles=quantiles)
-    <span class="hljs-keyword">if</span> provider == <span class="hljs-string">&#x27;triton&#x27;</span>:
-        ms, min_ms, max_ms = triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: square(x), quantiles=quantiles)
-    <span class="hljs-keyword">if</span> provider == <span class="hljs-string">&#x27;torch-compile&#x27;</span>:
-        ms, min_ms, max_ms = triton.testing.do_bench(<span class="hljs-keyword">lambda</span>: torch.<span class="hljs-built_in">compile</span>(torch.square)(x), quantiles=quantiles)
-    <span class="hljs-comment"># 有效显存带宽 = (读 1 次 + 写 1 次) * 元素数 * 字节数 / 耗时</span>
-    gbps = <span class="hljs-keyword">lambda</span> ms: <span class="hljs-number">2</span> * x.nelement() * x.element_size() * <span class="hljs-number">1e-9</span> / (ms * <span class="hljs-number">1e-3</span>)
-    <span class="hljs-keyword">return</span> gbps(ms), gbps(max_ms), gbps(min_ms)
-
-
-benchmark.run(show_plots=<span class="hljs-literal">True</span>, print_data=<span class="hljs-literal">True</span>, save_path=<span class="hljs-string">&#x27;.&#x27;</span>)
+</code></pre>
+<p>与该宿主封装函数配套的块级（Block-level）Triton 设备内核定义如下（改编自 Triton 官方 Fused Softmax 教程）：</p>
+<pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit</span>
+<span class="hljs-keyword">def</span> <span class="hljs-title function_">square_kernel</span>(<span class="hljs-params">output_ptr, input_ptr, input_row_stride, output_row_stride, n_cols, BLOCK_SIZE: tl.constexpr</span>):
+    row_idx = tl.program_id(<span class="hljs-number">0</span>)
+    row_start_ptr = input_ptr + row_idx * input_row_stride
+    col_offsets = tl.arange(<span class="hljs-number">0</span>, BLOCK_SIZE)
+    input_ptrs = row_start_ptr + col_offsets
+    row = tl.load(input_ptrs, mask=col_offsets &lt; n_cols, other=-<span class="hljs-built_in">float</span>(<span class="hljs-string">&#x27;inf&#x27;</span>))
+    square_output = row * row
+    output_row_start_ptr = output_ptr + row_idx * output_row_stride
+    output_ptrs = output_row_start_ptr + col_offsets
+    tl.store(output_ptrs, square_output, mask=col_offsets &lt; n_cols)
 </code></pre>
 <hr>
-<h3 id="43-a10g-与-rtx-4090-带宽实测曲线及经典-benchmark-bugslides-1215">4.3 A10G 与 RTX 4090 带宽实测曲线及经典 Benchmark Bug（Slides 12–15）</h3>
-<p>课件连续展示四张实测有效带宽曲线（固定 $M=4096$，列数 $N \in [256, 12672]$，FP32）：</p>
-<div class="table-wrap"><table>
-<thead>
-<tr>
-<th style="text-align:left">幻灯片</th>
-<th style="text-align:left">硬件平台与实验设定</th>
-<th style="text-align:left">实测带宽结果</th>
-<th style="text-align:left">核心工程解读</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td style="text-align:left"><strong>Slide 12</strong></td>
-<td style="text-align:left"><strong>NVIDIA A10G</strong>（理论峰值带宽 ~600 GB/s）<br>Triton vs Torch (native)</td>
-<td style="text-align:left"><code>Torch (native)</code> 在 $N \ge 4000$ 后稳定在 <strong>~480–485 GB/s</strong>；<br>手写 <code>Triton</code> 稳定在 <strong>~475 GB/s</strong>（略低约 1.5%–2%）</td>
-<td style="text-align:left">仅需 20 行 Python 编写的 Triton 内核即可逼近 PyTorch 高度手工优化的 CUDA C++ 逐元素内核</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>Slide 13</strong></td>
-<td style="text-align:left"><strong>NVIDIA A10G</strong><br>加入 <code>torch.compile(torch.square)</code></td>
-<td style="text-align:left"><code>Torch (compiled)</code> 虚线几乎与手写 <code>Triton</code> 重合（<strong>~476 GB/s</strong>）</td>
-<td style="text-align:left"><code>torch.compile</code> 的 TorchInductor 后端正是直接生成 Triton 代码执行</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>Slide 14</strong></td>
-<td style="text-align:left"><strong>NVIDIA RTX 4090</strong>（GDDR6X 理论峰值 ~1008 GB/s）<br>Triton vs Torch (native)</td>
-<td style="text-align:left"><code>Torch (native)</code> 达到 <strong>~905–912 GB/s</strong>（峰值带宽 90%）；<br><code>Triton</code> 达到 <strong>~895–900 GB/s</strong></td>
-<td style="text-align:left"><code>square</code> 是典型的<strong>显存带宽受限（Memory-Bound）</strong>算子，两种实现都已接近物理硬件极限</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>Slide 15</strong></td>
-<td style="text-align:left"><strong>RTX 4090 — &quot;After fixing the block size to 1024&quot;</strong></td>
-<td style="text-align:left"><code>Torch (native)</code> 仍平直在 ~900 GB/s，而 <code>Triton</code> 曲线随 $N$ 线性飙升至 <strong>~8000 GB/s</strong>！</td>
-<td style="text-align:left"><strong>经典反面教材（静默正确性 Bug）</strong>：把 <code>BLOCK_SIZE</code> 硬编码固定为 <code>1024</code> 却没有在内核中增加沿列分块循环，导致当 $N > 1024$ 时，内核<strong>只计算了每行的前 1024 列</strong>（耗时恒定），但带宽公式仍按完整 $M \times N$ 计算，制造出超过 4090 物理带宽极限 8 倍的虚假成绩！</td>
-</tr>
-</tbody>
-</table></div>
-<hr>
-<h3 id="44-triton-解释器调试模式slide-16">4.4 Triton 解释器调试模式（Slide 16）</h3>
-<p>早期编写 Triton 内核的最大痛点是无法使用 Python 调试器。Slide 16 指出 Triton 已支持 CPU 解释器模式：</p>
+<h3 id="slide-12-nvidia-a10g-上的-triton-性能基准">Slide 12 · NVIDIA A10G 上的 Triton 性能基准</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-001/slide-12.jpg" alt="Slide 12：NVIDIA A10G 上的 Triton 与 PyTorch 原生带宽对比" loading="lazy" /><figcaption>Slide 12：NVIDIA A10G 上的 Triton 与 PyTorch 原生带宽对比</figcaption></figure>
+<p><strong>标题</strong>：Triton kernel on A10G（A10G 上的 Triton 内核）</p>
+<p><strong>Gist 代码链接</strong>：<code>https://gist.github.com/msaroufim/8649307ecdbb9309ced2d5106073bc0c</code></p>
+<h4>性能曲线图表解读</h4>
+<p>该图由 <code>triton.testing.perf_report</code> 在 <strong>NVIDIA A10G</strong>（理论显存带宽约 600 GB/s）上实测生成：</p>
 <ul>
-<li>启用方式：<code>@triton.jit(interpret=True)</code>（在新版本 Triton 中可通过环境变量 <code>os.environ[&quot;TRITON_INTERPRET&quot;] = &quot;1&quot;</code> 开启）；</li>
-<li>调试技巧：解释模式下几乎所有内核变量都是 <code>WrappedTensor</code> 对象，在 <code>pdb</code> / IDE 断点中查看真实张量数值时应检查 <strong><code>var_name.tensor</code></strong>；</li>
-<li>示例参考：<code>https://gist.github.com/msaroufim/f849df30687708782e0269c4b42264b1</code>。</li>
+<li><strong>实验设定</strong>：固定行数 $M = 4096$，数据类型为 FP32，横轴 <code>N</code> 表示列数（从 256 扫描至 12672，步长 128）；纵轴 <code>GB/s</code> 表示有效显存带宽（实线为中位数，浅色阴影带为 20%–80% 分位区间）。有效带宽按一次读取加一次写入计算：</li>
+</ul>
+<p>\[\text{Bandwidth (GB/s)} = \frac{2 \times M \times N \times \text{element\_size} \times 10^{-9}}{t_{\text{ms}} \times 10^{-3}}\]</p>
+<ul>
+<li><strong>曲线对比</strong>：
+<ul>
+<li><strong>绿色曲线 <code>Torch (native)</code></strong>：从 $N = 256$ 时的约 390 GB/s 快速爬升，当 $N \ge 4000$ 后稳定在 <strong>480–485 GB/s</strong>。</li>
+<li><strong>蓝色曲线 <code>Triton</code></strong>：从约 373 GB/s 同步上升，当 $N \ge 4000$ 后稳定在 <strong>473–476 GB/s</strong>，与 PyTorch 高度手工调优的原生 CUDA 内核差距不到 2%。</li>
+</ul>
+</li>
+</ul>
+<p>仅凭二十余行 Python 编写的 Triton 内核，即可获得逼近原生 CUDA C++ 的显存带宽利用率。</p>
+<hr>
+<h3 id="slide-13-对比-torchcompile-性能曲线">Slide 13 · 对比 <code>torch.compile</code> 性能曲线</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-001/slide-13.jpg" alt="Slide 13：A10G 上加入 torch.compile 后的带宽对比" loading="lazy" /><figcaption>Slide 13：A10G 上加入 torch.compile 后的带宽对比</figcaption></figure>
+<p><strong>标题</strong>：<code>torch.compile</code></p>
+<h4>性能曲线图表解读</h4>
+<p>在同一台 <strong>NVIDIA A10G</strong> 与完全相同的扫描参数（$M = 4096$，$N \in [256, 12672]$）下，图表中新增了第三条曲线：</p>
+<ul>
+<li><strong>绿色实线 <code>Torch (native)</code></strong>：保持在顶部约 <strong>480–485 GB/s</strong>。</li>
+<li><strong>蓝色实线 <code>Triton</code></strong>：手写 Triton 内核稳定在约 <strong>473–476 GB/s</strong>。</li>
+<li><strong>绿色虚线 <code>Torch (compiled)</code></strong>：即 <code>torch.compile(torch.square)</code>，其整条曲线与手写 <code>Triton</code> 几乎完全重合，在大尺寸区间同样稳定在 <strong>475–477 GB/s</strong>。</li>
+</ul>
+<p><strong>原因</strong>：<code>torch.compile</code> 的默认 GPU 后端 TorchInductor 正是将计算图直接编译生成 Triton 内核来执行，因此在单一逐元素算子上表现与手写 Triton 基本一致。</p>
+<hr>
+<h3 id="slide-14-nvidia-rtx-4090-上的实测结果">Slide 14 · NVIDIA RTX 4090 上的实测结果</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-001/slide-14.jpg" alt="Slide 14：NVIDIA RTX 4090 上的 Triton 与 PyTorch 原生带宽对比" loading="lazy" /><figcaption>Slide 14：NVIDIA RTX 4090 上的 Triton 与 PyTorch 原生带宽对比</figcaption></figure>
+<p><strong>标题</strong>：Results on 4090（RTX 4090 实测结果）</p>
+<h4>性能曲线图表解读</h4>
+<p>将同一基准测试迁移至显存带宽更高的 <strong>NVIDIA RTX 4090</strong>（GDDR6X 理论峰值带宽 1008 GB/s），横轴为列数 <code>N</code>（0 至 12672），纵轴为有效带宽 <code>GB/s</code>（630 至 920 GB/s）：</p>
+<ul>
+<li><strong>小规模区间</strong>（$N < 2500$）：两种实现带宽均从约 675–685 GB/s 快速拉升至 ~850 GB/s，期间因网格规模较小、SM 填充波动而出现明显抖动。</li>
+<li><strong>大规模饱和区间</strong>（$N \ge 4000$）：
+<ul>
+<li><strong>绿色曲线 <code>Torch (native)</code></strong>：稳定在 <strong>905–912 GB/s</strong>，达到硬件理论峰值的 <strong>90%</strong> 以上；</li>
+<li><strong>蓝色曲线 <code>Triton</code></strong>：稳定在 <strong>895–900 GB/s</strong>，紧贴原生实现。</li>
+</ul>
+</li>
+</ul>
+<p>结果清晰验证了平方算子是典型的<strong>显存带宽受限</strong>（Memory-Bound）算子，算力远未饱和，性能上限由显存吞吐率决定。</p>
+<hr>
+<h3 id="slide-15-将-block-size-固定为-1024-后的异常曲线">Slide 15 · 将 Block Size 固定为 1024 后的异常曲线</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-001/slide-15.jpg" alt="Slide 15：将 Block Size 固定为 1024 导致的虚假带宽曲线" loading="lazy" /><figcaption>Slide 15：将 Block Size 固定为 1024 导致的虚假带宽曲线</figcaption></figure>
+<p><strong>标题</strong>：After fixing the block size to 1024（将块大小固定为 1024 之后）</p>
+<h4>性能曲线图表解读与经典 Bug 复盘</h4>
+<p>图中横轴仍为列数 <code>N</code>（0 至 12672），但纵轴 <code>GB/s</code> 的量程陡然跃升至 <strong>0–8000 GB/s</strong>：</p>
+<ul>
+<li><strong>绿色曲线 <code>Torch (native)</code></strong>：依然平稳运行在约 <strong>900 GB/s</strong> 的真实物理极限附近。</li>
+<li><strong>蓝色曲线 <code>Triton</code></strong>：在 $N > 1024$ 之后脱离物理上限，呈近乎笔直的线性斜坡一路飙升，在 $N \approx 12672$ 时达到惊人的 <strong>~7800 GB/s</strong>——接近 RTX 4090 理论峰值带宽的 8 倍。</li>
+</ul>
+<p><strong>根因剖析</strong>：</p>
+<p>如果开发者将 <code>BLOCK_SIZE</code> 强行硬编码为 <code>1024</code>，却没有在 <code>square_kernel</code> 内部添加沿列方向的分块循环（Loop over columns），当 $N > 1024$ 时，每个 Program 实例<strong>只读写并计算了每行的前 1024 列</strong>，其余 $N - 1024$ 列根本未被触碰！</p>
+<p>由于实际执行耗时 $t_{\text{ms}}$ 在 $N > 1024$ 后保持恒定，而带宽统计公式的分子 $2 \times M \times N \times 4$ 仍随 $N$ 线性增大，最终算出了完全虚假的“超光速带宽”。这一反面教材警示所有 GPU 工程师：<strong>任何 Benchmark 之前都必须先执行严格的数值正确性校验（如 <code>torch.allclose</code>），并且要时刻用硬件物理峰值（Roofline 上限）交叉核验测量结果。</strong></p>
+<hr>
+<h3 id="slide-16-triton-解释器调试模式">Slide 16 · Triton 解释器调试模式</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-001/slide-16.jpg" alt="Slide 16：Triton 解释器调试模式" loading="lazy" /><figcaption>Slide 16：Triton 解释器调试模式</figcaption></figure>
+<p><strong>标题</strong>：Triton has a debugger now（Triton 现已支持调试器）</p>
+<p><strong>幻灯片要点翻译</strong></p>
+<ul>
+<li>启用方式：<code>triton.jit(interpret=True)</code>（在较新版本 Triton 中，亦可通过环境变量 <code>TRITON_INTERPRET=1</code> 启用 CPU 解释器模式）</li>
+<li>调试变量查看方式：在解释模式下，内核中几乎所有变量都是 <code>WrappedTensor</code> 对象，因此在断点或 <code>pdb</code> 中应通过 <code>var_name.tensor</code> 检查实际张量内容</li>
+<li>示例代码链接：<code>https://gist.github.com/msaroufim/f849df30687708782e0269c4b42264b1</code></li>
+</ul>
+<p>借助解释器模式，开发者可以直接在 Python 调试器中单步检查 <code>col_offsets</code>、掩码布尔值与中间计算结果，显著降低编写 Triton 内核时排查越界与静默数值错误（如 Slide 15 的 Bug）的门槛。</p>
+<hr>
+<h2 id="5-深入底层代码生成ptx-汇编与-torchlogsquotoutputcodequot">5. 深入底层代码生成：PTX 汇编与 <code>TORCH_LOGS=&quot;output_code&quot;</code></h2>
+<h3 id="slide-17-查看-triton-生成的-ptx-汇编">Slide 17 · 查看 Triton 生成的 PTX 汇编</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-001/slide-17.jpg" alt="Slide 17：查看 Triton 生成的 PTX 汇编指令" loading="lazy" /><figcaption>Slide 17：查看 Triton 生成的 PTX 汇编指令</figcaption></figure>
+<p><strong>标题</strong>：Look at PTX（查看 PTX 汇编）</p>
+<p><strong>左侧要点翻译</strong></p>
+<ul>
+<li>完整 PTX 文件链接：<code>https://github.com/msaroufim/cudamodelecture1/blob/main/square_kernel.ptx</code></li>
+<li>8 个输入寄存器各自执行自乘运算（8 registers with a self multiplication for input）</li>
+<li>8 个输出寄存器保存乘法结果（8 registers for output）</li>
+</ul>
+<p><strong>右侧 PTX 指令代码还原</strong></p>
+<pre><code class="hljs">.loc 1 19 26
+mul.f32 %f9, %f1, %f1;
+mul.f32 %f10, %f2, %f2;
+mul.f32 %f11, %f3, %f3;
+mul.f32 %f12, %f4, %f4;
+mul.f32 %f13, %f5, %f5;
+mul.f32 %f14, %f6, %f6;
+mul.f32 %f15, %f7, %f7;
+mul.f32 %f16, %f8, %f8;
+</code></pre>
+<p><strong>硬件映射原理解析</strong></p>
+<p>对正确性测试张量 <code>x.shape = (1823, 781)</code> 调用 <code>square(x)</code> 时：</p>
+<ul>
+<li><code>BLOCK_SIZE = next_power_of_2(781) = 1024</code></li>
+<li><code>num_warps = 4</code>，即每个线程块包含 $4 \times 32 = 128$ 个线程（<code>.maxntid 128, 1, 1</code>）</li>
+<li>因此每个线程需要分摊 $1024 / 128 = 8$ 个元素。LLVM NVPTX 后端将这 8 次元素计算完全展开：先通过 8 条带谓词保护的 <code>ld.global.b32</code> 加载到 <code>%f1</code>–<code>%f8</code>，再执行上述 8 条 <code>mul.f32</code> 将结果写入 <code>%f9</code>–<code>%f16</code>，最后由 8 条 <code>st.global.b32</code> 写回显存。</li>
 </ul>
 <hr>
-<h2 id="5-深入编译器底层输出ptx-汇编与-torchlogsquotoutputcodequotslides-1718">5. 深入编译器底层输出：PTX 汇编与 <code>TORCH_LOGS=&quot;output_code&quot;</code>（Slides 17–18）</h2>
-<h3 id="51-解读-triton-生成的-ptx-汇编slide-17-amp-squarekernelptx">5.1 解读 Triton 生成的 PTX 汇编（Slide 17 &amp; <code>square_kernel.ptx</code>）</h3>
-<p>对 <code>x.shape = (1823, 781)</code> 调用 <code>square(x)</code> 时，<code>BLOCK_SIZE = next_power_of_2(781) = 1024</code>，<code>num_warps = 4</code>（即每线程块 $4 \times 32 = 128$ 个线程）。因此<strong>每个线程需要循环展开处理 $1024 / 128 = 8$ 个元素</strong>。</p>
-<p>以下为仓库中 <code>square_kernel.ptx</code> 完整的内核指令主体（第 1–149 行，略去文末第 150–358 行的 DWARF <code>.debug_*</code> 字节表），并附逐段硬件注释：</p>
-<pre><code class="hljs">//
-// Generated by LLVM NVPTX Back-End
-//
-
-.version 8.1
-.target sm_86
-.address_size 64
-
-.visible .entry square_kernel_0d1d234(
-	.param .u64 square_kernel_0d1d234_param_0,  // output_ptr
-	.param .u64 square_kernel_0d1d234_param_1,  // input_ptr
-	.param .u32 square_kernel_0d1d234_param_2,  // input_row_stride (= 781)
-	.param .u32 square_kernel_0d1d234_param_3,  // output_row_stride (= 781)
-	.param .u32 square_kernel_0d1d234_param_4   // n_cols (= 781)
-)
-.maxntid 128, 1, 1                              // 固定每 Block 128 线程（4 Warps）
-{
-	.reg .pred 	%p&lt;25&gt;;   // 谓词寄存器（用于 mask=col_offsets &lt; n_cols 掩码）
-	.reg .b32 	%r&lt;40&gt;;   // 32 位通用/整数寄存器
-	.reg .f32 	%f&lt;17&gt;;   // 16 个 FP32 浮点寄存器（%f1..%f8 输入，%f9..%f16 输出）
-	.reg .b64 	%rd&lt;24&gt;;  // 64 位地址指针寄存器
-
-	// 1. 加载内核参数，计算当前线程负责的 8 个列索引（间隔 128）
-	ld.param.u64 	%rd17, [square_kernel_0d1d234_param_0];
-	ld.param.u64 	%rd18, [square_kernel_0d1d234_param_1];
-	mov.u32 	%r25, %tid.x;
-	and.b32  	%r26, %r25, 127;            // col_0 = tid.x &amp; 127
-	ld.param.u32 	%r27, [square_kernel_0d1d234_param_2];
-	or.b32  	%r28, %r26, 128;            // col_1 = col_0 + 128
-	ld.param.u32 	%r29, [square_kernel_0d1d234_param_3];
-	or.b32  	%r30, %r26, 256;            // col_2 = col_0 + 256
-	ld.param.u32 	%r31, [square_kernel_0d1d234_param_4];
-	or.b32  	%r32, %r26, 384;            // col_3 = col_0 + 384
-	or.b32  	%r33, %r26, 512;            // col_4 = col_0 + 512
-	or.b32  	%r34, %r26, 640;            // col_5 = col_0 + 640
-	or.b32  	%r35, %r26, 768;            // col_6 = col_0 + 768
-	or.b32  	%r36, %r26, 896;            // col_7 = col_0 + 896
-
-	// 2. 计算行起始地址 input_ptr + (ctaid.x * input_row_stride) * 4 及 8 个元素地址（步长 512 字节）
-	mov.u32 	%r37, %ctaid.x;
-	mul.lo.s32 	%r38, %r37, %r27;
-	mul.wide.s32 	%rd19, %r38, 4;
-	add.s64 	%rd20, %rd18, %rd19;
-	mul.wide.u32 	%rd21, %r26, 4;
-	add.s64 	%rd1, %rd20, %rd21;
-	add.s64 	%rd2, %rd1, 512;
-	add.s64 	%rd3, %rd1, 1024;
-	add.s64 	%rd4, %rd1, 1536;
-	add.s64 	%rd5, %rd1, 2048;
-	add.s64 	%rd6, %rd1, 2560;
-	add.s64 	%rd7, %rd1, 3072;
-	add.s64 	%rd8, %rd1, 3584;
-
-	// 3. 生成 8 个边界掩码谓词 %p1, %p3, ..., %p15 (col_k &lt; n_cols)
-	setp.lt.s32 	%p1, %r26, %r31;
-	setp.lt.s32 	%p3, %r28, %r31;
-	setp.lt.s32 	%p5, %r30, %r31;
-	setp.lt.s32 	%p7, %r32, %r31;
-	setp.lt.s32 	%p9, %r33, %r31;
-	setp.lt.s32 	%p11, %r34, %r31;
-	setp.lt.s32 	%p13, %r35, %r31;
-	setp.lt.s32 	%p15, %r36, %r31;
-	mov.u32 	%r2, -8388608;              // 0xFF800000 = IEEE 754 FP32 的 -inf（来自 other=-float('inf')）
-
-	// 4. 带谓词保护的 8 次全局内存加载 -&gt; 存入 %f1..%f8
-	mov.u32 %r1, 0x0;
-	@%p1 ld.global.b32 { %r1 }, [ %rd1 + 0 ];
-	@!%p1 mov.u32 %r1, %r2;
-	mov.b32 	%f1, %r1;
-	// ...（%rd2..%rd7 对应加载到 %f2..%f7，指令模式完全一致）...
-	mov.u32 %r15, 0x0;
-	@%p15 ld.global.b32 { %r15 }, [ %rd8 + 0 ];
-	@!%p15 mov.u32 %r15, %r2;
-	mov.b32 	%f8, %r15;
-
-	// 5. Slide 17 核心计算：8 个输入寄存器自乘 -&gt; 存入 8 个输出寄存器 %f9..%f16
-	.loc	1 19 26
-	mul.f32 	%f9, %f1, %f1;
-	mul.f32 	%f10, %f2, %f2;
-	mul.f32 	%f11, %f3, %f3;
-	mul.f32 	%f12, %f4, %f4;
-	mul.f32 	%f13, %f5, %f5;
-	mul.f32 	%f14, %f6, %f6;
-	mul.f32 	%f15, %f7, %f7;
-	mul.f32 	%f16, %f8, %f8;
-
-	// 6. 计算输出行地址并执行带谓词保护的 8 次全局内存写回
-	mul.lo.s32 	%r39, %r37, %r29;
-	mul.wide.s32 	%rd22, %r39, 4;
-	add.s64 	%rd23, %rd17, %rd22;
-	add.s64 	%rd9, %rd23, %rd21;
-	add.s64 	%rd10, %rd9, 512;
-	// ...（%rd11..%rd16 每次递增 512 字节）...
-	mov.b32 	%r17, %f9;
-	@%p1 st.global.b32 [ %rd9 + 0 ], { %r17 };
-	// ...（%f10..%f15 对应写回 %rd10..%rd15）...
-	mov.b32 	%r24, %f16;
-	@%p15 st.global.b32 [ %rd16 + 0 ], { %r24 };
-	ret;
-}
-</code></pre>
-<p>Slide 17 特别高亮了第 104–112 行的 8 条 <code>mul.f32</code> 指令：<strong>8 个输入寄存器自乘（<code>%f1</code>–<code>%f8</code>），结果写入 8 个输出寄存器（<code>%f9</code>–<code>%f16</code>）</strong>。</p>
-<hr>
-<h3 id="52-quot作弊技巧quot用-torchcompile-自动生成-triton-内核slide-18">5.2 &quot;作弊技巧&quot;：用 <code>torch.compile</code> 自动生成 Triton 内核（Slide 18）</h3>
-<p>当你不确定如何高效组织 Triton 网格与索引时，可以通过环境变量直接打印 TorchInductor 为 <code>torch.compile(torch.square)</code> 自动生成的 Triton 代码：</p>
+<h3 id="slide-18-作弊技巧用-torchcompile-自动生成-triton-内核">Slide 18 · “作弊技巧”：用 <code>torch.compile</code> 自动生成 Triton 内核</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-001/slide-18.jpg" alt="Slide 18：利用 TORCH_LOGS 导出 torch.compile 自动生成的 Triton 内核" loading="lazy" /><figcaption>Slide 18：利用 TORCH_LOGS 导出 torch.compile 自动生成的 Triton 内核</figcaption></figure>
+<p><strong>标题</strong>：Cheat: Generate a triton kernel（“作弊技巧”：自动生成 Triton 内核）</p>
+<p><strong>运行命令与调用</strong></p>
 <pre><code class="hljs language-bash">TORCH_LOGS=<span class="hljs-string">&quot;output_code&quot;</span> python compile_square.py
 </code></pre>
-<p>Slide 18 展示了 <code>torch.compile(torch.square)</code> 针对形状 <code>(1823, 781)</code>（总元素数 <code>1823 * 781 = 1423763</code>）自动生成的 Triton 源码：</p>
+<p>脚本核心调用为 <code>torch.compile(torch.square)</code>（幻灯片原文末尾多写了一个右括号 <code>torch.compile(torch.square))</code>）。</p>
+<h4>截图生成的 Triton 源码完整还原</h4>
 <pre><code class="hljs language-python"><span class="hljs-keyword">import</span> triton
 <span class="hljs-keyword">import</span> triton.language <span class="hljs-keyword">as</span> tl
 <span class="hljs-keyword">from</span> torch._inductor.ir <span class="hljs-keyword">import</span> ReductionHint
@@ -860,183 +794,411 @@ benchmark.run(show_plots=<span class="hljs-literal">True</span>, print_data=<spa
     tmp1 = tmp0 * tmp0
     tl.store(out_ptr0 + (x0), tmp1, xmask)
 </code></pre>
-<p>与手写按行分块的 <code>triton_square.py</code> 不同，TorchInductor 自动识别出连续内存布局，直接将二维张量<strong>展平（Flatten）为一维数组</strong>处理，避免了每行尾部由 <code>781 → 1024</code> 填充产生的 23.7% 无效掩码槽位。</p>
+<p><strong>工程启示</strong></p>
+<p>当不确定如何编写高效的 Triton 索引与网格划分时，先用 <code>TORCH_LOGS=&quot;output_code&quot;</code> 观察 TorchInductor 的输出代码是极佳的学习与起手方式。对比 Slide 11 的手写按行内核可见：TorchInductor 识别出 <code>(1823, 781)</code> 内存连续后，直接将其<strong>展平为一维数组</strong>（<code>xnumel = 1823 * 781 = 1423763</code>），消除了每行从 781 补齐至 1024 带来的约 23.7% 无效掩码槽位。</p>
 <hr>
-<h2 id="6-nsight-computencu硬件级剖析与-cuda-vs-triton-权衡slides-1923">6. Nsight Compute（<code>ncu</code>）硬件级剖析与 CUDA vs Triton 权衡（Slides 19–23）</h2>
-<h3 id="61-ncu-命令行与可执行优化建议slide-19-amp-nculogs-tritonprofile">6.1 <code>ncu</code> 命令行与可执行优化建议（Slide 19 &amp; <code>ncu_logs</code> / <code>triton_profile</code>）</h3>
-<p>基础采集与完整报告导出命令：</p>
+<h2 id="6-nsight-computencu硬件级剖析与优化边界">6. Nsight Compute（<code>ncu</code>）硬件级剖析与优化边界</h2>
+<h3 id="slide-19-ncu-命令行与可执行优化提示">Slide 19 · <code>ncu</code> 命令行与可执行优化提示</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-001/slide-19.jpg" alt="Slide 19：Nsight Compute 命令行与可执行优化提示" loading="lazy" /><figcaption>Slide 19：Nsight Compute 命令行与可执行优化提示</figcaption></figure>
+<p><strong>标题</strong>：ncu profiler（Nsight Compute 剖析器）</p>
+<p><strong>常用命令</strong></p>
 <pre><code class="hljs language-bash"><span class="hljs-comment"># 快速终端摘要剖析</span>
 ncu python train.py
 
-<span class="hljs-comment"># 采集全量硬件计数器并保存为 .ncu-rep 文件，供 Nsight Compute GUI 深度分析</span>
+<span class="hljs-comment"># 采集全量硬件性能计数器并输出 .ncu-rep 报告文件供 GUI 分析</span>
 ncu --<span class="hljs-built_in">set</span> full -o output $(<span class="hljs-built_in">which</span> python) train.py
 </code></pre>
-<p><code>ncu</code> 会自动基于硬件性能计数器触发规则引擎，输出具体的 <code>OPT</code>（优化提示）建议。例如在仓库的 <code>ncu_logs</code>（采集于 NVIDIA A100，CC 8.0）末尾，<code>torch.allclose</code> 触发的归约内核 <code>reduce_kernel</code>（Grid <code>174</code> × Block <code>512</code>）触发了 Slide 19 引用的经典提示：</p>
-<pre><code class="hljs language-text">OPT   This kernel grid is too small to fill the available resources on this device,
-      resulting in only 0.4 full waves across all SMs. Look at Launch Statistics for more details.
+<p><strong>完整剖析日志链接</strong>：<code>https://github.com/msaroufim/cudamodelecture1/blob/main/ncu_logs</code></p>
+<p><strong>可落地的优化提示（Contains actionable hints like）</strong></p>
+<pre><code class="hljs language-text">OPT   This kernel grid is too small to fill the available resources on this device, resulting in only
+      0.4 full waves across all SMs. Look at Launch Statistics for more details.
 </code></pre>
-<p>下表汇总了仓库中两份真实 <code>ncu</code> 剖析日志（<code>ncu_logs</code> 于 A100 CC 8.0，<code>triton_profile</code> 与 Slide 20/22 于 RTX 4090 CC 8.9）对 <code>triton_square.py</code> 关键核函数的核心实测指标：</p>
+<blockquote>
+<p><strong>译文</strong>：优化提示（OPT）——该内核的网格规模过小，不足以填满当前设备上的可用计算资源，导致在所有流多处理器（SM）上仅产生 0.4 个完整波次（Full Waves）。请查看 Launch Statistics（启动统计）部分获取更多详情。</p>
+</blockquote>
+<hr>
+<h3 id="slide-20-nsight-compute-gui-概览页summary-view">Slide 20 · Nsight Compute GUI 概览页（Summary View）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-001/slide-20.jpg" alt="Slide 20：Nsight Compute GUI 概览页与三大优化建议" loading="lazy" /><figcaption>Slide 20：Nsight Compute GUI 概览页与三大优化建议</figcaption></figure>
+<p>本页展示在 <strong>NVIDIA Nsight Compute GUI</strong> 中打开 <code>output.ncu-rep</code> 的 <strong>Summary（概览）</strong> 页面，采样硬件环境为 <code>0 - NVIDIA GeForce RTX 4090</code>（SM 频率 <code>2.08 cycle/nsecond</code>，计算能力 CC <code>8.9</code>，进程 <code>[10573] python3.10</code>）。</p>
+<h4>顶部内核汇总表完整还原</h4>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:left">内核名称与平台</th>
-<th style="text-align:center">Grid × Block</th>
+<th style="text-align:center">ID</th>
+<th style="text-align:center">Estimated Speedup</th>
+<th style="text-align:left">Function Name</th>
 <th style="text-align:center">Duration</th>
-<th style="text-align:center">Memory / DRAM SOL</th>
-<th style="text-align:center">Compute SOL</th>
-<th style="text-align:center">Regs/Thread</th>
-<th style="text-align:center">Waves/SM</th>
-<th style="text-align:center">Theoretical / Achieved Occupancy</th>
-<th style="text-align:left">核心 <code>ncu</code> 诊断</th>
+<th style="text-align:center">Runtime Improvement (usec)</th>
+<th style="text-align:center">Compute Throughput (%)</th>
+<th style="text-align:center">Memory Throughput (%)</th>
+<th style="text-align:center"># Registers</th>
+<th style="text-align:center">Grid Size</th>
+<th style="text-align:center">Block Size</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td style="text-align:left"><code>square_kernel_0d1d234</code><br>（<strong>RTX 4090, CC 8.9</strong>, <code>triton_profile</code>）</td>
-<td style="text-align:center"><code>(1823,1,1)</code> × <code>(128,1,1)</code></td>
-<td style="text-align:center"><strong>11.55 μs</strong></td>
-<td style="text-align:center"><strong>86.10%</strong> / 86.10%</td>
-<td style="text-align:center">6.67%</td>
-<td style="text-align:center">20</td>
-<td style="text-align:center"><strong>1.19</strong></td>
-<td style="text-align:center">100% / <strong>73.20%</strong></td>
-<td style="text-align:left">1 个满波次 + 286 Block 尾波次（Tail Effect 预估加速 50%）；高带宽受限</td>
+<td style="text-align:center"><code>0</code></td>
+<td style="text-align:center">6.59%</td>
+<td style="text-align:left"><code>distribution_elementwise_grid_stride_kernel</code></td>
+<td style="text-align:center">5.98 μs</td>
+<td style="text-align:center">0.39</td>
+<td style="text-align:center">51.90</td>
+<td style="text-align:center">43.49</td>
+<td style="text-align:center">38</td>
+<td style="text-align:center"><code>(768, 1, 1)</code></td>
+<td style="text-align:center"><code>(256, 1, 1)</code></td>
 </tr>
 <tr>
-<td style="text-align:left"><code>square_kernel_0d1d234</code><br>（<strong>RTX 4090 GUI</strong>, Slides 20/22）</td>
-<td style="text-align:center"><code>(1823,1,1)</code> × <code>(128,1,1)</code></td>
+<td style="text-align:center"><code>1</code></td>
+<td style="text-align:center"><strong>50.00%</strong></td>
+<td style="text-align:left"><strong><code>square_kernel_0d1d234</code></strong>（当前选中）</td>
 <td style="text-align:center"><strong>12.38 μs</strong></td>
-<td style="text-align:center"><strong>89.96%</strong></td>
-<td style="text-align:center">7.08%</td>
-<td style="text-align:center">20</td>
-<td style="text-align:center"><strong>1.19</strong></td>
-<td style="text-align:center">100% / <strong>72.7%</strong></td>
-<td style="text-align:left">Tail Effect (50%)、Achieved Occupancy (19.04%)、Long Scoreboard Stalls (99.4 cycles, 53.3%)</td>
-</tr>
-<tr>
-<td style="text-align:left"><code>square_kernel_0d1d234</code><br>（<strong>A100, CC 8.0</strong>, <code>ncu_logs</code>）</td>
-<td style="text-align:center"><code>(1823,1,1)</code> × <code>(128,1,1)</code></td>
-<td style="text-align:center"><strong>10.85 μs</strong></td>
-<td style="text-align:center">34.72% / 34.28%</td>
-<td style="text-align:center">10.24%</td>
-<td style="text-align:center">18</td>
-<td style="text-align:center"><strong>1.05</strong></td>
-<td style="text-align:center">100% / <strong>60.71%</strong></td>
-<td style="text-align:left">1 个满波次 + 95 Block 尾波次；A100 高带宽（1.5–2 TB/s）下小张量受尾效应与延迟拖累明显</td>
-</tr>
-<tr>
-<td style="text-align:left"><code>vectorized_elementwise_kernel&lt;4, pow&gt;</code><br>（<strong>A100, CC 8.0</strong>, <code>ncu_logs</code>）</td>
-<td style="text-align:center"><code>(2781,1,1)</code> × <code>(128,1,1)</code></td>
-<td style="text-align:center"><strong>8.80 μs</strong></td>
-<td style="text-align:center">41.88% / 41.88%</td>
-<td style="text-align:center">5.87%</td>
-<td style="text-align:center">16</td>
-<td style="text-align:center"><strong>1.61</strong></td>
-<td style="text-align:center">100% / <strong>64.12%</strong></td>
-<td style="text-align:left">1 个满波次 + 1053 Block 尾波次，整体耗时比手写 Triton 短约 19%</td>
-</tr>
-<tr>
-<td style="text-align:left"><code>reduce_kernel&lt;512&gt;</code><br>（<strong>A100, CC 8.0</strong>, <code>ncu_logs</code>）</td>
-<td style="text-align:center"><code>(1,174,1)</code> × <code>(512,1,1)</code></td>
-<td style="text-align:center"><strong>13.02 μs</strong></td>
-<td style="text-align:center">7.91% / 7.91%</td>
-<td style="text-align:center">20.67%</td>
-<td style="text-align:center">32</td>
-<td style="text-align:center"><strong>0.40</strong></td>
-<td style="text-align:center">100% / <strong>39.18%</strong></td>
-<td style="text-align:left">Grid 过小，仅占满 0.4 个波次（Slide 19 重点展示案例）</td>
+<td style="text-align:center"><strong>6.19</strong></td>
+<td style="text-align:center"><strong>7.08</strong></td>
+<td style="text-align:center"><strong>89.96</strong></td>
+<td style="text-align:center"><strong>20</strong></td>
+<td style="text-align:center"><code>(1823, 1, 1)</code></td>
+<td style="text-align:center"><code>(128, 1, 1)</code></td>
 </tr>
 </tbody>
 </table></div>
-<hr>
-<h3 id="62-nsight-compute-gui-深度解剖调度停顿与-sourcesass-关联slides-2023">6.2 Nsight Compute GUI 深度解剖：调度停顿与 Source/SASS 关联（Slides 20–23）</h3>
-<h4>1. 三大性能瓶颈（Slides 20 &amp; 22）</h4>
-<p>在 RTX 4090 上用 Nsight Compute GUI 打开 <code>output.ncu-rep</code> 的 <strong>Summary</strong> 与 <strong>Details</strong> 视图，可以看到 <code>square_kernel_0d1d234</code> 的微观执行状态：</p>
+<p>当前选中内核 <code>576 - square_kernel_0d1d234</code> 总耗时 <code>12.38 usecond</code>（<code>25,830</code> 周期），显存吞吐率高达 <strong>89.96%</strong>，而计算吞吐率仅 <strong>7.08%</strong>，典型内存带宽受限。</p>
+<h4>底部规则引擎检出的三大性能优化机会（完整译文）</h4>
+<ol>
+<li><strong>Tail Effect（尾效应）—— 预估上限加速：50.00%</strong>
 <ul>
-<li><strong>Tail Effect（尾效应，预估上限加速 50.00%）</strong>：<code>launch__waves_per_multiprocessor = 1.18685</code>（约 1.19 个波次），包含 1 个满波次和 286 个线程块的残余尾波次；尾波次执行期间全卡仅有约 27.3% 的 SM 处于活跃状态，理论上可占去总运行时间高达 50%。</li>
-<li><strong>Achieved Occupancy（实测占用率，预估加速 19.04%）</strong>：理论占用率 100.0%（48 Active Warps/SM），实测仅 72.7%，主要由尾效应期间的跨 SM 负载不均与调度开销导致。</li>
-<li><strong>Issue Slot Utilization &amp; Long Scoreboard Stalls（长计分板停顿，预估加速 19.04%）</strong>：
-<ul>
-<li>每个 Warp Scheduler 平均维护 <strong>8.56</strong> 个活跃 Warp（上限 12），但每周期仅有 <strong>0.11</strong> 个就绪（Eligible）Warp，实际每周期发射指令仅 <strong>0.05</strong> 条（平均每 21.7 周期才发射 1 条指令，<strong>95.40%</strong> 的周期处于 No Eligible 状态）；</li>
-<li>平均两条已发射指令间隔 <strong>186.27</strong> 个 Warp 周期，其中 <strong>99.4</strong> 个周期（占比 <strong>53.3%</strong>）完全停顿在 <strong>Long Scoreboard Stalls</strong>——即等待 <code>L1TEX</code> 全局显存加载指令返回数据。</li>
+<li>一个线程块波次（Wave）定义为目标 GPU 上能够并行执行的最大线程块数量，取决于 SM 数量以及该内核的理论占用率。本次内核启动产生了 <strong>1 个完整波次</strong> 与 <strong>1 个仅包含 286 个线程块的残余波次（Partial Wave）</strong>。在假设所有线程块执行时间均匀的前提下，这个残余波次可能占去总运行时间的 <strong>最高 50.0%</strong>，而其执行期间全卡占用率仅为 <strong>27.3%</strong>。建议尝试以无残余波次的网格配置启动；此外，随着网格总波次数的增加，尾效应的整体影响也会随之减小。</li>
 </ul>
 </li>
-</ul>
-<h4>2. CUDA 与 Triton 的控制边界权衡（Slide 21: Zoom in）</h4>
-<p>针对上述三项诊断，Slide 21 总结了 Triton 程序员能控制与不能控制的边界：</p>
+<li><strong>Achieved Occupancy（实测占用率）—— 预估上限加速：19.04%</strong>
 <ul>
-<li><strong>Tail Effect + Achieved Occupancy ~70%</strong>：可以通过<strong>调整张量 Padding 或改变 Grid 划分策略</strong>来优化（<strong>开发者可控</strong>）；</li>
-<li><strong>Long Scoreboard Stalls</strong>：通常需要优化内存合并（Coalescing）或引入共享内存（Shared Memory），但在 Triton 中这部分由编译器接管（<strong>Controlled by Triton :(</strong>）。</li>
+<li>理论占用率（<strong>100.0%</strong>）与实测占用率（<strong>72.7%</strong>）之间的落差，可能由内核执行期间的 Warp 调度开销或负载不均衡引起。负载不均衡既可能出现在同一线程块的不同 Warp 之间，也可能出现在同一内核的不同线程块之间。</li>
 </ul>
-<p>Slide 21 给出了经典的 <strong>CUDA vs Triton 编译器优化控制权对比表</strong>：</p>
+</li>
+<li><strong>Long Scoreboard Stalls（长计分板停顿）—— 预估上限加速：19.04%</strong>
+<ul>
+<li>平均而言，该内核中每个 Warp 有 <strong>99.4 个周期</strong> 处于等待 <code>L1TEX</code>（包括 local、global、surface、texture）操作计分板数据依赖的停顿状态。需要找出产生被等待数据的指令以定位罪魁祸首。为减少等待 <code>L1TEX</code> 数据访问的周期数，应验证访存模式是否契合目标架构，尝试通过提升数据局部性（内存合并 Coalescing）或更改缓存配置来提高缓存命中率，并考虑将高频复用的数据移至共享内存（Shared Memory）。该停顿类型约占相邻两条已发射指令之间平均总间隔 <strong>186.3 个周期</strong> 的 <strong>53.3%</strong>。</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h3 id="slide-21-聚焦诊断与-cuda-vs-triton-优化控制边界">Slide 21 · 聚焦诊断与 CUDA vs Triton 优化控制边界</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-001/slide-21.jpg" alt="Slide 21：聚焦 Nsight Compute 诊断与 CUDA 对比 Triton 优化控制权" loading="lazy" /><figcaption>Slide 21：聚焦 Nsight Compute 诊断与 CUDA 对比 Triton 优化控制权</figcaption></figure>
+<p><strong>标题</strong>：Zoom in（放大聚焦）</p>
+<p><strong>针对三大瓶颈的优化归属分析</strong></p>
+<ul>
+<li><strong>尾效应 + 约 70% 实测占用率</strong>：尝试对输入做填充（Padding）或调整网格划分——<strong>我们开发者可以控制</strong>（<code>Tail effect + Achieved occupancy 70%: Try padding (We can control)</code>）</li>
+<li><strong>长计分板停顿</strong>：优化内存合并（Coalescing）、使用共享内存（Shared Memory）——<strong>由 Triton 编译器接管控制 :(</strong>（<code>Long scoreboard stalls: coalesce, use shared memory (Controlled by Triton :( )</code>）</li>
+</ul>
+<h4>编译器优化控制权对比表（Compiler optimizations in CUDA vs Triton）</h4>
 <div class="table-wrap"><table>
 <thead>
 <tr>
 <th style="text-align:left">底层优化维度</th>
 <th style="text-align:center">CUDA</th>
-<th style="text-align:center">Triton</th>
+<th style="text-align:center">TRITON</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td style="text-align:left"><strong>内存合并（Memory Coalescing）</strong></td>
+<td style="text-align:left">内存合并（Memory Coalescing）</td>
 <td style="text-align:center">手动（Manual）</td>
 <td style="text-align:center">自动（Automatic）</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>共享内存管理（Shared Memory Management）</strong></td>
+<td style="text-align:left">共享内存管理（Shared Memory Management）</td>
 <td style="text-align:center">手动（Manual）</td>
 <td style="text-align:center">自动（Automatic）</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>SM 内部调度（Scheduling Within SMs）</strong></td>
+<td style="text-align:left">SM 内部调度（Scheduling Within SMs）</td>
 <td style="text-align:center">手动（Manual）</td>
 <td style="text-align:center">自动（Automatic）</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>跨 SM 调度（Scheduling Across SMs）</strong></td>
+<td style="text-align:left">跨 SM 调度（Scheduling Across SMs）</td>
 <td style="text-align:center">手动（Manual）</td>
 <td style="text-align:center">手动（Manual）</td>
 </tr>
 </tbody>
 </table></div>
-<h4>3. Source 与 SASS 逐行热点映射（Slide 23）</h4>
-<p>Slide 23 展示了 Nsight Compute 的 <strong>Source &amp; SASS</strong> 双栏视图，将 <code>triton_square.py</code> 每一行 Python 源码精确关联到 GPU 硬件机器指令（SASS）及采样停顿占比：</p>
+<p>这张表精准划定了 Triton 的抽象边界：Triton 将单线程块内部的合并访存、共享内存分配与 Warp 调度全部自动化，换取极高的开发效率；开发者仍握有跨 SM 调度（即 Grid 维度设计与 Program-to-Block 映射）的控制权，而一旦遇到需要精细手工编排 SM 内数据流与访存指令的极端瓶颈，则需要回到 CUDA C++。</p>
+<hr>
+<h3 id="slide-22-nsight-compute-gui-详情页details-view">Slide 22 · Nsight Compute GUI 详情页（Details View）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-001/slide-22.jpg" alt="Slide 22：Nsight Compute GUI 详情页各项硬件计数器" loading="lazy" /><figcaption>Slide 22：Nsight Compute GUI 详情页各项硬件计数器</figcaption></figure>
+<p>本页展示 <code>output.ncu-rep</code> 中 <code>square_kernel_0d1d234</code> 的 <strong>Details（详情）</strong> 视图，展开了五个核心硬件计数器分区：</p>
+<h4>1. Scheduler Statistics（调度器统计）</h4>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:left"><code>triton_square.py</code> 源码行</th>
-<th style="text-align:center">Live Regs</th>
-<th style="text-align:center">Warp Stall Sampling 占比</th>
-<th style="text-align:center">执行指令占比</th>
-<th style="text-align:left">关键 SASS 指令与访存异常</th>
+<th style="text-align:left">指标</th>
+<th style="text-align:center">实测值</th>
+<th style="text-align:left">指标</th>
+<th style="text-align:center">实测值</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td style="text-align:left"><code>row = tl.load(input_ptrs, mask=col_offsets &lt; n_cols, other=-float('inf'))</code></td>
-<td style="text-align:center">14</td>
-<td style="text-align:center"><strong>53.25%</strong></td>
-<td style="text-align:center"><strong>44.78%</strong></td>
-<td style="text-align:left">连续发射 8 条 32 位全局加载 <code>@!P0 LDG.E R8..R15, [R4.64+offset]</code> 与 <code>SEL R*, R*, 0xff800000</code>；<strong>L2 Theoretical Sectors Global Excessive = 50.00%</strong></td>
+<td style="text-align:left">Active Warps Per Scheduler [warp]</td>
+<td style="text-align:center"><code>8.56</code></td>
+<td style="text-align:left">No Eligible [%]</td>
+<td style="text-align:center"><strong><code>95.40%</code></strong></td>
 </tr>
 <tr>
-<td style="text-align:left"><code>square_output = row * row</code></td>
-<td style="text-align:center">13</td>
-<td style="text-align:center">4.23%</td>
-<td style="text-align:center">11.94%</td>
-<td style="text-align:left">8 条 FP32 乘法指令 <code>FMUL R7, R12, R12</code> 等，几乎无停顿</td>
+<td style="text-align:left">Eligible Warps Per Scheduler [warp]</td>
+<td style="text-align:center"><code>0.11</code></td>
+<td style="text-align:left">One or More Eligible [%]</td>
+<td style="text-align:center"><code>4.60%</code></td>
 </tr>
 <tr>
-<td style="text-align:left"><code>tl.store(output_ptrs, square_output, mask=col_offsets &lt; n_cols)</code></td>
-<td style="text-align:center">12</td>
-<td style="text-align:center"><strong>36.29%</strong></td>
-<td style="text-align:center">13.43%</td>
-<td style="text-align:left">8 条全局写回 <code>@!P0 STG.E [R2.64+offset], R*</code>；同样存在 <strong>L2 Theoretical Sectors Global Excessive = 50.00%</strong></td>
+<td style="text-align:left">Issued Warp Per Scheduler</td>
+<td style="text-align:center"><code>0.05</code></td>
+<td style="text-align:left">—</td>
+<td style="text-align:center">—</td>
 </tr>
 </tbody>
 </table></div>
-<p>该视图以硬件级铁证收尾：在 <code>square_kernel</code> 中，将近 <strong>90%</strong> 的 Warp 停顿周期（53.25% + 36.29%）全部消耗在 <code>tl.load</code> 与 <code>tl.store</code> 的显存访存指令上，而真正做平方计算的 <code>FMUL</code> 仅占 4.23% 停顿——这为后续讲次学习内存合并、向量化加载、算子融合（Kernel Fusion）与分块计算（Tiling）奠定了最直接的动机。</p>
+<ul>
+<li><strong>规则警告 <code>Issue Slot Utilization</code>（预估局部加速 19.04%）</strong>：每个调度器理论上每周期可发射 1 条指令，但本内核平均每 <strong>21.7 个周期</strong> 才发射 1 条。在每个调度器最多 12 个活跃 Warp 中，本内核平均分配了 8.56 个活跃 Warp，但每周期仅有 0.11 个处于就绪（Eligible）状态，高达 <strong>95.40%</strong> 的周期无指令可发，说明延迟隐藏不足。</li>
+</ul>
+<h4>2. Warp State Statistics（Warp 状态统计）</h4>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">指标</th>
+<th style="text-align:center">实测值</th>
+<th style="text-align:left">指标</th>
+<th style="text-align:center">实测值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">Warp Cycles Per Issued Instruction [cycle]</td>
+<td style="text-align:center"><code>186.27</code></td>
+<td style="text-align:left">Avg. Active Threads Per Warp</td>
+<td style="text-align:center"><code>32</code></td>
+</tr>
+<tr>
+<td style="text-align:left">Warp Cycles Per Executed Instruction [cycle]</td>
+<td style="text-align:center"><code>194.84</code></td>
+<td style="text-align:left">Avg. Not Predicated Off Threads Per Warp</td>
+<td style="text-align:center"><code>30.66</code></td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>规则警告 <code>Long Scoreboard Stalls</code>（预估加速 19.04%）</strong>：平均每个 Warp 有 <strong>99.4 个周期</strong> 停顿在等待 <code>L1TEX</code> 访存数据返回，占两条已发射指令总间隔（186.3 周期）的 <strong>53.3%</strong>。</li>
+<li><code>Avg. Not Predicated Off Threads Per Warp = 30.66</code>（小于 32）印证了 <code>n_cols = 781</code> 补齐到 <code>BLOCK_SIZE = 1024</code> 后存在被谓词掩码屏蔽的无效线程槽位。</li>
+</ul>
+<h4>3. Instruction Statistics（指令统计）</h4>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">指标</th>
+<th style="text-align:center">实测值</th>
+<th style="text-align:left">指标</th>
+<th style="text-align:center">实测值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">Executed Instructions [inst]</td>
+<td style="text-align:center"><code>488,564</code></td>
+<td style="text-align:left">Avg. Executed Instructions Per Scheduler [inst]</td>
+<td style="text-align:center"><code>954.23</code></td>
+</tr>
+<tr>
+<td style="text-align:left">Issued Instructions [inst]</td>
+<td style="text-align:center"><code>511,042</code></td>
+<td style="text-align:left">Avg. Issued Instructions Per Scheduler [inst]</td>
+<td style="text-align:center"><code>998.13</code></td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>规则提示 <code>FP32 Non-Fused Instructions</code>（预估加速 0.73%）</strong>：执行了 0 条融合指令和 58,336 条非融合 FP32 指令（因平方仅含乘法，不存在可融合为 FMA 的加法操作）。</li>
+</ul>
+<h4>4. Launch Statistics（启动统计）与高亮尾效应</h4>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">指标</th>
+<th style="text-align:center">实测值</th>
+<th style="text-align:left">指标</th>
+<th style="text-align:center">实测值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">Grid Size</td>
+<td style="text-align:center"><code>1,823</code></td>
+<td style="text-align:left">Function Cache Configuration</td>
+<td style="text-align:center"><code>CachePreferNone</code></td>
+</tr>
+<tr>
+<td style="text-align:left">Registers Per Thread [register/thread]</td>
+<td style="text-align:center"><code>20</code></td>
+<td style="text-align:left">Static Shared Memory Per Block [byte/block]</td>
+<td style="text-align:center"><code>0</code></td>
+</tr>
+<tr>
+<td style="text-align:left">Block Size</td>
+<td style="text-align:center"><code>128</code></td>
+<td style="text-align:left">Dynamic Shared Memory Per Block [byte/block]</td>
+<td style="text-align:center"><code>0</code></td>
+</tr>
+<tr>
+<td style="text-align:left">Threads [thread]</td>
+<td style="text-align:center"><code>233,344</code></td>
+<td style="text-align:left">Driver Shared Memory Per Block [Kbyte/block]</td>
+<td style="text-align:center"><code>1.02</code></td>
+</tr>
+<tr>
+<td style="text-align:left">Waves Per SM</td>
+<td style="text-align:center"><strong><code>1.19</code></strong></td>
+<td style="text-align:left">Shared Memory Configuration Size [Kbyte]</td>
+<td style="text-align:center"><code>32.77</code></td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>底部蓝色高亮行给出 <strong>Tail Effect（预估加速 50.00%）</strong> 的核心诊断指标：<code>launch__waves_per_multiprocessor = 1.18685</code>，优化指导为 <em>Decrease the number of partial waves (the fractional part of the number of waves)</em>（减小波次数的小数部分，消除残余尾波次）。</li>
+</ul>
+<h4>5. Occupancy（占用率）</h4>
+<ul>
+<li><code>Theoretical Occupancy [%]</code>: <code>100</code>；<code>Theoretical Active Warps per SM [warp]</code>: <code>48</code></li>
+<li><code>Block Limit Registers [block]</code>: <code>21</code>；<code>Block Limit Shared Mem [block]</code>: <code>32</code></li>
+</ul>
+<hr>
+<h3 id="slide-23-nsight-compute-源码与-sass-指令热点关联source-amp-sass-view">Slide 23 · Nsight Compute 源码与 SASS 指令热点关联（Source &amp; SASS View）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-001/slide-23.jpg" alt="Slide 23：Nsight Compute 源码与 SASS 机器指令逐行热点关联" loading="lazy" /><figcaption>Slide 23：Nsight Compute 源码与 SASS 机器指令逐行热点关联</figcaption></figure>
+<p>本页展示 Nsight Compute 的 <strong>Source and SASS</strong> 双栏联动视图：左侧为 Python 级 <code>triton_square.py</code> 源码及逐行硬件采样统计，右侧为 <code>square_kernel_0d1d234</code> 对应的底层 GPU 机器汇编（SASS）与指令级停顿热点。</p>
+<h4>左侧：<code>triton_square.py</code> 逐行硬件采样数据完整还原</h4>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">源码行</th>
+<th style="text-align:center">Live Registers</th>
+<th style="text-align:center">Warp Stall Sampling (All Samples)</th>
+<th style="text-align:center">Instructions Executed</th>
+<th style="text-align:center">Address Space</th>
+<th style="text-align:center">Access Operation</th>
+<th style="text-align:center">Access Size</th>
+<th style="text-align:center">L2 Theoretical Sectors Global Excessive</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><code>def square_kernel(...)</code></td>
+<td style="text-align:center">1</td>
+<td style="text-align:center">0.91%</td>
+<td style="text-align:center">1.49%</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>row_idx = tl.program_id(0)</code></td>
+<td style="text-align:center">5</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">1.49%</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>row_start_ptr = input_ptr + row_idx * input_row_stride</code></td>
+<td style="text-align:center">8</td>
+<td style="text-align:center">0.15%</td>
+<td style="text-align:center">5.97%</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>col_offsets = tl.arange(0, BLOCK_SIZE)</code></td>
+<td style="text-align:center">10</td>
+<td style="text-align:center">1.96%</td>
+<td style="text-align:center">13.43%</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>input_ptrs = row_start_ptr + col_offsets</code></td>
+<td style="text-align:center">10</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">1.49%</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>row = tl.load(input_ptrs, mask=col_offsets &lt; n_cols, other=-float('inf'))</code></td>
+<td style="text-align:center"><strong>14</strong></td>
+<td style="text-align:center"><strong>53.25%</strong></td>
+<td style="text-align:center"><strong>44.78%</strong></td>
+<td style="text-align:center"><code>Global(Y)</code></td>
+<td style="text-align:center"><code>Load(8)</code></td>
+<td style="text-align:center"><code>32(8)</code></td>
+<td style="text-align:center"><strong><code>50.00%</code></strong></td>
+</tr>
+<tr>
+<td style="text-align:left"><code>square_output = row * row</code>（高亮选中行）</td>
+<td style="text-align:center"><strong>13</strong></td>
+<td style="text-align:center"><strong>4.23%</strong></td>
+<td style="text-align:center"><strong>11.94%</strong></td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>output_row_start_ptr = output_ptr + row_idx * output_row_stride</code></td>
+<td style="text-align:center">14</td>
+<td style="text-align:center">0.04%</td>
+<td style="text-align:center">4.48%</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>output_ptrs = output_row_start_ptr + col_offsets</code></td>
+<td style="text-align:center">13</td>
+<td style="text-align:center">0.15%</td>
+<td style="text-align:center">1.49%</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+<td style="text-align:center">—</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>tl.store(output_ptrs, square_output, mask=col_offsets &lt; n_cols)</code></td>
+<td style="text-align:center"><strong>12</strong></td>
+<td style="text-align:center"><strong>36.29%</strong></td>
+<td style="text-align:center"><strong>13.43%</strong></td>
+<td style="text-align:center"><code>Global(Y)</code></td>
+<td style="text-align:center"><code>Store(Y)</code></td>
+<td style="text-align:center"><code>32(8)</code></td>
+<td style="text-align:center"><strong><code>50.00%</code></strong></td>
+</tr>
+</tbody>
+</table></div>
+<h4>右侧：<code>square_kernel_0d1d234</code> SASS 关键指令与停顿归因</h4>
+<ul>
+<li><strong>8 条全局显存加载指令</strong>（第 20 行及第 32–38 行）：连续发射 8 条带谓词保护的 32 位加载 <code>@!P0..@!P6 LDG.E R8..R15, [R4.64+offset]</code>（偏移量按 <code>0x200</code> 即 512 字节递增）。由于 <code>LDG.E</code> 本身是非阻塞的，这些发射指令自身仅记录极低采样占比（0.09%–0.63%）。</li>
+<li><strong>消费者指令集中触发长计分板停顿</strong>（第 43 行与第 47–52 行）：随后的条件选择指令 <code>SEL R8, R8, 0xff800000, !P0</code>（其中 <code>0xff800000</code> 为 IEEE 754 单精度 <code>-inf</code>，对应 <code>other=-float('inf')</code>）是第一条读取 <code>LDG.E</code> 目标寄存器 <code>R8</code> 的消费者指令，因此单独承受了高达 <strong><code>29.34%</code></strong> 的 Warp Stall Sampling；其余 7 条 <code>SEL</code> 指令（第 47–52 行与第 59 行）分别处理 <code>R9</code>–<code>R15</code>，其中第 49 行 <code>SEL R10, R10, 0xff800000</code> 占 <code>6.99%</code>、第 48 行占 <code>3.53%</code>、第 47 行占 <code>1.49%</code>。</li>
+<li><strong>8 条 FP32 乘法计算指令</strong>（第 44 行、第 53–58 行）：对应 <code>square_output = row * row</code> 的 <code>FMUL</code> 指令（如 <code>FMUL R7, R8, R8</code>、<code>FMUL R10, R9, R9</code>、<code>FMUL R9, R10, R10</code>、<code>FMUL R11, R11, R11</code>、<code>FMUL R12, R12, R12</code>、<code>FMUL R13, R13, R13</code>），绝大部分几乎零停顿（仅个别指令因寄存器就绪略微等待，整体停顿占比仅 <code>4.23%</code>）。</li>
+<li><strong>8 条全局显存写回指令</strong>（第 45 行、第 60 行起）：<code>@!P0 STG.E [R2.64+offset], R*</code> 将结果写回显存，首条 <code>STG.E</code> 占 <code>6.72%</code> 采样停顿，整行 <code>tl.store</code> 合计占 <code>36.29%</code> 停顿。</li>
+</ul>
+<p><strong>硬件级实证结论</strong>：在 <code>square_kernel</code> 中，合计 <strong>89.54%</strong>（53.25% + 36.29%）的 Warp 停顿全部消耗在全局显存加载与写回上，真正的浮点计算仅占 <strong>4.23%</strong>；同时，由于矩阵列数 <code>781</code> 未对齐显存扇区边界且单线程跨步访问带来额外 L2 扇区传输，<code>tl.load</code> 与 <code>tl.store</code> 均出现了 <strong><code>50.00%</code></strong> 的 L2 多余扇区开销（<code>L2 Theoretical Sectors Global Excessive</code>）。这为后续讲次深入学习内存合并、向量化访存、共享内存分块与算子融合（参见 <a href="../lecture-002/">第 2 讲</a>）提供了直接的硬件级动机。</p>
 </article>
       
       <nav class="chapter-pager" aria-label="章节导航">
@@ -1044,7 +1206,7 @@ ncu --<span class="hljs-built_in">set</span> full -o output $(<span class="hljs-
         <a class="pager-card next" href="../lecture-002/"><span class="pager-dir">下一讲 (L02) →</span><span class="pager-title">L02 PMPP Ch.1–3 精讲</span></a>
       </nav>
     </main>
-    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-课程组织与第-1-讲目标slides-13">1. 课程组织与第 1 讲目标（Slides 1–3）</a></li><li class="toc-h3"><a href="#课程基本信息slide-2-logistics">课程基本信息（Slide 2: Logistics）</a></li><li class="toc-h3"><a href="#第-1-讲核心目标slide-3-goal-of-lecture-1">第 1 讲核心目标（Slide 3: Goal of Lecture 1）</a></li><li class="toc-h2"><a href="#2-从最简单的算子起步torchsquarea-a-与-a-2slides-46">2. 从最简单的算子起步：torch.square、a * a 与 a ** 2（Slides 4–6）</a></li><li class="toc-h3"><a href="#21-gpu-计时与三种平方写法对比slide-4-amp-pytorchsquarepy">2.1 GPU 计时与三种平方写法对比（Slide 4 &amp;amp; pytorch_square.py）</a></li><li class="toc-h3"><a href="#22-pytorch-profiler-调度器与-chrome-trace-分析slide-56-amp-ptprofilerpy">2.2 PyTorch Profiler 调度器与 Chrome Trace 分析（Slide 5–6 &amp;amp; pt_profiler.py）</a></li><li class="toc-h2"><a href="#3-使用-loadinline-在-pytorch-中集成自定义-c-与-cuda-扩展slides-79">3. 使用 load_inline 在 PyTorch 中集成自定义 C++ 与 CUDA 扩展（Slides 7–9）</a></li><li class="toc-h3"><a href="#31-最小-c-扩展示例与自动代码生成slides-78-amp-helloloadinlinepy">3.1 最小 C++ 扩展示例与自动代码生成（Slides 7–8 &amp;amp; hello_load_inline.py）</a></li><li class="toc-h3"><a href="#32-在-pytorch-中运行自定义-cuda-内核slide-9-amp-loadinlinepy">3.2 在 PyTorch 中运行自定义 CUDA 内核（Slide 9 &amp;amp; load_inline.py）</a></li><li class="toc-h2"><a href="#4-python-gpu-编程方案对比numbatriton-与-torchcompileslides-1016">4. Python GPU 编程方案对比：Numba、Triton 与 torch.compile（Slides 10–16）</a></li><li class="toc-h3"><a href="#41-numba-cuda-实现slide-10-amp-numbasquarepy">4.1 Numba CUDA 实现（Slide 10 &amp;amp; numba_square.py）</a></li><li class="toc-h3"><a href="#42-triton-内核集成与带宽基准测试slide-11-amp-tritonsquarepy">4.2 Triton 内核集成与带宽基准测试（Slide 11 &amp;amp; triton_square.py）</a></li><li class="toc-h3"><a href="#43-a10g-与-rtx-4090-带宽实测曲线及经典-benchmark-bugslides-1215">4.3 A10G 与 RTX 4090 带宽实测曲线及经典 Benchmark Bug（Slides 12–15）</a></li><li class="toc-h3"><a href="#44-triton-解释器调试模式slide-16">4.4 Triton 解释器调试模式（Slide 16）</a></li><li class="toc-h2"><a href="#5-深入编译器底层输出ptx-汇编与-torchlogsquotoutputcodequotslides-1718">5. 深入编译器底层输出：PTX 汇编与 TORCH_LOGS=&amp;quot;output_code&amp;quot;（Slides 17–18）</a></li><li class="toc-h3"><a href="#51-解读-triton-生成的-ptx-汇编slide-17-amp-squarekernelptx">5.1 解读 Triton 生成的 PTX 汇编（Slide 17 &amp;amp; square_kernel.ptx）</a></li><li class="toc-h3"><a href="#52-quot作弊技巧quot用-torchcompile-自动生成-triton-内核slide-18">5.2 &amp;quot;作弊技巧&amp;quot;：用 torch.compile 自动生成 Triton 内核（Slide 18）</a></li><li class="toc-h2"><a href="#6-nsight-computencu硬件级剖析与-cuda-vs-triton-权衡slides-1923">6. Nsight Compute（ncu）硬件级剖析与 CUDA vs Triton 权衡（Slides 19–23）</a></li><li class="toc-h3"><a href="#61-ncu-命令行与可执行优化建议slide-19-amp-nculogs-tritonprofile">6.1 ncu 命令行与可执行优化建议（Slide 19 &amp;amp; ncu_logs / triton_profile）</a></li><li class="toc-h3"><a href="#62-nsight-compute-gui-深度解剖调度停顿与-sourcesass-关联slides-2023">6.2 Nsight Compute GUI 深度解剖：调度停顿与 Source/SASS 关联（Slides 20–23）</a></li></ul></aside>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-课程导论与第-1-讲目标">1. 课程导论与第 1 讲目标</a></li><li class="toc-h3"><a href="#slide-01-封面cuda-mode-第-1-讲">Slide 01 · 封面：CUDA MODE 第 1 讲</a></li><li class="toc-h3"><a href="#slide-02-课程组织与社区资源">Slide 02 · 课程组织与社区资源</a></li><li class="toc-h3"><a href="#slide-03-第-1-讲核心目标与实证原则">Slide 03 · 第 1 讲核心目标与实证原则</a></li><li class="toc-h2"><a href="#2-pytorch-基线测试与-profiler-时间线剖析">2. PyTorch 基线测试与 Profiler 时间线剖析</a></li><li class="toc-h3"><a href="#slide-04-从最简单的平方算子起步">Slide 04 · 从最简单的平方算子起步</a></li><li class="toc-h3"><a href="#slide-05-pytorch-profiler-时间线与-host-to-device-拷贝瓶颈">Slide 05 · PyTorch Profiler 时间线与 Host-to-Device 拷贝瓶颈</a></li><li class="toc-h3"><a href="#slide-06-放大-chrome-trace揭开-atensquare-底层内核">Slide 06 · 放大 Chrome Trace：揭开 aten::square 底层内核</a></li><li class="toc-h2"><a href="#3-使用-loadinline-集成自定义-c-与-cuda-扩展">3. 使用 load_inline 集成自定义 C++ 与 CUDA 扩展</a></li><li class="toc-h3"><a href="#slide-07-自定义-c-扩展loadinline">Slide 07 · 自定义 C++ 扩展（load_inline）</a></li><li class="toc-h3"><a href="#slide-08-loadinline-自动代码生成codegen">Slide 08 · load_inline 自动代码生成（Codegen）</a></li><li class="toc-h3"><a href="#slide-09-在-pytorch-中运行自定义-cuda-内核">Slide 09 · 在 PyTorch 中运行自定义 CUDA 内核</a></li><li class="toc-h2"><a href="#4-python-gpu-编程方案与性能基准numbatriton-与-torchcompile">4. Python GPU 编程方案与性能基准：Numba、Triton 与 torch.compile</a></li><li class="toc-h3"><a href="#slide-10-使用-numba-编写-cuda-内核">Slide 10 · 使用 Numba 编写 CUDA 内核</a></li><li class="toc-h3"><a href="#slide-11-集成-triton-内核">Slide 11 · 集成 Triton 内核</a></li><li class="toc-h3"><a href="#slide-12-nvidia-a10g-上的-triton-性能基准">Slide 12 · NVIDIA A10G 上的 Triton 性能基准</a></li><li class="toc-h3"><a href="#slide-13-对比-torchcompile-性能曲线">Slide 13 · 对比 torch.compile 性能曲线</a></li><li class="toc-h3"><a href="#slide-14-nvidia-rtx-4090-上的实测结果">Slide 14 · NVIDIA RTX 4090 上的实测结果</a></li><li class="toc-h3"><a href="#slide-15-将-block-size-固定为-1024-后的异常曲线">Slide 15 · 将 Block Size 固定为 1024 后的异常曲线</a></li><li class="toc-h3"><a href="#slide-16-triton-解释器调试模式">Slide 16 · Triton 解释器调试模式</a></li><li class="toc-h2"><a href="#5-深入底层代码生成ptx-汇编与-torchlogsquotoutputcodequot">5. 深入底层代码生成：PTX 汇编与 TORCH_LOGS=&amp;quot;output_code&amp;quot;</a></li><li class="toc-h3"><a href="#slide-17-查看-triton-生成的-ptx-汇编">Slide 17 · 查看 Triton 生成的 PTX 汇编</a></li><li class="toc-h3"><a href="#slide-18-作弊技巧用-torchcompile-自动生成-triton-内核">Slide 18 · “作弊技巧”：用 torch.compile 自动生成 Triton 内核</a></li><li class="toc-h2"><a href="#6-nsight-computencu硬件级剖析与优化边界">6. Nsight Compute（ncu）硬件级剖析与优化边界</a></li><li class="toc-h3"><a href="#slide-19-ncu-命令行与可执行优化提示">Slide 19 · ncu 命令行与可执行优化提示</a></li><li class="toc-h3"><a href="#slide-20-nsight-compute-gui-概览页summary-view">Slide 20 · Nsight Compute GUI 概览页（Summary View）</a></li><li class="toc-h3"><a href="#slide-21-聚焦诊断与-cuda-vs-triton-优化控制边界">Slide 21 · 聚焦诊断与 CUDA vs Triton 优化控制边界</a></li><li class="toc-h3"><a href="#slide-22-nsight-compute-gui-详情页details-view">Slide 22 · Nsight Compute GUI 详情页（Details View）</a></li><li class="toc-h3"><a href="#slide-23-nsight-compute-源码与-sass-指令热点关联source-amp-sass-view">Slide 23 · Nsight Compute 源码与 SASS 指令热点关联（Source &amp;amp; SASS View）</a></li></ul></aside>
   </div>
   <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
   <script src="../assets/app.js"></script>

@@ -91,76 +91,174 @@
           <a href="../guide/lecture-036/">切换至交互精学版 →</a>
         </div>
       </header>
-      <article class="prose"><p>本讲由 Colfax Research 的 <strong>Jay Shah</strong> 主讲，完整剖析 <strong>FlashAttention-3</strong> 如何针对 NVIDIA Hopper（H100）微架构进行系统级重构，以及如何基于 <strong>CUTLASS 3.x / CuTe</strong> 将复杂的异步硬件原语转化为高性能、模块化的生产级 CUDA C++ 内核。全讲分为三个递进模块：（1）标准注意力与 FlashAttention-2 回顾及其在 H100 上的利用率瓶颈；（2）FlashAttention-3 算法全景（异步流水线、Warp Specialization、Ping-Pong 调度、消费组内两级流水、FP8 布局一致性与非相干处理、持久化内核与解码推理优化）；（3）使用 CUTLASS 3.x 工程化实现 FlashAttention-3 的核心类架构。</p>
-<h2 id="1-注意力机制与-flashattention-2-回顾">1. 注意力机制与 FlashAttention-2 回顾</h2>
-<h3 id="11-标准缩放点积注意力及其显存瓶颈">1.1 标准缩放点积注意力及其显存瓶颈</h3>
-<p>给定查询矩阵 $Q \in \mathbb{R}^{M \times d}$、键矩阵 $K \in \mathbb{R}^{N \times d}$ 与值矩阵 $V \in \mathbb{R}^{N \times d}$，标准缩放点积注意力（Scaled Dot-Product Attention）定义为：</p>
+      <article class="prose"><p>本讲为 <strong>GPU MODE</strong> 系列课程第 36 讲，由 Colfax Research 研究员 <strong>Jay Shah</strong> 主讲，主题为 <strong>CUTLASS 与 FlashAttention-3</strong>。课程首先回顾标准注意力机制的显存读写瓶颈与 FlashAttention-2 在 NVIDIA H100 上利用率受限的根源，随后系统拆解 FlashAttention-3 面向 Hopper 架构的三大核心技术——新硬件指令（<code>WGMMA</code> 与 <code>TMA</code>）、多层次异步流水重叠（Warp Specialization、Ping-Pong 调度与 Warpgroup 内两级流水）以及低精度 FP8 布局一致性优化，最后给出持久化内核、长上下文解码推理优化、H100 全量基准测试数据，以及基于 CUTLASS 3.x 的三类模块化内核代码架构。</p>
+<h2 id="1-课程封面与内容大纲">1. 课程封面与内容大纲</h2>
+<h3 id="slide-01-封面cutlass-与-flashattention-3">Slide 01 · 封面：CUTLASS 与 FlashAttention-3</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-036/slide-01.jpg" alt="Slide 01：CUTLASS 与 FlashAttention-3 封面" loading="lazy" /><figcaption>Slide 01：CUTLASS 与 FlashAttention-3 封面</figcaption></figure>
+<ul>
+<li><strong>主标题</strong>：CUTLASS 与 FlashAttention-3（CUTLASS and FlashAttention-3）</li>
+<li><strong>主讲人</strong>：Jay Shah，Colfax Research</li>
+<li><strong>机构主页</strong>：<code>https://research.colfax-intl.com/</code></li>
+</ul>
+<p>本页为讲座封面，确立主讲主题：结合 NVIDIA CUTLASS 模板库剖析 FlashAttention-3 的 Hopper 硬件算法设计与工程落地。</p>
+<hr>
+<h3 id="slide-02-讲座大纲">Slide 02 · 讲座大纲</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-036/slide-02.jpg" alt="Slide 02：讲座大纲" loading="lazy" /><figcaption>Slide 02：讲座大纲</figcaption></figure>
+<p><strong>讲座大纲（Outline of talk）</strong></p>
+<ol>
+<li><strong>注意力机制与 FlashAttention 回顾</strong>（Recap of attention and Flash Attention）。</li>
+<li><strong>FlashAttention-3 算法高层概览</strong>（High-level overview of the FlashAttention-3 algorithm）。</li>
+<li><strong>将算法转化为基于 CUTLASS 构建的可运行代码</strong>（Translating the algorithm into working code built on CUTLASS）。</li>
+</ol>
+<hr>
+<h2 id="2-注意力机制与-flashattention-2-回顾">2. 注意力机制与 FlashAttention-2 回顾</h2>
+<h3 id="slide-03-背景注意力机制与二次方复杂度">Slide 03 · 背景：注意力机制与二次方复杂度</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-036/slide-03.jpg" alt="Slide 03：背景：注意力机制与二次方复杂度" loading="lazy" /><figcaption>Slide 03：背景：注意力机制与二次方复杂度</figcaption></figure>
+<p><strong>标题</strong>：背景：注意力机制（Background: Attention Mechanism）</p>
+<h4>核心公式与数据流图解</h4>
+<p>幻灯片上方以矩阵块图示完整展示了标准自注意力的前向计算管线：</p>
+<ol>
+<li><strong>查询矩阵 $Q$</strong>（尺寸 $M \times d$，绿色细长矩阵）与 <strong>键矩阵 $K$</strong>（尺寸 $N \times d$，绿色细长矩阵）相乘，得到 <strong>相似度分数矩阵（Similarity Score）</strong> $S = Q K^T$（尺寸 $M \times N$，蓝色大方阵）。</li>
+<li>对 $S$ 按行执行归一化，得到 <strong>注意力概率矩阵（Attention prob = row-wise normalized similarity score）</strong> $A = \operatorname{Softmax}(S)$（尺寸 $M \times N$，蓝色大方阵）。</li>
+<li>将 $A$ 与 <strong>值矩阵 $V$</strong>（尺寸 $N \times d$，绿色细长矩阵）相乘，得到最终 <strong>输出矩阵（Output）</strong> $O$（尺寸 $M \times d$，绿色细长矩阵）。</li>
+</ol>
+<p>行级 Softmax 定义与完整注意力表达式如下：</p>
 <p>\[
-S = \frac{1}{\sqrt{d}} Q K^T \in \mathbb{R}^{M \times N}, \qquad A = P = \operatorname{Softmax}(S) \in \mathbb{R}^{M \times N}, \qquad O = A V \in \mathbb{R}^{M \times d}
+\operatorname{Softmax}\bigl([s_1, \dots, s_N]\bigr) = \left[\frac{e^{s_1}}{\sum_i e^{s_i}}, \;\dots,\; \frac{e^{s_N}}{\sum_i e^{s_i}}\right]
 \]</p>
-<p>其中行归一化 $\operatorname{Softmax}$ 对每一行向量 $[s_1, \dots, s_N]$ 执行：</p>
 <p>\[
-\operatorname{Softmax}([s_1, \dots, s_N]) = \left[ \frac{e^{s_1}}{\sum_{i=1}^{N} e^{s_i}}, \;\dots,\; \frac{e^{s_N}}{\sum_{i=1}^{N} e^{s_i}} \right]
+O = \operatorname{Softmax}(Q K^T) V
 \]</p>
-<p>在预训练场景下通常有 $M = N$，典型序列长度 $N \in [1\text{K}, 16\text{K}]$（乃至更长），注意力头维度 $d \in [64, 256]$。由于中间相似度分数矩阵 $S$ 与注意力概率矩阵 $A$（或记作 $P$）的尺寸均为 $M \times N$，注意力的计算量与显存占用均随序列长度 $N$ 呈<strong>二次方（$O(N^2)$）</strong>增长。</p>
-<p>原始课件给出的朴素（标准）注意力执行流程（<strong>Algorithm 1: Standard Attention</strong>）如下：</p>
+<h4>典型维度规模与核心结论</h4>
+<ul>
+<li>假设 $M = N$（预训练场景，pre-training）。</li>
+<li><strong>典型序列长度 $N$</strong>：$1\text{K} \text{--} 16\text{K}$。</li>
+<li><strong>注意力头维度 $d$</strong>：$64 \text{--} 256$。</li>
+<li><strong>底部高亮结论</strong>：注意力机制在序列长度 $N$ 上呈 <strong>二次方扩展</strong>（Attention scales quadratically in sequence length $N$），这由中间 $M \times N$ 矩阵 $S$ 与 $A$ 的尺寸直接决定。</li>
+</ul>
+<hr>
+<h3 id="slide-04-朴素标准注意力算法">Slide 04 · 朴素（标准）注意力算法</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-036/slide-04.jpg" alt="Slide 04：朴素（标准）注意力算法" loading="lazy" /><figcaption>Slide 04：朴素（标准）注意力算法</figcaption></figure>
+<p><strong>标题</strong>：朴素（标准）注意力算法（Naïve (Standard) Attention Algorithm）</p>
+<p>幻灯片完整展示了标准注意力的 10 步逐行算法伪代码（<strong>Algorithm 1: Standard Attention</strong>）：</p>
 <pre><code class="hljs language-text">Algorithm 1 Standard Attention
  1: Load Q and K by blocks from HBM.
- 2: Compute S = (1 / sqrt(d)) Q K^T                  (GEMM-I)
+ 2: Compute S = (1 / sqrt(d)) Q K^T (GEMM-I).
  3: Write S to HBM.
  4: Read S from HBM.
  5: Compute S = S - rowmax(S).
  6: Compute P = softmax(S).
  7: Write P to HBM.
  8: Load P and V by blocks from HBM.
- 9: Compute O = P V                                  (GEMM-II)
+ 9: Compute O = P V (GEMM-II).
 10: Write O to HBM.
 </code></pre>
-<p>标准实现的性能瓶颈并不在于矩阵乘算术运算，而在于<strong>数据在慢速全局显存（HBM）上的反复读写</strong>（&quot;The biggest cost is in moving the bits!&quot;）：大小为 $M \times N$ 的中间矩阵 $S$ 与 $P$ 被完整物化（materialize）到 HBM 中，又被 Softmax 核函数与第二次矩阵乘核函数反复读回。</p>
-<h3 id="12-gpu-存储层级非对称性与-io-感知优化">1.2 GPU 存储层级非对称性与 IO 感知优化</h3>
-<p>现代 GPU 的计算模型与存储层级呈现出显著的带宽与容量非对称性（以课件引用的 A100 架构与 Horace He 博客 <em>Making Deep Learning Go Brrrr From First Principles</em> 为例）：</p>
+<h4>逐行中文对照</h4>
+<ol>
+<li>按分块从 HBM 加载 $Q$ 和 $K$。</li>
+<li>计算 $S = (1/\sqrt{d})\, Q K^T$（第一次矩阵乘 <strong>GEMM-I</strong>）。</li>
+<li>将 $S$ 写回 HBM。</li>
+<li>从 HBM 重新读取 $S$。</li>
+<li>计算数值稳定偏移 $S = S - \operatorname{rowmax}(S)$。</li>
+<li>计算 $P = \operatorname{softmax}(S)$。</li>
+<li>将 $P$ 写回 HBM。</li>
+<li>按分块从 HBM 加载 $P$ 和 $V$。</li>
+<li>计算 $O = P V$（第二次矩阵乘 <strong>GEMM-II</strong>）。</li>
+<li>将输出 $O$ 写回 HBM。</li>
+</ol>
+<p>该流程由于将两次 GEMM 与 Softmax 拆分为独立核函数执行，导致大小为 $O(N^2)$ 的中间矩阵 $S$ 和 $P$ 必须反复往返 HBM。</p>
+<hr>
+<h3 id="slide-05-朴素注意力的瓶颈在于显存读写">Slide 05 · 朴素注意力的瓶颈在于显存读写</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-036/slide-05.jpg" alt="Slide 05：朴素注意力的瓶颈在于显存读写" loading="lazy" /><figcaption>Slide 05：朴素注意力的瓶颈在于显存读写</figcaption></figure>
+<p><strong>标题</strong>：朴素注意力受限于显存读写（Naïve Attention is Bottlenecked by Memory Reads/Writes）</p>
+<h4>图示标注解析</h4>
+<p>本页复用第 3 页的矩阵计算流图（$Q \,(M \times d) \times K \,(N \times d) \to S = QK^T \,(M \times N) \to A = \operatorname{Softmax}(S) \,(M \times N) \times V \,(N \times d) = O \,(M \times d)$），并用两个 <strong>红色方框</strong> 醒目圈出了位于中间的两个 $M \times N$ 大矩阵标签：</p>
+<ul>
+<li>红框 1：$S = Q K^T \,(M \times N)$（相似度分数，Similarity Score）</li>
+<li>红框 2：$A = \operatorname{Softmax}(S) \,(M \times N)$（注意力概率 = 按行归一化的相似度分数，Attention prob = row-wise normalized similarity score）</li>
+</ul>
+<h4>底部核心论断</h4>
+<ul>
+<li><strong>最大的开销在于搬运比特！</strong>（The biggest cost is in moving the bits!）</li>
+<li>标准实现需要从慢速 GPU 显存中反复执行读写操作（Standard implementation requires repeated R/W from slow GPU memory）。</li>
+</ul>
+<hr>
+<h3 id="slide-06-背景gpu-计算模型与存储层级">Slide 06 · 背景：GPU 计算模型与存储层级</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-036/slide-06.jpg" alt="Slide 06：背景：GPU 计算模型与存储层级" loading="lazy" /><figcaption>Slide 06：背景：GPU 计算模型与存储层级</figcaption></figure>
+<p><strong>标题</strong>：背景：GPU 计算模型与存储层级（Background: GPU Compute Model &amp; Memory Hierarchy）</p>
+<h4>中央架构图与右侧金字塔图解析</h4>
+<p>幻灯片左侧以三步编号说明标准 GPU 核函数的数据流向，中央展示 GPU 内部 <strong>流式多处理器（Streaming Multiprocessors, SMs）</strong> 与 <strong>HBM</strong> 之间的连接结构：</p>
+<ol>
+<li><strong>输入最初驻留在 HBM（GPU 显存）中</strong>（1. Inputs start out in HBM (GPU memory)）。</li>
+<li><strong>数据被搬运到计算单元（Compute）和片上 SRAM 中参与计算</strong>（2. Data moved to compute units &amp; SRAM for computation）——双向箭头标注为 <strong>慢速数据传输（Slow Data Transfer）</strong>。</li>
+<li><strong>计算输出被写回 HBM</strong>（3. Output written back to HBM）。</li>
+</ol>
+<p>右侧的存储层级金字塔（以 A100 为例）直观对比了两级存储的巨大非对称性：</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
 <th style="text-align:left">存储层级</th>
-<th style="text-align:center">典型带宽</th>
-<th style="text-align:center">典型容量</th>
-<th style="text-align:left">在注意力计算中的角色</th>
+<th style="text-align:center">带宽</th>
+<th style="text-align:center">容量</th>
+<th style="text-align:left">架构特征</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td style="text-align:left"><strong>片上 SRAM（Shared Memory / 寄存器）</strong></td>
+<td style="text-align:left"><strong>GPU SRAM（片上高速静态内存）</strong></td>
 <td style="text-align:center"><strong>19 TB/s</strong></td>
-<td style="text-align:center">20 MB（聚合）</td>
-<td style="text-align:left">SM 计算单元直接访问的高速暂存区</td>
+<td style="text-align:center"><strong>20 MB</strong></td>
+<td style="text-align:left">位于 SM 内部，带宽极高但容量狭小</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>片外 HBM（GPU 全局显存）</strong></td>
+<td style="text-align:left"><strong>GPU HBM（片外高带宽显存）</strong></td>
 <td style="text-align:center"><strong>1.5 TB/s</strong></td>
-<td style="text-align:center">40 GB（H100 为 80 GB, 3.35 TB/s）</td>
-<td style="text-align:left">输入 $Q, K, V$ 与输出 $O$ 的主存储</td>
+<td style="text-align:center"><strong>40 GB</strong></td>
+<td style="text-align:left">容量巨大但带宽低逾一个数量级</td>
 </tr>
 </tbody>
 </table></div>
-<p>在标准执行路径中，数据必须经历：（1）输入驻留 HBM；（2）经由慢速总线搬运至 SM 计算单元与 SRAM；（3）将结果写回 HBM。要利用这种超过一个数量级的存储带宽不对称性，核心思想是<strong>IO 感知（IO-Awareness）</strong>——显式核算并最小化不同存储层级之间的数据读写字节数。</p>
-<p>降低 HBM 读写的两大核心方法及其必须克服的挑战：</p>
-<ol>
-<li><strong>融合分块（Kernel Fusion + Tiling）与在线 Softmax（Online Softmax）</strong>：
+<h4>参考来源与底部核心问题</h4>
 <ul>
-<li><strong>挑战</strong>：不在 HBM 中物化 $S$ 矩阵，且在无法一次性看到整行完整输入的前提下完成 Softmax 全局归一化。</li>
-<li><strong>方法</strong>：对给定的 $Q$ 分块，逐块加载 $K, V$ 并在片上 SRAM/寄存器中增量维护行最大值与指数和，直接累加对应的输出块 $O$。</li>
+<li><strong>引用博客（Blogpost）</strong>：Horace He, <em>Making Deep Learning Go Brrrr From First Principles</em>.</li>
+<li><strong>底部核心提问与答案</strong>：
+<ul>
+<li>我们能否利用这种存储非对称性来获得加速？（Can we exploit the memory asymmetry to get speed up?）</li>
+<li><strong>通过 IO 感知（IO-awareness）实现——显式核算面向不同存储层级的读写开销</strong>（With IO-awareness (accounting for R/W to different levels of memory)）。</li>
 </ul>
 </li>
-<li><strong>反向重计算（Recomputation）</strong>：
-<ul>
-<li><strong>挑战</strong>：前向传播未保存巨大的 $M \times N$ 注意力矩阵 $P$，反向传播如何计算梯度？</li>
-<li><strong>方法</strong>：前向仅保存体积为 $O(N)$ 的归一化统计量（LogSumExp $L_i$），反向传播时按分块在片上重新计算注意力分数矩阵。</li>
 </ul>
-</li>
-</ol>
-<h3 id="13-flashattention-2-算法回顾">1.3 FlashAttention-2 算法回顾</h3>
-<p>课件第 8 页完整展示了 <strong>FlashAttention-2（FMHA）</strong> 的前向算法流程（<strong>Algorithm 2</strong>），其将外层循环固定在 $Q$ 分块（使 $O_i$ 长期驻留寄存器），内层循环遍历 $K, V$ 分块，并明确区分了两次矩阵乘的操作数驻留位置：</p>
+<hr>
+<h3 id="slide-07-如何减少-hbm-读写分块与重计算">Slide 07 · 如何减少 HBM 读写：分块与重计算</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-036/slide-07.jpg" alt="Slide 07：如何减少 HBM 读写：分块与重计算" loading="lazy" /><figcaption>Slide 07：如何减少 HBM 读写：分块与重计算</figcaption></figure>
+<p><strong>标题</strong>：如何减少 HBM 读写：分块与重计算（How to Reduce HBM Reads/Writes: Tiling and Recomputation）</p>
+<p>幻灯片采用左右双栏对照形式，分别列出实现 IO 感知注意力所面临的两大核心挑战及对应解决思路：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">维度</th>
+<th style="text-align:left">面临的挑战（Challenges）</th>
+<th style="text-align:left">解决方法（Approaches）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>（1）前向计算与归一化</strong></td>
+<td style="text-align:left">不将分数矩阵物化（materialize）到 HBM，并在无法访问整行完整输入的情况下完成 Softmax 归一化。</td>
+<td style="text-align:left"><strong>结合分块与在线 Softmax 的核函数融合</strong>（Kernel fusion with tiling and online softmax）：针对给定的 $Q$ 分块，逐块加载 $K, V$，并在片上直接累加对应输出块 $O$ 的数值。</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>（2）反向传播梯度计算</strong></td>
+<td style="text-align:left">在没有保存前向传播产出的巨型注意力矩阵的前提下完成反向传播。</td>
+<td style="text-align:left"><strong>重计算</strong>（Recomputation）：前向传播不存储注意力矩阵，在反向传播阶段按块重新计算该矩阵。</td>
+</tr>
+</tbody>
+</table></div>
+<hr>
+<h3 id="slide-08-flashattention-2-算法">Slide 08 · FlashAttention-2 算法</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-036/slide-08.jpg" alt="Slide 08：FlashAttention-2 算法" loading="lazy" /><figcaption>Slide 08：FlashAttention-2 算法</figcaption></figure>
+<p><strong>标题</strong>：FlashAttention-2 算法（FlashAttention-2 Algorithm）</p>
+<p>幻灯片完整呈现了 <strong>Algorithm 2: FlashAttention-2 (FMHA)</strong> 的前向伪代码：</p>
 <pre><code class="hljs language-text">Algorithm 2 FlashAttention-2 (FMHA)
  1: for i in range(tiles of Q) do
  2:     Load bM x d tile Q_i from HBM to SMEM.
@@ -168,32 +266,49 @@ S = \frac{1}{\sqrt{d}} Q K^T \in \mathbb{R}^{M \times N}, \qquad A = P = \operat
  4:     Initialize bM x 2 rowmax m_i = (-inf) and bM x 1 rowsum Sigma_i = (0).
  5:     for j in range(tiles of K) do
  6:         Load bN x d tile K_j from HBM to SMEM.
- 7:         Compute S_{ij} = (1 / sqrt(d)) (Q_i K_j^T)             (SS-GEMM-I)
+ 7:         Compute S_{ij} = (1 / sqrt(d)) (Q_i K_j^T) (SS-GEMM-I).
  8:         Update rowmax m_i = (m_i^{new}, m_i^{old}), tracking rowmax at steps j and j - 1.
  9:         Compute P_tilde_{ij} = exp(S_{ij} - m_i^{new}).
-10:         Update rowsum Sigma_i = exp(m_i^{old} - m_i^{new}) * Sigma_i + rowsum(P_tilde_{ij}).
+10:         Update rowsum Sigma_i = exp(m_i^{old} - m_i^{new}) Sigma_i + rowsum(P_tilde_{ij}).
 11:         Load bN x d tile V_j from HBM to SMEM.
-12:         Compute O_i = exp(m_i^{old} - m_i^{new}) * O_i + P_tilde_{ij} V_j   (RS-GEMM-II)
+12:         Compute O_i = exp(m_i^{old} - m_i^{new}) O_i + P_tilde_{ij} V_j (RS-GEMM-II).
 13:     end for
-14:     Compute O_i = (1 / Sigma_i) * O_i.
+14:     Compute O_i = (1 / Sigma_i) O_i.
 15:     Write O_i to HBM.
 16: end for
 </code></pre>
-<p>其中符号含义如下：</p>
-<ul>
-<li><strong>SS-GEMM-I（Shared-Shared GEMM）</strong>：操作数 $Q_i$ 与 $K_j$ 均来自共享内存（SMEM），输出 $S_{ij}$ 留在累加器寄存器中。</li>
-<li><strong>RS-GEMM-II（Register-Shared GEMM）</strong>：未归一化概率块 $\tilde{P}_{ij}$ 直接从寄存器读取，操作数 $V_j$ 来自共享内存（SMEM），累加结果直接更新寄存器中的 $O_i$。</li>
-</ul>
-<h3 id="14-h100-上的性能断层为何-flashattention-2-仅达-3540-利用率">1.4 H100 上的性能断层：为何 FlashAttention-2 仅达 35%–40% 利用率？</h3>
-<p>在 NVIDIA <strong>H100 80GB SXM5</strong>（BF16/FP16 Tensor Core 理论峰值 989 TFLOPS）上运行前向注意力基准测试（课件第 9 页），不同实现的实测吞吐如下：</p>
+<h4>算法细节逐行中文说明</h4>
+<ol>
+<li>外层循环遍历 $Q$ 的各个分块 $i$：</li>
+<li>将尺寸为 $b_M \times d$ 的分块 $Q_i$ 从 HBM 加载到共享内存（SMEM）。</li>
+<li>初始化尺寸为 $b_M \times d$ 的输出累加器 $O_i = (0)$。</li>
+<li>初始化尺寸为 $b_M \times 2$ 的行最大值状态 $m_i = (-\infty)$ 与尺寸为 $b_M \times 1$ 的行指数和 $\Sigma_i = (0)$。</li>
+<li>内层循环遍历 $K$ 的各个分块 $j$：</li>
+<li>将尺寸为 $b_N \times d$ 的分块 $K_j$ 从 HBM 加载到 SMEM。</li>
+<li>计算 $S_{ij} = (1/\sqrt{d})(Q_i K_j^T)$，标注为 <strong>SS-GEMM-I</strong>（两操作数均来自 SMEM）。</li>
+<li>更新行最大值对 $m_i = (m_i^{\text{new}}, m_i^{\text{old}})$，同时追踪第 $j$ 步与第 $j-1$ 步的行最大值。</li>
+<li>计算未归一化注意力权重 $\tilde{P}_{ij} = \exp(S_{ij} - m_i^{\text{new}})$。</li>
+<li>增量更新行指数和 $\Sigma_i = \exp(m_i^{\text{old}} - m_i^{\text{new}})\,\Sigma_i + \operatorname{rowsum}(\tilde{P}_{ij})$。</li>
+<li>将尺寸为 $b_N \times d$ 的分块 $V_j$ 从 HBM 加载到 SMEM。</li>
+<li>对历史累加值重缩放并累加新贡献：$O_i = \exp(m_i^{\text{old}} - m_i^{\text{new}})\,O_i + \tilde{P}_{ij} V_j$，标注为 <strong>RS-GEMM-II</strong>（左操作数 $\tilde{P}_{ij}$ 来自寄存器，右操作数 $V_j$ 来自 SMEM）。</li>
+<li>结束内层循环。</li>
+<li>在所有 $K, V$ 块处理完毕后，执行一次最终归一化 $O_i = (1 / \Sigma_i)\,O_i$。</li>
+<li>将最终分块 $O_i$ 写回 HBM。</li>
+<li>结束外层循环。</li>
+</ol>
+<hr>
+<h3 id="slide-09-挑战在现代硬件-h100-上优化-flashattention">Slide 09 · 挑战：在现代硬件 H100 上优化 FlashAttention</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-036/slide-09.jpg" alt="Slide 09：挑战：在现代硬件 H100 上优化 FlashAttention" loading="lazy" /><figcaption>Slide 09：挑战：在现代硬件 H100 上优化 FlashAttention</figcaption></figure>
+<p><strong>标题</strong>：挑战：面向现代硬件 H100 优化 FlashAttention（Challenge: Optimizing FlashAttention for Modern Hardware - H100）</p>
+<h4>图表数据完整转录</h4>
+<p>柱状图标题为 <strong>Attention forward speed (H100 80GB SXM5)</strong>，横轴为 <strong>序列长度（Sequence length）</strong>，纵轴为 <strong>前向计算速度（Speed, TFLOPs/s）</strong>，对比 PyTorch（蓝）、FlashAttention（橙）与 FlashAttention-2（紫）三者的实测吞吐：</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:center">序列长度 $N$</th>
-<th style="text-align:center">PyTorch 标准实现 (TFLOPS/s)</th>
-<th style="text-align:center">FlashAttention-1 (TFLOPS/s)</th>
-<th style="text-align:center">FlashAttention-2 (TFLOPS/s)</th>
-<th style="text-align:center">FA2 相对 H100 峰值利用率</th>
+<th style="text-align:center">序列长度</th>
+<th style="text-align:center">PyTorch (TFLOPs/s)</th>
+<th style="text-align:center">FlashAttention (TFLOPs/s)</th>
+<th style="text-align:center">FlashAttention-2 (TFLOPs/s)</th>
 </tr>
 </thead>
 <tbody>
@@ -202,98 +317,116 @@ S = \frac{1}{\sqrt{d}} Q K^T \in \mathbb{R}^{M \times N}, \qquad A = P = \operat
 <td style="text-align:center">74</td>
 <td style="text-align:center">117</td>
 <td style="text-align:center">322</td>
-<td style="text-align:center">32.6%</td>
 </tr>
 <tr>
 <td style="text-align:center"><strong>1k</strong></td>
 <td style="text-align:center">100</td>
 <td style="text-align:center">119</td>
 <td style="text-align:center">353</td>
-<td style="text-align:center">35.7%</td>
 </tr>
 <tr>
 <td style="text-align:center"><strong>2k</strong></td>
 <td style="text-align:center">119</td>
 <td style="text-align:center">118</td>
 <td style="text-align:center">366</td>
-<td style="text-align:center">37.0%</td>
 </tr>
 <tr>
 <td style="text-align:center"><strong>4k</strong></td>
 <td style="text-align:center">133</td>
 <td style="text-align:center">118</td>
 <td style="text-align:center">361</td>
-<td style="text-align:center">36.5%</td>
 </tr>
 <tr>
 <td style="text-align:center"><strong>8k</strong></td>
 <td style="text-align:center">139</td>
 <td style="text-align:center">117</td>
 <td style="text-align:center">366</td>
-<td style="text-align:center">37.0%</td>
 </tr>
 <tr>
 <td style="text-align:center"><strong>16k</strong></td>
 <td style="text-align:center">OOM</td>
 <td style="text-align:center">118</td>
 <td style="text-align:center">358</td>
-<td style="text-align:center">36.2%</td>
 </tr>
 </tbody>
 </table></div>
-<p>尽管 FlashAttention-2 相比 PyTorch 标准实现和 FlashAttention-1 获得了显著加速，但它在 H100 上停滞在 <strong>~330–366 TFLOPS</strong>，仅发挥了硬件算力的 <strong>35%–40%</strong>。根本原因有两点：</p>
-<ol>
-<li><strong>未能使用 Hopper 专属异步硬件原语</strong>：FA2 面向 Ampere（A100）设计，依赖同步的 Warp 级 <code>mma.sync</code>（在 H100 上最高仅能触及峰值吞吐的 $2/3$）与 <code>cp.async</code>，未使用 Hopper 的 <strong>WGMMA</strong>、<strong>TMA</strong> 与 <strong>Warp Specialization</strong>。</li>
-<li><strong>GEMM 与 Softmax 串行停顿</strong>：在单线程块内，矩阵乘（Tensor Core）与指数归一化（SFU 特殊函数单元）按顺序同步阻塞执行，导致大量计算周期处于空闲等待状态。</li>
-</ol>
+<h4>底部核心诊断</h4>
+<ul>
+<li><strong>FlashAttention-2 仅能达到 H100 约 35%–40% 的算力利用率（未使用 WGMMA，也未使用 TMA）</strong>（FA2 only gets to 35-40% utilization (no WGMMA, no TMA)）。</li>
+</ul>
+<p>尽管 FA2 在 H100 上远快于 PyTorch 标准实现（在 16k 处即触发 OOM 显存溢出）和初代 FlashAttention（停滞在 ~118 TFLOPs/s），但面对 H100 989 TFLOPS 的 BF16/FP16 理论峰值，358–366 TFLOPs/s 仍浪费了超过 60% 的硬件算力。</p>
 <hr>
-<h2 id="2-flashattention-3-核心算法与三大创新">2. FlashAttention-3 核心算法与三大创新</h2>
-<p>FlashAttention-3（作者：Jay Shah*, Ganesh Bikshandi*, Ying Zhang, Vijay Thakkar, Pradeep Ramani, Tri Dao）专门面向 Hopper（H100）架构重新设计，整体带来 <strong>$1.6\text{–}3\times$</strong> 端到端加速，核心建立在三大技术支柱之上：</p>
+<h2 id="3-flashattention-3-核心架构与异步调度">3. FlashAttention-3 核心架构与异步调度</h2>
+<h3 id="slide-10-flashattention-3面向-h100-gpu-优化-flashattention">Slide 10 · FlashAttention-3：面向 H100 GPU 优化 FlashAttention</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-036/slide-10.jpg" alt="Slide 10：FlashAttention-3：面向 H100 GPU 优化 FlashAttention" loading="lazy" /><figcaption>Slide 10：FlashAttention-3：面向 H100 GPU 优化 FlashAttention</figcaption></figure>
+<p><strong>标题</strong>：FlashAttention-3：面向 H100 GPU 优化 FlashAttention（FlashAttention-3: Optimizing FlashAttention for H100 GPU）</p>
+<p><strong>论文作者</strong>：Jay Shah*、Ganesh Bikshandi*、Ying Zhang、Vijay Thakkar、Pradeep Ramani、Tri Dao</p>
+<h4>三大核心技术支柱</h4>
 <ol>
-<li><strong>Hopper 新硬件指令（<code>WGMMA</code>、<code>TMA</code> 与 <code>setmaxnreg</code>）</strong>；</li>
-<li><strong>多层次异步重叠（Producer-Consumer Warp Specialization、Inter-Warpgroup Ping-Pong 调度、Intra-Warpgroup 2-Stage GEMM-Softmax 流水线）</strong>；</li>
-<li><strong>低精度 FP8（布局一致性、核内 $V$ 转置、免 Shuffle 寄存器重排、块量化与非相干处理）</strong>。</li>
+<li><strong>H100 新硬件指令（New instructions on H100）</strong>：
+<ul>
+<li><strong>WGMMA</strong>：吞吐量更高的矩阵乘加（MMA）原语，支持异步执行，由一个 <strong>Warpgroup</strong>（等于 4 个连续的 Warp，共 128 个线程）协同执行。</li>
+<li><strong>TMA</strong>：更高速的全局显存与共享内存双向加载引擎（<code>gmem &lt;-&gt; smem</code>），异步执行，并大幅节省寄存器。</li>
+</ul>
+</li>
+<li><strong>异步性（Asynchrony）</strong>：
+<ul>
+<li>构建于异步 <code>wgmma</code>、TMA 以及事务屏障（transaction barrier）之上。</li>
+<li><strong>Warpgroup 间重叠（Inter-warpgroup overlapping）</strong>：Warp 特化（warp-specialization）与乒乓调度（pingpong）。</li>
+<li><strong>Warpgroup 内重叠（Intra-warpgroup overlapping）</strong>：Softmax 与异步矩阵乘（async matmul）重叠执行。</li>
+</ul>
+</li>
+<li><strong>低精度（Low-precision）—— FP8</strong>：布局一致性（layout conformance）与核内 $V$ 转置（in-kernel V transpose）。</li>
 </ol>
-<h3 id="21-hopper-新硬件原语wgmmatma-与寄存器重分配">2.1 Hopper 新硬件原语：WGMMA、TMA 与寄存器重分配</h3>
+<h4>底部总结成果</h4>
 <ul>
-<li><strong>WGMMA（Warpgroup Matrix Multiply-Accumulate）</strong>：
+<li><strong>最终效果（Upshot）</strong>：实现 <strong>1.6–3 倍加速</strong>（1.6-3x speedup）。</li>
+</ul>
+<hr>
+<h3 id="slide-11-新硬件指令wgmma-与-tma">Slide 11 · 新硬件指令：WGMMA 与 TMA</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-036/slide-11.jpg" alt="Slide 11：新硬件指令：WGMMA 与 TMA" loading="lazy" /><figcaption>Slide 11：新硬件指令：WGMMA 与 TMA</figcaption></figure>
+<p><strong>标题</strong>：新指令：WGMMA 与 TMA（New Instructions: WGMMA &amp; TMA）</p>
+<h4>左侧图示：WGMMA 与 Tensor Core 吞吐对比</h4>
 <ul>
-<li>由一个 <strong>Warpgroup</strong>（4 个连续 Warp = 128 个线程）协同异步发射与执行的矩阵乘加原语。</li>
-<li>在 H100 上，FP16 WGMMA 吞吐达到 A100 FP16 Tensor Core 的 <strong>$3\times$</strong>；若继续使用传统的 <code>mma.sync</code> 指令，硬件管线最高只能达到 H100 峰值算力的 <strong>$2/3$</strong>，因此<strong>必须迁移到 WGMMA</strong>。</li>
-<li>支持直接从 SMEM 读取操作数（SS-WGMMA 或 RS-WGMMA），大幅减少从 SMEM 搬运到寄存器的指令数与寄存器占用。</li>
+<li>左侧并排对比 <strong>A100 FP16</strong> 与 <strong>H100 FP16</strong> 的 Tensor Core 矩阵计算阵列，H100 下方绿框醒目标注 <strong>3X THROUGHPUT（3 倍吞吐）</strong>。</li>
+<li><strong>配文</strong>：<strong>必须使用 <code>wgmma</code>，传统 <code>mma.sync</code> 最高仅能达到峰值吞吐的 $2/3$</strong>（wgmma necessary, mma.sync can only reach 2/3 peak throughput）。</li>
+</ul>
+<h4>右侧图示：TMA 二维张量硬件搬运引擎</h4>
+<ul>
+<li>图示展示内存中的二维张量（<strong>2D Tensor in Mem</strong>，绿色大矩形）及其尾部填充区域（<strong>padding</strong>，黄色区域），由如下硬件描述符参数定义：
+<ul>
+<li><code>base addr</code>（基地址）</li>
+<li><code>Tensor width</code>（张量有效宽度）与 <code>Tensor stride</code>（包含 padding 的行跨距）</li>
+<li><code>Tensor height</code>（张量高度）</li>
+<li>内部洋红色矩形标注为 <strong>待拷贝区域（Region to copy）</strong>，尺寸为 <code>block width</code> × <code>block height</code>。</li>
 </ul>
 </li>
-<li><strong>TMA（Tensor Memory Accelerator）</strong>：
+<li><strong>配文</strong>：<strong>TMA：加速 <code>gmem -&gt; smem</code> 传输，同时节省寄存器</strong>（TMA: accelerate gmem -&gt; smem, saves registers）。地址计算、边界越界处理与多维步长由 TMA 专用硬件卸载完成，不再消耗线程寄存器与 ALU 周期。</li>
+</ul>
+<h4>底部整合架构说明</h4>
 <ul>
-<li>Hopper 新增的专用硬件数据搬运引擎，支持在 GMEM 与 SMEM 之间异步传输多维张量块（例如 2D Tensor 中的任意 <code>block width × block height</code> 区域）。</li>
-<li>硬件自动根据张量描述符（<code>base addr</code>、<code>Tensor width</code>、<code>Tensor height</code>、<code>Tensor stride</code>、<code>padding</code>）计算地址、处理越界填充与 SMEM Swizzle，仅需单个 Warp 中的单个线程（elected lane）发射指令即可完成整块搬运，显著加速 <code>gmem &lt;-&gt; smem</code> 传输并<strong>大幅节省地址计算与索引寄存器</strong>。</li>
+<li><strong>WGMMA 与 TMA 共同集成进生产者-消费者 Warp 特化流水线设计中</strong>（WGMMA and TMA integrate into a producer-consumer warp-specialized pipelined design）。</li>
+<li><strong>利用 Warpgroup 级寄存器重分配，将更大比例的寄存器配额分配给消费者 Warpgroup</strong>（Use warpgroup-wide register reallocation to give consumers greater share of registers）。</li>
 </ul>
-</li>
-<li><strong>Warp Specialization 与 Warpgroup 级寄存器重分配（<code>setmaxnreg</code>）</strong>：
-<ul>
-<li>将 <code>TMA</code> 与 <code>WGMMA</code> 组织进<strong>生产者-消费者（Producer-Consumer）Warp 特化流水线</strong>：专职 Producer Warpgroup 仅负责发起 TMA 加载（以及 FP8 模式下的 $V$ 转置），Consumer Warpgroup 专职执行 WGMMA 与 Softmax。</li>
-<li>利用 Hopper 新增的动态寄存器重分配指令（<code>setmaxnreg.dec</code> / <code>setmaxnreg.inc</code>），让仅需少量寄存器的 Producer 主动释放寄存器配额，转移给寄存器饥渴的 Consumer Warpgroup，从而在不触发寄存器溢出（Register Spilling）的前提下支撑更大的分块与多级流水线。</li>
-</ul>
-</li>
-</ul>
-<h3 id="22-生产者-消费者异步架构cta-视角算法">2.2 生产者-消费者异步架构：CTA 视角算法</h3>
-<p>在不开启消费者 Warpgroup 内部重叠的基础版本中，FlashAttention-3 的 CTA（Thread Block）级算法（课件第 12 页，<strong>Algorithm 1: FA3 Forward Pass without Intra-Consumer Overlapping — CTA View</strong>）通过一个 $s$ 级环形共享内存缓冲区（$s$-stage circular SMEM buffer）与硬件事务屏障（Transaction Barrier / <code>mbarrier</code>）协调生产者与消费者：</p>
-<pre><code class="hljs language-text">Algorithm 1 FlashAttention-3 forward pass without intra-consumer overlapping — CTA view
-Require: Matrices Q_i in R^{B_r x d} and K, V in R^{N x d} in HBM,
-         key block size B_c with T_c = ceil(N / B_c).
-
+<hr>
+<h3 id="slide-12-flashattention-3-算法cta-视角">Slide 12 · FlashAttention-3 算法：CTA 视角</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-036/slide-12.jpg" alt="Slide 12：FlashAttention-3 算法：CTA 视角" loading="lazy" /><figcaption>Slide 12：FlashAttention-3 算法：CTA 视角</figcaption></figure>
+<p><strong>左侧标题</strong>：FlashAttention-3 算法：CTA 视角（FlashAttention-3 Algorithm: CTA View）</p>
+<p><strong>算法标题</strong>：<strong>Algorithm 1 FlashAttention-3 forward pass without intra-consumer overlapping – CTA view</strong>（不含消费者内部重叠的 FlashAttention-3 前向算法——CTA 视角）</p>
+<p><strong>输入要求（Require）</strong>：HBM 中的矩阵 $Q_i \in \mathbb{R}^{B_r \times d}$ 以及 $K, V \in \mathbb{R}^{N \times d}$，键分块大小为 $B_c$，分块总数 $T_c = \lceil N / B_c \rceil$。</p>
+<pre><code class="hljs language-text">Algorithm 1 FlashAttention-3 forward pass without intra-consumer overlapping - CTA view
  1: Initialize pipeline object to manage barrier synchronization with s-stage circular SMEM buffer.
  2: if in producer warpgroup then
- 3:     Deallocate predetermined number of registers.                     // setmaxnreg.dec
- 4:     Issue load Q_i from HBM to shared memory.                         // TMA async load
- 5:     Upon completion, commit to notify consumer of the load of Q_i.    // mbarrier tx_bytes
+ 3:     Deallocate predetermined number of registers.
+ 4:     Issue load Q_i from HBM to shared memory.
+ 5:     Upon completion, commit to notify consumer of the load of Q_i.
  6:     for 0 &lt;= j &lt; T_c do
- 7:         Wait for the (j % s)-th stage of the buffer to be consumed.   // empty barrier wait
- 8:         Issue loads of K_j, V_j from HBM to SMEM at stage (j % s).    // TMA async load
- 9:         Upon completion, commit to notify consumers of loads K_j, V_j.// full barrier arrive
+ 7:         Wait for the (j % s)th stage of the buffer to be consumed.
+ 8:         Issue loads of K_j, V_j from HBM to shared memory at the (j % s)th stage of the buffer.
+ 9:         Upon completion, commit to notify consumers of the loads of K_j, V_j.
 10:     end for
-11: else  // consumer warpgroups
-12:     Reallocate predetermined number of registers as function of # consumer warps. // setmaxnreg.inc
+11: else
+12:     Reallocate predetermined number of registers as function of number of consumer warps.
 13:     On-chip, initialize O_i = (0) in R^{B_r x d} and l_i, m_i = (0), (-inf) in R^{B_r}.
 14:     Wait for Q_i to be loaded in shared memory.
 15:     for 0 &lt;= j &lt; T_c do
@@ -301,71 +434,129 @@ Require: Matrices Q_i in R^{B_r x d} and K, V in R^{N x d} in HBM,
 17:         Compute S_i^{(j)} = Q_i K_j^T (SS-GEMM). Commit and wait.
 18:         Store m_i^{old} = m_i and compute m_i = max(m_i^{old}, rowmax(S_i^{(j)})).
 19:         Compute P_tilde_i^{(j)} = exp(S_i^{(j)} - m_i)
-                    and l_i = exp(m_i^{old} - m_i) * l_i + rowsum(P_tilde_i^{(j)}).
+                    and l_i = exp(m_i^{old} - m_i) l_i + rowsum(P_tilde_i^{(j)}).
 20:         Wait for V_j to be loaded in shared memory.
 21:         Compute O_i = diag(exp(m_i^{old} - m_i)) O_i + P_tilde_i^{(j)} V_j (RS-GEMM). Commit and wait.
-22:         Release the (j % s)-th stage of the buffer for the producer.
+22:         Release the (j % s)th stage of the buffer for the producer.
 23:     end for
 24:     Compute O_i = diag(l_i)^{-1} O_i and L_i = m_i + log(l_i).
 25:     Write O_i and L_i to HBM as the i-th block of O and L.
 26: end if
 </code></pre>
-<p>该设计将 HBM 数据加载的延迟完全隐藏在后台的 TMA 异步流水线中，但此时消费者内部依然存在严重的计算资源闲置——<code>WGMMA</code> 与 <code>Softmax</code> 仍在串行执行。</p>
-<h3 id="23-为何必须重叠-gemm-与-softmax定量周期分析">2.3 为何必须重叠 GEMM 与 Softmax？定量周期分析</h3>
-<p>课件第 13 页以典型配置 <strong><code>headdim</code> $d = 128$、分块大小 $B_r \times B_c = 128 \times 192$</strong> 为例，精确核算了单次迭代中 Tensor Core（<code>WGMMA</code>）与特殊函数单元 SFU（<code>MUFU.EX2</code>，单精度以 2 为底指数指令）的时钟周期消耗：</p>
+<h4>逐段中文对照解析</h4>
 <ul>
-<li><strong>FP16 WGMMA（包含 GEMM-0 与 GEMM-1 共两次矩阵乘）</strong>：
+<li><strong>第 1 行（管线初始化）</strong>：初始化管线对象（pipeline object），利用 $s$ 级环形共享内存缓冲区（$s$-stage circular SMEM buffer）管理生产者与消费者之间的屏障同步。</li>
+<li><strong>第 2–10 行（生产者 Warpgroup 分支）</strong>：
 <ul>
-<li>总浮点运算量：$2 \times 2 \times 128 \times 192 \times 128 = 12{,}582{,}912 \approx 12.6\text{ MFLOPs}$</li>
-<li>H100 单 SM FP16 Tensor Core 吞吐：$4096\text{ FLOPs/cycle}$</li>
-<li>所需时钟周期：$\frac{12{,}582{,}912}{4096} = \mathbf{3072\text{ cycles}}$</li>
+<li>第 3 行：释放预定数量的寄存器配额（对应 <code>setmaxnreg.dec</code>）。</li>
+<li>第 4–5 行：发射将 $Q_i$ 从 HBM 加载到 SMEM 的 TMA 请求；加载完成后提交事务以通知消费者 $Q_i$ 已就绪。</li>
+<li>第 6–10 行：循环遍历 $0 \le j < T_c$：等待环形缓冲区第 $(j \bmod s)$ 级槽位被消费者消耗完毕；随后向该槽位发射 $K_j, V_j$ 的 TMA 异步加载请求；完成后提交通知消费者。</li>
 </ul>
 </li>
-<li><strong>Softmax 指数运算（<code>MUFU.EX2</code>）</strong>：
+<li><strong>第 11–26 行（消费者 Warpgroup 分支）</strong>：
 <ul>
-<li>需计算的标量指数个数：$128 \times 192 = 24{,}576 \approx 24.6\text{k OPS}$</li>
-<li>H100 单 SM SFU <code>MUFU.EX2</code> 吞吐：$16\text{ OPS/cycle}$</li>
-<li>所需时钟周期：$\frac{24{,}576}{16} = \mathbf{1536\text{ cycles}}$</li>
+<li>第 12 行：依据消费者 Warp 数量重新分配预定数量的寄存器配额（对应 <code>setmaxnreg.inc</code>）。</li>
+<li>第 13–14 行：在片上寄存器初始化 $O_i = (0) \in \mathbb{R}^{B_r \times d}$ 及 $l_i = (0), m_i = (-\infty) \in \mathbb{R}^{B_r}$；等待 $Q_i$ 加载至 SMEM。</li>
+<li>第 15–23 行：循环遍历 $0 \le j < T_c$：
+<ul>
+<li>等待 $K_j$ 就绪，计算 $S_i^{(j)} = Q_i K_j^T$（SS-GEMM），提交并等待完成；</li>
+<li>保存 $m_i^{\text{old}} = m_i$，更新 $m_i = \max(m_i^{\text{old}}, \operatorname{rowmax}(S_i^{(j)}))$；</li>
+<li>计算 $\tilde{P}_i^{(j)} = \exp(S_i^{(j)} - m_i)$ 以及 $l_i = \exp(m_i^{\text{old}} - m_i)\,l_i + \operatorname{rowsum}(\tilde{P}_i^{(j)})$；</li>
+<li>等待 $V_j$ 就绪，计算 $O_i = \operatorname{diag}(\exp(m_i^{\text{old}} - m_i))\,O_i + \tilde{P}_i^{(j)} V_j$（RS-GEMM），提交并等待完成；</li>
+<li>释放环形缓冲区第 $(j \bmod s)$ 级槽位归还给生产者复用。</li>
+</ul>
+</li>
+<li>第 24–25 行：执行最终归一化 $O_i = \operatorname{diag}(l_i)^{-1} O_i$ 并计算 LogSumExp $L_i = m_i + \log(l_i)$，将 $O_i$ 与 $L_i$ 作为第 $i$ 块写回 HBM。</li>
 </ul>
 </li>
 </ul>
-<p>关键结论：</p>
+<hr>
+<h3 id="slide-13-异步性为何需要重叠-gemm-与-softmax">Slide 13 · 异步性：为何需要重叠 GEMM 与 Softmax</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-036/slide-13.jpg" alt="Slide 13：异步性：为何需要重叠 GEMM 与 Softmax" loading="lazy" /><figcaption>Slide 13：异步性：为何需要重叠 GEMM 与 Softmax</figcaption></figure>
+<p><strong>标题</strong>：异步性：重叠 GEMM 与 Softmax（Asynchrony: Overlapping GEMM and Softmax）</p>
+<p><strong>核心问题</strong>：为什么要做计算重叠？（Why overlapping?）</p>
+<h4>定量周期算例</h4>
 <ul>
-<li>在 <strong>FP16</strong> 下，仅 <code>MUFU.EX2</code> 一项就消耗了 <strong>WGMMA 周期的 50%</strong>（若串行执行，Tensor Core 至少有 $1/3$ 的时间被迫空转）；</li>
-<li>在 <strong>FP8</strong> 下，情况更加严峻：WGMMA 吞吐翻倍（所需周期减半至 <strong>1536 cycles</strong>），而 SFU 的 <code>MUFU.EX2</code> 仍需 <strong>1536 cycles</strong>——<strong>WGMMA 与 <code>MUFU.EX2</code> 耗时完全 1:1 持平</strong>！</li>
+<li><strong>配置示例（Example）</strong>：头维度 <code>headdim</code> $= 128$，分块大小（block size）$= 128 \times 192$。</li>
+<li><strong>FP16 WGMMA（含 GEMM0 与 GEMM1 两次矩阵乘）</strong>：
+\[
+  2 \times 2 \times 128 \times 192 \times 128 = 12.6\text{ MFLOPS}
+  \]
+按单 SM 吞吐 $4096\text{ FLOPS/cycle}$ 计算，耗时为 <strong>3072 cycles</strong>。</li>
+<li><strong>MUFU.EX2（特殊函数单元执行的以 2 为底指数指令）</strong>：
+\[
+  128 \times 192 = 24.6\text{k OPS}
+  \]
+按单 SM 吞吐 $16\text{ OPS/cycle}$ 计算，耗时为 <strong>1536 cycles</strong>。</li>
 </ul>
-<p>因此，为了逼近 H100 峰值吞吐，必须在 Tensor Core 忙碌执行 WGMMA 的同时，由 SFU 并行执行 <code>MUFU.EX2</code> 与归约逻辑。FlashAttention-3 引入了两层正交的重叠调度机制。</p>
-<h3 id="24-warpgroup-间重叠ping-pong-调度">2.4 Warpgroup 间重叠：Ping-Pong 调度</h3>
-<p>当一个 CTA 内配置两个消费者 Warpgroup（Warpgroup 1 与 Warpgroup 2，各自处理不同的 $Q$ 行块）时：</p>
+<h4>底部关键结论</h4>
 <ul>
-<li><strong>朴素方案</strong>：完全交由硬件 Warp 调度器自由交错发射。该方法能获得尚可的重叠效果，实测吞吐达到 <strong>580 TFLOPS</strong>，但容易出现两个 Warpgroup 同时争抢 Tensor Core 或同时挤占 SFU 的相位碰撞。</li>
-<li><strong>Ping-Pong 调度（显式 <code>bar.sync</code> 错相）</strong>：通过硬件命名屏障（<code>bar.sync</code>）显式强制两个消费者 Warpgroup 保持半拍相位差——当 Warpgroup 1 独占 Tensor Core 连续执行 <code>GEMM1</code> 与下一迭代的 <code>GEMM0</code> 时，Warpgroup 2 独占 SFU 执行 <code>Softmax</code>；屏障同步后双方角色互换，如同乒乓球交替占用两个执行管线。</li>
+<li><strong>仅 <code>MUFU.EX2</code> 一项指令就占用了 WGMMA 周期数的 50%！</strong>（MUFU.EX2 takes 50% the cycles of WGMMA!）</li>
+<li><strong>在 FP8 精度下情况更为严峻：WGMMA 与 EX2 各自耗时均为 1536 个周期</strong>（FP8 is even worse: WGMMA and EX2 both take 1536 cycles）。</li>
+<li><strong>优化目标</strong>：当 Tensor Core 忙于执行 WGMMA 时，让特殊函数单元（SFU）同时并行执行 EX2（We want to be doing EX2 while tensor cores are busy with WGMMA）。</li>
 </ul>
-<p>课件第 14 页的 Ping-Pong 时序示意如下（<code>|</code> 表示 <code>bar.sync</code> 同步点）：</p>
-<pre><code class="hljs language-text">Time ────────────────────────────────────────────────────────────────────────►
-WG1: [ GEMM0 ][ Softmax ] | [ GEMM1 ][ GEMM0 ][ Softmax ] | [ GEMM1 ][ GEMM0 ][ Softmax ] ...
-WG2:          [ GEMM0   ] | [ Softmax ]                   | [ GEMM1 ][ GEMM0 ][ Softmax ] ...
-                          ▲                               ▲
-                      bar.sync                        bar.sync
+<hr>
+<h3 id="slide-14-warpgroup-间的-gemm-与-softmax-重叠ping-pong-调度">Slide 14 · Warpgroup 间的 GEMM 与 Softmax 重叠（Ping-Pong 调度）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-036/slide-14.jpg" alt="Slide 14：Warpgroup 间的 GEMM 与 Softmax 重叠（Ping-Pong 调度）" loading="lazy" /><figcaption>Slide 14：Warpgroup 间的 GEMM 与 Softmax 重叠（Ping-Pong 调度）</figcaption></figure>
+<p><strong>标题</strong>：Warpgroup 间的 GEMM 与 Softmax 重叠（Inter-warpgroup Overlapping of GEMM and Softmax）</p>
+<ul>
+<li><strong>简单方案</strong>：直接交给硬件 Warp 调度器自动交错发射！（Easy solution: leave it to the warp schedulers!）</li>
+<li><strong>现状评估</strong>：这种方法效果尚可，但我们还可以做得更好（This works reasonably well, but we can do better）。</li>
+</ul>
+<h4>Ping-Pong 调度时序图解析</h4>
+<p>幻灯片中央以时间轴（<code>time</code>）和 5 条竖直虚线（代表显式 <code>bar.sync</code> 同步屏障）展示了两个消费者 Warpgroup（<code>Warpgroup 1</code> 与 <code>Warpgroup 2</code>）跨三个迭代（粉、黄、绿三色区分）的精确错相执行过程：</p>
+<pre><code class="hljs language-text">Time ────────────────────────────────────────────────────────────────────────────────────────────►
+WG1: [GEMM0(0)][Softmax(0)] | [GEMM1(0)][GEMM0(1)] | [Softmax(1)]         | [GEMM1(1)][GEMM0(2)] | [Softmax(2)]         | ...
+WG2:           [GEMM0(0)  ] | [Softmax(0)]         | [GEMM1(0)][GEMM0(1)] | [Softmax(1)]         | [GEMM1(1)][GEMM0(2)] | [Softmax(2)] ...
+                            ▲                      ▲                      ▲                      ▲                      ▲
+                         bar.sync               bar.sync               bar.sync               bar.sync               bar.sync
 </code></pre>
-<blockquote>
-<p>精确对齐相位后：在任意稳态区间内，当一个 Warpgroup 执行 <code>GEMM1 + GEMM0</code> 时，另一个 Warpgroup 恰好执行 <code>Softmax</code>（并在紧随其后的区间切入 <code>GEMM1 + GEMM0</code>），显著消除管线气泡。</p>
-</blockquote>
-<p>仅引入 Ping-Pong 调度一项，前向性能即从 <strong>580 TFLOPS 跃升至 640 TFLOPS</strong>。</p>
-<h3 id="25-warpgroup-内重叠两级-gemm-softmax-流水线">2.5 Warpgroup 内重叠：两级 GEMM-Softmax 流水线</h3>
-<p>在单个消费者 Warpgroup 内部，也可以进一步挖掘 <code>WGMMA</code> 的异步非阻塞特性，构建 <strong>2-Stage（两级）GEMM-Softmax 软件流水线</strong>（课件第 15–16 页）。其核心思想是将当前第 $j$ 轮的 <code>Softmax</code> 与上一轮第 $j-1$ 轮的 <code>WGMMA1</code>（$O_i \leftarrow O_i + \tilde{P}_{\text{cur}} V_{j-1}$）并行重叠：</p>
-<p>课件第 15 页（修正版图示）的消费组内时序如下：</p>
-<pre><code class="hljs language-text">Time ────────────────────────────────────────────────────────────────────►
-WGMMA0 (Q K^T):  [ 0 ]       | [ 1 ]       | [ 2 ]       | ... | [N-1]
-Softmax:               [ 0 ] |       [ 1 ] |       [ 2 ] | ... |       [N-1]
-WGMMA1 (P V):                |       [ 0 ] |       [ 1 ] | ... |       [N-2] | [N-1]
+<ul>
+<li>在每个由 <code>bar.sync</code> 划定的稳态时间片内，两个 Warpgroup 严格互补：
+<ul>
+<li>当 <strong>Warpgroup 1</strong> 独占 Tensor Core 连续执行上一轮的 <code>GEMM1</code> 与下一轮的 <code>GEMM0</code> 时，<strong>Warpgroup 2</strong> 恰好独占 SFU 执行 <code>Softmax</code>；</li>
+<li>跨越下一个 <code>bar.sync</code> 屏障后，双方角色瞬间对调——<strong>Warpgroup 2</strong> 接管 Tensor Core 执行 <code>GEMM1 + GEMM0</code>，而 <strong>Warpgroup 1</strong> 切换至 SFU 执行 <code>Softmax</code>。</li>
+</ul>
+</li>
+<li>这种显式同步错相避免了自由调度导致的 Tensor Core 与 SFU 竞争冲突，大幅压缩管线气泡。</li>
+</ul>
+<h4>实测收益</h4>
+<ul>
+<li><strong>使用同步屏障（基于 <code>bar.sync</code>）的乒乓调度（Pingpong scheduling）</strong>：吞吐从 <strong>580 TFLOPS 提升至 640 TFLOPS</strong>（580 TFLOPS -&gt; 640 TFLOPS）。</li>
+</ul>
+<hr>
+<h3 id="slide-15-warpgroup-内的-gemm-与-softmax-重叠两级流水">Slide 15 · Warpgroup 内的 GEMM 与 Softmax 重叠（两级流水）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-036/slide-15.jpg" alt="Slide 15：Warpgroup 内的 GEMM 与 Softmax 重叠（两级流水）" loading="lazy" /><figcaption>Slide 15：Warpgroup 内的 GEMM 与 Softmax 重叠（两级流水）</figcaption></figure>
+<p><strong>标题</strong>：Warpgroup 内的 GEMM 与 Softmax 重叠（Intra-warpgroup Overlapping of GEMM and Softmax）</p>
+<h4>两级软件流水时序图解析</h4>
+<p>幻灯片中央展示单个消费者 Warpgroup 内部三条并发轨道——<code>WGMMA0</code>（$Q K^T$）、<code>Softmax</code> 与 <code>WGMMA1</code>（$P V$）——沿时间轴的 2-stage 软件流水重叠排布（不同颜色表示迭代编号 $0, 1, 2, \dots, N-1$）：</p>
+<pre><code class="hljs language-text">Time ───────────────────────────────────────────────────────────────────────────►
+WGMMA0:  [ 0 ]        | [ 1 ]        | [ 2 ]        | ... | [N-1]
+Softmax:       [ 0 ]  |       [ 1 ]  |       [ 2 ]  | ... |       [N-1]
+WGMMA1:               |       [ 0 ]  |       [ 1 ]  | ... |       [N-2] | [N-1]
 </code></pre>
-<p>由此，同一 Warpgroup 内部在计算第 $j$ 块分数的 <code>Softmax(j)</code> 时，Tensor Core 后台正异步推进上一块的 <code>WGMMA1(j-1)</code>。这一优化将吞吐从 <strong>640 TFLOPS 进一步推升至 670 TFLOPS</strong>，其工程权衡在于需要同时在寄存器中维护两份分数/概率状态（<code>S_cur</code> 与 <code>S_next</code>），从而提高了<strong>寄存器压力</strong>。</p>
-<p>课件第 16 页给出了完整的消费组视角两级流水线算法（<strong>Algorithm 2: FlashAttention-3 Consumer Warpgroup Forward Pass</strong>）：</p>
+<ul>
+<li>启动阶段（迭代 0）：先执行 <code>WGMMA0(0)</code>，随后执行 <code>Softmax(0)</code>。</li>
+<li>稳态阶段（迭代 $j = 1, 2, \dots, N-1$）：
+<ul>
+<li>先异步发射 <code>WGMMA0(j)</code>；</li>
+<li>随即在同一时间窗内并行推进 <strong>当前轮的 <code>Softmax(j)</code></strong>（在 SFU 上执行）与 <strong>上一轮的 <code>WGMMA1(j-1)</code></strong>（在 Tensor Core 上异步执行）。</li>
+</ul>
+</li>
+<li>收尾阶段：补齐最后一轮的 <code>WGMMA1(N-1)</code>。</li>
+</ul>
+<h4>性能收益与工程权衡</h4>
+<ul>
+<li><strong>两级流水线（2-stage pipelining）</strong>：吞吐从 <strong>640 TFLOPS 进一步提升至 670 TFLOPS，但会带来更高的寄存器压力</strong>（640 TFLOPS -&gt; 670 TFLOPS (but higher register pressure)），因为需要同时暂存当前块与下一块的分数/概率状态。</li>
+<li><strong>底部勘误注释（Note）</strong>：本页图示为讲座后修正版本（Corrected image from talk）。</li>
+</ul>
+<hr>
+<h3 id="slide-16-flashattention-3-算法消费者视角">Slide 16 · FlashAttention-3 算法：消费者视角</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-036/slide-16.jpg" alt="Slide 16：FlashAttention-3 算法：消费者视角" loading="lazy" /><figcaption>Slide 16：FlashAttention-3 算法：消费者视角</figcaption></figure>
+<p><strong>左侧标题</strong>：FlashAttention-3 算法：消费者视角（FlashAttention-3 Algorithm: Consumer View）</p>
+<p><strong>算法标题</strong>：<strong>Algorithm 2 FlashAttention-3 consumer warpgroup forward pass</strong>（FlashAttention-3 消费者 Warpgroup 前向传播算法）</p>
+<p><strong>输入要求（Require）</strong>：HBM 中的矩阵 $Q_i \in \mathbb{R}^{B_r \times d}$ 以及 $K, V \in \mathbb{R}^{N \times d}$，键分块大小为 $B_c$，分块总数 $T_c = \lceil N / B_c \rceil$。</p>
 <pre><code class="hljs language-text">Algorithm 2 FlashAttention-3 consumer warpgroup forward pass
-Require: Matrices Q_i in R^{B_r x d} and K, V in R^{N x d} in HBM,
-         key block size B_c with T_c = ceil(N / B_c).
-
  1: Reallocate predetermined number of registers as function of number of consumer warps.
  2: On-chip, initialize O_i = (0) in R^{B_r x d} and l_i, m_i = (0), (-inf) in R^{B_r}.
  3: Wait for Q_i and K_0 to be loaded in shared memory.
@@ -377,54 +568,102 @@ Require: Matrices Q_i in R^{B_r x d} and K, V in R^{N x d} in HBM,
  9:     Compute S_next = Q_i K_j^T using WGMMA. Commit but do not wait.
 10:     Wait for V_{j-1} to be loaded in shared memory.
 11:     Compute O_i = O_i + P_tilde_cur V_{j-1} using WGMMA. Commit but do not wait.
-12:     Wait for the WGMMA Q_i K_j^T.                                   // wait_group 1
-13:     Compute m_i, P_tilde_next and l_i based on S_next.              // Overlaps with P_tilde_cur V_{j-1}!
-14:     Wait for the WGMMA P_tilde_cur V_{j-1} and then rescale O_i.    // wait_group 0
-15:     Release the (j % s)-th, resp. ((j - 1) % s)-th stage of the buffer for K, resp. V.
-16:     Copy S_next to S_cur (and P_tilde_next to P_tilde_cur).
+12:     Wait for the WGMMA Q_i K_j^T.
+13:     Compute m_i, P_tilde_next and l_i based on S_next.
+14:     Wait for the WGMMA P_tilde_cur V_{j-1} and then rescale O_i.
+15:     Release the (j % s)th, resp. ((j - 1) % s)th stage of the buffer for K, resp. V.
+16:     Copy S_next to S_cur.
 17: end for
 18: Wait for V_{T_c - 1} to be loaded in shared memory.
 19: Compute O_i = O_i + P_tilde_last V_{T_c - 1} using WGMMA. Commit and wait.
 20: Rescale O_i based on m_i. Compute L_i based on m_i and l_i.
 21: Epilogue: Write O_i and L_i to HBM as the i-th block of O and L.
 </code></pre>
-<p>注意第 9–15 行的精妙编排：</p>
+<h4>逐行中文对照与流水线要点</h4>
+<ul>
+<li><strong>第 1–6 行（Prologue 预填充阶段）</strong>：
 <ol>
-<li>先异步提交 <code>S_next = Q_i K_j^T</code>（不等待），紧接着异步提交 <code>O_i += P_tilde_cur V_{j-1}</code>（不等待）；</li>
-<li>由于 Hopper WGMMA 硬件队列按 FIFO 顺序完成，第 12 行只需等待较早提交的 <code>Q_i K_j^T</code> 完成（即允许队列中尚余 1 个在途 WGMMA 组）；</li>
-<li>第 13 行立刻在 SFU 上针对 <code>S_next</code> 执行 Softmax（<code>MUFU.EX2</code>），<strong>完全与仍在 Tensor Core 中运行的 <code>P_tilde_cur V_{j-1}</code> 重叠</strong>；</li>
-<li>第 14 行等待 <code>P_tilde_cur V_{j-1}</code> 落盘后，再对 $O_i$ 乘以缩放系数 $\exp(m_i^{\text{old}} - m_i^{\text{new}})$；</li>
-<li>第 15 行分别释放 <code>K</code> 缓冲区的第 <code>(j % s)</code> 槽位与 <code>V</code> 缓冲区的第 <code>((j - 1) % s)</code> 槽位。</li>
+<li>根据消费者 Warp 数量重新分配预定数量的寄存器。</li>
+<li>在片上初始化 $O_i = (0) \in \mathbb{R}^{B_r \times d}$ 及 $l_i = (0), m_i = (-\infty) \in \mathbb{R}^{B_r}$。</li>
+<li>等待 $Q_i$ 与第 0 块 $K_0$ 加载进 SMEM。</li>
+<li>调用 WGMMA 计算 $S_{\text{cur}} = Q_i K_0^T$，提交并等待完成。</li>
+<li>释放 $K$ 缓冲区的第 0 级槽位。</li>
+<li>基于 $S_{\text{cur}}$ 计算 $m_i$、$\tilde{P}_{\text{cur}}$ 与 $l_i$，并对 $O_i$ 执行重缩放。</li>
 </ol>
-<hr>
-<h2 id="3-低精度-fp8布局一致性核内转置与非相干处理">3. 低精度 FP8：布局一致性、核内转置与非相干处理</h2>
-<p>在 H100 上，<strong>FP8 WGMMA</strong> 的理论算力达到 H100 FP16 的 <strong>$2\times$</strong>（即 A100 FP16 的 <strong>$6\times$</strong>，高达 <strong>1979 TFLOPS</strong>）。然而要在注意力算子中真正释放 FP8 性能且保持数值精度，必须攻克两类底层硬件布局约束以及一类数值量化误差难题。</p>
-<h3 id="31-fp8-布局一致性挑战一v-的核内转置">3.1 FP8 布局一致性挑战一：$V$ 的核内转置</h3>
+</li>
+<li><strong>第 7–17 行（主循环两级重叠阶段，$1 \le j < T_c - 1$）</strong>：
 <ul>
-<li><strong>硬件约束</strong>：FP8 WGMMA 指令要求位于共享内存（SMEM）中的操作数张量在<strong>内维（收缩维，即 K-major 维度）上内存连续</strong>。</li>
-<li><strong>张量惯例冲突</strong>：工业界标准 $Q, K, V$ 布局为 <code>BSHD</code>（Batch, Seqlen, Head, HeadDim），即沿头维度 $d$ 连续；而 <strong>TMA 硬件引擎无法在搬运过程中改变张量的连续维度</strong>（无法执行转置）。
-<ul>
-<li>对于 <strong><code>gemm0</code> ($Q K^T$)</strong>：收缩维正是头维度 $d$，沿 $d$ 连续天然满足 K-major，无需改动。</li>
-<li>对于 <strong><code>gemm1</code> ($P V$)</strong>：收缩维变成了序列长度维 $N$，因此 $V$ 必须沿 $N$ 维连续（即需要转置为 $V^T$ 的内存排布）。</li>
+<li>第 8–9 行：等待 $K_j$ 加载至 SMEM，使用 WGMMA 计算 $S_{\text{next}} = Q_i K_j^T$，<strong>仅提交但不等待（Commit but do not wait）</strong>。</li>
+<li>第 10–11 行：等待上一轮的 $V_{j-1}$ 加载至 SMEM，使用 WGMMA 计算 $O_i = O_i + \tilde{P}_{\text{cur}} V_{j-1}$，<strong>同样仅提交但不等待</strong>。</li>
+<li>第 12 行：仅等待先前提交的 $Q_i K_j^T$ 完成（保留 $\tilde{P}_{\text{cur}} V_{j-1}$ 在 Tensor Core 后台继续运行）。</li>
+<li>第 13 行：立即基于 $S_{\text{next}}$ 计算 $m_i$、$\tilde{P}_{\text{next}}$ 与 $l_i$，此步 Softmax 与后台的 $\tilde{P}_{\text{cur}} V_{j-1}$ <strong>完全重叠</strong>。</li>
+<li>第 14 行：等待 $\tilde{P}_{\text{cur}} V_{j-1}$ 的 WGMMA 完成，再对 $O_i$ 执行行最大值偏移重缩放。</li>
+<li>第 15 行：分别释放 $K$ 缓冲区的第 $(j \bmod s)$ 级槽位和 $V$ 缓冲区的第 $((j - 1) \bmod s)$ 级槽位。</li>
+<li>第 16 行：将 $S_{\text{next}}$（及对应状态）复制到 $S_{\text{cur}}$，进入下一迭代。</li>
 </ul>
 </li>
-<li><strong>FlashAttention-3 解决方案</strong>：在空闲周期较多的 <strong>Producer Warpgroup</strong> 中执行<strong>核内转置（In-Kernel Transpose of $V$）</strong>。Producer 通过 TMA 将 $V$ 加载至 SMEM 后，利用矩阵加载/存储指令 <strong><code>LDSM</code> / <code>STSM</code></strong> 配合自定义 CuTe 布局，在寄存器中间插入字节置换指令（<strong>byte permute / <code>PRMT</code></strong>），直接将转置后的 K-major $V$ 写回 SMEM 供 Consumer 执行 FP8 WGMMA。</li>
+<li><strong>第 18–21 行（Epilogue 收尾阶段）</strong>：
+<ul>
+<li>等待最后一块 $V_{T_c - 1}$ 加载至 SMEM，执行最后一次 WGMMA $O_i = O_i + \tilde{P}_{\text{last}} V_{T_c - 1}$ 并等待完成；基于 $m_i$ 重缩放 $O_i$ 并基于 $m_i, l_i$ 计算 $L_i$；最后执行收尾写回（Epilogue），将 $O_i$ 与 $L_i$ 作为输出张量 $O$ 和 $L$ 的第 $i$ 块写入 HBM。</li>
 </ul>
-<h3 id="32-fp8-布局一致性挑战二累加器重排与免-shuffle-置换技巧">3.2 FP8 布局一致性挑战二：累加器重排与免 Shuffle 置换技巧</h3>
-<p>除了操作数 B（$V$）的 SMEM 布局外，<strong><code>gemm0</code> 的 FP32 累加器寄存器布局与 <code>gemm1</code> 的 FP8 操作数 A 寄存器布局也不一致</strong>（课件第 19 页 Figure 3 与 Figure 4）：</p>
-<p><strong>Figure 3：FP32 累加器寄存器 WGMMA 布局（Row 0 与 Row 8，线程 T0–T3，列 0–7）</strong></p>
+</li>
+</ul>
+<hr>
+<h2 id="4-低精度-fp8-优化与布局一致性挑战">4. 低精度 FP8 优化与布局一致性挑战</h2>
+<h3 id="slide-17-低精度fp8-吞吐翻倍与精度权衡">Slide 17 · 低精度：FP8 吞吐翻倍与精度权衡</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-036/slide-17.jpg" alt="Slide 17：低精度：FP8 吞吐翻倍与精度权衡" loading="lazy" /><figcaption>Slide 17：低精度：FP8 吞吐翻倍与精度权衡</figcaption></figure>
+<p><strong>标题</strong>：低精度：FP8（Low-precision: FP8）</p>
+<h4>图示对比与配文</h4>
+<ul>
+<li>画面并排对比 <strong>A100 FP16</strong> 与 <strong>H100 FP8</strong> 的 Tensor Core 吞吐阵列，H100 FP8 下方绿框标注 <strong>6X THROUGHPUT（相对 A100 FP16 达 6 倍吞吐）</strong>。</li>
+<li><strong>底部核心说明</strong>：<strong>FP8 将 WGMMA 吞吐翻倍（相对 H100 FP16），但需要权衡数值精度</strong>（FP8 doubles WGMMA throughput, but trade off accuracy）。</li>
+</ul>
+<hr>
+<h3 id="slide-18-fp8-布局一致性挑战一核内-v-转置">Slide 18 · FP8 布局一致性挑战（一）：核内 $V$ 转置</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-036/slide-18.jpg" alt="Slide 18：FP8 布局一致性挑战（一）：核内 V 转置" loading="lazy" /><figcaption>Slide 18：FP8 布局一致性挑战（一）：核内 V 转置</figcaption></figure>
+<p><strong>标题</strong>：FP8 的布局一致性挑战（Layout conformance challenges with FP8）</p>
+<h4>硬件约束与冲突分析</h4>
+<ol>
+<li><strong>FP8 WGMMA 约束</strong>：要求位于共享内存（SMEM）中的操作数张量必须在 <strong>内维（收缩维，即 K-major 维度）上内存连续</strong>（FP8 WGMMA: requires operand SMEM tensors to be memory-contiguous in the inner dimension (k-major)）。</li>
+<li><strong>标准内存布局惯例</strong>：行业标准要求 $Q, K, V$ 沿头维度（head dimension）内存连续，即 <strong>BSHD</strong> 布局（Batch, Seqlen, Head, HeadDim）。
+<ul>
+<li><strong>注意</strong>：TMA 硬件在搬运过程中 <strong>无法改变张量的连续维度</strong>（Note: TMA can't change the contiguous mode）。</li>
+</ul>
+</li>
+<li><strong>两次 GEMM 的差异</strong>：
+<ul>
+<li>对于 <strong><code>gemm0</code> ($Q \cdot K^T$)</strong>：收缩维正是头维度 $d$，BSHD 布局天然满足 K-major，直接使用即可。</li>
+<li>对于 <strong><code>gemm1</code> ($P \cdot V$)</strong>：收缩维变为序列长度维 $N$，因此 <strong>必须对 $V$ 进行转置</strong>（For gemm1 (P.V), we need to transpose V）。</li>
+</ul>
+</li>
+</ol>
+<h4>底部高亮解决方案</h4>
+<ul>
+<li><strong>解决方案（Solution）</strong>：在 <strong>生产者 Warpgroup（producer warpgroup）中执行核内 $V$ 转置</strong>（In-kernel transpose of V in the producer warpgroup）。</li>
+<li><strong>实现原语</strong>：结合自定义布局（custom layouts）使用矩阵加载/存储指令 <strong><code>LDSM</code> / <code>STSM</code></strong>，并在中间穿插 <strong>字节置换（byte permute）</strong> 指令完成转置写回 SMEM。</li>
+</ul>
+<hr>
+<h3 id="slide-19-fp8-布局一致性挑战二累加器重排与免-shuffle-行置换">Slide 19 · FP8 布局一致性挑战（二）：累加器重排与免 Shuffle 行置换</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-036/slide-19.jpg" alt="Slide 19：FP8 布局一致性挑战（二）：累加器重排与免 Shuffle 行置换" loading="lazy" /><figcaption>Slide 19：FP8 布局一致性挑战（二）：累加器重排与免 Shuffle 行置换</figcaption></figure>
+<p><strong>标题</strong>：FP8 的布局一致性挑战（续）（Layout conformance challenges with FP8, ctd.）</p>
+<ul>
+<li><strong>问题陈述</strong>：我们还需要为 <code>gemm1</code> 重新整理分数累加器（scores accumulator）的寄存器布局（We also need to reshape layout of scores accumulator for gemm1）。</li>
+<li><strong>原因（Why?）</strong>：<strong>FP32 累加器的寄存器布局与 FP8 操作数 A 的寄存器布局不同</strong>（FP32 accumulator layout differs from FP8 operand A layout）。</li>
+</ul>
+<h4>Figure 3 与 Figure 4 寄存器布局精确对照</h4>
+<p><strong>Figure 3：FP32 累加器寄存器 WGMMA 布局——第 0 行与第 8 行，线程 0–3，元素 0–7</strong>（FP32 accumulator register WGMMA layout – rows 0 and 8, threads 0-3, entries 0-7）</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:center">行号</th>
-<th style="text-align:center">Col 0–1</th>
-<th style="text-align:center">Col 2–3</th>
-<th style="text-align:center">Col 4–5</th>
-<th style="text-align:center">Col 6–7</th>
-<th style="text-align:center">Col 8–9</th>
-<th style="text-align:center">Col 10–11</th>
-<th style="text-align:center">Col 12–13</th>
-<th style="text-align:center">Col 14–15</th>
+<th style="text-align:center">逻辑行</th>
+<th style="text-align:center">列块 0</th>
+<th style="text-align:center">列块 1</th>
+<th style="text-align:center">列块 2</th>
+<th style="text-align:center">列块 3</th>
+<th style="text-align:center">列块 4</th>
+<th style="text-align:center">列块 5</th>
+<th style="text-align:center">列块 6</th>
+<th style="text-align:center">列块 7</th>
 </tr>
 </thead>
 <tbody>
@@ -452,19 +691,20 @@ Require: Matrices Q_i in R^{B_r x d} and K, V in R^{N x d} in HBM,
 </tr>
 </tbody>
 </table></div>
-<p><strong>Figure 4：FP8 操作数 A 寄存器 WGMMA 布局（Row 0 与 Row 8，线程 T0–T3，列 0–7）</strong></p>
+<p>（原图色块分组：左侧 4 列块 <code>d0–d1</code> 浅蓝、<code>d2–d3</code> 中蓝；右侧 4 列块 <code>d4–d5</code> 浅黄、<code>d6–d7</code> 琥珀黄。）</p>
+<p><strong>Figure 4：FP8 操作数 A 寄存器 WGMMA 布局——第 0 行与第 8 行，线程 0–3，元素 0–7</strong>（FP8 operand A register WGMMA layout – rows 0 and 8, threads 0-3, entries 0-7）</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:center">行号</th>
-<th style="text-align:center">Col 0–1</th>
-<th style="text-align:center">Col 2–3</th>
-<th style="text-align:center">Col 4–5</th>
-<th style="text-align:center">Col 6–7</th>
-<th style="text-align:center">Col 8–9</th>
-<th style="text-align:center">Col 10–11</th>
-<th style="text-align:center">Col 12–13</th>
-<th style="text-align:center">Col 14–15</th>
+<th style="text-align:center">逻辑行</th>
+<th style="text-align:center">列块 0</th>
+<th style="text-align:center">列块 1</th>
+<th style="text-align:center">列块 2</th>
+<th style="text-align:center">列块 3</th>
+<th style="text-align:center">列块 4</th>
+<th style="text-align:center">列块 5</th>
+<th style="text-align:center">列块 6</th>
+<th style="text-align:center">列块 7</th>
 </tr>
 </thead>
 <tbody>
@@ -492,227 +732,331 @@ Require: Matrices Q_i in R^{B_r x d} and K, V in R^{N x d} in HBM,
 </tr>
 </tbody>
 </table></div>
-<p>对比两表可见：</p>
+<p>（原图色块分组：Row 0 交替呈现浅蓝 <code>a0–a1</code> 与中蓝 <code>a2–a3</code>，Row 8 交替呈现浅黄 <code>a4–a5</code> 与琥珀黄 <code>a6–a7</code>。）</p>
+<h4>布局差异与免 Shuffle 技巧说明</h4>
+<p>对比两图可见：在 Figure 3 中，同一线程（如 <code>T0</code>）在第 0 行持有的是间隔分布的 <code>{d0, d1}</code>（列块 0）与 <code>{d4, d5}</code>（列块 4）；而在 Figure 4 中，<code>T0</code> 在第 0 行需要相邻的 4 个元素 <code>{a0, a1, a2, a3}</code>（列块 0 与列块 1）。若按原始列序强行对齐，必须使用跨线程的 Warp Shuffle 指令在 <code>T0–T3</code> 间交换数据。</p>
 <ul>
-<li>在 Figure 3 中，同一线程（如 <code>T0</code>）在 Row 0 持有的是间隔 8 列的 <code>{d0, d1}</code>（Col 0–1）与 <code>{d4, d5}</code>（Col 8–9），而在 Figure 4 中，<code>T0</code> 在 Row 0 需要的是连续 4 列的 <code>{a0, a1, a2, a3}</code>（Col 0–3）。</li>
-<li>若直接在 Consumer 内重排，必须发射昂贵的跨线程 <strong>Warp Shuffle（<code>SHFL</code>）</strong> 指令在 T0–T3 之间交换数据。</li>
-<li><strong>免 Shuffle 优化</strong>：由于矩阵乘的内积对收缩维的求和顺序不敏感（$\sum_k P_{ik} V_{kj} = \sum_k P_{i,\pi(k)} V_{\pi(k),j}$），FlashAttention-3 巧妙地利用 Producer 对 $V$ 进行核内转置的过程，<strong>顺带按匹配置换 $\pi$ 写出“行置换后的 $V$”</strong>！如此一来，Consumer 无需任何跨线程 <code>SHFL</code> 指令，仅需线程本地的 <strong>字节置换（byte permute / <code>PRMT</code>）</strong> 将寄存器内的 FP8 元素打包成正确顺序即可直接喂入 <code>gemm1</code>。</li>
+<li><strong>底部注释（Note）</strong>：<strong>可以借助核内“转置”过程顺带写出 $V$ 的行置换（row permutation），从而完全避免在布局重塑（reshape）阶段使用跨线程 shuffle 指令（但仍需线程本地的字节置换 byte permute）</strong>（Can use in-kernel &quot;transpose&quot; to write out row permutation of V such that we can avoid shuffle instructions for the reshape (but not byte permute)）。</li>
 </ul>
-<h3 id="33-fp8-精度保持块量化与非相干处理block-quantization-amp-incoherent-processing">3.3 FP8 精度保持：块量化与非相干处理（Block Quantization &amp; Incoherent Processing）</h3>
-<p>针对 Slide 17 指出的“FP8 翻倍吞吐但牺牲精度”的权衡，FlashAttention-3 配套采用了两项协同算法机制来消除大语言模型激活值中普遍存在的离群值（Outliers）对 FP8（E4M3，仅 3 bit 尾数）造成的严重量化误差：</p>
-<ol>
-<li><strong>分块量化（Block Quantization）</strong>：
-<ul>
-<li>摒弃全张量单一缩放因子（Per-Tensor Scaling），而是与 FlashAttention 的分块结构天然对齐，为每个 $Q, K, V$ 分块（尺寸 $B_r \times d$ 或 $B_c \times d$）独立计算并维护 FP32 缩放因子。</li>
-<li>由于每个块内动态范围远小于全局张量，且块级缩放因子可直接融合进 Online Softmax 的缩放系数与输出块累加中，几乎不引入额外显存带宽开销。</li>
-</ul>
-</li>
-<li><strong>非相干处理（Incoherent Processing / Hadamard 随机正交旋转）</strong>：
-<ul>
-<li>在量化为 FP8 之前，对 $Q$ 与 $K$ 右乘同一个随机正交 Walsh-Hadamard 矩阵 $H \in \mathbb{R}^{d \times d}$（$H^T H = I_d$）：
-\[\tilde{Q} = Q H, \qquad \tilde{K} = K H\]</li>
-<li>由于 $H$ 正交，点积注意力分数严格保持不变：
-\[\tilde{Q}\tilde{K}^T = (QH)(KH)^T = Q (H H^T) K^T = Q K^T\]</li>
-<li>该变换将集中在少数特定通道的离群值能量均匀扩散至全部 $d$ 个维度，使分量服从亚高斯分布、最大幅值被压制到 $O(\sqrt{\log d / d})$ 量级，从而极大缓解 E4M3 尾数截断误差。结合块量化后，FlashAttention-3 将 FP8 注意力的数值均方根误差（RMSE）相比基线降低了 <strong>$2.6\times$</strong>。</li>
-</ul>
-</li>
-</ol>
+<p>其数学依据是矩阵乘内积满足求和交换律：只要对 $P$ 的列与 $V$ 的行施加相同置换，各线程在原地仅用字节置换将 <code>{d0, d1, d4, d5}</code> 与 <code>{d2, d3, d6, d7}</code> 重排打包即可零 Shuffle 直接送入 <code>gemm1</code>。</p>
 <hr>
-<h2 id="4-持久化内核推理优化与-h100-全量基准测试">4. 持久化内核、推理优化与 H100 全量基准测试</h2>
-<h3 id="41-持久化内核persistent-kernels">4.1 持久化内核（Persistent Kernels）</h3>
+<h2 id="5-持久化内核推理优化与-h100-性能基准">5. 持久化内核、推理优化与 H100 性能基准</h2>
+<h3 id="slide-20-flashattention-中的持久化内核">Slide 20 · FlashAttention 中的持久化内核</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-036/slide-20.jpg" alt="Slide 20：FlashAttention 中的持久化内核" loading="lazy" /><figcaption>Slide 20：FlashAttention 中的持久化内核</figcaption></figure>
+<p><strong>标题</strong>：FlashAttention 中的持久化内核（Persistent Kernels in FlashAttention）</p>
+<h4>核心思想（Idea）</h4>
 <ul>
-<li><strong>核心思想</strong>：将<strong>物理 CTA（CUDA Thread Block）</strong>与<strong>逻辑工作块（Logical Work Tile）</strong>解耦，不再为每个工作块启动一个独立 CTA，而是仅启动固定数量的物理 CTA（通常等于 GPU 的 SM 总数），每个 CTA 在内部通过循环连续领取并处理多个工作块。</li>
-<li><strong>具体算例（课件第 20 页）</strong>：
+<li><strong>将物理 CTA（<em>physical</em> CTAs）与逻辑工作块（<em>logical</em> work tiles）解耦，仅启动固定数量的 CTA</strong>（Decouple <em>physical</em> CTAs from <em>logical</em> work tiles, launching fixed number of CTAs）。</li>
+<li><strong>收益</strong>：由此可以将 <strong>当前工作块的收尾阶段（epilogue）</strong> 与 <strong>下一个工作块的序幕加载（prologue loads）</strong> 重叠执行（Can then overlap epilogue of current work tile with prologue loads of next work tile）。</li>
+</ul>
+<h4>具体算例（Example）</h4>
 <ul>
-<li>设定 <code>Seqlen = 4096</code>、<code>Heads = 8</code>、<code>Batch = 4</code>、<code>BlockM = 128</code>，因此沿 $M$ 维分块数 <code>mblocks = 4096 / 128 = 32</code>，全任务共有 $32 \times 8 \times 4 = \mathbf{1024}$ 个逻辑工作块。</li>
-<li><strong>非持久化内核</strong>：启动维度为 <code>(32, 8, 4)</code> 的网格，共 <strong>1024 个 CTA</strong>，物理 CTA 与逻辑工作块呈 1-to-1 映射。</li>
-<li><strong>持久化内核（H100 SXM5）</strong>：H100 SXM5 拥有 <strong>132 个 SM</strong>，因此仅启动 <strong>132 个持久化 CTA</strong>，每个 CTA 迭代处理这 1024 个工作块中的一部分。</li>
+<li>设定参数：<code>Seqlen = 4096</code>，<code>Heads = 8</code>，<code>Batch = 4</code>。固定 <code>BlockM = 128</code>，因此沿 $M$ 维分块数 <code>mblocks = 32</code>。</li>
+<li>全内核共有 $32 \times 8 \times 4 = \mathbf{1024}$ 个逻辑工作块需要处理。</li>
+<li><strong>非持久化内核（Without persistent kernel）</strong>：启动维度为 <code>dims = (32, 8, 4)</code> 的 CUDA 网格，共启动 <strong>1024 个 CTA</strong>，物理 CTA 与逻辑工作块呈 <strong>1 对 1 映射</strong>（1-to-1 mapping of CTAs with work tiles）。</li>
+<li><strong>持久化内核（With persistent kernel，H100 SXM5 GPU）</strong>：仅启动 <strong>132 个 CTA</strong>（恰好等于 H100 SXM5 的 SM 总数 <code>num SMs</code>），每个 CTA 循环处理这 1024 个工作块中的一部分。</li>
 </ul>
-</li>
-<li><strong>两大系统收益</strong>：
-<ol>
-<li><strong>跨 Tile 流水重叠</strong>：当消费者执行当前工作块的 <strong>Epilogue</strong>（最终归一化与写回 HBM）时，生产者可提前为<strong>下一个工作块</strong>发起 <strong>Prologue</strong> 的 TMA 加载（$Q_{i+1}, K_0, V_0$），彻底消除 Tile 切换气泡。</li>
-<li><strong>动态负载均衡（尤其针对因果掩码 Causal Masking）</strong>：在因果注意力中，靠前的 $Q$ 块有效 $K/V$ 长度极短，靠后的 $Q$ 块计算量极大。持久化内核支持通过原子计数器将下一个逻辑工作块<strong>动态分配</strong>给最先空闲的物理 CTA，消除尾延迟（Wave Quantization / Tail Effect）。</li>
-</ol>
-</li>
+<h4>动态负载均衡优势</h4>
+<ul>
+<li>持久化内核可将逻辑工作块 <strong>动态分配（dynamically allocate）</strong> 给下一个空闲的 CTA。</li>
+<li>在执行 <strong>因果掩码（causal masking）</strong> 时，各工作块计算量极不均衡（呈下三角分布），动态调度能够显著改善 <strong>负载均衡（load balancing）</strong>。</li>
 </ul>
-<h3 id="42-h100-80gb-sxm5-前向吞吐基准bf16-与-fp8">4.2 H100 80GB SXM5 前向吞吐基准（BF16 与 FP8）</h3>
-<p>以下完整转录课件第 21–23 页在 <strong>H100 80GB SXM5</strong> 上测得的全部前向吞吐数据（单位：<strong>TFLOPS/s</strong>）：</p>
-<h4>（1）BF16 前向基准：<code>head dim = 128</code>（加速 $1.6\text{–}2.0\times$）</h4>
+<hr>
+<h3 id="slide-21-bf16-基准测试head-dim-1281620-倍加速">Slide 21 · BF16 基准测试（head dim = 128）：1.6–2.0 倍加速</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-036/slide-21.jpg" alt="Slide 21：BF16 基准测试（head dim = 128）：1.6–2.0 倍加速" loading="lazy" /><figcaption>Slide 21：BF16 基准测试（head dim = 128）：1.6–2.0 倍加速</figcaption></figure>
+<p><strong>标题</strong>：BF16 基准测试：1.6–2.0 倍加速（BF16 Benchmark: 1.6-2.0x speedup）</p>
+<p><strong>测试平台与配置</strong>：NVIDIA H100 80GB SXM5，前向注意力速度（<code>Attention forward speed, head dim 128</code>，单位：<code>TFLOPs/s</code>）。左图为 <strong>无因果掩码（Without causal mask）</strong>，右图为 <strong>有因果掩码（With causal mask）</strong>。</p>
+<h4>左图数据：无因果掩码（Without causal mask，单位：TFLOPs/s）</h4>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:center">序列长度 $N$</th>
-<th style="text-align:center">Standard（无/有因果）</th>
-<th style="text-align:center">FlashAttention-2（无/有因果）</th>
-<th style="text-align:center">Triton（无/有因果）</th>
-<th style="text-align:center">cuDNN（无/有因果）</th>
-<th style="text-align:center"><strong>FlashAttention-3（无/有因果）</strong></th>
+<th style="text-align:center">序列长度</th>
+<th style="text-align:center">Standard attention</th>
+<th style="text-align:center">FlashAttention-2</th>
+<th style="text-align:center">Triton</th>
+<th style="text-align:center">cuDNN</th>
+<th style="text-align:center">FlashAttention-3</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td style="text-align:center"><strong>512</strong></td>
-<td style="text-align:center">74 / 26</td>
-<td style="text-align:center">232 / 145</td>
-<td style="text-align:center">323 / 146</td>
-<td style="text-align:center">520 / 335</td>
-<td style="text-align:center"><strong>490 / 300</strong></td>
+<td style="text-align:center">74</td>
+<td style="text-align:center">232</td>
+<td style="text-align:center">323</td>
+<td style="text-align:center">520</td>
+<td style="text-align:center">490</td>
 </tr>
 <tr>
 <td style="text-align:center"><strong>1k</strong></td>
-<td style="text-align:center">100 / 31</td>
-<td style="text-align:center">289 / 210</td>
-<td style="text-align:center">372 / 273</td>
-<td style="text-align:center">~595 / 445</td>
-<td style="text-align:center"><strong>~605 / 442</strong></td>
+<td style="text-align:center">100</td>
+<td style="text-align:center">289</td>
+<td style="text-align:center">372</td>
+<td style="text-align:center">~600（图例局部遮挡）</td>
+<td style="text-align:center">~609（图例局部遮挡）</td>
 </tr>
 <tr>
 <td style="text-align:center"><strong>2k</strong></td>
-<td style="text-align:center">119 / 34</td>
-<td style="text-align:center">324 / 261</td>
-<td style="text-align:center">389 / 323</td>
-<td style="text-align:center">648 / 524</td>
-<td style="text-align:center"><strong>673 / 546</strong></td>
+<td style="text-align:center">119</td>
+<td style="text-align:center">324</td>
+<td style="text-align:center">389</td>
+<td style="text-align:center">648</td>
+<td style="text-align:center"><strong>673</strong></td>
 </tr>
 <tr>
 <td style="text-align:center"><strong>4k</strong></td>
-<td style="text-align:center">133 / 35</td>
-<td style="text-align:center">346 / 295</td>
-<td style="text-align:center">389 / 353</td>
-<td style="text-align:center">662 / 579</td>
-<td style="text-align:center"><strong>709 / 621</strong></td>
+<td style="text-align:center">133</td>
+<td style="text-align:center">346</td>
+<td style="text-align:center">389</td>
+<td style="text-align:center">662</td>
+<td style="text-align:center"><strong>709</strong></td>
 </tr>
 <tr>
 <td style="text-align:center"><strong>8k</strong></td>
-<td style="text-align:center">139 / 35</td>
-<td style="text-align:center">358 / 315</td>
-<td style="text-align:center">392 / 369</td>
-<td style="text-align:center">677 / 611</td>
-<td style="text-align:center"><strong>740 / 666</strong></td>
+<td style="text-align:center">139</td>
+<td style="text-align:center">358</td>
+<td style="text-align:center">392</td>
+<td style="text-align:center">677</td>
+<td style="text-align:center"><strong>740</strong></td>
 </tr>
 <tr>
 <td style="text-align:center"><strong>16k</strong></td>
-<td style="text-align:center">OOM / OOM</td>
-<td style="text-align:center">364 / 328</td>
-<td style="text-align:center">395 / 378</td>
-<td style="text-align:center">684 / 627</td>
-<td style="text-align:center"><strong>749 / 693</strong></td>
+<td style="text-align:center">OOM</td>
+<td style="text-align:center">364</td>
+<td style="text-align:center">395</td>
+<td style="text-align:center">684</td>
+<td style="text-align:center"><strong>749</strong></td>
 </tr>
 </tbody>
 </table></div>
-<h4>（2）BF16 前向基准：<code>head dim = 256</code>（最高达 852 TFLOPS）</h4>
+<h4>右图数据：有因果掩码（With causal mask，单位：TFLOPs/s）</h4>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:center">序列长度 $N$</th>
-<th style="text-align:center">FlashAttention-2（无/有因果）</th>
-<th style="text-align:center">cuDNN（无/有因果）</th>
-<th style="text-align:center"><strong>FlashAttention-3（无/有因果）</strong></th>
+<th style="text-align:center">序列长度</th>
+<th style="text-align:center">Standard attention</th>
+<th style="text-align:center">FlashAttention-2</th>
+<th style="text-align:center">Triton</th>
+<th style="text-align:center">cuDNN</th>
+<th style="text-align:center">FlashAttention-3</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td style="text-align:center"><strong>512</strong></td>
-<td style="text-align:center">228 / 150</td>
-<td style="text-align:center">516 / 321</td>
-<td style="text-align:center"><strong>507 / 304</strong></td>
+<td style="text-align:center">26</td>
+<td style="text-align:center">145</td>
+<td style="text-align:center">146</td>
+<td style="text-align:center">335</td>
+<td style="text-align:center">300</td>
 </tr>
 <tr>
 <td style="text-align:center"><strong>1k</strong></td>
-<td style="text-align:center">276 / 211</td>
-<td style="text-align:center">625 / 449</td>
-<td style="text-align:center"><strong>~685 / 454</strong></td>
+<td style="text-align:center">31</td>
+<td style="text-align:center">210</td>
+<td style="text-align:center">273</td>
+<td style="text-align:center">445</td>
+<td style="text-align:center">442</td>
 </tr>
 <tr>
 <td style="text-align:center"><strong>2k</strong></td>
-<td style="text-align:center">305 / 250</td>
-<td style="text-align:center">696 / 543</td>
-<td style="text-align:center"><strong>757 / 570</strong></td>
+<td style="text-align:center">34</td>
+<td style="text-align:center">261</td>
+<td style="text-align:center">323</td>
+<td style="text-align:center">524</td>
+<td style="text-align:center"><strong>546</strong></td>
 </tr>
 <tr>
 <td style="text-align:center"><strong>4k</strong></td>
-<td style="text-align:center">322 / 275</td>
-<td style="text-align:center">731 / 603</td>
-<td style="text-align:center"><strong>807 / 653</strong></td>
+<td style="text-align:center">35</td>
+<td style="text-align:center">295</td>
+<td style="text-align:center">353</td>
+<td style="text-align:center">579</td>
+<td style="text-align:center"><strong>621</strong></td>
 </tr>
 <tr>
 <td style="text-align:center"><strong>8k</strong></td>
-<td style="text-align:center">332 / 290</td>
-<td style="text-align:center">750 / 636</td>
-<td style="text-align:center"><strong>838 / 703</strong></td>
+<td style="text-align:center">35</td>
+<td style="text-align:center">315</td>
+<td style="text-align:center">369</td>
+<td style="text-align:center">611</td>
+<td style="text-align:center"><strong>666</strong></td>
 </tr>
 <tr>
 <td style="text-align:center"><strong>16k</strong></td>
-<td style="text-align:center">337 / 299</td>
-<td style="text-align:center">758 / 659</td>
-<td style="text-align:center"><strong>852 / 732</strong></td>
+<td style="text-align:center">OOM</td>
+<td style="text-align:center">328</td>
+<td style="text-align:center">378</td>
+<td style="text-align:center">627</td>
+<td style="text-align:center"><strong>693</strong></td>
 </tr>
 </tbody>
 </table></div>
-<h4>（3）FP8 前向基准：<code>head dim = 256</code>（最高达 1.32 PFLOPS）</h4>
+<p>长序列（2k–16k）下，FlashAttention-3 相比 FlashAttention-2 稳定实现 <strong>1.6–2.0 倍加速</strong>，并在 2k 及以上序列长度全面超越 Triton 与闭源 cuDNN，16k 无因果掩码最高达 <strong>749 TFLOPs/s</strong>。</p>
+<hr>
+<h3 id="slide-22-bf16-基准测试head-dim-256最高达-850-tflops">Slide 22 · BF16 基准测试（head dim = 256）：最高达 850 TFLOPS</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-036/slide-22.jpg" alt="Slide 22：BF16 基准测试（head dim = 256）：最高达 850 TFLOPS" loading="lazy" /><figcaption>Slide 22：BF16 基准测试（head dim = 256）：最高达 850 TFLOPS</figcaption></figure>
+<p><strong>标题</strong>：BF16 基准测试：最高可达 850 TFLOPS（BF16 Benchmark: reach up to 850 TFLOPS）</p>
+<p><strong>测试平台与配置</strong>：NVIDIA H100 80GB SXM5，前向注意力速度（<code>Attention forward speed, head dim 256</code>，单位：<code>TFLOPs/s</code>）。左图为 <strong>无因果掩码（Without causal mask）</strong>，右图为 <strong>有因果掩码（With causal mask）</strong>。</p>
+<h4>左图与右图完整数据（单位：TFLOPs/s）</h4>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:center">序列长度 $N$</th>
-<th style="text-align:center">Triton（无/有因果）</th>
-<th style="text-align:center">cuDNN（无/有因果）</th>
-<th style="text-align:center"><strong>FlashAttention-3（无/有因果）</strong></th>
+<th style="text-align:center">序列长度</th>
+<th style="text-align:center">FA2（无因果）</th>
+<th style="text-align:center">cuDNN（无因果）</th>
+<th style="text-align:center"><strong>FA3（无因果）</strong></th>
+<th style="text-align:center">FA2（有因果）</th>
+<th style="text-align:center">cuDNN（有因果）</th>
+<th style="text-align:center"><strong>FA3（有因果）</strong></th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td style="text-align:center"><strong>512</strong></td>
-<td style="text-align:center">529 / 299</td>
-<td style="text-align:center">686 / 304</td>
-<td style="text-align:center"><strong>761 / 438</strong></td>
+<td style="text-align:center">228</td>
+<td style="text-align:center">516</td>
+<td style="text-align:center">507</td>
+<td style="text-align:center">150</td>
+<td style="text-align:center">321</td>
+<td style="text-align:center">304</td>
 </tr>
 <tr>
 <td style="text-align:center"><strong>1k</strong></td>
-<td style="text-align:center">664 / 425</td>
-<td style="text-align:center">878 / 449</td>
-<td style="text-align:center"><strong>1014 / 649</strong></td>
+<td style="text-align:center">276</td>
+<td style="text-align:center">625</td>
+<td style="text-align:center"><strong>665</strong></td>
+<td style="text-align:center">211</td>
+<td style="text-align:center">449</td>
+<td style="text-align:center"><strong>454</strong></td>
 </tr>
 <tr>
 <td style="text-align:center"><strong>2k</strong></td>
-<td style="text-align:center">766 / 520</td>
-<td style="text-align:center">1001 / 768</td>
-<td style="text-align:center"><strong>1172 / 834</strong></td>
+<td style="text-align:center">305</td>
+<td style="text-align:center">696</td>
+<td style="text-align:center"><strong>757</strong></td>
+<td style="text-align:center">250</td>
+<td style="text-align:center">543</td>
+<td style="text-align:center"><strong>570</strong></td>
 </tr>
 <tr>
 <td style="text-align:center"><strong>4k</strong></td>
-<td style="text-align:center">854 / 591</td>
-<td style="text-align:center">1087 / 1015</td>
-<td style="text-align:center"><strong>1258 / 972</strong></td>
+<td style="text-align:center">322</td>
+<td style="text-align:center">731</td>
+<td style="text-align:center"><strong>807</strong></td>
+<td style="text-align:center">275</td>
+<td style="text-align:center">603</td>
+<td style="text-align:center"><strong>653</strong></td>
 </tr>
 <tr>
 <td style="text-align:center"><strong>8k</strong></td>
-<td style="text-align:center">897 / 628</td>
-<td style="text-align:center">1122 / 1059</td>
-<td style="text-align:center"><strong>1302 / 1070</strong></td>
+<td style="text-align:center">332</td>
+<td style="text-align:center">750</td>
+<td style="text-align:center"><strong>838</strong></td>
+<td style="text-align:center">290</td>
+<td style="text-align:center">636</td>
+<td style="text-align:center"><strong>703</strong></td>
 </tr>
 <tr>
 <td style="text-align:center"><strong>16k</strong></td>
-<td style="text-align:center">903 / 663</td>
-<td style="text-align:center">1139 / 1099</td>
-<td style="text-align:center"><strong>1322 / 1132</strong></td>
+<td style="text-align:center">337</td>
+<td style="text-align:center">758</td>
+<td style="text-align:center"><strong>852</strong></td>
+<td style="text-align:center">299</td>
+<td style="text-align:center">659</td>
+<td style="text-align:center"><strong>732</strong></td>
 </tr>
 </tbody>
 </table></div>
-<p>从实测数据可以清晰看到：在长序列（2k–16k）下，FlashAttention-3 在 BF16 $d=128$ 达到 <strong>740–749 TFLOPS</strong>（峰值利用率 ~75%），在 BF16 $d=256$ 突破 <strong>838–852 TFLOPS</strong>（峰值利用率 ~86%），在 FP8 $d=256$ 高达 <strong>1.30–1.32 PFLOPS</strong>，全面超越 FlashAttention-2、Triton 以及 NVIDIA 闭源的 cuDNN。</p>
-<h3 id="43-解码推理decoding-inference优化与-mqa-延迟基准">4.3 解码推理（Decoding Inference）优化与 MQA 延迟基准</h3>
-<p>在自回归解码推理阶段，Query 长度极短（仅几个 Token，如投机解码中 <code>query_seqlen = 4</code>），而历史上下文 KV 长度极长（例如 <code>128k</code>）。此时按 Query 维切分无法提供足够的 CTA 并行度，且每个 Query 块高度远小于 Tensor Core 指令粒度。FlashAttention-3 集成两项核心推理优化（课件第 25 页）：</p>
-<ol>
-<li><strong>Split-KV（沿 KV 序列长度切分）</strong>：沿用并融合 FlashAttention-2 的 <strong>Flash-Decoding</strong> 算法，将超长 KV 序列切分为多个分片并行分配到全部 SM 上计算局部注意力与 LogSumExp，最后通过轻量归约核函数合并。</li>
-<li><strong>GQA Packing（分组查询注意力头打包）</strong>：在 MQA / GQA 模型中，多个 Query Head 共享同一组 KV Head；FlashAttention-3 将同一组内的多个 Query Head 打包进<strong>同一个 Query Tile</strong> 中，一次性复用加载到 SMEM 的 $K, V$ 块，同时凑满 WGMMA 所需的最小行维度（如 64 行）。</li>
-</ol>
-<p>课件第 24 页给出 <strong>H100 80GB PCIe、BF16、<code>head dim = 128</code>、MQA-16、<code>query_seqlen = 4</code></strong> 下的端到端解码延迟对比（单位：$\mu\text{s}$，<strong>越低越好</strong>）：</p>
+<p>头维度增大至 256 后，矩阵乘计算密度进一步提升，FlashAttention-3 在 16k 长度无因果掩码下突破 <strong>852 TFLOPs/s</strong>（约占 H100 BF16 理论峰值的 86%），有因果掩码亦达 <strong>732 TFLOPs/s</strong>。</p>
+<hr>
+<h3 id="slide-23-fp8-基准测试head-dim-256最高达-13-pflops">Slide 23 · FP8 基准测试（head dim = 256）：最高达 1.3 PFLOPS</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-036/slide-23.jpg" alt="Slide 23：FP8 基准测试（head dim = 256）：最高达 1.3 PFLOPS" loading="lazy" /><figcaption>Slide 23：FP8 基准测试（head dim = 256）：最高达 1.3 PFLOPS</figcaption></figure>
+<p><strong>标题</strong>：FP8 基准测试：最高可达 1.3 PFLOPS（FP8 Benchmark: up to 1.3 PFLOPS）</p>
+<p><strong>测试平台与配置</strong>：NVIDIA H100 80GB SXM5，FP8 前向注意力速度（<code>Attention forward speed, head dim 256</code>，单位：<code>TFLOPs/s</code>）。左图为 <strong>无因果掩码（Without causal mask）</strong>，右图为 <strong>有因果掩码（With causal mask）</strong>。</p>
+<h4>左图与右图完整数据（单位：TFLOPs/s）</h4>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:center">(Context Length, Batch Size)</th>
+<th style="text-align:center">序列长度</th>
+<th style="text-align:center">Triton（无因果）</th>
+<th style="text-align:center">cuDNN（无因果）</th>
+<th style="text-align:center"><strong>FA3（无因果）</strong></th>
+<th style="text-align:center">Triton（有因果）</th>
+<th style="text-align:center">cuDNN（有因果）</th>
+<th style="text-align:center"><strong>FA3（有因果）</strong></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center"><strong>512</strong></td>
+<td style="text-align:center">529</td>
+<td style="text-align:center">686</td>
+<td style="text-align:center"><strong>761</strong></td>
+<td style="text-align:center">299</td>
+<td style="text-align:center">304</td>
+<td style="text-align:center"><strong>438</strong></td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>1k</strong></td>
+<td style="text-align:center">664</td>
+<td style="text-align:center">878</td>
+<td style="text-align:center"><strong>1014</strong></td>
+<td style="text-align:center">425</td>
+<td style="text-align:center">449</td>
+<td style="text-align:center"><strong>649</strong></td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>2k</strong></td>
+<td style="text-align:center">766</td>
+<td style="text-align:center">1001</td>
+<td style="text-align:center"><strong>1172</strong></td>
+<td style="text-align:center">520</td>
+<td style="text-align:center">768</td>
+<td style="text-align:center"><strong>834</strong></td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>4k</strong></td>
+<td style="text-align:center">854</td>
+<td style="text-align:center">1087</td>
+<td style="text-align:center"><strong>1258</strong></td>
+<td style="text-align:center">591</td>
+<td style="text-align:center"><strong>1015</strong></td>
+<td style="text-align:center">972</td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>8k</strong></td>
+<td style="text-align:center">897</td>
+<td style="text-align:center">1122</td>
+<td style="text-align:center"><strong>1302</strong></td>
+<td style="text-align:center">628</td>
+<td style="text-align:center">1059</td>
+<td style="text-align:center"><strong>1070</strong></td>
+</tr>
+<tr>
+<td style="text-align:center"><strong>16k</strong></td>
+<td style="text-align:center">903</td>
+<td style="text-align:center">1139</td>
+<td style="text-align:center"><strong>1322</strong></td>
+<td style="text-align:center">663</td>
+<td style="text-align:center">1099</td>
+<td style="text-align:center"><strong>1132</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>无因果掩码场景下，FlashAttention-3 在全部序列长度上均显著领先 Triton 与 cuDNN，在 8k 和 16k 分别达到 <strong>1302 TFLOPs/s</strong> 与 <strong>1322 TFLOPs/s（1.32 PFLOPS）</strong>；有因果掩码场景下在 16k 达到 <strong>1132 TFLOPs/s</strong>。</p>
+<hr>
+<h3 id="slide-24-mqa-解码推理-bf16-延迟基准越低越好">Slide 24 · MQA 解码推理 BF16 延迟基准（越低越好）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-036/slide-24.jpg" alt="Slide 24：MQA 解码推理 BF16 延迟基准（越低越好）" loading="lazy" /><figcaption>Slide 24：MQA 解码推理 BF16 延迟基准（越低越好）</figcaption></figure>
+<p><strong>标题</strong>：面向 MQA 的 BF16 解码基准测试——越低越好！（BF16 Decode Benchmark for MQA. Lower is better!）</p>
+<p><strong>测试平台与配置</strong>：<code>BF16 Attention, head dim 128 (H100 80GB PCIe). MQA 16, query sequence length = 4.</code>（16 组多查询注意力，查询长度 = 4）。横轴为 <code>(Context length, Batch size)</code>（保持总上下文 token 数为 $256\text{K}$），纵轴为端到端执行时间 <code>Time (us)</code>（微秒）。</p>
+<h4>完整延迟对比数据</h4>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">(上下文长度, 批大小)</th>
 <th style="text-align:center">FlashAttention-2 ($\mu\text{s}$)</th>
-<th style="text-align:center"><strong>FlashAttention-3 ($\mu\text{s}$)</strong></th>
+<th style="text-align:center">FlashAttention-3 ($\mu\text{s}$)</th>
 <th style="text-align:center">加速比</th>
 </tr>
 </thead>
@@ -767,54 +1111,82 @@ Require: Matrices Q_i in R^{B_r x d} and K, V in R^{N x d} in HBM,
 </tr>
 </tbody>
 </table></div>
-<p>在保持总 Token 数不变（$N \times B = 256\text{K}$）的所有配置下，FlashAttention-3 的解码延迟稳定在 <strong>85–98 $\mu$s</strong>，相比 FlashAttention-2 实现了 <strong>$6.2\text{–}7.1\times$</strong> 的延迟骤降。</p>
+<p>在从 1k 到 128k 的全部上下文配置下，FlashAttention-3 将解码延迟由 561–658 $\mu\text{s}$ 大幅压低至 <strong>85–98 $\mu\text{s}$</strong>，实现超过 <strong>6.2–7.0 倍</strong> 的端到端推理延迟降低。</p>
 <hr>
-<h2 id="5-使用-cutlass-3x-cute-构建-flashattention-3">5. 使用 CUTLASS 3.x / CuTe 构建 FlashAttention-3</h2>
-<p>开源实现位于 <code>https://github.com/Dao-AILab/flash-attention</code>（<code>hopper/</code> 目录）。课件第 27 页展示了基于 <strong>CUTLASS 3.x</strong> 范式组织 FlashAttention-3 内核的顶层结构设计。整个持久化 Warp-Specialized 内核被清晰解耦为<strong>三个核心模板类</strong>：</p>
-<ol>
-<li><strong><code>CollectiveMainloop</code></strong>：负责主循环中的异步数据加载（<code>load</code>，封装 TMA 描述符与 Producer 流水线，含 FP8 核内 $V$ 转置）以及矩阵乘加与 Softmax 流水线（<code>mma</code>，封装 WGMMA、Ping-Pong 屏障与两级流水）。</li>
-<li><strong><code>CollectiveEpilogue</code></strong>：负责收尾阶段的最终输出缩放、类型转换与写回全局显存（<code>store</code>，可利用 TMA Store 或向量化写回并与下一个 Tile 的加载重叠）。</li>
-<li><strong><code>TileScheduler</code></strong>：负责管理持久化内核的逻辑工作块分配循环（<code>get_initial_work()</code>、<code>is_valid()</code>、<code>get_block_coord()</code>、<code>get_next_work()</code>），支持静态轮询或面向因果掩码的动态原子分配。</li>
-</ol>
-<p>每个组件类都遵循 CUTLASS 3.x 的参数传递约定：对外暴露高层 <code>Arguments</code> 结构体，在 Host 端通过各自的 <strong><code>to_underlying_arguments()</code></strong> 方法转化为 Device 端轻量级 <code>Params</code>（包含预构建的 <code>CUtensorMap</code> TMA 描述符与预计算快速除法魔数），统一打包传递给内核。</p>
-<p>课件第 27 页完整的顶层内核控制流如下：</p>
-<pre><code class="hljs language-cpp">CollectiveMainloop collective_mainloop;
-CollectiveEpilogue collective_epilogue;
-
-<span class="hljs-keyword">if</span> (producer) {
-    <span class="hljs-built_in">reg_dealloc</span>(LoadRegisterRequirement);
-    work_tile = <span class="hljs-built_in">get_initial_work</span>();
-    <span class="hljs-keyword">while</span> (work_tile.<span class="hljs-built_in">is_valid</span>()) {
-        <span class="hljs-keyword">auto</span> block_coord = work_tile_info.<span class="hljs-built_in">get_block_coord</span>();
-        collective_mainloop.<span class="hljs-built_in">load</span>(block_coord);
-        work_tile = <span class="hljs-built_in">get_next_work</span>();
-    }
-} <span class="hljs-keyword">else</span> {
-    <span class="hljs-built_in">reg_alloc</span>(MmaRegisterRequirement);
-    work_tile = <span class="hljs-built_in">get_initial_work</span>();
-    <span class="hljs-keyword">while</span> (work_tile.<span class="hljs-built_in">is_valid</span>()) {
-        <span class="hljs-keyword">auto</span> block_coord = work_tile_info.<span class="hljs-built_in">get_block_coord</span>();
-        Tensor tOrO = collective_mainloop.<span class="hljs-built_in">mma</span>(block_coord);
-        collective_epilogue.<span class="hljs-built_in">store</span>(tOrO, block_coord);
-        work_tile = <span class="hljs-built_in">get_next_work</span>();
-    }
-}
-</code></pre>
-<h3 id="cutlass-3x-cute-关键工程抽象映射">CUTLASS 3.x / CuTe 关键工程抽象映射</h3>
-<p>在将上述伪代码落地为实际可编译的高性能 Hopper 内核时，CUTLASS 3.x 与底层 <strong>CuTe</strong> 张量代数库提供了如下零开销抽象：</p>
+<h3 id="slide-25-面向解码推理的-flashattention-3-优化">Slide 25 · 面向解码推理的 FlashAttention-3 优化</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-036/slide-25.jpg" alt="Slide 25：面向解码推理的 FlashAttention-3 优化" loading="lazy" /><figcaption>Slide 25：面向解码推理的 FlashAttention-3 优化</figcaption></figure>
+<p><strong>标题</strong>：面向解码推理的 FlashAttention-3（FlashAttention-3 for Decoding Inference）</p>
+<h4>负载特征</h4>
 <ul>
-<li><strong>层次化 Layout 与 Swizzle 描述符</strong>：通过 <code>cute::Layout</code> 与 <code>GMMA::Layout_K_SW128_Atom</code> 等编译期静态布局类型，精确描述 $Q, K, V$ 在 SMEM 中的无 Bank 冲突 Swizzle 排布，并自动匹配 TMA 与 WGMMA 的硬件描述符格式。</li>
-<li><strong>异步管线与硬件屏障封装</strong>：利用 <code>cutlass::PipelineTmaAsync&lt;Stages&gt;</code> 管理 Producer 与 Consumer 之间的 <code>empty_barrier</code> / <code>full_barrier</code> 状态机（自动翻转相位 <code>phase</code> 并追踪 TMA <code>tx_bytes</code> 字节数）；利用 <code>cutlass::arch::NamedBarrier</code> 实现 Consumer Warpgroup 间的 Ping-Pong <code>bar.sync</code> 错相。</li>
-<li><strong>寄存器动态配额原语</strong>：<code>reg_dealloc</code> 与 <code>reg_alloc</code> 底层直接编译为 PTX 指令 <code>setmaxnreg.dec.sync.aligned.u32</code> 与 <code>setmaxnreg.inc.sync.aligned.u32</code>。</li>
-<li><strong><code>TiledMMA</code> 与寄存器张量分区</strong>：<code>Tensor tOrO = partition_fragment_C(tiled_mma, ...)</code> 在编译期将逻辑输出块 $O_i \in \mathbb{R}^{B_r \times d}$ 严格映射到每个线程的寄存器片段，使得 <code>RS-WGMMA</code> 与 FP8 字节置换都能以类型安全、零运行时索引开销的方式生成最优 SASS 汇编。</li>
+<li>在解码（decoding）阶段，查询长度（query length）极短（仅几个 token 的量级），而上下文长度（context length）极长（例如 <code>128k</code>）。</li>
+</ul>
+<h4>两项核心优化（Optimizations）</h4>
+<ol>
+<li><strong>沿 KV 序列长度切分（Split along the KV sequence length）</strong>：通过切分长 KV 序列生成足够多的并行任务块以打满全部 GPU SM。该算法已在 FlashAttention-2 中作为 <strong>Flash-Decoding</strong> 引入，此处直接复用相同算法。</li>
+<li><strong>GQA 打包（GQA packing）</strong>：将共享同一组 KV 头的多个查询头（query heads）打包进 <strong>单个查询分块（single query tile）</strong> 中，从而提高 KV 加载复用率并凑齐 Hopper Tensor Core（WGMMA）的高效计算粒度。</li>
+</ol>
+<hr>
+<h3 id="slide-26-总结flashattention-3">Slide 26 · 总结——FlashAttention-3</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-036/slide-26.jpg" alt="Slide 26：总结——FlashAttention-3" loading="lazy" /><figcaption>Slide 26：总结——FlashAttention-3</figcaption></figure>
+<p><strong>标题</strong>：总结——FlashAttention-3（Summary – FlashAttention-3）</p>
+<ul>
+<li><strong>定位</strong>：面向现代硬件深度优化的 <strong>高速且精准</strong> 的注意力实现（<strong>Fast</strong> and <strong>accurate</strong> attention optimized for modern hardware）。</li>
+<li><strong>核心算法思想（Key algorithmic ideas）</strong>：<strong>异步性（asynchrony）</strong> 与 <strong>低精度（low-precision）</strong>。
+<ul>
+<li>面向推理场景（for inference）：<strong>Split KV（Flash-Decoding）</strong> 与 <strong>GQA packing</strong>。</li>
+</ul>
+</li>
+<li><strong>最终收益（Upshot）</strong>：<strong>更快的训练速度</strong>，以及支持 <strong>更长序列的更强模型</strong>（<strong>faster</strong> training, <strong>better</strong> models with <strong>longer</strong> sequences）。</li>
+<li><strong>开源代码仓库（Code）</strong>：<code>https://github.com/Dao-AILab/flash-attention</code></li>
 </ul>
 <hr>
-<h2 id="6-本讲核心总结">6. 本讲核心总结</h2>
+<h2 id="6-基于-cutlass-构建-flashattention-3">6. 基于 CUTLASS 构建 FlashAttention-3</h2>
+<h3 id="slide-27-使用-cutlass-构建-flashattention-3-的顶层内核架构">Slide 27 · 使用 CUTLASS 构建 FlashAttention-3 的顶层内核架构</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-036/slide-27.jpg" alt="Slide 27：使用 CUTLASS 构建 FlashAttention-3 的顶层内核架构" loading="lazy" /><figcaption>Slide 27：使用 CUTLASS 构建 FlashAttention-3 的顶层内核架构</figcaption></figure>
+<p><strong>标题</strong>：使用 CUTLASS 构建 FlashAttention-3（Building FlashAttention-3 with CUTLASS）</p>
+<h4>左侧文字：三类核心模块化结构</h4>
+<p>整体代码结构由 <strong>三个核心类（three classes）</strong> 组成：</p>
+<ol>
+<li><strong><code>CollectiveMainloop</code></strong>：负责主循环中的数据加载（<code>load</code>）与矩阵乘加计算（<code>mma</code>）。</li>
+<li><strong><code>CollectiveEpilogue</code></strong>：负责收尾阶段的结果存储写回（<code>store</code>）。</li>
+<li><strong><code>TileScheduler</code></strong>：负责管理持久化内核的工作循环调度（work loop for persistent kernel）。</li>
+</ol>
+<p>每个类都拥有各自独立的内核参数集，并通过 <strong><code>to_underlying_arguments</code></strong> 接口将宿主端高层参数转换为设备端内核参数。</p>
+<h4>右侧代码完整转录与逐行说明</h4>
+<pre><code class="hljs language-cpp">CollectiveMainloop collective_mainloop
+CollectiveEpilogue collective_epilogue
+<span class="hljs-keyword">if</span> producer:
+    <span class="hljs-built_in">reg_dealloc</span>(LoadRegisterRequirement)
+    work_tile = <span class="hljs-built_in">get_initial_work</span>()
+    <span class="hljs-keyword">while</span>(work_tile.<span class="hljs-built_in">is_valid</span>()):
+        <span class="hljs-keyword">auto</span> block_coord = work_tile_info.<span class="hljs-built_in">get_block_coord</span>()
+        collective_mainloop.<span class="hljs-built_in">load</span>(block_coord)
+        work_tile = <span class="hljs-built_in">get_next_work</span>()
+<span class="hljs-keyword">else</span>:
+    <span class="hljs-built_in">reg_alloc</span>(MmaRegisterRequirement)
+    work_tile = <span class="hljs-built_in">get_initial_work</span>()
+    <span class="hljs-keyword">while</span>(work_tile.<span class="hljs-built_in">is_valid</span>()):
+        <span class="hljs-keyword">auto</span> block_coord = work_tile_info.<span class="hljs-built_in">get_block_coord</span>()
+        Tensor tOrO = collective_mainloop.<span class="hljs-built_in">mma</span>(block_coord)
+        collective_epilogue.<span class="hljs-built_in">store</span>(tOrO, block_coord)
+        work_tile = <span class="hljs-built_in">get_next_work</span>()
+</code></pre>
 <ul>
-<li><strong>核心问题</strong>：FlashAttention-2 在 H100 上受限于同步 <code>mma.sync</code>（最高 $2/3$ 峰值）、缺少 TMA 与 GEMM/Softmax 串行执行，利用率仅约 35%–40%。</li>
-<li><strong>核心算法创新</strong>：围绕<strong>异步性</strong>（TMA + WGMMA + Producer-Consumer Warp Specialization + 寄存器重分配 + Inter-Warpgroup Ping-Pong + Intra-Warpgroup 2-Stage Pipelining）与<strong>低精度 FP8</strong>（Producer 核内转置 $V$ + 免 Shuffle 行置换布局对齐 + 块量化与 Hadamard 非相干处理）。</li>
-<li><strong>推理与工程架构</strong>：引入持久化内核隐藏跨 Tile 开销并均衡因果掩码负载；针对长上下文解码融合 Split-KV 与 GQA Packing（实现 $6.2\text{–}7.1\times$ 延迟下降）；借助 CUTLASS 3.x 的 <code>CollectiveMainloop</code> / <code>CollectiveEpilogue</code> / <code>TileScheduler</code> 三段式架构将复杂硬件控制流清晰模块化。</li>
-<li><strong>最终收益</strong>：H100 上 BF16 最高达 <strong>749 TFLOPS（$d=128$）与 852 TFLOPS（$d=256$）</strong>，FP8 突破 <strong>1.32 PFLOPS</strong>，直接支撑更快的长上下文模型训练与低延迟推理。</li>
+<li><strong>第 1–2 行</strong>：实例化主循环对象 <code>collective_mainloop</code> 与收尾写回对象 <code>collective_epilogue</code>。</li>
+<li><strong>第 3–9 行（生产者分支 <code>if producer</code>）</strong>：
+<ul>
+<li>调用 <code>reg_dealloc(LoadRegisterRequirement)</code> 释放多余寄存器；</li>
+<li>通过 <code>TileScheduler</code> 获取首个逻辑工作块 <code>work_tile = get_initial_work()</code>；</li>
+<li>在 <code>while(work_tile.is_valid())</code> 持久化循环中提取块坐标 <code>block_coord</code>，调用 <code>collective_mainloop.load(block_coord)</code> 执行异步 TMA 加载（及 FP8 下的 $V$ 核内转置），随后领取下一个工作块 <code>get_next_work()</code>。</li>
+</ul>
+</li>
+<li><strong>第 10–17 行（消费者分支 <code>else</code>）</strong>：
+<ul>
+<li>调用 <code>reg_alloc(MmaRegisterRequirement)</code> 获取更多寄存器配额；</li>
+<li>进入相同的持久化工作块循环：调用 <code>collective_mainloop.mma(block_coord)</code> 执行异步 WGMMA 与 Softmax 重叠流水并返回驻留在寄存器中的输出张量分区 <code>tOrO</code>（图中字体排印为 <code>t0r0</code>，对应 CuTe 命名规范中的寄存器输出分块 <code>tOrO</code>）；</li>
+<li>调用 <code>collective_epilogue.store(tOrO, block_coord)</code> 执行最终缩放并写回 HBM，同时与生产者为下一块发起的加载重叠执行；随后推进至 <code>get_next_work()</code>。</li>
+</ul>
+</li>
 </ul>
 </article>
       
@@ -823,7 +1195,7 @@ CollectiveEpilogue collective_epilogue;
         <a class="pager-card next" href="../lecture-072/"><span class="pager-dir">下一讲 (L72) →</span><span class="pager-title">L72 StreamingLLM 长上下文</span></a>
       </nav>
     </main>
-    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-注意力机制与-flashattention-2-回顾">1. 注意力机制与 FlashAttention-2 回顾</a></li><li class="toc-h3"><a href="#11-标准缩放点积注意力及其显存瓶颈">1.1 标准缩放点积注意力及其显存瓶颈</a></li><li class="toc-h3"><a href="#12-gpu-存储层级非对称性与-io-感知优化">1.2 GPU 存储层级非对称性与 IO 感知优化</a></li><li class="toc-h3"><a href="#13-flashattention-2-算法回顾">1.3 FlashAttention-2 算法回顾</a></li><li class="toc-h3"><a href="#14-h100-上的性能断层为何-flashattention-2-仅达-3540-利用率">1.4 H100 上的性能断层：为何 FlashAttention-2 仅达 35%–40% 利用率？</a></li><li class="toc-h2"><a href="#2-flashattention-3-核心算法与三大创新">2. FlashAttention-3 核心算法与三大创新</a></li><li class="toc-h3"><a href="#21-hopper-新硬件原语wgmmatma-与寄存器重分配">2.1 Hopper 新硬件原语：WGMMA、TMA 与寄存器重分配</a></li><li class="toc-h3"><a href="#22-生产者-消费者异步架构cta-视角算法">2.2 生产者-消费者异步架构：CTA 视角算法</a></li><li class="toc-h3"><a href="#23-为何必须重叠-gemm-与-softmax定量周期分析">2.3 为何必须重叠 GEMM 与 Softmax？定量周期分析</a></li><li class="toc-h3"><a href="#24-warpgroup-间重叠ping-pong-调度">2.4 Warpgroup 间重叠：Ping-Pong 调度</a></li><li class="toc-h3"><a href="#25-warpgroup-内重叠两级-gemm-softmax-流水线">2.5 Warpgroup 内重叠：两级 GEMM-Softmax 流水线</a></li><li class="toc-h2"><a href="#3-低精度-fp8布局一致性核内转置与非相干处理">3. 低精度 FP8：布局一致性、核内转置与非相干处理</a></li><li class="toc-h3"><a href="#31-fp8-布局一致性挑战一v-的核内转置">3.1 FP8 布局一致性挑战一：$V$ 的核内转置</a></li><li class="toc-h3"><a href="#32-fp8-布局一致性挑战二累加器重排与免-shuffle-置换技巧">3.2 FP8 布局一致性挑战二：累加器重排与免 Shuffle 置换技巧</a></li><li class="toc-h3"><a href="#33-fp8-精度保持块量化与非相干处理block-quantization-amp-incoherent-processing">3.3 FP8 精度保持：块量化与非相干处理（Block Quantization &amp;amp; Incoherent Processing）</a></li><li class="toc-h2"><a href="#4-持久化内核推理优化与-h100-全量基准测试">4. 持久化内核、推理优化与 H100 全量基准测试</a></li><li class="toc-h3"><a href="#41-持久化内核persistent-kernels">4.1 持久化内核（Persistent Kernels）</a></li><li class="toc-h3"><a href="#42-h100-80gb-sxm5-前向吞吐基准bf16-与-fp8">4.2 H100 80GB SXM5 前向吞吐基准（BF16 与 FP8）</a></li><li class="toc-h3"><a href="#43-解码推理decoding-inference优化与-mqa-延迟基准">4.3 解码推理（Decoding Inference）优化与 MQA 延迟基准</a></li><li class="toc-h2"><a href="#5-使用-cutlass-3x-cute-构建-flashattention-3">5. 使用 CUTLASS 3.x / CuTe 构建 FlashAttention-3</a></li><li class="toc-h3"><a href="#cutlass-3x-cute-关键工程抽象映射">CUTLASS 3.x / CuTe 关键工程抽象映射</a></li><li class="toc-h2"><a href="#6-本讲核心总结">6. 本讲核心总结</a></li></ul></aside>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-课程封面与内容大纲">1. 课程封面与内容大纲</a></li><li class="toc-h3"><a href="#slide-01-封面cutlass-与-flashattention-3">Slide 01 · 封面：CUTLASS 与 FlashAttention-3</a></li><li class="toc-h3"><a href="#slide-02-讲座大纲">Slide 02 · 讲座大纲</a></li><li class="toc-h2"><a href="#2-注意力机制与-flashattention-2-回顾">2. 注意力机制与 FlashAttention-2 回顾</a></li><li class="toc-h3"><a href="#slide-03-背景注意力机制与二次方复杂度">Slide 03 · 背景：注意力机制与二次方复杂度</a></li><li class="toc-h3"><a href="#slide-04-朴素标准注意力算法">Slide 04 · 朴素（标准）注意力算法</a></li><li class="toc-h3"><a href="#slide-05-朴素注意力的瓶颈在于显存读写">Slide 05 · 朴素注意力的瓶颈在于显存读写</a></li><li class="toc-h3"><a href="#slide-06-背景gpu-计算模型与存储层级">Slide 06 · 背景：GPU 计算模型与存储层级</a></li><li class="toc-h3"><a href="#slide-07-如何减少-hbm-读写分块与重计算">Slide 07 · 如何减少 HBM 读写：分块与重计算</a></li><li class="toc-h3"><a href="#slide-08-flashattention-2-算法">Slide 08 · FlashAttention-2 算法</a></li><li class="toc-h3"><a href="#slide-09-挑战在现代硬件-h100-上优化-flashattention">Slide 09 · 挑战：在现代硬件 H100 上优化 FlashAttention</a></li><li class="toc-h2"><a href="#3-flashattention-3-核心架构与异步调度">3. FlashAttention-3 核心架构与异步调度</a></li><li class="toc-h3"><a href="#slide-10-flashattention-3面向-h100-gpu-优化-flashattention">Slide 10 · FlashAttention-3：面向 H100 GPU 优化 FlashAttention</a></li><li class="toc-h3"><a href="#slide-11-新硬件指令wgmma-与-tma">Slide 11 · 新硬件指令：WGMMA 与 TMA</a></li><li class="toc-h3"><a href="#slide-12-flashattention-3-算法cta-视角">Slide 12 · FlashAttention-3 算法：CTA 视角</a></li><li class="toc-h3"><a href="#slide-13-异步性为何需要重叠-gemm-与-softmax">Slide 13 · 异步性：为何需要重叠 GEMM 与 Softmax</a></li><li class="toc-h3"><a href="#slide-14-warpgroup-间的-gemm-与-softmax-重叠ping-pong-调度">Slide 14 · Warpgroup 间的 GEMM 与 Softmax 重叠（Ping-Pong 调度）</a></li><li class="toc-h3"><a href="#slide-15-warpgroup-内的-gemm-与-softmax-重叠两级流水">Slide 15 · Warpgroup 内的 GEMM 与 Softmax 重叠（两级流水）</a></li><li class="toc-h3"><a href="#slide-16-flashattention-3-算法消费者视角">Slide 16 · FlashAttention-3 算法：消费者视角</a></li><li class="toc-h2"><a href="#4-低精度-fp8-优化与布局一致性挑战">4. 低精度 FP8 优化与布局一致性挑战</a></li><li class="toc-h3"><a href="#slide-17-低精度fp8-吞吐翻倍与精度权衡">Slide 17 · 低精度：FP8 吞吐翻倍与精度权衡</a></li><li class="toc-h3"><a href="#slide-18-fp8-布局一致性挑战一核内-v-转置">Slide 18 · FP8 布局一致性挑战（一）：核内 $V$ 转置</a></li><li class="toc-h3"><a href="#slide-19-fp8-布局一致性挑战二累加器重排与免-shuffle-行置换">Slide 19 · FP8 布局一致性挑战（二）：累加器重排与免 Shuffle 行置换</a></li><li class="toc-h2"><a href="#5-持久化内核推理优化与-h100-性能基准">5. 持久化内核、推理优化与 H100 性能基准</a></li><li class="toc-h3"><a href="#slide-20-flashattention-中的持久化内核">Slide 20 · FlashAttention 中的持久化内核</a></li><li class="toc-h3"><a href="#slide-21-bf16-基准测试head-dim-1281620-倍加速">Slide 21 · BF16 基准测试（head dim = 128）：1.6–2.0 倍加速</a></li><li class="toc-h3"><a href="#slide-22-bf16-基准测试head-dim-256最高达-850-tflops">Slide 22 · BF16 基准测试（head dim = 256）：最高达 850 TFLOPS</a></li><li class="toc-h3"><a href="#slide-23-fp8-基准测试head-dim-256最高达-13-pflops">Slide 23 · FP8 基准测试（head dim = 256）：最高达 1.3 PFLOPS</a></li><li class="toc-h3"><a href="#slide-24-mqa-解码推理-bf16-延迟基准越低越好">Slide 24 · MQA 解码推理 BF16 延迟基准（越低越好）</a></li><li class="toc-h3"><a href="#slide-25-面向解码推理的-flashattention-3-优化">Slide 25 · 面向解码推理的 FlashAttention-3 优化</a></li><li class="toc-h3"><a href="#slide-26-总结flashattention-3">Slide 26 · 总结——FlashAttention-3</a></li><li class="toc-h2"><a href="#6-基于-cutlass-构建-flashattention-3">6. 基于 CUTLASS 构建 FlashAttention-3</a></li><li class="toc-h3"><a href="#slide-27-使用-cutlass-构建-flashattention-3-的顶层内核架构">Slide 27 · 使用 CUTLASS 构建 FlashAttention-3 的顶层内核架构</a></li></ul></aside>
   </div>
   <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
   <script src="../assets/app.js"></script>

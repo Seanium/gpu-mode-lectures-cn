@@ -91,97 +91,151 @@
           <a href="../guide/lecture-029/">切换至交互精学版 →</a>
         </div>
       </header>
-      <article class="prose"><p>本讲为 GPU MODE 第 29 讲 <strong>《Triton Internals — 从 Python AST 到 MLIR 与 PTX》</strong>（主讲人：Kapil Sharma，Meta 推荐与排序基础设施软件工程师）。讲座系统拆解了 Triton 编译器的底层机制：先以 NVIDIA 官方 NVCC 工具链为参照，梳理宿主/设备代码分离与 <code>cicc</code> / <code>ptxas</code> 两阶段编译；随后以经典的向量加法内核 <code>add_kernel</code> 为贯穿案例，完整剖析 Triton 如何将 Python DSL 经由 <strong>MLIR（TTIR → TTGIR）</strong>、<strong>LLVM IR</strong>、<strong>PTX</strong> 编译为 <strong>CUBIN/SASS</strong> 及 C/CUDA Driver API 启动器，并深入讲解 Common Passes、Triton Passes、Triton GPU Passes（含 <code>TritonGPUAccelerateMatmul</code> 的 TableGen 定义与 C++ 实现源码），最后附上随堂代码 <code>vector_add.py</code> 与 AOT 编译产物 <code>add_kernel.9969bdda_0123.h/.c</code> 的逐行解析。</p>
+      <article class="prose"><p>本讲为 GPU MODE 第 29 讲 <strong>Triton Internals（Triton 编译器内部机制）</strong>，由 Meta 推荐与排序基础设施工程师 Kapil Sharma 主讲。课程以 NVIDIA 官方 NVCC 工具链为对照基线，以向量加法内核 <code>add_kernel</code> 为贯穿案例，逐层拆解 Triton 如何将 Python DSL 经由 MLIR（TTIR 与 TTGIR）、LLVM IR、PTX 降级为 ELF 格式的 CUBIN / SASS 二进制以及 CUDA Driver API 启动器，并深入剖析通用优化、Triton 方言优化、GPU 专属优化 Pass（含 <code>TritonGPUAccelerateMatmul</code> 的 TableGen 声明与 C++ 重写实现）以及随堂 AOT / JIT 源码产物。</p>
 <hr>
-<h2 id="一讲者简介讲座定位与议程slides-14">一、讲者简介、讲座定位与议程（Slides 1–4）</h2>
-<h3 id="11-讲者信息与背景">1.1 讲者信息与背景</h3>
+<h2 id="一课程背景与议程slides-0104">一、课程背景与议程（Slides 01–04）</h2>
+<h3 id="slide-01-triton-内部机制封面">Slide 01 · Triton 内部机制：封面</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-01.jpg" alt="Slide 01：Triton Internals 封面" loading="lazy" /><figcaption>Slide 01：Triton Internals 封面</figcaption></figure>
+<p><strong>Triton 内部机制（Triton Internals）</strong></p>
 <ul>
-<li><strong>主讲人</strong>：Kapil Sharma（Software Engineer @ Meta），专注于推荐系统与排序（RecSys / Ranking）底层基础设施研发。</li>
-<li><strong>社区与开源主页</strong>：
+<li><strong>副标题</strong>：Triton 编译器在底层究竟如何工作（How Triton compiler works under the hood!）</li>
+<li><strong>主讲人</strong>：Kapil Sharma，Meta 软件工程师（Software Engineer @ Meta）</li>
+<li><strong>视觉元素说明</strong>：左侧为 Triton 官方六边形青色徽标，主体由立体等距立方体与字母 T 交错构成，象征面向块（Tile / Block）的多维张量编程抽象。</li>
+</ul>
+<h3 id="slide-02-关于讲者">Slide 02 · 关于讲者</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-02.jpg" alt="Slide 02：关于讲者 Kapil Sharma" loading="lazy" /><figcaption>Slide 02：关于讲者 Kapil Sharma</figcaption></figure>
+<p><strong>关于我（About Me）</strong></p>
 <ul>
-<li>Discord：<code>@sk4301</code></li>
-<li>LinkedIn：<a href="https://www.linkedin.com/in/sharma-k/">https://www.linkedin.com/in/sharma-k/</a></li>
-<li>Twitter：<code>@kapil_sh_</code></li>
-<li>GitHub：<a href="https://github.com/kapilsh">https://github.com/kapilsh</a></li>
+<li>从事推荐系统与排序方向的基础设施研发（Work on RecSys/Ranking focussed Infra）</li>
+<li><strong>Discord</strong>：<code>@sk4301</code></li>
+<li><strong>LinkedIn</strong>：<a href="https://www.linkedin.com/in/sharma-k/">https://www.linkedin.com/in/sharma-k/</a></li>
+<li><strong>Twitter</strong>：<code>@kapil_sh_</code></li>
+<li><strong>GitHub</strong>：<a href="https://github.com/kapilsh">https://github.com/kapilsh</a></li>
+</ul>
+<h3 id="slide-03-讲座定位与技术脉络">Slide 03 · 讲座定位与技术脉络</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-03.jpg" alt="Slide 03：关于本场讲座" loading="lazy" /><figcaption>Slide 03：关于本场讲座</figcaption></figure>
+<p><strong>关于本场讲座（About this talk）</strong></p>
+<ul>
+<li><strong>承接 GPU MODE 前序 Triton 系列课程</strong>：此前社区已经举办过 Triton 101（见 <a href="../lecture-014/">Lecture 14</a>）、融合内核 Fusing Kernels（见 <a href="../lecture-018/">Lecture 18</a>）以及 Liger Kernels 等应用向讲座。</li>
+<li><strong>研究者青睐 Triton</strong>：基于块级 Python 编程模型显著降低了高性能 GPU 算子的编写与迭代成本。</li>
+<li><strong>落地趋势</strong>：从研究原型快速迈向大规模生产部署（Research $\longrightarrow$ Production，呈持续上升趋势）。</li>
+<li><strong>Triton 究竟是什么</strong>：简洁的 Python 语法之下，实际上是一套高度复杂的 <strong>编译器与代码生成基础设施</strong>（Complex compiler/codegen machinery underneath）。</li>
+<li><strong>端到端编译执行链路</strong>：</li>
+</ul>
+<p>\[\text{PyTorch} \longrightarrow \texttt{torch.compile} \longrightarrow \text{Triton Kernels} \longrightarrow \text{Target Hardware}\]</p>
+<ul>
+<li><strong>配套深度博客系列</strong>：<a href="https://www.kapilsharma.dev/posts/deep-dive-into-triton-internals/">Part 1</a>、<a href="https://www.kapilsharma.dev/posts/deep-dive-into-triton-internals-2/">Part 2</a>、<a href="https://www.kapilsharma.dev/posts/deep-dive-into-triton-internals-3/">Part 3</a>。</li>
+</ul>
+<h3 id="slide-04-讲座议程">Slide 04 · 讲座议程</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-04.jpg" alt="Slide 04：讲座议程" loading="lazy" /><figcaption>Slide 04：讲座议程</figcaption></figure>
+<p><strong>议程（Agenda）</strong></p>
+<ol>
+<li><strong>CUDA 编译流程</strong>（Cuda Compilation）</li>
+<li><strong>Triton 编译架构</strong>（Triton Compilation）</li>
+<li><strong>实战示例</strong>（Example）</li>
+<li><strong>JIT 即时编译</strong>（Jit Compilation）</li>
+<li><strong>Triton 与 MLIR</strong>（Triton and MLIR）</li>
+<li><strong>IR 逐行导览</strong>（IR Walkthrough）</li>
+<li><strong>MLIR Pass 源码实例</strong>（Example MLIR Pass）</li>
+<li><strong>如时间允许：新增一个自定义编译器 Pass</strong>（If Time Permits: Add a new compiler pass）</li>
+</ol>
+<p>本页左侧配图以科幻风格控制室与“Triton Compiler”中央算力核心隐喻复杂的多级编译与代码生成引擎，原图如下：</p>
+<figure class="book-figure"><img src="../assets/images/l029_Tritoncompiler.jpeg" alt="Slide 04 原图配图：Triton 编译器控制室概念插画" loading="lazy" /><figcaption>Slide 04 原图配图：Triton 编译器控制室概念插画</figcaption></figure>
+<hr>
+<h2 id="二cuda-编译工具链nvcc-剖析slides-0508">二、CUDA 编译工具链：NVCC 剖析（Slides 05–08）</h2>
+<h3 id="slide-05-章节过渡cuda-编译">Slide 05 · 章节过渡：CUDA 编译</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-05.jpg" alt="Slide 05：CUDA Compilation 章节标题页" loading="lazy" /><figcaption>Slide 05：CUDA Compilation 章节标题页</figcaption></figure>
+<p><strong>CUDA 编译（CUDA Compilation）</strong></p>
+<p>为明确 Triton 编译器在底层复用了哪些 NVIDIA 基础设施、又替代了哪些编译前端与中端环节，本节首先梳理标准 CUDA 程序经由 NVCC 工具链编译为可执行文件的总体分流模型：<code>.cu</code> 源文件同时包含宿主侧 C/C++ 代码与设备侧 GPU 内核，NVCC 将其拆分为 <strong>宿主代码处理</strong>（Host Code Processing）与 <strong>设备代码处理</strong>（Device Code Processing）两条并行管线；设备端产出的 <code>.fatbin.c</code> 通过 <code>.cudafe1.stub.c</code> 注入宿主编译管线，产出目标文件 <code>.o</code> / <code>.obj</code>，最终由链接器生成可执行文件。</p>
+<figure class="book-figure"><img src="../assets/images/l029_image_0.png" alt="NVCC 总体编译分流图：.cu 经 NVCC 拆分为 Host Code Processing 与 Device Code Processing，借助 .cudafe1.stub.c 与 .fatbin.c 汇合后经链接器产出 executable" loading="lazy" /><figcaption>NVCC 总体编译分流图：.cu 经 NVCC 拆分为 Host Code Processing 与 Device Code Processing，借助 .cudafe1.stub.c 与 .fatbin.c 汇合后经链接器产出 executable</figcaption></figure>
+<h3 id="slide-06-nvcc-工具链与宿主设备代码分离">Slide 06 · NVCC 工具链与宿主/设备代码分离</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-06.jpg" alt="Slide 06：NVCC toolchain 架构与说明" loading="lazy" /><figcaption>Slide 06：NVCC toolchain 架构与说明</figcaption></figure>
+<p><strong>NVCC 工具链（NVCC toolchain）</strong></p>
+<ul>
+<li>NVCC 将 <strong>宿主代码</strong>（Host code，即运行在 CPU 上的 C/C++ 代码）与 <strong>设备代码</strong>（Device code，即运行在 GPU 上的 CUDA 内核）分离处理。</li>
+<li>宿主代码交由标准 C/C++ 编译器进行编译。</li>
+<li>设备代码被编译为 <strong>PTX / cubin</strong>。</li>
+<li>宿主编译阶段调用外部 C++ 编译器（如 <code>g++</code> 或 <code>clang</code>）。</li>
+<li>NVCC 负责编译面向 GPU 执行的 <code>.cu</code> 文件，并将宿主侧 <code>.cpp</code> 代码交由标准 C++ 编译器处理。</li>
+</ul>
+<p><strong>左侧架构图流程解析</strong>：输入 <code>.cu</code> 文件进入 <code>NVCC</code> 后分为左右两支——左侧宿主分支依次经由 <code>C++ Preprocessor</code> 生成 <code>.cpp4.ii</code>，经前端分离工具 <code>cudafe++</code> 输出 <code>.cudafe1.cpp</code>；该文件通过虚线菱形箭头（<code>#include</code> 关系）引入由右侧 <code>Device Code Processing</code> 产物 <code>.fatbin.c</code> 关联生成的 <code>.cudafe1.stub.c</code>；随后 <code>C++ Compiler</code> 将其编译为 <code>.o</code> / <code>.obj</code>，最终送入 <code>linkers</code> 链接为 <code>executable</code>。高清原图如下：</p>
+<figure class="book-figure"><img src="../assets/images/l029_image_1.png" alt="Slide 06 高清原图：NVCC 宿主代码处理细节流程图" loading="lazy" /><figcaption>Slide 06 高清原图：NVCC 宿主代码处理细节流程图</figcaption></figure>
+<h3 id="slide-07-nvcc-内部结构gtc-官方架构图">Slide 07 · NVCC 内部结构（GTC 官方架构图）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-07.jpg" alt="Slide 07：GTC 官方 NVCC 内部结构图" loading="lazy" /><figcaption>Slide 07：GTC 官方 NVCC 内部结构图</figcaption></figure>
+<p><strong>NVCC 内部结构（Structure of NVCC，来源：GPU Technology Conference）</strong></p>
+<ul>
+<li><strong>NVCC</strong>：CUDA 编译器驱动器（CUDA compiler）。</li>
+<li><strong>CICC</strong>：基于 LLVM 的高级优化器与 PTX 生成器（LLVM based high level optimizer and PTX generator）。</li>
+<li><strong>PTX</strong>：虚拟指令集架构（Virtual Instruction Set，Parallel Thread Execution），向上屏蔽具体世代的物理 GPU 微架构差异。</li>
+</ul>
+<p><strong>右侧数据流图解析</strong>：输入源文件 <code>a.cu</code> 进入绿色 NVCC 主框内的 <strong>CUDA C++ Front End</strong> 后分裂为两条路径：</p>
+<ol>
+<li><strong>设备路径</strong>：提取设备端 <code>C code</code> 送入 <code>CICC</code> 执行基于 LLVM 的中端优化并产出 <code>PTX Assembly</code>，再由汇编器 <code>PTXAS</code> 针对具体目标架构生成 <code>GPU Machine Code</code>。</li>
+<li><strong>宿主路径</strong>：分离出的 <code>Host C++ Code</code> 绕过设备编译器，与上述 <code>GPU Machine Code</code> 一同输入蓝色的 <code>Host Compiler</code>，最终产出完整的 <code>CUDA Executable</code>。</li>
+</ol>
+<figure class="book-figure"><img src="../assets/images/l029_nvcc_structure.png" alt="Slide 07 高清原图：GTC 官方 NVCC 内部结构图" loading="lazy" /><figcaption>Slide 07 高清原图：GTC 官方 NVCC 内部结构图</figcaption></figure>
+<h3 id="slide-08-设备代码两阶段处理">Slide 08 · 设备代码两阶段处理</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-08.jpg" alt="Slide 08：Device Code Processing 流程与要点" loading="lazy" /><figcaption>Slide 08：Device Code Processing 流程与要点</figcaption></figure>
+<p><strong>设备代码处理（Device Code Processing）</strong></p>
+<ul>
+<li>NVCC 编译器分 <strong>两个关键阶段</strong> 处理设备代码。</li>
+<li><strong>第一阶段</strong>：利用 C++ 预处理器与 <code>cicc</code> 程序生成中间表示形式。</li>
+<li><code>cicc</code> 程序负责高级优化并生成 <strong>PTX</strong> 虚拟汇编。</li>
+<li><strong>第二阶段</strong>：将 PTX 代码送入 <code>ptxas</code>，由其汇编生成目标 GPU 硬件原生机器码 <strong>SASS</strong>。</li>
+<li>在线编译对照：<a href="https://godbolt.org/z/GcYKT7cfo">Godbolt Example</a>（可直接观察 CUDA C++ 源码到 PTX 与 SASS 的逐行映射）。</li>
+</ul>
+<p><strong>左侧流程图解析</strong>：在右侧绿色高亮的设备代码处理区域内，<code>.cu</code> 先经 <code>C++ Preprocessor</code> 输出 <code>.cpp1.ii</code>，再送入 <code>cicc</code> 生成 <code>.ptx</code>（同时产生用于宿主端内核注册的 <code>.cudafe1.stub.c</code>）；<code>.ptx</code> 送入 <code>ptxas</code> 汇编为 <code>.cubin</code>；随后 <code>fatbinary</code> 工具将 <code>.ptx</code>（保留以支持向前兼容的驱动 JIT）与 <code>.cubin</code> 一并打包生成 <code>.fatbin.c</code>，并由 <code>.cudafe1.stub.c</code> 引入左侧 <code>Host Code Processing</code> 管线生成 <code>.o</code> / <code>.obj</code>，最后由 <code>linkers</code> 输出 <code>executable</code>。高清原图如下：</p>
+<figure class="book-figure"><img src="../assets/images/l029_image_2.png" alt="Slide 08 高清原图：NVCC 设备代码两阶段处理细节图" loading="lazy" /><figcaption>Slide 08 高清原图：NVCC 设备代码两阶段处理细节图</figcaption></figure>
+<p>当工程涉及多 <code>.cu</code> 文件分离编译（Separate Compilation）或多虚拟/真实计算能力组合时，NVCC 会对每个 <code>.cu</code> 文件重复绿色虚线框流程、对每个虚拟架构重复绿色实线框流程、对每种虚拟/物理架构组合重复 <code>ptxas</code> 与设备链接器 <code>nvlink</code>（灰色阴影区），生成 <code>a_dlink.cubin</code>、<code>a_dlink.fatbin.c</code>、<code>a_dlink.reg.c</code> 与 <code>link.stub</code>，经 <code>C++ Compiler</code> 编译为 <code>a_dlink.o</code> / <code>a_dlink.obj</code> 后再交由 <code>Host Linker</code> 产出最终可执行文件：</p>
+<figure class="book-figure"><img src="../assets/images/l029_cuda_compile.jpg" alt="补充架构图：包含多架构重复编译与 nvlink 设备端链接的完整 NVCC 工具链管线" loading="lazy" /><figcaption>补充架构图：包含多架构重复编译与 nvlink 设备端链接的完整 NVCC 工具链管线</figcaption></figure>
+<hr>
+<h2 id="三triton-编译架构与多后端设计slides-0910">三、Triton 编译架构与多后端设计（Slides 09–10）</h2>
+<h3 id="slide-09-triton-编译管线与-cubin-封装">Slide 09 · Triton 编译管线与 CUBIN 封装</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-09.jpg" alt="Slide 09：Triton Compilation 编译管线与 CUBIN 封装" loading="lazy" /><figcaption>Slide 09：Triton Compilation 编译管线与 CUBIN 封装</figcaption></figure>
+<p><strong>Triton 编译（Triton Compilation）</strong></p>
+<ul>
+<li>Triton 编译器接收 DSL 代码，经由多个编译阶段逐级降级，最终编译生成 <strong>CUBIN / fatbinary</strong>。</li>
+<li>生成的可执行 CUBIN 会被 <strong>内联加载</strong>（loaded inline）到运行时的 CUDA 核函数上下文中。
+<ul>
+<li>CUBIN 本质上是标准的 <a href="https://docs.nvidia.com/cuda/cuda-binary-utilities/index.html#what-is-a-cuda-binary">ELF 格式文件</a>（Executable and Linkable Format），内部包含可供 GPU 直接执行的 CUDA 可执行机器码。</li>
 </ul>
 </li>
 </ul>
-<h3 id="12-本讲定位与前置脉络">1.2 本讲定位与前置脉络</h3>
-<ul>
-<li><strong>承接 GPU MODE 前序 Triton 系列讲座</strong>：此前社区已系统介绍过 Triton 101（入门实战）、Fusing Kernels（融合算子，见 Lecture 18）以及 Liger Kernels 等应用实践。</li>
-<li><strong>为什么研究者青睐 Triton</strong>：Triton 以面向数据块（Tile/Block）的 Python 编程抽象极大降低了高性能 GPU 内核的开发门槛，当前正处于从 <strong>研究（Research）大规模走向生产（Production）</strong> 的加速阶段。</li>
-<li><strong>Triton 究竟是什么</strong>：在简洁的 Python DSL 表面之下，Triton 实际上是一套高度复杂的 <strong>编译器与代码生成基础设施（compiler/codegen machinery）</strong>。在现代 PyTorch 技术栈中，端到端执行链路表现为：</li>
-</ul>
-<p>\[\text{PyTorch} \longrightarrow \texttt{torch.compile} \longrightarrow \text{Triton Kernels} \longrightarrow \text{Target Hardware (GPU / Accelerator)}\]</p>
-<ul>
-<li><strong>配套深度文字博客（作者系列文章）</strong>：
-<ul>
-<li><a href="https://www.kapilsharma.dev/posts/deep-dive-into-triton-internals/">Deep Dive into Triton Internals — Part 1</a></li>
-<li><a href="https://www.kapilsharma.dev/posts/deep-dive-into-triton-internals-2/">Deep Dive into Triton Internals — Part 2</a></li>
-<li><a href="https://www.kapilsharma.dev/posts/deep-dive-into-triton-internals-3/">Deep Dive into Triton Internals — Part 3</a></li>
-</ul>
-</li>
-</ul>
-<h3 id="13-完整议程agenda">1.3 完整议程（Agenda）</h3>
-<figure class="book-figure"><img src="../assets/images/l029_Tritoncompiler.jpeg" alt="Slide 4：Triton 编译器内部剖析讲座议程配图" loading="lazy" /><figcaption>Slide 4：Triton 编译器内部剖析讲座议程配图</figcaption></figure>
+<p><strong>左侧四阶段降级示例图解析</strong>（从上至下依次为 <code>Python</code> $\longrightarrow$ 经 <code>AST Visitor</code> 降至 <code>Triton-IR</code> $\longrightarrow$ 经 <code>Triton Compiler</code> 降至 <code>LLVM-IR</code> $\longrightarrow$ 经 <code>libLLVM</code> 生成 <code>PTX</code>）：</p>
 <ol>
-<li><strong>CUDA Compilation（CUDA 编译流程）</strong>：NVCC 工具链、宿主与设备代码分离及设备端两阶段编译。</li>
-<li><strong>Triton Compilation（Triton 编译架构）</strong>：多阶段 IR 降级管线与多硬件后端支持。</li>
-<li><strong>Example（实战案例 <code>add_kernel</code>）</strong>：AOT 离线编译产物、磁盘缓存目录与 ELF/PTX/SASS 逆向分析工具。</li>
-<li><strong>JIT Compilation（即时编译与运行时加载）</strong>：<code>compiled_kernel.asm</code> 检视、缓存管理器与动态库加载流程。</li>
-<li><strong>Triton and MLIR（Triton 与 MLIR 架构）</strong>：方言（Dialect）、TableGen 与常见优化 Pass 体系。</li>
-<li><strong>IR Walkthrough（逐行 IR 解读）</strong>：<code>add_kernel</code> 的完整 TTGIR 文本与 SSA 数据流可视化图。</li>
-<li><strong>Example MLIR Pass（MLIR Pass 源码实例）</strong>：<code>TritonGPUAccelerateMatmul</code> 的 TableGen 定义与 C++ 贪心模式重写实现。</li>
-<li><strong>Live Coding（现场编码，视时间允许）</strong>：在 Triton 编译器中新增自定义 Compiler Pass。</li>
+<li><strong>Python DSL 阶段</strong>：<code>@jit def add(X, Y, Z, N)</code>，通过 <code>pid = program_id(0)</code> 与 <code>idx = pid * 512 + arange(512)</code> 描述块级索引。</li>
+<li><strong>Triton-IR / 中间 IR 阶段</strong>：函数签名带对齐注解 <code>def void add(i32* X .aligned(16), i32* Y .aligned(16), ...)</code>，内部展开为 <code>get_program_id[0]</code>、<code>mul</code>、<code>make_range[0 : 512]</code>、<code>splat</code>、<code>add</code>、<code>icmp_slt</code>、<code>getelementptr</code>、<code>broadcast</code> 等块级 SSA 指令。</li>
+<li><strong>PTX 阶段</strong>：生成标准 CUDA 入口 <code>.visible .entry add(.param .u64 add_param_0, ...)</code>、声明线程块规模 <code>.maxntid 128, 1, 1</code> 及虚拟寄存器 <code>.reg .pred %p&lt;4&gt;</code>、<code>.reg .b32 %r&lt;18&gt;</code>、<code>.reg .b64 %rd&lt;8&gt;</code>，并通过 <code>ld.param.u64</code>、<code>mov.u32 %r13, %tid.x</code> 等指令读取参数与线程号。</li>
 </ol>
-<hr>
-<h2 id="二cuda-编译工具链nvcc-剖析slides-58">二、CUDA 编译工具链：NVCC 剖析（Slides 5–8）</h2>
-<p>为了理解 Triton 编译器在底层究竟替代和重构了哪些环节，讲座首先回顾了标准 CUDA 程序经由 <strong>NVCC（NVIDIA CUDA Compiler）</strong> 编译为可执行文件的完整过程。</p>
-<h3 id="21-宿主与设备代码分离host-vs-device-code-splitting">2.1 宿主与设备代码分离（Host vs. Device Code Splitting）</h3>
-<figure class="book-figure"><img src="../assets/images/l029_image_0.png" alt="NVCC 总体编译分流架构：.cu 源文件在 NVCC 中拆分为 Host Code Processing 与 Device Code Processing，最终通过 .cudafe1.stub.c 与 .fatbin.c 汇合并由链接器生成可执行文件" loading="lazy" /><figcaption>NVCC 总体编译分流架构：.cu 源文件在 NVCC 中拆分为 Host Code Processing 与 Device Code Processing，最终通过 .cudafe1.stub.c 与 .fatbin.c 汇合并由链接器生成可执行文件</figcaption></figure>
+<figure class="book-figure"><img src="../assets/images/l029_triton-python-to-ptx.png" alt="Slide 09 高清原图：Triton 从 Python DSL 经 AST Visitor、Triton-IR、LLVM-IR 至 PTX 的编译降级示例" loading="lazy" /><figcaption>Slide 09 高清原图：Triton 从 Python DSL 经 AST Visitor、Triton-IR、LLVM-IR 至 PTX 的编译降级示例</figcaption></figure>
+<h3 id="slide-10-triton-多硬件后端编译器架构">Slide 10 · Triton 多硬件后端编译器架构</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-10.jpg" alt="Slide 10：PyTorch Conference 展示的 Triton 编译器多后端架构" loading="lazy" /><figcaption>Slide 10：PyTorch Conference 展示的 Triton 编译器多后端架构</figcaption></figure>
+<p><strong>编译器架构（Compiler architecture，PyTorch Conference）</strong></p>
 <ul>
-<li>NVCC 会将 <code>.cu</code> 源文件中的 <strong>宿主代码（Host code，即运行在 CPU 上的 C/C++ 代码）</strong> 与 <strong>设备代码（Device code，即运行在 GPU 上的 CUDA Kernels）</strong> 分离处理。</li>
-<li>宿主代码交由标准外部 C/C++ 编译器（如 <code>g++</code> 或 <code>clang</code>）编译为目标文件（<code>.o</code> / <code>.obj</code>）。</li>
-<li>设备代码被编译为 <strong>PTX</strong>（虚拟指令集）与 <strong>CUBIN</strong>（特定微架构的 GPU 机器码），打包为 fatbinary 后嵌入宿主目标文件。</li>
-<li>总体而言，NVCC 负责驱动 <code>.cu</code> 文件面向 GPU 执行的编译与封装，而纯 <code>.cpp</code> 宿主代码直接交由标准 C++ 编译器处理。</li>
+<li><strong>页脚出处</strong>：Source: <a href="https://www.youtube.com/watch?v=AtbnRIzpwho">https://www.youtube.com/watch?v=AtbnRIzpwho</a></li>
 </ul>
-<figure class="book-figure"><img src="../assets/images/l029_image_1.png" alt="Slide 6：NVCC 宿主代码处理细节——.cu 经 C++ 预处理器生成 .cpp4.ii，再由 cudafe++ 生成 .cudafe1.cpp 并包含由设备端产物汇聚而来的 .cudafe1.stub.c 和 .fatbin.c，最终由 C++ 编译器编译为 .o/.obj" loading="lazy" /><figcaption>Slide 6：NVCC 宿主代码处理细节——.cu 经 C++ 预处理器生成 .cpp4.ii，再由 cudafe++ 生成 .cudafe1.cpp 并包含由设备端产物汇聚而来的 .cudafe1.stub.c 和 .fatbin.c，最终由 C++ 编译器编译为 .o/.obj</figcaption></figure>
-<h3 id="22-nvcc-内部结构gtc-官方架构图">2.2 NVCC 内部结构（GTC 官方架构图）</h3>
-<figure class="book-figure"><img src="../assets/images/l029_nvcc_structure.png" alt="Slide 7：GTC 官方 NVCC 结构图——输入 a.cu 经由 CUDA C++ Front End 分离出 Host C++ Code 与设备端 C code；设备端进入基于 LLVM 的高级优化器兼 PTX 生成器 CICC 输出 PTX Assembly，再经由 PTXAS 汇编为 GPU Machine Code，最终与 Host C++ Code 一同交由 Host Compiler 产出 CUDA Executable" loading="lazy" /><figcaption>Slide 7：GTC 官方 NVCC 结构图——输入 a.cu 经由 CUDA C++ Front End 分离出 Host C++ Code 与设备端 C code；设备端进入基于 LLVM 的高级优化器兼 PTX 生成器 CICC 输出 PTX Assembly，再经由 PTXAS 汇编为 GPU Machine Code，最终与 Host C++ Code 一同交由 Host Compiler 产出 CUDA Executable</figcaption></figure>
-<p>该架构图明确了 NVCC 的三个核心概念：</p>
+<p><strong>架构图分层解析</strong>：顶层统一的 <strong>Triton language</strong> 前端首先被降级为硬件无关的 <strong>Triton IR</strong>，随后依据目标硬件分叉为多条后端路径：</p>
 <ul>
-<li><strong>NVCC</strong>：CUDA 编译驱动器（CUDA compiler driver）。</li>
-<li><strong>CICC</strong>：基于 LLVM 的高级优化器与 PTX 代码生成器（LLVM-based high level optimizer and PTX generator）。</li>
-<li><strong>PTX</strong>：并行线程执行虚拟指令集（Parallel Thread Execution, Virtual Instruction Set），屏蔽不同世代物理 GPU 微架构差异。</li>
+<li><strong>NVIDIA GPU 主路径</strong>：<code>Triton IR</code> $\longrightarrow$ <code>Triton GPU IR</code> $\longrightarrow$ <code>LLVM</code> $\longrightarrow$ <code>PTX</code> $\longrightarrow$ <code>SASS</code>。</li>
+<li><strong>AMD GPU 路径</strong>（左侧虚线框内右支）：<code>Triton IR</code> $\longrightarrow$ <code>Triton GPU IR*</code> $\longrightarrow$ <code>LLVM</code> $\longrightarrow$ <code>AMD GPU isa</code>。</li>
+<li><strong>Intel GPU / x86 CPU 路径</strong>（左侧虚线框内左支）：<code>Triton IR</code> $\longrightarrow$ <code>Triton GPU IR*</code> $\longrightarrow$ <code>SPIRV</code> $\longrightarrow$ 分别对接 <code>X86</code> 与 <code>Intel GPU isa</code>。</li>
+<li><strong>通用加速器路径</strong>（右侧虚线框内，以虚线连接）：<code>Triton IR</code> $\longrightarrow$ <code>Linalg</code> $\longrightarrow$ <code>Accelerators</code>。</li>
 </ul>
-<h3 id="23-设备代码两阶段处理device-code-processing">2.3 设备代码两阶段处理（Device Code Processing）</h3>
-<figure class="book-figure"><img src="../assets/images/l029_image_2.png" alt="Slide 8：NVCC 设备代码处理细节——.cu 经 C++ 预处理器输出 .cpp1.ii，随后进入 cicc 生成 .ptx，再传入 ptxas 生成 .cubin；fatbinary 将 .ptx 与 .cubin 打包为 .fatbin.c，并通过 .cudafe1.stub.c 注入宿主端编译管线" loading="lazy" /><figcaption>Slide 8：NVCC 设备代码处理细节——.cu 经 C++ 预处理器输出 .cpp1.ii，随后进入 cicc 生成 .ptx，再传入 ptxas 生成 .cubin；fatbinary 将 .ptx 与 .cubin 打包为 .fatbin.c，并通过 .cudafe1.stub.c 注入宿主端编译管线</figcaption></figure>
-<p>NVCC 处理设备代码分为两个关键阶段：</p>
-<ol>
-<li><strong>第一阶段（前端预处理与 LLVM 优化）</strong>：通过 C++ 预处理器生成 <code>.cpp1.ii</code> 中间形式，送入 <code>cicc</code> 程序执行高级 IR 优化并生成 <strong>PTX</strong> 虚拟汇编。</li>
-<li><strong>第二阶段（目标微架构汇编）</strong>：将 PTX 传入汇编器 <code>ptxas</code>，针对具体 SM 计算能力（Compute Capability）完成物理寄存器分配、指令调度与编码，产出实际 GPU 硬件机器码 <strong>SASS</strong>（封装在 <code>.cubin</code> 中）。</li>
-<li><strong>在线对照工具</strong>：主讲人提供了 <a href="https://godbolt.org/z/GcYKT7cfo">Godbolt CUDA 编译示例</a> 用于直接观察源码到 PTX/SASS 的映射。</li>
-</ol>
-<p>在涉及跨 <code>.cu</code> 文件的分离编译（Separate Compilation）时，NVCC 还会进一步调用设备链接器 <code>nvlink</code> 完成设备侧符号链接，全貌如下图所示：</p>
-<figure class="book-figure"><img src="../assets/images/l029_cuda_compile.jpg" alt="补充架构图：包含多虚拟/物理架构重复编译以及 nvlink 设备端链接（a_dlink.cubin / a_dlink.fatbin.c / a_dlink.reg.c / link.stub）的完整 NVCC 编译与链接管线" loading="lazy" /><figcaption>补充架构图：包含多虚拟/物理架构重复编译以及 nvlink 设备端链接（a_dlink.cubin / a_dlink.fatbin.c / a_dlink.reg.c / link.stub）的完整 NVCC 编译与链接管线</figcaption></figure>
-<hr>
-<h2 id="三triton-编译架构总览slides-910">三、Triton 编译架构总览（Slides 9–10）</h2>
-<p>与 NVCC 从 C++ 前端进入 <code>cicc</code> 不同，Triton 直接从 Python DSL 出发，构建了面向张量分块（Block-level）的多级编译管线。</p>
-<figure class="book-figure"><img src="../assets/images/l029_triton-python-to-ptx.png" alt="Slide 9：Triton 从 Python DSL 到 PTX 的多阶段降级示例——Python @jit 函数经 AST Visitor 生成 Triton-IR，再由 Triton Compiler 降至 LLVM-IR，最终通过 libLLVM 生成目标 PTX 代码" loading="lazy" /><figcaption>Slide 9：Triton 从 Python DSL 到 PTX 的多阶段降级示例——Python @jit 函数经 AST Visitor 生成 Triton-IR，再由 Triton Compiler 降至 LLVM-IR，最终通过 libLLVM 生成目标 PTX 代码</figcaption></figure>
-<h3 id="31-triton-编译核心特征">3.1 Triton 编译核心特征</h3>
+<figure class="book-figure"><img src="../assets/images/l029_triton-compiler-pytorch-conf.png" alt="Slide 10 高清原图：PyTorch Conference 展示的 Triton 编译器多后端架构图" loading="lazy" /><figcaption>Slide 10 高清原图：PyTorch Conference 展示的 Triton 编译器多后端架构图</figcaption></figure>
+<p>从 MLIR 方言拓扑视角看，顶层 <code>Triton</code> 方言可以灵活对接四类低层方言，实现一套内核代码面向异构硬件的统一编译扩展：</p>
 <ul>
-<li>Triton 编译器接收 Python DSL 编写的核函数，经过多级 IR 转换与优化，最终编译生成 <strong>CUBIN / fatbinary</strong>。</li>
-<li>生成的可执行 CUBIN 会被 <strong>内联加载（loaded inline）</strong> 到运行时的 CUDA 核函数上下文中。</li>
-<li><strong>CUBIN 的二进制本质</strong>：CUBIN 是一个标准的 <a href="https://docs.nvidia.com/cuda/cuda-binary-utilities/index.html#what-is-a-cuda-binary">ELF 格式文件</a>（Executable and Linkable Format），内部包含可供 GPU 直接执行的 CUDA SASS 机器码、常量段、共享内存描述、符号表及调试信息。</li>
+<li><code>TritonGPU</code> $\longrightarrow$ <code>LLVM</code> $\longrightarrow$ <code>SYCL</code>（Intel）/ <code>PTX</code>（NVIDIA）/ <code>HSA</code>（AMD）</li>
+<li><code>Vector</code> $\longrightarrow$ <code>CPUs</code></li>
+<li><code>LinAlg</code> $\longrightarrow$ <code>CPUs</code> 与 <code>Accelerators</code></li>
+<li><code>?</code>（自定义专用方言）$\longrightarrow$ <code>Accelerators</code></li>
 </ul>
-<h3 id="32-多硬件后端架构pytorch-conference-架构图">3.2 多硬件后端架构（PyTorch Conference 架构图）</h3>
-<figure class="book-figure"><img src="../assets/images/l029_triton-compiler-pytorch-conf.png" alt="Slide 10：PyTorch Conference 展示的 Triton 编译器多后端架构（来源：youtube.com/watch?v=AtbnRIzpwho）——Triton Language 经 Triton IR 向下分叉：NVIDIA 路径为 Triton GPU IR → LLVM → PTX → SASS；AMD 路径为 Triton GPU IR* → LLVM → AMD GPU ISA；Intel/CPU 路径为 Triton GPU IR* → SPIRV → Intel GPU ISA / X86；通用加速器路径经 Linalg 降级至 Accelerators" loading="lazy" /><figcaption>Slide 10：PyTorch Conference 展示的 Triton 编译器多后端架构（来源：youtube.com/watch?v=AtbnRIzpwho）——Triton Language 经 Triton IR 向下分叉：NVIDIA 路径为 Triton GPU IR → LLVM → PTX → SASS；AMD 路径为 Triton GPU IR* → LLVM → AMD GPU ISA；Intel/CPU 路径为 Triton GPU IR* → SPIRV → Intel GPU ISA / X86；通用加速器路径经 Linalg 降级至 Accelerators</figcaption></figure>
-<p>依托 MLIR 的多方言分层抽象，Triton 前端生成的硬件无关 <strong>Triton IR</strong> 可对接多类异构计算后端：</p>
-<figure class="book-figure"><img src="../assets/images/l029_backends.png" alt="Triton 多方言后端拓扑图：顶层 Triton IR 可分别降级至 TritonGPU（经 LLVM 生成面向 Intel 的 SYCL、面向 NVIDIA 的 PTX、面向 AMD 的 HSA）、Vector（面向 CPU）、LinAlg（面向 CPU 与专用加速器）以及其他定制加速器方言" loading="lazy" /><figcaption>Triton 多方言后端拓扑图：顶层 Triton IR 可分别降级至 TritonGPU（经 LLVM 生成面向 Intel 的 SYCL、面向 NVIDIA 的 PTX、面向 AMD 的 HSA）、Vector（面向 CPU）、LinAlg（面向 CPU 与专用加速器）以及其他定制加速器方言</figcaption></figure>
+<figure class="book-figure"><img src="../assets/images/l029_backends.png" alt="补充架构图：Triton 多方言异构后端拓扑图" loading="lazy" /><figcaption>补充架构图：Triton 多方言异构后端拓扑图</figcaption></figure>
 <hr>
-<h2 id="四核心示例addkernel-与-aot-jit-编译产物slides-1115">四、核心示例：<code>add_kernel</code> 与 AOT / JIT 编译产物（Slides 11–15）</h2>
-<h3 id="41-向量加法核函数定义与离线aot编译命令">4.1 向量加法核函数定义与离线（AOT）编译命令</h3>
-<p>讲座采用经典的向量加法内核 <code>add_kernel</code> 演示如何显式触发编译并导出全部中间产物：</p>
+<h2 id="四实战案例addkernel-的-aot-与-jit-编译slides-1115">四、实战案例：<code>add_kernel</code> 的 AOT 与 JIT 编译（Slides 11–15）</h2>
+<h3 id="slide-11-示例内核-addkernel-与离线编译命令">Slide 11 · 示例内核 <code>add_kernel</code> 与离线编译命令</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-11.jpg" alt="Slide 11：Example: add_kernel 内核源码与 AOT 编译命令" loading="lazy" /><figcaption>Slide 11：Example: add_kernel 内核源码与 AOT 编译命令</figcaption></figure>
+<p><strong>示例：<code>add_kernel</code>（Example: add_kernel）</strong></p>
+<p>内核代码采用经典的 1D 向量加法，使用 <code>@triton.jit</code> 装饰，以 <code>tl.constexpr</code> 声明编译期分块大小 <code>BLOCK_SIZE</code>：</p>
 <pre><code class="hljs language-python"><span class="hljs-meta">@triton.jit</span>
 <span class="hljs-keyword">def</span> <span class="hljs-title function_">add_kernel</span>(<span class="hljs-params">x_ptr,
                y_ptr,
@@ -198,7 +252,7 @@
     output = x + y
     tl.store(output_ptr + offsets, output, mask=mask)
 </code></pre>
-<p>从源码克隆并安装 Triton 后，可使用自带的 AOT 编译脚本 <code>triton/tools/compile.py</code> 将核函数编译为独立的 C/H 启动文件，并同时将各阶段 IR 写入 <code>TRITON_CACHE_DIR=~/.triton/cache</code>：</p>
+<p>从源码克隆并安装 Triton 后，调用内置的离线（AOT）编译脚本 <code>triton/tools/compile.py</code> 显式编译该内核，同时将各阶段中间产物转储至缓存目录 <code>TRITON_CACHE_DIR=~/.triton/cache</code>：</p>
 <pre><code class="hljs language-shell"><span class="hljs-meta prompt_">$ </span><span class="language-bash"><span class="hljs-comment"># clone triton repo and install from source</span></span>
 <span class="hljs-meta prompt_">$ </span><span class="language-bash"><span class="hljs-comment"># Dumps generated code to TRITON_CACHE_DIR=~/.triton/cache</span></span>
 <span class="hljs-meta prompt_">$ </span><span class="language-bash">python3 ../../triton/python/triton/tools/compile.py \
@@ -207,9 +261,16 @@
   --grid=1024,1024,1024 \
   vector_add.py</span>
 </code></pre>
-<p>其中 <code>--signature &quot;*fp32,*fp32,*fp32,i32,64&quot;</code> 指定了 5 个参数的编译期签名：三个指向 <code>fp32</code> 的设备指针、一个 <code>i32</code> 标量 <code>n_elements</code>，以及编译期常量 <code>BLOCK_SIZE = 64</code>。</p>
-<h3 id="42-磁盘输出产物与缓存目录结构">4.2 磁盘输出产物与缓存目录结构</h3>
-<p>执行上述 AOT 命令后，当前目录会生成包含内嵌 CUBIN 字节数组与 CUDA Driver API 启动逻辑的 <code>.c</code> / <code>.h</code> 文件；同时在 <code>~/.triton/cache/&lt;hash&gt;/</code> 目录下保留完整的 5 阶段编译产物与元数据 JSON：</p>
+<p>命令参数说明：</p>
+<ul>
+<li><code>--kernel-name add_kernel</code>：指定待编译的内核函数名。</li>
+<li><code>--signature &quot;*fp32,*fp32,*fp32,i32,64&quot;</code>：依次绑定 5 个实参的编译期类型与常量值——三个 <code>fp32</code> 设备指针、一个 <code>i32</code> 标量 <code>n_elements</code> 以及编译期常量 <code>BLOCK_SIZE = 64</code>。</li>
+<li><code>--grid=1024,1024,1024</code>：固定启动网格维度 $(1024, 1024, 1024)$。</li>
+</ul>
+<h3 id="slide-12-aot-输出文件与磁盘缓存目录">Slide 12 · AOT 输出文件与磁盘缓存目录</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-12.jpg" alt="Slide 12：Example : add_kernel 磁盘输出文件与缓存目录列表" loading="lazy" /><figcaption>Slide 12：Example : add_kernel 磁盘输出文件与缓存目录列表</figcaption></figure>
+<p><strong>示例：<code>add_kernel</code> 产物目录（Example : add_kernel）</strong></p>
+<p>执行离线编译命令后，工作目录与 <code>~/.triton/cache/</code> 哈希子目录的文件清单如下：</p>
 <pre><code class="hljs language-shell"><span class="hljs-meta prompt_">$ </span><span class="language-bash">ll | grep add_kernel</span>
 -rw-rw-r--  1 ksharma ksharma  36K Aug  1 22:55 add_kernel.9969bdda_0123.c
 -rw-rw-r--  1 ksharma ksharma  501 Aug  1 22:55 add_kernel.9969bdda_0123.h
@@ -224,21 +285,40 @@ total 36K
 -rw-rw-r-- 1 ksharma ksharma 3.1K Sep 11 07:27 add_kernel.ttir
 -rw-rw-r-- 1 ksharma ksharma  679 Sep 11 07:27 __grp__add_kernel.json
 </code></pre>
-<p>主讲人同时在 GitHub Gist 中公开了全部产物样例：</p>
 <ul>
-<li>AOT C/H 启动器：<a href="https://gist.github.com/kapilsh/23599d68a4e3e8af7ae46ccc670ed444">add_kernel.9969bdda_0123.c</a>、<a href="https://gist.github.com/kapilsh/16d1218c0629242bb7e9b613609129dd">add_kernel.9969bdda_0123.h</a>（详见本文第八节完整源码解析）</li>
-<li>全链路 IR 产物：<a href="https://gist.github.com/kapilsh/e8f09e8ed4f2f3bcfe13dd4bd099e270#file-add_kernel-ttir">Triton IR (.ttir)</a> · <a href="https://gist.github.com/kapilsh/e8f09e8ed4f2f3bcfe13dd4bd099e270#file-add_kernel-ttgir">Triton GPU IR (.ttgir)</a> · <a href="https://gist.github.com/kapilsh/e8f09e8ed4f2f3bcfe13dd4bd099e270#file-add_kernel-llir">LLVM IR (.llir)</a> · <a href="https://gist.github.com/kapilsh/e8f09e8ed4f2f3bcfe13dd4bd099e270#file-add_kernel-ptx">PTX (.ptx)</a> · <a href="https://gist.github.com/kapilsh/e8f09e8ed4f2f3bcfe13dd4bd099e270#file-add_kernel-cubin">CUBIN (.cubin)</a></li>
-</ul>
-<h3 id="43-cubin-二进制分析工具链">4.3 CUBIN 二进制分析工具链</h3>
-<p>由于 <code>.cubin</code> 本质为 ELF 文件，开发者可以使用标准 Linux 与 NVIDIA 二进制工具对其进行深度检查：</p>
+<li>该命令会在当前目录转储一对 <code>.c</code> 与 <code>.h</code> 文件，包含完整的 CUDA 核函数加载与启动代码。</li>
+<li>讲者公开的生成文件 Gist：
 <ul>
-<li><strong>查看 ELF 节表、符号与段信息</strong>：<code>readelf -a add_kernel.cubin</code></li>
-<li><strong>反汇编 SASS 并导出内嵌 PTX</strong>：<code>cuobjdump add_kernel.cubin -sass -ptx</code>（参见 <a href="https://docs.nvidia.com/cuda/cuda-binary-utilities/index.html#command-line-options">cuobjdump 官方文档</a>）</li>
-<li><strong>带源码行号信息的深度 SASS 反汇编</strong>：<code>nvdisasm -gi add_kernel.cubin</code>（参见 <a href="https://docs.nvidia.com/cuda/cuda-binary-utilities/index.html#nvdisasm">nvdisasm 官方文档</a>）</li>
-<li>关于 Python 绑定的更多底层实现细节，可参考讲者博客 <a href="https://www.kapilsharma.dev/posts/deep-dive-into-triton-internals-2/">Part 2</a>。</li>
+<li><a href="https://gist.github.com/kapilsh/23599d68a4e3e8af7ae46ccc670ed444">add_kernel.9969bdda_0123.c</a></li>
+<li><a href="https://gist.github.com/kapilsh/16d1218c0629242bb7e9b613609129dd">add_kernel.9969bdda_0123.h</a></li>
 </ul>
-<h3 id="44-jit-编译内核与运行时加载机制">4.4 JIT 编译内核与运行时加载机制</h3>
-<p>在日常 Python JIT 调用场景中，开发者无需手动翻找磁盘缓存目录，直接从核函数调用返回的 <code>CompiledKernel</code> 对象的 <code>.asm</code> 字典即可提取所有阶段产物：</p>
+</li>
+<li>缓存目录下则保存了从高层 IR 到硬件二进制的全套产物（<code>.ttir</code>、<code>.ttgir</code>、<code>.llir</code>、<code>.ptx</code>、<code>.cubin</code>）以及编译元数据 JSON 文件。</li>
+</ul>
+<h3 id="slide-13-编译产物与-cubin-二进制分析工具">Slide 13 · 编译产物与 CUBIN 二进制分析工具</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-13.jpg" alt="Slide 13：Example: add_kernel (Artifacts) 产物清单与分析工具" loading="lazy" /><figcaption>Slide 13：Example: add_kernel (Artifacts) 产物清单与分析工具</figcaption></figure>
+<p><strong>示例：<code>add_kernel</code> 编译产物（Example: add_kernel (Artifacts)）</strong></p>
+<p>全链路 5 级编译产物（均附原始 Gist 链接）：</p>
+<ul>
+<li><a href="https://gist.github.com/kapilsh/e8f09e8ed4f2f3bcfe13dd4bd099e270#file-add_kernel-ttir">Triton IR</a>（<code>.ttir</code>）</li>
+<li><a href="https://gist.github.com/kapilsh/e8f09e8ed4f2f3bcfe13dd4bd099e270#file-add_kernel-ttgir">Triton GPU IR</a>（<code>.ttgir</code>）</li>
+<li><a href="https://gist.github.com/kapilsh/e8f09e8ed4f2f3bcfe13dd4bd099e270#file-add_kernel-llir">LLVM IR</a>（<code>.llir</code>）</li>
+<li><a href="https://gist.github.com/kapilsh/e8f09e8ed4f2f3bcfe13dd4bd099e270#file-add_kernel-ptx">PTX</a>（<code>.ptx</code>）</li>
+<li><a href="https://gist.github.com/kapilsh/e8f09e8ed4f2f3bcfe13dd4bd099e270#file-add_kernel-cubin">CUBIN</a>（<code>.cubin</code>）</li>
+</ul>
+<p>常用二进制检视与反汇编工具（Some tools）：</p>
+<ul>
+<li>由于文件采用 ELF 格式，可直接用 <code>readelf -a add_kernel.cubin</code> 检查 ELF 头、节表与符号信息。</li>
+<li><code>cuobjdump add_kernel.cubin -sass -ptx</code>（参考 <a href="https://docs.nvidia.com/cuda/cuda-binary-utilities/index.html#command-line-options">cuobjdump 官方文档</a>）：同时导出 SASS 反汇编与内嵌 PTX。</li>
+<li><code>nvdisasm -gi add_kernel.cubin</code>（参考 <a href="https://docs.nvidia.com/cuda/cuda-binary-utilities/index.html#nvdisasm">nvdisasm 官方文档</a>）：执行带调试行号映射的深度 SASS 反汇编。</li>
+<li>关于 Python 绑定的更多实现细节，可参阅讲者系列博客的 <a href="https://www.kapilsharma.dev/posts/deep-dive-into-triton-internals-2/">Part 2</a>。</li>
+</ul>
+<h3 id="slide-14-jit-编译产物内存提取">Slide 14 · JIT 编译产物内存提取</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-14.jpg" alt="Slide 14：Example: add_kernel (JIT Compiled) 直接提取编译产物" loading="lazy" /><figcaption>Slide 14：Example: add_kernel (JIT Compiled) 直接提取编译产物</figcaption></figure>
+<p><strong>示例：<code>add_kernel</code> 即时编译（Example: add_kernel (JIT Compiled)）</strong></p>
+<ul>
+<li>转储到磁盘缓存目录的所有中间产物，也可以在 Python 运行时直接从内核调用返回的 <code>CompiledKernel</code> 对象中读取：</li>
+</ul>
 <pre><code class="hljs language-python">size = <span class="hljs-number">1024</span>
 x = torch.rand(size, device=<span class="hljs-string">&#x27;cuda&#x27;</span>)
 y = torch.rand(size, device=<span class="hljs-string">&#x27;cuda&#x27;</span>)
@@ -251,43 +331,64 @@ compiled_kernel = add_kernel[grid](x, y, output, size, BLOCK_SIZE=<span class="h
 <span class="hljs-built_in">print</span>(compiled_kernel.asm.keys())
 <span class="hljs-comment"># dict_keys([&#x27;llir&#x27;, &#x27;ttgir&#x27;, &#x27;ttir&#x27;, &#x27;ptx&#x27;, &#x27;cubin&#x27;])</span>
 </code></pre>
-<p>JIT 编译与启动的内在运行链路如下：</p>
-<ol>
-<li><strong>多层代码生成流水线</strong>：</li>
-</ol>
-<p>\[\text{Python DSL} \longrightarrow \text{IR (TTIR / TTGIR / LLIR)} \longrightarrow \text{PTX} \longrightarrow \text{CUBIN / fatbinary} \longrightarrow \texttt{launcher.so}\]</p>
-<ol start="2">
-<li><strong>磁盘缓存管理</strong>：通过 <a href="https://github.com/triton-lang/triton/blob/4348109b0a8e1aac748aa9b1bbbcd858e9488940/python/triton/runtime/cache.py#L50-L71">Cache Manager</a> 按内核哈希将编译结果持久化到 <code>TRITON_CACHE_DIR</code>，运行时以 fatbinary（cubin）形式内联加载。</li>
-<li><strong>硬件驱动封装</strong>：每种目标硬件均配有对应后端驱动，以原生 C 扩展模块的形式向 Python 暴露接口；NVIDIA 后端通过 CUDA Driver API 将 cubin 载入设备上下文（见 <a href="https://github.com/triton-lang/triton/blob/main/third_party/nvidia/backend/driver.c#L389-L406"><code>third_party/nvidia/backend/driver.c</code></a>）。</li>
-<li><strong>动态编译并导出的共享库</strong>：
+<h3 id="slide-15-jit-内核运行时加载与共享库构建">Slide 15 · JIT 内核运行时加载与共享库构建</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-15.jpg" alt="Slide 15：JIT Compiled Kernel 多层代码生成与运行时加载架构" loading="lazy" /><figcaption>Slide 15：JIT Compiled Kernel 多层代码生成与运行时加载架构</figcaption></figure>
+<p><strong>JIT 编译内核（JIT Compiled Kernel）</strong></p>
 <ul>
-<li><a href="https://github.com/triton-lang/triton/blob/main/third_party/nvidia/backend/driver.py#L72-L86"><code>cuda_utils.so</code></a>：封装设备查询、模块加载等底层 CUDA Driver 工具函数。</li>
-<li><a href="https://github.com/triton-lang/triton/blob/main/third_party/nvidia/backend/driver.py#L413-L426"><code>__triton_launcher.so</code></a>：针对特定内核签名动态生成并编译的 C 扩展启动器，避免 Python 层逐参数打包开销。</li>
+<li><strong>多层代码生成流水线</strong>（Several layers of code generation）：</li>
+</ul>
+<p>\[\text{Python DSL} \longrightarrow \text{IR} \longrightarrow \text{PTX} \longrightarrow \text{CUBIN / fatbinary} \longrightarrow \texttt{launcher.so}\]</p>
+<ul>
+<li><strong>磁盘缓存与内联加载</strong>：通过 <a href="https://github.com/triton-lang/triton/blob/4348109b0a8e1aac748aa9b1bbbcd858e9488940/python/triton/runtime/cache.py#L50-L71">cache manager</a> 将编译产物持久化到磁盘目录 <code>TRITON_CACHE_DIR</code>，运行时以 fatbinary（cubin）形式内联加载。</li>
+<li><strong>硬件后端驱动封装</strong>：各类目标硬件均配有独立驱动层，将底层原生代码封装为 Python 扩展模块供运行时调用。</li>
+<li><strong>CUDA 驱动加载</strong>：后端驱动负责将 cubin 载入 CUDA Driver 上下文，详见 <a href="https://github.com/triton-lang/triton/blob/main/third_party/nvidia/backend/driver.c#L389-L406">Reference Code</a>。</li>
+<li><strong>导出的动态共享库</strong>：<a href="https://github.com/triton-lang/triton/blob/main/third_party/nvidia/backend/driver.py#L72-L86">cuda_utils.so</a>（封装设备查询、模块加载等通用 CUDA Driver 工具函数）与 <a href="https://github.com/triton-lang/triton/blob/main/third_party/nvidia/backend/driver.py#L413-L426">__triton_launcher.so</a>（针对具体内核签名动态生成的低开销 C 扩展启动器）。</li>
+<li><strong>关键构建代码指针</strong>（Code pointers）：
+<ul>
+<li><a href="https://github.com/triton-lang/triton/blob/main/third_party/nvidia/backend/driver.py#L48-L64">compile_module_from_src</a></li>
+<li><a href="https://github.com/triton-lang/triton/blob/main/python/triton/runtime/build.py#L21-L80">triton.runtime.build</a></li>
 </ul>
 </li>
-<li><strong>关键构建源码指针</strong>：
-<ul>
-<li><a href="https://github.com/triton-lang/triton/blob/main/third_party/nvidia/backend/driver.py#L48-L64"><code>compile_module_from_src</code></a></li>
-<li><a href="https://github.com/triton-lang/triton/blob/main/python/triton/runtime/build.py#L21-L80"><code>triton.runtime.build</code></a></li>
 </ul>
-</li>
-</ol>
 <hr>
 <h2 id="五triton-与-mlir-基础设施及-pass-体系slides-1623">五、Triton 与 MLIR 基础设施及 Pass 体系（Slides 16–23）</h2>
-<figure class="book-figure"><img src="../assets/images/l029_94y3lu.jpg" alt="Slide 16：过渡页配图 &quot;ONE DOES NOT SIMPLY HAND WRITE IR&quot;——引出为何现代编译器必须依托 MLIR 与自动化 Pass 基础设施构建 IR 变换" loading="lazy" /><figcaption>Slide 16：过渡页配图 &quot;ONE DOES NOT SIMPLY HAND WRITE IR&quot;——引出为何现代编译器必须依托 MLIR 与自动化 Pass 基础设施构建 IR 变换</figcaption></figure>
-<h3 id="51-为什么-triton-深度拥抱-mlir">5.1 为什么 Triton 深度拥抱 MLIR</h3>
+<h3 id="slide-16-过渡页为何不能手写-ir">Slide 16 · 过渡页：为何不能手写 IR</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-16.jpg" alt="Slide 16：过渡页配图 ONE DOES NOT SIMPLY HAND WRITE IR" loading="lazy" /><figcaption>Slide 16：过渡页配图 ONE DOES NOT SIMPLY HAND WRITE IR</figcaption></figure>
+<p><strong>过渡页：ONE DOES NOT SIMPLY HAND WRITE IR</strong></p>
+<p>本页以经典梗图（“没有人能随随便便手写 IR”）作为章节转场，自然引出下一节的核心议题：直接手工维护复杂的张量与 GPU 中间表示几乎不可行，现代编译器必须依托 <strong>MLIR</strong> 这类标准化多级 IR 基础设施、方言机制与自动化 Pass 管线来完成系统性的 IR 构造与优化。原图如下：</p>
+<figure class="book-figure"><img src="../assets/images/l029_94y3lu.jpg" alt="Slide 16 原图配图：ONE DOES NOT SIMPLY HAND WRITE IR" loading="lazy" /><figcaption>Slide 16 原图配图：ONE DOES NOT SIMPLY HAND WRITE IR</figcaption></figure>
+<h3 id="slide-17-triton-深度拥抱-mlir">Slide 17 · Triton 深度拥抱 MLIR</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-17.jpg" alt="Slide 17：Triton 与 MLIR 的结合背景与核心概念" loading="lazy" /><figcaption>Slide 17：Triton 与 MLIR 的结合背景与核心概念</figcaption></figure>
+<p><strong>Triton $\heartsuit$ MLIR</strong></p>
 <ul>
-<li><strong>2022 年架构重构</strong>：Triton 在 <a href="https://github.com/triton-lang/triton/pull/1004">PR #1004</a> 中彻底从零重写了编译器后端，全面迁移至 <strong>MLIR（Multi-Level Intermediate Representation）</strong>。</li>
-<li><strong>MLIR 的定位</strong>：MLIR 是 LLVM 生态下的现代优化编译器基础设施，既包含可扩展的 <a href="https://mlir.llvm.org/docs/Passes/">IR 规范</a>，也提供了一整套用于模式匹配与图变换的工具库。</li>
-<li><strong>方言（Dialects）机制</strong>：方言是扩展和融入 MLIR 生态的核心手段，允许编译器在 MLIR 框架之上定义特定领域的自定义 DSL/IR（如 Triton 的 <code>tt</code> 方言与 <code>ttg</code> 方言）。</li>
-<li><strong>行业先驱与学习资料</strong>：TensorFlow 是首个大规模采用 MLIR 的主流机器学习框架（推荐参考视频：<a href="https://www.youtube.com/watch?v=R5LLIj8EMxw">MLIR applied to ML Frameworks</a>）。</li>
-<li><strong>TableGen 声明式代码生成</strong>：Triton 的全部 MLIR 方言、算子与 Pass 均借助 LLVM TableGen 生成繁琐的 C++ 样板代码（推荐阅读：<a href="https://www.jeremykun.com/2023/08/10/mlir-using-tablegen-for-passes/">MLIR — Using TableGen for Passes</a>）。</li>
-<li><strong>调试利器 <code>MLIR_ENABLE_DUMP=1</code></strong>：设置环境变量后，Triton 会在每一个 MLIR Pass 执行完毕后将当前完整的 IR 转储到标准错误输出，便于逐 Pass 追踪优化效果：</li>
+<li><strong>2022 年架构重写</strong>：Triton 于 2022 年完成了 <a href="https://github.com/triton-lang/triton/pull/1004">从零彻底重写编译器后端</a> 的迁移工作，全面转向 MLIR。</li>
+<li><strong>MLIR 定位</strong>：MLIR 是面向现代优化编译器的灵活基础设施，属于 LLVM 生态系统的重要组成部分。</li>
+<li><strong>核心构成</strong>：包含标准化的 <a href="https://mlir.llvm.org/docs/Passes/">中间表示规范</a>（Intermediate Representation specifications）以及一整套用于 IR 变换和优化的工具库。</li>
+<li><strong>方言机制（Dialects）</strong>：通过方言在 MLIR 框架之上构建特定领域的自定义 DSL / IR。
+<ul>
+<li>方言是接入并扩展 MLIR 生态的标准机制。</li>
 </ul>
-<pre><code class="hljs language-shell">MLIR_ENABLE_DUMP=1 python vector_add.py
-</code></pre>
-<h3 id="52-mlir-工作机制最小示例cse-与-dce">5.2 MLIR 工作机制最小示例（CSE 与 DCE）</h3>
-<p>在 C++ 中构建并运行一个 MLIR Pass 管线只需创建 <code>ModuleOp</code> 和 <code>PassManager</code>，向管线中按序注册 Pass 并调用 <code>pm.run(module)</code>：</p>
+</li>
+<li><strong>工业界先行实践</strong>：TensorFlow 是首个大规模采用 MLIR 的主流机器学习框架。
+<ul>
+<li>推荐学习资料：<a href="https://www.youtube.com/watch?v=R5LLIj8EMxw">MLIR 应用于机器学习框架（视频）</a>——虽然以 TensorFlow 为背景，但底层理念对理解 Triton 依然极具参考价值。</li>
+</ul>
+</li>
+<li><strong>TableGen 声明式代码生成</strong>：Triton 的全部 MLIR 方言均使用 <code>table-gen</code>（专门用于生成 MLIR 繁琐样板代码的 DSL 与代码生成工具）。
+<ul>
+<li>推荐学习资料：<a href="https://www.jeremykun.com/2023/08/10/mlir-using-tablegen-for-passes/">TableGen 指南</a>。</li>
+</ul>
+</li>
+<li><strong>逐 Pass 转储 IR 调试开关</strong>：使用环境变量 <code>MLIR_ENABLE_DUMP=1</code> 即可在 Triton 执行完每一个 Pass 后打印当前的完整 IR：
+<ul>
+<li>示例命令：<code>MLIR_ENABLE_DUMP=1 python vector_add.py</code></li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-18-mlir-最小示例构建-passmanager">Slide 18 · MLIR 最小示例：构建 PassManager</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-18.jpg" alt="Slide 18：MLIR Hello World Example 代码示例" loading="lazy" /><figcaption>Slide 18：MLIR Hello World Example 代码示例</figcaption></figure>
+<p><strong>MLIR Hello World 示例（MLIR Hello World Example）</strong></p>
+<p>在 C++ 中创建 MLIR 模块、组装 Pass 管线并运行优化的最小骨架代码如下：</p>
 <pre><code class="hljs language-cpp">mlir::ModuleOp <span class="hljs-keyword">module</span> = mlir::ModuleOp::<span class="hljs-built_in">create</span>(mlir::UnknownLoc::<span class="hljs-built_in">get</span>());
 <span class="hljs-function">mlir::PassManager <span class="hljs-title">pm</span><span class="hljs-params">(<span class="hljs-keyword">module</span>)</span></span>;
 
@@ -297,23 +398,37 @@ pm.<span class="hljs-built_in">addPass</span>(mlir::<span class="hljs-built_in">
 
 pm.<span class="hljs-built_in">run</span>(<span class="hljs-keyword">module</span>);
 </code></pre>
-<p>以等价的 Python 逻辑为例，<strong>公共子表达式消除（CSE）</strong> 与 <strong>死代码消除（DCE）</strong> 会执行如下变换：</p>
-<pre><code class="hljs language-python"><span class="hljs-comment"># 优化前</span>
-<span class="hljs-keyword">def</span> <span class="hljs-title function_">foo</span>(<span class="hljs-params">b, c</span>):
+<p>该示例先构造一个空模块 <code>ModuleOp</code> 并绑定 <code>PassManager</code>，随后向管线依次注册 <strong>公共子表达式消除</strong>（<code>createCSEPass</code>）与 <strong>死代码消除</strong>（<code>createDeadCodeEliminationPass</code>），最后调用 <code>pm.run(module)</code> 触发整个优化管线的执行。</p>
+<h3 id="slide-19-mlir-优化示例cse-与-dce">Slide 19 · MLIR 优化示例：CSE 与 DCE</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-19.jpg" alt="Slide 19：MLIR Example 演示 CSE 与 DCE 优化前后对照" loading="lazy" /><figcaption>Slide 19：MLIR Example 演示 CSE 与 DCE 优化前后对照</figcaption></figure>
+<p><strong>MLIR 优化示例（MLIR Example）</strong></p>
+<p>用等价的 Python 代码直观演示 Slide 18 中注册的 CSE 与 DCE 两个 Pass 的变换效果。</p>
+<p>优化前：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">foo</span>(<span class="hljs-params">b, c</span>):
   a = b + c
-  d = b + c <span class="hljs-comment"># 冗余计算 -&gt; 经 CSE 替换为 a</span>
-  e = <span class="hljs-number">2</span> * a <span class="hljs-comment"># 结果未被使用 -&gt; 经 DCE 消除</span>
+  d = b + c <span class="hljs-comment"># replace with a (CSE)</span>
+  e = <span class="hljs-number">2</span> * a <span class="hljs-comment"># noop (Dead code elimination)</span>
   <span class="hljs-keyword">return</span> d
 </code></pre>
-<p>经优化后简化为：</p>
-<pre><code class="hljs language-python"><span class="hljs-comment"># 优化后</span>
-<span class="hljs-keyword">def</span> <span class="hljs-title function_">foo</span>(<span class="hljs-params">b, c</span>):
+<p>经编译器工具链（图中以工具图标示意）执行优化后：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">foo</span>(<span class="hljs-params">b, c</span>):
   a = b + c
   d = a
   <span class="hljs-keyword">return</span> d
 </code></pre>
-<h3 id="53-mlir-通用优化common-passes">5.3 MLIR 通用优化（Common Passes）</h3>
-<p>Triton 直接复用了 MLIR 内置的多项经典编译器优化 Pass（参见 <a href="https://mlir.llvm.org/doxygen/namespacemlir.html">MLIR Common Passes Doxygen</a>），并通过 pybind11 暴露给 Python 侧的编译管线编排代码：</p>
+<ul>
+<li><strong>公共子表达式消除（CSE）</strong>：识别出 <code>d = b + c</code> 与此前已计算的 <code>a = b + c</code> 完全等价，直接将 <code>d</code> 替换为复用 <code>a</code>。</li>
+<li><strong>死代码消除（DCE）</strong>：识别出局部变量 <code>e = 2 * a</code> 的结果从未被后续语句或返回值使用，将其作为无效计算彻底删除。</li>
+</ul>
+<h3 id="slide-20-mlir-通用优化-passcommon-passes">Slide 20 · MLIR 通用优化 Pass（Common Passes）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-20.jpg" alt="Slide 20：Common Passes 说明与 pybind11 注册源码" loading="lazy" /><figcaption>Slide 20：Common Passes 说明与 pybind11 注册源码</figcaption></figure>
+<p><strong>通用 Pass（Common Passes）</strong></p>
+<ul>
+<li>MLIR 内置了多项通用编译器优化 Pass，Triton 直接对其加以复用。</li>
+<li>涵盖诸如公共子表达式消除（CSE）、死代码消除（DCE）等经典优化。</li>
+<li>参考文档：<a href="https://mlir.llvm.org/doxygen/namespacemlir.html">MLIR Common Passes</a>。</li>
+</ul>
+<p>Triton 通过 <code>init_triton_passes_common</code> 将这些内置 MLIR Pass 封装为 Python 可调用接口：</p>
 <pre><code class="hljs language-cpp"><span class="hljs-function"><span class="hljs-type">void</span> <span class="hljs-title">init_triton_passes_common</span><span class="hljs-params">(py::<span class="hljs-keyword">module</span> &amp;&amp;m)</span> </span>{
   <span class="hljs-keyword">using</span> <span class="hljs-keyword">namespace</span> mlir;
   <span class="hljs-built_in">ADD_PASS_WRAPPER_0</span>(<span class="hljs-string">&quot;add_sccp&quot;</span>, createSCCPPass);
@@ -324,27 +439,32 @@ pm.<span class="hljs-built_in">run</span>(<span class="hljs-keyword">module</spa
   <span class="hljs-built_in">ADD_PASS_WRAPPER_0</span>(<span class="hljs-string">&quot;add_licm&quot;</span>, createLoopInvariantCodeMotionPass);
 }
 </code></pre>
-<p>这些 Pass 涵盖稀疏条件常量传播（SCCP）、符号级死代码消除（SymbolDCE）、函数内联（Inliner）、规范化（Canonicalizer）、公共子表达式消除（CSE）以及循环不变量外提（LICM）。</p>
-<h3 id="54-triton-方言专属优化triton-passes-ttir-层">5.4 Triton 方言专属优化（Triton Passes / TTIR 层）</h3>
-<p>在硬件无关的 TTIR（Triton Dialect）阶段，编译器会运行一系列面向张量块语义的专属 Pass（参考 TableGen 定义：<a href="https://github.com/triton-lang/triton/blob/576426bccfb9a2c90f2abaa405995738d4a79403/include/triton/Dialect/Triton/Transforms/Passes.td#L27">Triton Passes.td</a>）：</p>
+<p>六个注册接口分别对应：稀疏条件常量传播（SCCP）、符号级死代码消除（SymbolDCE）、函数内联（Inliner）、IR 规范化（Canonicalizer）、公共子表达式消除（CSE）以及循环不变量代码外提（LICM）。</p>
+<h3 id="slide-21-triton-方言专属优化-passtriton-passes">Slide 21 · Triton 方言专属优化 Pass（Triton Passes）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-21.jpg" alt="Slide 21：Triton Passes 列表与等价重写规则" loading="lazy" /><figcaption>Slide 21：Triton Passes 列表与等价重写规则</figcaption></figure>
+<p><strong>Triton 专属 Pass（Triton Passes）</strong></p>
+<p>在硬件无关的 TTIR 层，Triton 定义了一组针对张量块与指针算术的方言优化：</p>
 <ul>
-<li><strong><code>TritonCombineOps</code>（算子合并）</strong>：
+<li><strong>TritonCombineOps</strong>（算子合并）：
 <ul>
 <li>累加器融合：<code>dot(a, b, 0) + c =&gt; dot(a, b, c)</code></li>
-<li>指针偏移折叠：<code>addptr(addptr(ptr, idx0), idx1) =&gt; addptr(ptr, AddI(idx0, idx1))</code></li>
+<li>指针偏移合并：<code>addptr(addptr(ptr, idx0), idx1) =&gt; addptr(ptr, AddI(idx0, idx1))</code></li>
 </ul>
 </li>
-<li><strong><code>TritonReorderBroadcast</code>（广播与 Splat 重排）</strong>：将 <code>broadcast</code> / <code>splat</code> 后移至逐元素算子之后，减少张量级冗余计算量：
+<li><strong>TritonReorderBroadcast</strong>（广播重排）：将 <code>broadcast</code> / <code>splat</code> 操作后移至逐元素（element-wise）运算之后，从而在更小维度或标量上完成计算后再广播：
 <ul>
 <li><code>elementwise(broadcast(a)) =&gt; broadcast(elementwise(a))</code></li>
 <li><code>elementwise(splat(a), splat(b), ...) =&gt; splat(elementwise(a, b, ...))</code></li>
 </ul>
 </li>
-<li><strong><code>TritonRewriteTensorPointer</code>（张量指针重写）</strong>：将高层块指针抽象降级为显式基址与偏移量计算；经过此 Pass 后，<code>tt.make_tensor_ptr</code> 与 <code>tt.advance</code> 算子将完全消失。</li>
-<li><strong><code>TritonLoopUnroll</code>（循环展开）</strong>：依据 <code>tt.loop_unroll_factor</code> 属性对 SCF（Structured Control Flow）结构化循环执行静态展开。</li>
+<li><strong>TritonRewriteTensorPointer</strong>（张量指针重写）：经过该 Pass 后，高层块指针算子 <code>tt.make_tensor_ptr</code> 与 <code>tt.advance</code> 将完全消失（降级为底层显式基址指针与偏移量运算）。</li>
+<li><strong>TritonLoopUnroll</strong>（循环展开）：根据 <code>tt.loop_unroll_factor</code> 属性对 SCF（Structured Control Flow，结构化控制流）循环执行展开。</li>
+<li>TableGen 参考定义：<a href="https://github.com/triton-lang/triton/blob/576426bccfb9a2c90f2abaa405995738d4a79403/include/triton/Dialect/Triton/Transforms/Passes.td#L27">Triton Passes</a>。</li>
 </ul>
-<h3 id="55-triton-gpu-方言优化管线triton-gpu-passes-ttgir-层">5.5 Triton GPU 方言优化管线（Triton GPU Passes / TTGIR 层）</h3>
-<p>从 TTIR 降级到硬件感知的 <strong>TTGIR（TritonGPU Dialect）</strong> 时，NVIDIA 后端在 <code>make_ttgir</code> 中组装了面向特定计算能力（<code>capability</code>）的 GPU 专属 Pass 序列：</p>
+<h3 id="slide-22-triton-gpu-pass-管线编排makettgir">Slide 22 · Triton GPU Pass 管线编排（<code>make_ttgir</code>）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-22.jpg" alt="Slide 22：Triton GPU Passes 在 make_ttgir 中的管线编排源码" loading="lazy" /><figcaption>Slide 22：Triton GPU Passes 在 make_ttgir 中的管线编排源码</figcaption></figure>
+<p><strong>Triton GPU Pass 管线（Triton GPU Passes）</strong></p>
+<p>在将 TTIR 降级为硬件感知的 TTGIR 时，Python 侧编译驱动函数 <code>make_ttgir</code> 按特定顺序装配 GPU 优化 Pass（下方代码保留幻灯片所示节选结构）：</p>
 <pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">make_ttgir</span>(<span class="hljs-params">mod, metadata, opt, capability</span>):
     ...truncated...
     <span class="hljs-comment"># TTIR -&gt; TTGIR</span>
@@ -365,22 +485,35 @@ pm.<span class="hljs-built_in">run</span>(<span class="hljs-keyword">module</spa
     pm.run(mod)
     <span class="hljs-keyword">return</span> mod
 </code></pre>
-<p>参考 TableGen 定义：<a href="https://github.com/triton-lang/triton/blob/main/include/triton/Dialect/TritonGPU/Transforms/Passes.td">Triton GPU Passes.td</a>、<a href="https://github.com/triton-lang/triton/blob/main/include/triton/Dialect/TritonNvidiaGPU/Transforms/Passes.td">Triton NVIDIA Passes.td</a>。</p>
-<p>Triton GPU 阶段涵盖的核心硬件优化 Pass 包括：</p>
 <ul>
-<li><strong>访存合并（Coalescing）</strong>：推导最优 <code>sizePerThread</code> 与维度顺序，确保同 Warp 线程发出连续且向量化的全局内存事务。</li>
-<li><strong>FP32 矩阵乘优化（F32 dot product optimization）</strong>：针对单精度矩阵乘选择 TF32 或分解精度指令路径。</li>
-<li><strong>CTA 规划（CTA planning）</strong>：在多 CTA Cluster 架构（如 Hopper sm_90）上规划 CTA 间张量切分与多播布局。</li>
-<li><strong>线程局部性优化（Thread locality）</strong>：减少跨线程/跨 Warp 的非必要数据搬移。</li>
-<li><strong>矩阵乘硬件加速（Matrix multiplication acceleration）</strong>：将 <code>tt.dot</code> 的输入/输出布局转换为匹配 Tensor Core（MMA / WGMMA）的硬件布局。</li>
-<li><strong>点积操作数优化（Optimization of dot operands）</strong>：优化进入 Tensor Core 前的操作数加载路径与共享内存/寄存器布局（如 <code>capability &gt;= 80</code> 时利用 Ampere/Hopper 特性）。</li>
-<li><strong>数据去重（Data de-duplication）</strong>：消除冗余的布局转换与公共表达式（结合 <code>remove_layout_conversions</code> 与 <code>cse</code>）。</li>
-<li><strong>指令重排与软件流水线（Instructions reordering / Pipelining）</strong>：在 <code>capability // 10 &gt;= 8</code> 架构上结合 <code>opt.num_stages</code> 插入异步拷贝流水线以隐藏全局访存延迟。</li>
-<li><strong>TMA 降级（TMA lowering）</strong>：在 Hopper 及更新架构上将块级张量加载降级为 Tensor Memory Accelerator 硬件指令。</li>
+<li>TableGen 参考定义：<a href="https://github.com/triton-lang/triton/blob/main/include/triton/Dialect/TritonGPU/Transforms/Passes.td">Triton GPU Passes</a>、<a href="https://github.com/triton-lang/triton/blob/main/include/triton/Dialect/TritonNvidiaGPU/Transforms/Passes.td">Triton NVIDIA Passes</a>。</li>
+<li>管线逻辑要点：先执行 CTA 规划、冗余布局转换消除与线程局部性优化；随后通过 <code>add_accelerate_matmul</code> 将 <code>dot</code> 映射至 Tensor Core 硬件布局，并再次清理新增的冗余布局转换；接着优化点积操作数加载路径并做 CSE 去重；针对 Ampere 及以上架构（<code>capability // 10 &gt;= 8</code>），进一步合并张量选择与分支并按 <code>opt.num_stages</code> 构建多级软件流水线。</li>
+</ul>
+<h3 id="slide-23-triton-gpu-核心硬件优化-pass-汇总">Slide 23 · Triton GPU 核心硬件优化 Pass 汇总</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-23.jpg" alt="Slide 23：Triton GPU Passes 常见硬件专属优化汇总" loading="lazy" /><figcaption>Slide 23：Triton GPU Passes 常见硬件专属优化汇总</figcaption></figure>
+<p><strong>Triton GPU 专属优化汇总（Triton GPU Passes）</strong></p>
+<ul>
+<li>Triton 编译器会对前序阶段生成的 IR 施加一系列面向 GPU 硬件架构的专属优化 Pass。</li>
+<li>其中最具代表性的优化 Pass 包括：
+<ul>
+<li><strong>访存合并</strong>（Coalescing）：调整线程与张量元素的映射布局以合并全局内存事务。</li>
+<li><strong>FP32 点积优化</strong>（F32 dot product optimization）：为单精度矩阵乘选择 TF32 或高精度拆解路径。</li>
+<li><strong>CTA 规划</strong>（CTA planning）：在多 CTA Cluster 硬件（如 Hopper）上规划跨 CTA 张量切分与多播。</li>
+<li><strong>线程局部性</strong>（Thread locality）：减少跨线程/跨 Warp 的不必要数据交换。</li>
+<li><strong>矩阵乘法加速</strong>（Matrix multiplication acceleration）：将矩阵乘算子布局转换为匹配 Tensor Core（MMA / WGMMA）的硬件格式。</li>
+<li><strong>点积操作数优化</strong>（Optimization of dot operands）：优化进入 Tensor Core 前的操作数存储与读取布局。</li>
+<li><strong>数据去重</strong>（Data de-duplication）：消除冗余数据拷贝与布局转换。</li>
+<li><strong>指令重排</strong>（Instructions reordering）：重排访存与计算指令以隐藏流水线延迟。</li>
+<li><strong>TMA 降级</strong>（TMA lowering）等：在 Hopper 及更新架构上将块加载降级为 Tensor Memory Accelerator 硬件指令。</li>
+</ul>
+</li>
 </ul>
 <hr>
 <h2 id="六逐行-ir-剖析addkernel-的-ttgir-与数据流图slides-2429">六、逐行 IR 剖析：<code>add_kernel</code> 的 TTGIR 与数据流图（Slides 24–29）</h2>
-<p>以下为 <code>BLOCK_SIZE=1024</code>、<code>num_warps=4</code>、目标架构 <code>cuda:89</code>（Ada Lovelace，如 RTX 4090 / L40）时 <code>add_kernel</code> 生成的完整 TTGIR（原始 <a href="https://gist.github.com/kapilsh/cee55b221d7f91dc64fbac46f018163c">Gist 链接</a>）：</p>
+<h3 id="slide-24-ir-逐行导览addkernel-完整-ttgir">Slide 24 · IR 逐行导览：<code>add_kernel</code> 完整 TTGIR</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-24.jpg" alt="Slide 24：IR Walkthrough: add_kernel 完整 TTGIR 代码清单" loading="lazy" /><figcaption>Slide 24：IR Walkthrough: add_kernel 完整 TTGIR 代码清单</figcaption></figure>
+<p><strong>IR 逐行导览：<code>add_kernel</code>（<a href="https://gist.github.com/kapilsh/cee55b221d7f91dc64fbac46f018163c">完整 Gist</a>）</strong></p>
+<p>以下为 <code>BLOCK_SIZE = 1024</code>、<code>num_warps = 4</code>、目标设备 <code>cuda:89</code>（Ada Lovelace 架构）时 <code>add_kernel</code> 编译产出的 TTGIR（Triton GPU IR）主体：</p>
 <pre><code class="hljs">#blocked = #triton_gpu.blocked&lt;{
   sizePerThread = [4], threadsPerWarp = [32], warpsPerCTA = [4], order = [0]
 }&gt;
@@ -416,9 +549,12 @@ module attributes {
     tt.return loc(#loc14)
   } loc(#loc)
 } loc(#loc)
+...
 </code></pre>
-<p>按照讲座的四个逻辑分段拆解该 TTGIR：</p>
-<h3 id="61-模块级硬件属性module-attributes">6.1 模块级硬件属性（Module Attributes）</h3>
+<p>顶部 <code>#blocked</code> 编码属性定义了数据在 GPU 线程间的物理分布：每个线程连续持有 4 个元素（<code>sizePerThread = [4]</code>，即单次 128-bit 向量化访存），每 Warp 包含 32 线程，每 CTA 包含 4 个 Warp，单次并行覆盖 $4 \times 32 \times 4 = 512$ 个元素，处理 1024 长度张量块需每个线程迭代 2 轮；函数参数上的 <code>{tt.divisibility = 16 : i32}</code> 保证基地址与长度满足 16 对齐条件，是启用 128-bit 向量化加载/存储的前提。</p>
+<h3 id="slide-25-模块级硬件属性module-attributes">Slide 25 · 模块级硬件属性（Module Attributes）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-25.jpg" alt="Slide 25：Module Attributes 模块级 GPU 硬件属性" loading="lazy" /><figcaption>Slide 25：Module Attributes 模块级 GPU 硬件属性</figcaption></figure>
+<p><strong>模块属性（Module Attributes）</strong></p>
 <pre><code class="hljs">module attributes {
   &quot;triton_gpu.num-ctas&quot; = 1 : i32,
   &quot;triton_gpu.num-warps&quot; = 4 : i32,
@@ -426,22 +562,43 @@ module attributes {
   &quot;triton_gpu.threads-per-warp&quot; = 32 : i32
 }
 </code></pre>
-<p>顶部属性指定了物理执行拓扑：单个 CTA（Cluster 大小为 1）、每个 CTA 启动 4 个 Warp、每 Warp 包含 32 个线程（即每线程块 $4 \times 32 = 128$ 个线程），目标架构为 <code>sm_89</code>。同时，每个函数参数上标注了 <code>{tt.divisibility = 16 : i32}</code>，告诉后端基地址和长度均按 16 元素/字节对齐，从而允许安全生成 128-bit 向量化访存指令（<code>sizePerThread = [4]</code> 对应每次连续读写 4 个 <code>f32</code>，即 16 字节）。</p>
-<h3 id="62-程序-id-与索引区间构造program-id-amp-range-creation">6.2 程序 ID 与索引区间构造（Program ID &amp; Range Creation）</h3>
+<ul>
+<li><code>&quot;triton_gpu.num-ctas&quot; = 1</code>：单 CTA 执行（不启用多 CTA Cluster）。</li>
+<li><code>&quot;triton_gpu.num-warps&quot; = 4</code>：每个线程块分配 4 个 Warp。</li>
+<li><code>triton_gpu.target = &quot;cuda:89&quot;</code>：目标 GPU 计算能力为 <code>sm_89</code>（Ada Lovelace，如 RTX 4090 / L40）。</li>
+<li><code>&quot;triton_gpu.threads-per-warp&quot; = 32</code>：NVIDIA 硬件 Warp 宽度为 32 线程，因此每线程块共 $4 \times 32 = 128$ 个线程。</li>
+</ul>
+<h3 id="slide-26-程序-id-获取与索引区间构造">Slide 26 · 程序 ID 获取与索引区间构造</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-26.jpg" alt="Slide 26：Program ID and Range Creation 指令片段" loading="lazy" /><figcaption>Slide 26：Program ID and Range Creation 指令片段</figcaption></figure>
+<p><strong>程序 ID 与索引区间构造（Program ID and Range Creation）</strong></p>
 <pre><code class="hljs">%c1024_i32 = arith.constant 1024 : i32
 %0 = tt.get_program_id x : i32
 %1 = arith.muli %0, %c1024_i32 : i32
 %2 = tt.make_range {end = 1024 : i32, start = 0 : i32} : tensor&lt;1024xi32, #blocked&gt;
 </code></pre>
-<p>对应 Python 中的 <code>pid = tl.program_id(axis=0)</code>、<code>block_start = pid * BLOCK_SIZE</code> 与 <code>tl.arange(0, BLOCK_SIZE)</code>。编译期常量 <code>BLOCK_SIZE=1024</code> 已被固化为 <code>arith.constant 1024</code> 以及张量类型 <code>tensor&lt;1024xi32, #blocked&gt;</code> 的静态形状。</p>
-<h3 id="63-标量广播与算术运算splat-amp-add-ops">6.3 标量广播与算术运算（Splat &amp; Add Ops）</h3>
+<p>逐行对应 Python 源码语义：</p>
+<ul>
+<li><code>%c1024_i32</code>：将编译期常量 <code>BLOCK_SIZE = 1024</code> 固化为 32 位整数常量。</li>
+<li><code>%0 = tt.get_program_id x</code>：对应 <code>pid = tl.program_id(axis=0)</code>，映射到 X 轴网格块号。</li>
+<li><code>%1 = arith.muli %0, %c1024_i32</code>：对应 <code>block_start = pid * BLOCK_SIZE</code>。</li>
+<li><code>%2 = tt.make_range</code>：对应 <code>tl.arange(0, BLOCK_SIZE)</code>，生成携带 <code>#blocked</code> 分布属性的静态形状张量 <code>tensor&lt;1024xi32, #blocked&gt;</code>。</li>
+</ul>
+<h3 id="slide-27-标量广播与算术指令splat-与-add">Slide 27 · 标量广播与算术指令（Splat 与 Add）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-27.jpg" alt="Slide 27：Ops (Splat and add operations) 指令片段" loading="lazy" /><figcaption>Slide 27：Ops (Splat and add operations) 指令片段</figcaption></figure>
+<p><strong>算子：标量广播与加法运算（Ops (Splat and add operations)）</strong></p>
 <pre><code class="hljs">%3 = tt.splat %1 : i32 -&gt; tensor&lt;1024xi32, #blocked&gt;
 %4 = arith.addi %3, %2 : tensor&lt;1024xi32, #blocked&gt;
 ...
 %13 = arith.addf %9, %12 : tensor&lt;1024xf32, #blocked&gt; loc(#loc11)
 </code></pre>
-<p>在强类型的 MLIR IR 中，标量 <code>block_start</code>（<code>%1</code>）不能直接与张量 <code>%2</code> 相加，因此前端显式插入 <code>tt.splat</code> 将标量扩展为同形状、同 <code>#blocked</code> 布局的 1024 维张量，再调用 <code>arith.addi</code> 计算偏移量 <code>offsets</code>（<code>%4</code>）；同理，向量加法 <code>x + y</code> 映射为 <code>arith.addf</code>。</p>
-<h3 id="64-指针算术掩码加载与写回load-amp-store-ops">6.4 指针算术、掩码加载与写回（Load &amp; Store Ops）</h3>
+<ul>
+<li>在强类型的 MLIR IR 中，标量 <code>i32</code> 无法直接与 <code>tensor&lt;1024xi32, #blocked&gt;</code> 相加，因此先通过 <code>tt.splat</code> 将标量 <code>%1</code>（<code>block_start</code>）扩展为同形状、同 <code>#blocked</code> 布局的张量 <code>%3</code>。</li>
+<li><code>arith.addi %3, %2</code> 执行张量级整数加法，得到块内偏移量张量 <code>%4</code>（对应 <code>offsets = block_start + tl.arange(0, BLOCK_SIZE)</code>）。</li>
+<li><code>arith.addf %9, %12</code> 执行张量级单精度浮点加法，得到输出结果张量 <code>%13</code>（对应 <code>output = x + y</code>）。</li>
+</ul>
+<h3 id="slide-28-内存加载与存储指令load-与-store">Slide 28 · 内存加载与存储指令（Load 与 Store）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-28.jpg" alt="Slide 28：Load and store operations 指令片段" loading="lazy" /><figcaption>Slide 28：Load and store operations 指令片段</figcaption></figure>
+<p><strong>加载与存储操作（Load and store operations）</strong></p>
 <pre><code class="hljs">%7 = tt.splat %arg0 : !tt.ptr&lt;f32&gt; -&gt; tensor&lt;1024x!tt.ptr&lt;f32&gt;, #blocked&gt;
 %8 = tt.addptr %7, %4 : tensor&lt;1024x!tt.ptr&lt;f32&gt;, #blocked&gt;, tensor&lt;1024xi32, #blocked&gt;
 %9 = tt.load %8, %6 : tensor&lt;1024x!tt.ptr&lt;f32&gt;, #blocked&gt;
@@ -451,13 +608,32 @@ module attributes {
 tt.store %15, %13, %6 : tensor&lt;1024x!tt.ptr&lt;f32&gt;, #blocked&gt; loc(#loc13)
 tt.return
 </code></pre>
-<p>基址指针 <code>%arg0</code>、<code>%arg1</code>、<code>%arg2</code> 分别经 <code>tt.splat</code> 扩展为指针张量，再由 <code>tt.addptr</code> 加上偏移张量 <code>%4</code>，最终携带布尔掩码 <code>%6</code>（来自 <code>arith.cmpi slt</code>）执行 <code>tt.load</code> 与 <code>tt.store</code>，并以 <code>tt.return</code> 结束核函数。</p>
-<h3 id="65-mlir-ssa-数据流可视化">6.5 MLIR SSA 数据流可视化</h3>
-<figure class="book-figure"><img src="../assets/images/l029_mlir_visualized.png" alt="Slide 29：add_kernel 的 MLIR SSA 数据流图可视化——每个外框标注对应的 Python 源码语句，内部灰色节点展示精确的 MLIR SSA 指令（%c1024_i32、%0 至 %15、tt.store、tt.return）及其操作数依赖边" loading="lazy" /><figcaption>Slide 29：add_kernel 的 MLIR SSA 数据流图可视化——每个外框标注对应的 Python 源码语句，内部灰色节点展示精确的 MLIR SSA 指令（%c1024_i32、%0 至 %15、tt.store、tt.return）及其操作数依赖边</figcaption></figure>
+<ul>
+<li><code>%7 = tt.splat %arg0</code>：将基址指针 <code>x_ptr</code> 广播为 1024 维指针张量。</li>
+<li><code>%8 = tt.addptr %7, %4</code>：按偏移张量 <code>%4</code> 计算逐元素目标地址（对应 <code>x_ptr + offsets</code>）。</li>
+<li><code>%9 = tt.load %8, %6</code> 与 <code>%12 = tt.load %11, %6</code>：携带边界掩码张量 <code>%6</code>（来自前文 <code>arith.cmpi slt</code>）从全局内存安全加载 <code>x</code> 与 <code>y</code>。</li>
+<li><code>tt.store %15, %13, %6</code>：携带掩码 <code>%6</code> 将加法结果 <code>%13</code> 写回输出地址张量 <code>%15</code>（对应 <code>tl.store(output_ptr + offsets, output, mask=mask)</code>）。</li>
+<li><code>tt.return</code>：核函数返回。</li>
+</ul>
+<h3 id="slide-29-addkernel-的-mlir-ssa-数据流可视化">Slide 29 · <code>add_kernel</code> 的 MLIR SSA 数据流可视化</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-29.jpg" alt="Slide 29：add_kernel 的 MLIR SSA 数据流可视化图" loading="lazy" /><figcaption>Slide 29：add_kernel 的 MLIR SSA 数据流可视化图</figcaption></figure>
+<p><strong><code>add_kernel</code> MLIR SSA 数据流图解析</strong></p>
+<p>整张图外层嵌套 <code>Module</code> 与 <code>add_kernel</code> 两个作用域框，内部按 Python 源代码行划分为 7 个逻辑分组框，每个灰底节点为精确的 MLIR SSA 指令，有向边表示操作数的数据依赖流向：</p>
+<ol>
+<li><strong>右上 <code>pid = tl.program_id(axis=0)</code> 与 <code>block_start = pid * BLOCK_SIZE</code></strong>：<code>%0 = tt.get_program_id x : i32</code> 与 <code>%c1024_i32 = arith.constant 1024 : i32</code> 汇入 <code>%1 = arith.muli %0, %c1024_i32 : i32</code>。</li>
+<li><strong>中右 <code>offsets = block_start + tl.arange(0, BLOCK_SIZE)</code></strong>：<code>%1</code> 经 <code>%3 = tt.splat %1</code> 广播，与 <code>%2 = tt.make_range {end = 1024 : i32, start = 0 : i32}</code> 一同输入 <code>%4 = arith.addi %3, %2</code>。</li>
+<li><strong>中央 <code>mask = offsets &lt; n_elements</code></strong>：<code>%5 = tt.splat %arg3</code> 与 <code>%4</code> 一同输入 <code>%6 = arith.cmpi slt, %4, %5</code>，生成布尔掩码。</li>
+<li><strong>左中两框 <code>x = tl.load(x_ptr + offsets, mask=mask)</code> 与 <code>y = tl.load(y_ptr + offsets, mask=mask)</code></strong>：分别经 <code>tt.splat</code>（<code>%7</code>、<code>%10</code>）$\longrightarrow$ <code>tt.addptr</code>（<code>%8</code>、<code>%11</code>）$\longrightarrow$ <code>tt.load</code>（<code>%9</code>、<code>%12</code>），同时消费偏移张量 <code>%4</code> 与掩码 <code>%6</code>。</li>
+<li><strong>中下 <code>output = x + y</code></strong>：<code>%9</code> 与 <code>%12</code> 汇入 <code>%13 = arith.addf %9, %12 : tensor&lt;1024xf32&gt;</code>。</li>
+<li><strong>左下 <code>tl.store(output_ptr + offsets, output, mask=mask)</code></strong>：<code>%14 = tt.splat %arg2</code> $\longrightarrow$ <code>%15 = tt.addptr %14, %4</code> $\longrightarrow$ <code>tt.store %15, %13, %6</code> $\longrightarrow$ <code>tt.return</code>。</li>
+</ol>
+<p>高清大图便于逐节点核对 SSA 编号与类型签名：</p>
+<figure class="book-figure"><img src="../assets/images/l029_mlir_visualized.png" alt="Slide 29 高清原图：add_kernel 的完整 MLIR SSA 数据流可视化图" loading="lazy" /><figcaption>Slide 29 高清原图：add_kernel 的完整 MLIR SSA 数据流可视化图</figcaption></figure>
 <hr>
-<h2 id="七gpu-mlir-pass-源码实例tritongpuacceleratematmul-与现场编码slides-3034">七、GPU MLIR Pass 源码实例：<code>TritonGPUAccelerateMatmul</code> 与现场编码（Slides 30–34）</h2>
-<h3 id="71-tablegen-声明式-pass-定义">7.1 TableGen 声明式 Pass 定义</h3>
-<p>在 Triton 源码中，新增一个 MLIR Pass 首先在 <code>.td</code> 文件中通过 TableGen 声明名称、作用范围（<code>mlir::ModuleOp</code>）、摘要、详细描述以及所依赖的方言（<a href="https://github.com/search?q=repo%3Atriton-lang%2Ftriton%20TritonGPUAccelerateMatmul&amp;type=code">GitHub 代码检索链接</a>）：</p>
+<h2 id="七gpu-mlir-pass-实例现场编码与参考资料slides-3034">七、GPU MLIR Pass 实例、现场编码与参考资料（Slides 30–34）</h2>
+<h3 id="slide-30-gpu-mlir-pass-实例tritongpuacceleratematmul-的-tablegen-定义">Slide 30 · GPU MLIR Pass 实例：<code>TritonGPUAccelerateMatmul</code> 的 TableGen 定义</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-30.jpg" alt="Slide 30：Example GPU MLIR Pass TritonGPUAccelerateMatmul 的 TableGen 定义" loading="lazy" /><figcaption>Slide 30：Example GPU MLIR Pass TritonGPUAccelerateMatmul 的 TableGen 定义</figcaption></figure>
+<p><strong>GPU MLIR Pass 实例：<a href="https://github.com/search?q=repo%3Atriton-lang%2Ftriton%20TritonGPUAccelerateMatmul&amp;type=code">TritonGPUAccelerateMatmul</a></strong></p>
 <pre><code class="hljs">def TritonGPUAccelerateMatmul : Pass&lt;&quot;tritongpu-accelerate-matmul&quot;, &quot;mlir::ModuleOp&quot;&gt; {
   let summary = &quot;accelerate matmul&quot;;
 
@@ -471,9 +647,19 @@ tt.return
                            &quot;mlir::triton::TritonDialect&quot;];
 }
 </code></pre>
-<p>构建系统会自动调用 <code>mlir-tblgen</code>，据此生成可供 C++ 开发者继承的基类 <code>impl::TritonGPUAccelerateMatmulBase</code>。</p>
-<h3 id="72-c-pass-实现类解析">7.2 C++ Pass 实现类解析</h3>
-<p>Pass 开发者继承生成的基类，重写 <code>runOnOperation()</code> 核心入口函数：</p>
+<ul>
+<li><strong>底部注释</strong>：由 TableGen 自动生成可供编译器 Pass 开发者继承实现的 C++ 基类（Codegens the base class that compiler pass writer can implement）。</li>
+<li><strong>字段说明</strong>：
+<ul>
+<li><code>Pass&lt;&quot;tritongpu-accelerate-matmul&quot;, &quot;mlir::ModuleOp&quot;&gt;</code>：声明命令行标志名与作用的顶层操作类型（<code>ModuleOp</code>）。</li>
+<li><code>summary</code> / <code>description</code>：简要说明该 Pass 的职责——优化 <code>dot</code> 指令的输入与输出张量布局，使其兼容硬件矩阵加速单元（如 NVIDIA Tensor Cores）。</li>
+<li><code>dependentDialects</code>：声明该 Pass 运行过程中可能引入或改写的三个依赖方言（<code>TritonGPUDialect</code>、<code>TritonNvidiaGPUDialect</code>、<code>TritonDialect</code>），确保 MLIR 上下文提前加载它们。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-31-tritongpuacceleratematmulpass-的-c-实现源码">Slide 31 · <code>TritonGPUAccelerateMatmulPass</code> 的 C++ 实现源码</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-31.jpg" alt="Slide 31：TritonGPUAccelerateMatmulPass 的 C++ 实现代码" loading="lazy" /><figcaption>Slide 31：TritonGPUAccelerateMatmulPass 的 C++ 实现代码</figcaption></figure>
+<p><strong><code>TritonGPUAccelerateMatmulPass</code> C++ 核心实现</strong></p>
 <pre><code class="hljs language-cpp"><span class="hljs-keyword">class</span> <span class="hljs-title class_">TritonGPUAccelerateMatmulPass</span>
     : <span class="hljs-keyword">public</span> impl::TritonGPUAccelerateMatmulBase&lt;
           TritonGPUAccelerateMatmulPass&gt; {
@@ -501,33 +687,42 @@ tt.return
   }
 };
 </code></pre>
-<p>其核心执行步骤清晰展示了 MLIR 模式重写引擎的典型范式：</p>
+<p>逐段解析 <code>runOnOperation()</code> 的执行逻辑：</p>
 <ol>
-<li><strong>提取目标硬件能力</strong>：调用 <code>getNVIDIAComputeCapability(m)</code> 读取模块属性中的计算能力（如 <code>80</code>、<code>89</code>、<code>90</code>）。</li>
-<li><strong>注册模式重写集合</strong>：构造 <code>mlir::RewritePatternSet</code>，向其中添加 <code>BlockedToMMA</code> 重写模式，将 <code>tt.dot</code> 的输入与输出布局由通用 <code>#blocked</code> 转换为适配硬件 Tensor Core 的 MMA 布局（<code>#nvidia_mma</code> / <code>#dot_op</code>）。</li>
-<li><strong>贪心迭代应用与常量折叠</strong>：调用 <code>applyPatternsAndFoldGreedily(m, std::move(patterns))</code> 对模块内所有匹配算子执行贪心重写；若收敛失败则调用 <code>signalPassFailure()</code> 报错退出。</li>
-<li><strong>混合精度分解</strong>：在选定 MMA 指令类型后，调用 <code>decomposeMixedModeDotOp(m, computeCapability)</code> 将硬件无法原生直接支持的混合精度 <code>dot</code>（例如 <code>FP8 × FP16</code> 或 <code>INT4 × FP16</code>）分解为显式类型转换与原生 MMA 算子。</li>
+<li><strong>获取上下文与目标计算能力</strong>：通过 <code>getContext()</code> 和 <code>getOperation()</code> 拿到当前 <code>MLIRContext</code> 与 <code>ModuleOp</code>，再调用 <code>getNVIDIAComputeCapability(m)</code> 读取模块属性中记录的 GPU 计算能力。</li>
+<li><strong>注册重写模式</strong>：创建 <a href="https://mlir.llvm.org/doxygen/classmlir_1_1RewritePatternSet.html">mlir::RewritePatternSet</a> 并添加 <code>BlockedToMMA</code> 模式，负责将 <code>tt.dot</code> 的输入/输出布局由通用 <code>#blocked</code> 改写为适配当前硬件 Tensor Core 的 MMA 布局。</li>
+<li><strong>贪心模式匹配与折叠</strong>：调用 <a href="https://mlir.llvm.org/doxygen/namespacemlir.html#a98d1a56c5c6dd1c979fb0b0b9abf705f">applyPatternsAndFoldGreedily</a> 迭代应用重写规则；若未能收敛，则调用 <a href="https://mlir.llvm.org/doxygen/classmlir_1_1Pass.html#acbe6c01eab0d182f9dde665ea9708d01">signalPassFailure</a> 标记 Pass 失败。</li>
+<li><strong>分解非原生混合精度点积</strong>：选定 MMA 指令类型后，调用 <code>decomposeMixedModeDotOp(m, computeCapability)</code> 将目标硬件无法原生直接支持的混合精度 <code>dot</code> 算子拆解为显式类型转换与原生 MMA 指令序列。</li>
 </ol>
-<h3 id="73-现场编码与参考资料slides-3234">7.3 现场编码与参考资料（Slides 32–34）</h3>
-<figure class="book-figure"><img src="../assets/images/l029_livecoding.jpeg" alt="Slide 32：Live Coding 环节插图——在讲座现场演示调试 Triton IR 与新增自定义 MLIR Pass 的端到端流程" loading="lazy" /><figcaption>Slide 32：Live Coding 环节插图——在讲座现场演示调试 Triton IR 与新增自定义 MLIR Pass 的端到端流程</figcaption></figure>
-<p>讲座最后汇总了主讲人深入研究 Triton 内部机制所参考的全部核心文献与源码资料：</p>
+<h3 id="slide-32-现场编码调试与扩展编译器-pass">Slide 32 · 现场编码：调试与扩展编译器 Pass</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-32.jpg" alt="Slide 32：Live Coding 环节过渡页" loading="lazy" /><figcaption>Slide 32：Live Coding 环节过渡页</figcaption></figure>
+<p><strong>现场编码（Live Coding）</strong></p>
+<p>进入现场实战演示环节：运行随堂脚本 <code>vector_add.py</code>，借助 <code>MLIR_ENABLE_DUMP=1</code>、<code>ipdb</code> 交互调试以及 <code>compiled_kernel.asm</code> / <code>get_sass</code> 实时观察 Triton IR 到 SASS 的完整降级过程，并演示在 Triton 编译器源码树中新增与注册自定义 MLIR Pass 的工程步骤。本页左侧配图如下：</p>
+<figure class="book-figure"><img src="../assets/images/l029_livecoding.jpeg" alt="Slide 32 原图配图：Live Coding 场景插画" loading="lazy" /><figcaption>Slide 32 原图配图：Live Coding 场景插画</figcaption></figure>
+<h3 id="slide-33-参考资料与文献索引">Slide 33 · 参考资料与文献索引</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-33.jpg" alt="Slide 33：Sources 参考资料列表" loading="lazy" /><figcaption>Slide 33：Sources 参考资料列表</figcaption></figure>
+<p><strong>参考资料（Sources）</strong></p>
 <ul>
-<li><strong>Triton Source Code</strong>：直接阅读上游源码（讲者核心方法论）</li>
-<li><a href="https://www.eecs.harvard.edu/~htk/publication/2019-mapl-tillet-kung-cox.pdf">Original Triton Paper（Tillet, Kung, Cox, MAPL 2019）</a></li>
-<li><a href="https://triton-lang.org/main/dialects/dialects.html">Triton Official Dialect Docs</a></li>
-<li><a href="https://mlir.llvm.org/docs/">MLIR Official Documentation</a></li>
-<li><a href="https://www.jokeren.tech/slides/Triton_bsc.pdf">Technical Overview of Triton（Keren Zhou, BSC Slides）</a></li>
-<li><a href="https://leimao.github.io/">Lei Mao's Technical Blog</a></li>
-<li><a href="https://openjdk.org/projects/babylon/articles/triton">OpenJDK Babylon Project — Triton Article</a></li>
-<li><a href="https://www.jokeren.tech/slides/triton_intel.pdf">Towards Agile Development of Efficient Deep Learning Operators（Keren Zhou, Intel Slides）</a></li>
-<li><a href="https://hpcgpu.mini.pw.edu.pl/cuda-compilation-toolchain/">The Process of a CUDA Program Compilation Using the NVCC Toolchain</a></li>
-<li><a href="https://www.jeremykun.com/2023/08/10/mlir-using-tablegen-for-passes/">MLIR — Using TableGen for Passes（Jeremy Kun）</a></li>
+<li><strong>Triton 源码</strong>：阅读了大量上游源码（Triton Source Code: I read a lot of code）</li>
+<li><a href="https://www.eecs.harvard.edu/~htk/publication/2019-mapl-tillet-kung-cox.pdf">Triton 原始论文</a>（Original Triton Paper — Tillet, Kung, Cox, MAPL 2019）</li>
+<li><a href="https://triton-lang.org/main/dialects/dialects.html">Triton 官方文档</a>（Triton Docs — 方言规范）</li>
+<li><a href="https://mlir.llvm.org/docs/">MLIR 官方文档</a>（MLIR Docs）</li>
+<li><a href="https://www.jokeren.tech/slides/Triton_bsc.pdf">Triton 技术综述</a>（Technical Overview of Triton — Keren Zhou, BSC Slides）</li>
+<li><a href="https://leimao.github.io/">Lei Mao 的技术博客</a>（Lei Mao's blog）</li>
+<li><a href="https://openjdk.org/projects/babylon/articles/triton">OpenJDK Babylon 项目 Triton 专题</a>（Babylon Project）</li>
+<li><a href="https://www.jokeren.tech/slides/triton_intel.pdf">面向高效深度学习算子的敏捷开发</a>（Towards Agile Development of Efficient Deep Learning Operators — Keren Zhou, Intel Slides）</li>
+<li><a href="https://hpcgpu.mini.pw.edu.pl/cuda-compilation-toolchain/">使用 NVCC 工具链编译 CUDA 程序的完整过程</a>（The process of a CUDA program compilation using the NVCC toolchain）</li>
+<li><a href="https://www.jeremykun.com/2023/08/10/mlir-using-tablegen-for-passes/">MLIR — 使用 TableGen 编写 Pass</a>（MLIR — Using Tablegen for Passes，Jeremy Kun）</li>
 </ul>
+<h3 id="slide-34-问答环节questions">Slide 34 · 问答环节（Questions!）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-029/slide-34.jpg" alt="Slide 34：Questions! 问答环节结束页" loading="lazy" /><figcaption>Slide 34：Questions! 问答环节结束页</figcaption></figure>
+<p><strong>问答环节（Questions!）</strong></p>
+<p>本讲幻灯片正文到此结束，进入现场观众提问与讨论环节。下文第八节附上游仓库随堂完整代码 <code>vector_add.py</code> 及 AOT 生成的 C/H 文件深度解析，便于本地复现。</p>
 <hr>
 <h2 id="八随堂源码与-aot-生成文件完整解析">八、随堂源码与 AOT 生成文件完整解析</h2>
-<p>本讲上游仓库 <code>upstream/lecture_029/</code> 附带了三份完整代码文件：驱动脚本 <code>vector_add.py</code> 以及经由 <code>triton/tools/compile.py</code> 生成的 AOT 启动头文件 <code>add_kernel.9969bdda_0123.h</code> 与源文件 <code>add_kernel.9969bdda_0123.c</code>。</p>
-<h3 id="81-vectoraddpy完整逐字源码">8.1 <code>vector_add.py</code>（完整逐字源码）</h3>
-<p>该脚本不仅演示了如何通过 <code>compiled_kernel.asm</code> 读取 TTIR 与反汇编 CUBIN 为 SASS（<code>get_sass</code>），还集成了 <code>ipdb</code> 交互式断点以及 <code>torch.profiler.profile</code> 采集 CPU/CUDA 执行轨迹导出至 TensorBoard：</p>
+<p>本讲上游目录 <code>upstream/lecture_029/</code> 附带三份完整工程文件：驱动与调试脚本 <code>vector_add.py</code>，以及通过 <code>triton/tools/compile.py</code> 离线生成的 C 头文件 <code>add_kernel.9969bdda_0123.h</code> 与源文件 <code>add_kernel.9969bdda_0123.c</code>。</p>
+<h3 id="81-vectoraddpy-完整逐字源码">8.1 <code>vector_add.py</code> 完整逐字源码</h3>
+<p>该脚本在调用 <code>add_kernel</code> 后，展示了三种核心底层分析手段：通过 <code>compiled_kernel.asm</code> 读取 TTIR 文本、借助 <code>ipdb.set_trace()</code> 挂起检查内存态编译对象并调用 <code>get_sass</code> 反汇编 CUBIN 为 SASS，以及利用 <code>torch.profiler.profile</code> 采集 CPU / CUDA 轨迹导出至 TensorBoard：</p>
 <pre><code class="hljs language-python"><span class="hljs-keyword">import</span> time
 <span class="hljs-keyword">import</span> torch
 
@@ -596,8 +791,8 @@ tt.return
 
     prof.stop()
 </code></pre>
-<h3 id="82-addkernel9969bdda0123h完整逐字源码">8.2 <code>add_kernel.9969bdda_0123.h</code>（完整逐字源码）</h3>
-<p>AOT 工具生成的 C 头文件声明了模块的加载、卸载与核函数启动接口；第 13 行的 <code>// tt-linker:</code> 注释供 Triton 链接工具解析参数签名与编译配置（<code>BLOCK_SIZE=64</code>、<code>num_warps=1</code>、<code>num_stages=3</code>）：</p>
+<h3 id="82-addkernel9969bdda0123h-完整逐字源码">8.2 <code>add_kernel.9969bdda_0123.h</code> 完整逐字源码</h3>
+<p>离线编译生成的 C 头文件暴露模块加载、卸载与核函数启动接口；第 13 行的 <code>// tt-linker:</code> 元数据注释供 Triton AOT 链接器读取参数签名与编译配置（<code>BLOCK_SIZE = 64</code>、<code>num_warps = 1</code>、<code>num_stages = 3</code>）：</p>
 <pre><code class="hljs language-c"><span class="hljs-meta">#<span class="hljs-keyword">ifndef</span> TT_KERNEL_INCLUDES</span>
 <span class="hljs-meta">#<span class="hljs-keyword">define</span> TT_KERNEL_INCLUDES</span>
 
@@ -613,8 +808,8 @@ tt.return
 <span class="hljs-comment">// tt-linker: add_kernel_9969bdda_0123:CUdeviceptr x_ptr, CUdeviceptr y_ptr, CUdeviceptr output_ptr, int32_t n_elements:64_warps1xstages3</span>
 CUresult <span class="hljs-title function_">add_kernel_9969bdda_0123</span><span class="hljs-params">(CUstream stream, CUdeviceptr x_ptr, CUdeviceptr y_ptr, CUdeviceptr output_ptr, <span class="hljs-type">int32_t</span> n_elements)</span>;
 </code></pre>
-<h3 id="83-addkernel9969bdda0123c关键源码与内嵌-cubin-结构解析">8.3 <code>add_kernel.9969bdda_0123.c</code>（关键源码与内嵌 CUBIN 结构解析）</h3>
-<p>该 C 源文件完整展示了 Triton 如何脱离 Python 运行时，直接通过 <strong>CUDA Driver API</strong>（<code>&lt;cuda.h&gt;</code>，而非 CUDA Runtime API <code>&lt;cuda_runtime.h&gt;</code>）加载内嵌 ELF 格式的 CUBIN 并启动 GPU 内核。下面保留完整 C 逻辑框架（第 31 行 <code>CUBIN_NAME[10960]</code> 十六进制字节流仅节选头部魔数与关键结构，完整 10,960 字节见上游文件 <code>upstream/lecture_029/add_kernel.9969bdda_0123.c</code>）：</p>
+<h3 id="83-addkernel9969bdda0123c-cuda-driver-api-启动器与内嵌-cubin-解析">8.3 <code>add_kernel.9969bdda_0123.c</code> CUDA Driver API 启动器与内嵌 CUBIN 解析</h3>
+<p>该源文件完整揭示了 Triton 脱离 Python 运行时后的底层执行路径：直接基于 <strong>CUDA Driver API</strong>（<code>&lt;cuda.h&gt;</code>，而非 CUDA Runtime API <code>&lt;cuda_runtime.h&gt;</code>）加载内嵌 ELF64 CUBIN 并提交核函数。下方保留全部 66 行 C 控制逻辑，第 31 行的 10,960 字节十六进制二进制镜像数组仅展示 ELF 魔数头部（完整二进制字节数组位于上游文件 <code>upstream/lecture_029/add_kernel.9969bdda_0123.c</code>）：</p>
 <pre><code class="hljs language-c"><span class="hljs-comment">/* clang-format off */</span>
 <span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;stdio.h&gt;</span></span>
 <span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;stdint.h&gt;</span></span>
@@ -647,7 +842,7 @@ CUmodule add_kernel_9969bdda_0123_mod = <span class="hljs-literal">NULL</span>;
 CUfunction add_kernel_9969bdda_0123_func = <span class="hljs-literal">NULL</span>;
 <span class="hljs-comment">// 10,960 字节的完整 ELF64 CUBIN 二进制镜像（前 4 字节 0x7f, 0x45, 0x4c, 0x46 即 &quot;\x7fELF&quot;）</span>
 <span class="hljs-type">unsigned</span> <span class="hljs-type">char</span> CUBIN_NAME[<span class="hljs-number">10960</span>] = {
-    <span class="hljs-number">0x7f</span>, <span class="hljs-number">0x45</span>, <span class="hljs-number">0x4c</span>, <span class="hljs-number">0x46</span>, <span class="hljs-number">0x02</span>, <span class="hljs-number">0x01</span>, <span class="hljs-number">0x01</span>, <span class="hljs-number">0x33</span>, <span class="hljs-comment">/* ... 共 10960 字节 ELF64 CUBIN ... */</span>
+    <span class="hljs-number">0x7f</span>, <span class="hljs-number">0x45</span>, <span class="hljs-number">0x4c</span>, <span class="hljs-number">0x46</span>, <span class="hljs-number">0x02</span>, <span class="hljs-number">0x01</span>, <span class="hljs-number">0x01</span>, <span class="hljs-number">0x33</span>, <span class="hljs-comment">/* 完整 10,960 字节 ELF64 二进制负载见上游源码第 31 行 */</span>
 };
 
 
@@ -686,12 +881,12 @@ CUresult <span class="hljs-title function_">add_kernel_9969bdda_0123</span><span
       <span class="hljs-keyword">return</span> cuLaunchKernel(add_kernel_9969bdda_0123_func, gX, gY, gZ, <span class="hljs-number">1</span> * <span class="hljs-number">32</span>, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>, <span class="hljs-number">0</span>, stream, args, <span class="hljs-literal">NULL</span>);
 }
 </code></pre>
-<p><strong>对 <code>add_kernel.9969bdda_0123.c</code> 的四项关键底层观测</strong>：</p>
+<p><strong>对生成代码的四项核心底层观测</strong>：</p>
 <ol>
-<li><strong>内嵌 ELF64 结构</strong>：数组 <code>CUBIN_NAME[10960]</code> 开头为标准 ELF 魔数 <code>0x7f 'E' 'L' 'F'</code>，内部节表直接包含 <code>.text.add_kernel</code>（SASS 机器码）、<code>.nv.info.add_kernel</code>、<code>.nv.shared.add_kernel</code>、<code>.nv.constant0.add_kernel</code>、<code>.nv_debug_line_sass</code> 与 <code>.nv_debug_ptx_txt</code>。</li>
-<li><strong>内嵌 PTX 语义还原</strong>：解码该 CUBIN 的 <code>.nv_debug_ptx_txt</code> 节可见，本次 AOT 编译面向 <code>.version 8.4</code> / <code>.target sm_75</code>，声明 <code>.reqntid 32, 1, 1</code>（1 个 Warp = 32 线程）；由于 <code>BLOCK_SIZE = 64</code>，每个线程负责计算两个相距 32 元素（128 字节）的偏移位置（<code>or.b32 %r13, %r12, 32</code> 与 <code>add.s64 %rd2, %rd1, 128</code>），通过谓词寄存器 <code>%p1</code> / <code>%p2</code> 保护的 <code>@%p1 ld.global.b32</code>、两条 <code>add.f32</code> 以及 <code>@%p1 st.global.b32</code> 完成向量加法。</li>
-<li><strong>动态共享内存 Opt-in 机制</strong>：<code>load_add_kernel_9969bdda_0123()</code> 在加载模块与提取函数句柄后，会检查所需动态共享内存是否超过默认 48 KiB（<code>49152</code> 字节）阈值；若超过且设备支持更大容量，则调用 <code>cuFuncSetCacheConfig(..., CU_FUNC_CACHE_PREFER_SHARED)</code> 与 <code>cuFuncSetAttribute(..., CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES, shared_optin)</code> 解锁更大共享内存配额。</li>
-<li><strong>Driver API 零运行时开销启动</strong>：启动函数懒加载 <code>CUfunction</code> 后，将 4 个参数指针封装入 <code>void *args[4]</code>，直接通过 <code>cuLaunchKernel(..., gX, gY, gZ, 1 * 32, 1, 1, 0, stream, args, NULL)</code> 将核函数提交至目标 <code>CUstream</code>，整个启动过程不依赖 Python 解释器或 <code>libcudart</code>。</li>
+<li><strong>内嵌 ELF64 结构</strong>：数组 <code>CUBIN_NAME[10960]</code> 以标准 ELF 魔数 <code>0x7f 'E' 'L' 'F'</code> 起始，节表直接封装 <code>.text.add_kernel</code>（SASS 机器码）、<code>.nv.info.add_kernel</code>、<code>.nv.shared.add_kernel</code>、<code>.nv.constant0.add_kernel</code>、<code>.nv_debug_line_sass</code> 与 <code>.nv_debug_ptx_txt</code>。</li>
+<li><strong>内嵌 PTX 语义还原</strong>：解码 <code>.nv_debug_ptx_txt</code> 节可见，本次 AOT 编译面向 <code>.version 8.4</code> / <code>.target sm_75</code>，声明 <code>.reqntid 32, 1, 1</code>（1 个 Warp = 32 线程）；由于 <code>BLOCK_SIZE = 64</code>，每个线程需计算两个相距 32 元素（128 字节）的地址偏移（<code>or.b32 %r13, %r12, 32</code> 与 <code>add.s64 %rd2, %rd1, 128</code>），通过谓词寄存器 <code>%p1</code> / <code>%p2</code> 保护的两路 <code>@%p1 ld.global.b32</code>、两条 <code>add.f32</code> 以及两路 <code>@%p1 st.global.b32</code> 完成全部 64 元素的向量加法。</li>
+<li><strong>动态共享内存 Opt-in 配置</strong>：<code>load_add_kernel_9969bdda_0123()</code> 在通过 <code>cuModuleLoadData</code> 与 <code>cuModuleGetFunction</code> 获取 <code>CUfunction</code> 句柄后，会检测核函数所需动态共享内存是否超过默认 48 KiB（49152 字节）；若超过且硬件允许，则调用 <code>cuFuncSetCacheConfig(..., CU_FUNC_CACHE_PREFER_SHARED)</code> 与 <code>cuFuncSetAttribute(..., CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES, shared_optin)</code> 解锁更大共享内存配额。</li>
+<li><strong>零 Python 依赖的 Driver API 启动</strong>：启动入口在懒加载内核句柄后，将四个实参地址封装为 <code>void *args[4]</code>，直接调用 <code>cuLaunchKernel(..., gX, gY, gZ, 1 * 32, 1, 1, 0, stream, args, NULL)</code> 提交至目标 <code>CUstream</code>，整个执行路径完全脱离 Python 解释器与 <code>libcudart</code>。</li>
 </ol>
 </article>
       
@@ -700,7 +895,7 @@ CUresult <span class="hljs-title function_">add_kernel_9969bdda_0123</span><span
         <a class="pager-card next" href="../lecture-075/"><span class="pager-dir">下一讲 (L75) →</span><span class="pager-title">L75 GPU 基础与 ThunderKittens</span></a>
       </nav>
     </main>
-    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一讲者简介讲座定位与议程slides-14">一、讲者简介、讲座定位与议程（Slides 1–4）</a></li><li class="toc-h3"><a href="#11-讲者信息与背景">1.1 讲者信息与背景</a></li><li class="toc-h3"><a href="#12-本讲定位与前置脉络">1.2 本讲定位与前置脉络</a></li><li class="toc-h3"><a href="#13-完整议程agenda">1.3 完整议程（Agenda）</a></li><li class="toc-h2"><a href="#二cuda-编译工具链nvcc-剖析slides-58">二、CUDA 编译工具链：NVCC 剖析（Slides 5–8）</a></li><li class="toc-h3"><a href="#21-宿主与设备代码分离host-vs-device-code-splitting">2.1 宿主与设备代码分离（Host vs. Device Code Splitting）</a></li><li class="toc-h3"><a href="#22-nvcc-内部结构gtc-官方架构图">2.2 NVCC 内部结构（GTC 官方架构图）</a></li><li class="toc-h3"><a href="#23-设备代码两阶段处理device-code-processing">2.3 设备代码两阶段处理（Device Code Processing）</a></li><li class="toc-h2"><a href="#三triton-编译架构总览slides-910">三、Triton 编译架构总览（Slides 9–10）</a></li><li class="toc-h3"><a href="#31-triton-编译核心特征">3.1 Triton 编译核心特征</a></li><li class="toc-h3"><a href="#32-多硬件后端架构pytorch-conference-架构图">3.2 多硬件后端架构（PyTorch Conference 架构图）</a></li><li class="toc-h2"><a href="#四核心示例addkernel-与-aot-jit-编译产物slides-1115">四、核心示例：add_kernel 与 AOT / JIT 编译产物（Slides 11–15）</a></li><li class="toc-h3"><a href="#41-向量加法核函数定义与离线aot编译命令">4.1 向量加法核函数定义与离线（AOT）编译命令</a></li><li class="toc-h3"><a href="#42-磁盘输出产物与缓存目录结构">4.2 磁盘输出产物与缓存目录结构</a></li><li class="toc-h3"><a href="#43-cubin-二进制分析工具链">4.3 CUBIN 二进制分析工具链</a></li><li class="toc-h3"><a href="#44-jit-编译内核与运行时加载机制">4.4 JIT 编译内核与运行时加载机制</a></li><li class="toc-h2"><a href="#五triton-与-mlir-基础设施及-pass-体系slides-1623">五、Triton 与 MLIR 基础设施及 Pass 体系（Slides 16–23）</a></li><li class="toc-h3"><a href="#51-为什么-triton-深度拥抱-mlir">5.1 为什么 Triton 深度拥抱 MLIR</a></li><li class="toc-h3"><a href="#52-mlir-工作机制最小示例cse-与-dce">5.2 MLIR 工作机制最小示例（CSE 与 DCE）</a></li><li class="toc-h3"><a href="#53-mlir-通用优化common-passes">5.3 MLIR 通用优化（Common Passes）</a></li><li class="toc-h3"><a href="#54-triton-方言专属优化triton-passes-ttir-层">5.4 Triton 方言专属优化（Triton Passes / TTIR 层）</a></li><li class="toc-h3"><a href="#55-triton-gpu-方言优化管线triton-gpu-passes-ttgir-层">5.5 Triton GPU 方言优化管线（Triton GPU Passes / TTGIR 层）</a></li><li class="toc-h2"><a href="#六逐行-ir-剖析addkernel-的-ttgir-与数据流图slides-2429">六、逐行 IR 剖析：add_kernel 的 TTGIR 与数据流图（Slides 24–29）</a></li><li class="toc-h3"><a href="#61-模块级硬件属性module-attributes">6.1 模块级硬件属性（Module Attributes）</a></li><li class="toc-h3"><a href="#62-程序-id-与索引区间构造program-id-amp-range-creation">6.2 程序 ID 与索引区间构造（Program ID &amp;amp; Range Creation）</a></li><li class="toc-h3"><a href="#63-标量广播与算术运算splat-amp-add-ops">6.3 标量广播与算术运算（Splat &amp;amp; Add Ops）</a></li><li class="toc-h3"><a href="#64-指针算术掩码加载与写回load-amp-store-ops">6.4 指针算术、掩码加载与写回（Load &amp;amp; Store Ops）</a></li><li class="toc-h3"><a href="#65-mlir-ssa-数据流可视化">6.5 MLIR SSA 数据流可视化</a></li><li class="toc-h2"><a href="#七gpu-mlir-pass-源码实例tritongpuacceleratematmul-与现场编码slides-3034">七、GPU MLIR Pass 源码实例：TritonGPUAccelerateMatmul 与现场编码（Slides 30–34）</a></li><li class="toc-h3"><a href="#71-tablegen-声明式-pass-定义">7.1 TableGen 声明式 Pass 定义</a></li><li class="toc-h3"><a href="#72-c-pass-实现类解析">7.2 C++ Pass 实现类解析</a></li><li class="toc-h3"><a href="#73-现场编码与参考资料slides-3234">7.3 现场编码与参考资料（Slides 32–34）</a></li><li class="toc-h2"><a href="#八随堂源码与-aot-生成文件完整解析">八、随堂源码与 AOT 生成文件完整解析</a></li><li class="toc-h3"><a href="#81-vectoraddpy完整逐字源码">8.1 vector_add.py（完整逐字源码）</a></li><li class="toc-h3"><a href="#82-addkernel9969bdda0123h完整逐字源码">8.2 add_kernel.9969bdda_0123.h（完整逐字源码）</a></li><li class="toc-h3"><a href="#83-addkernel9969bdda0123c关键源码与内嵌-cubin-结构解析">8.3 add_kernel.9969bdda_0123.c（关键源码与内嵌 CUBIN 结构解析）</a></li></ul></aside>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一课程背景与议程slides-0104">一、课程背景与议程（Slides 01–04）</a></li><li class="toc-h3"><a href="#slide-01-triton-内部机制封面">Slide 01 · Triton 内部机制：封面</a></li><li class="toc-h3"><a href="#slide-02-关于讲者">Slide 02 · 关于讲者</a></li><li class="toc-h3"><a href="#slide-03-讲座定位与技术脉络">Slide 03 · 讲座定位与技术脉络</a></li><li class="toc-h3"><a href="#slide-04-讲座议程">Slide 04 · 讲座议程</a></li><li class="toc-h2"><a href="#二cuda-编译工具链nvcc-剖析slides-0508">二、CUDA 编译工具链：NVCC 剖析（Slides 05–08）</a></li><li class="toc-h3"><a href="#slide-05-章节过渡cuda-编译">Slide 05 · 章节过渡：CUDA 编译</a></li><li class="toc-h3"><a href="#slide-06-nvcc-工具链与宿主设备代码分离">Slide 06 · NVCC 工具链与宿主/设备代码分离</a></li><li class="toc-h3"><a href="#slide-07-nvcc-内部结构gtc-官方架构图">Slide 07 · NVCC 内部结构（GTC 官方架构图）</a></li><li class="toc-h3"><a href="#slide-08-设备代码两阶段处理">Slide 08 · 设备代码两阶段处理</a></li><li class="toc-h2"><a href="#三triton-编译架构与多后端设计slides-0910">三、Triton 编译架构与多后端设计（Slides 09–10）</a></li><li class="toc-h3"><a href="#slide-09-triton-编译管线与-cubin-封装">Slide 09 · Triton 编译管线与 CUBIN 封装</a></li><li class="toc-h3"><a href="#slide-10-triton-多硬件后端编译器架构">Slide 10 · Triton 多硬件后端编译器架构</a></li><li class="toc-h2"><a href="#四实战案例addkernel-的-aot-与-jit-编译slides-1115">四、实战案例：add_kernel 的 AOT 与 JIT 编译（Slides 11–15）</a></li><li class="toc-h3"><a href="#slide-11-示例内核-addkernel-与离线编译命令">Slide 11 · 示例内核 add_kernel 与离线编译命令</a></li><li class="toc-h3"><a href="#slide-12-aot-输出文件与磁盘缓存目录">Slide 12 · AOT 输出文件与磁盘缓存目录</a></li><li class="toc-h3"><a href="#slide-13-编译产物与-cubin-二进制分析工具">Slide 13 · 编译产物与 CUBIN 二进制分析工具</a></li><li class="toc-h3"><a href="#slide-14-jit-编译产物内存提取">Slide 14 · JIT 编译产物内存提取</a></li><li class="toc-h3"><a href="#slide-15-jit-内核运行时加载与共享库构建">Slide 15 · JIT 内核运行时加载与共享库构建</a></li><li class="toc-h2"><a href="#五triton-与-mlir-基础设施及-pass-体系slides-1623">五、Triton 与 MLIR 基础设施及 Pass 体系（Slides 16–23）</a></li><li class="toc-h3"><a href="#slide-16-过渡页为何不能手写-ir">Slide 16 · 过渡页：为何不能手写 IR</a></li><li class="toc-h3"><a href="#slide-17-triton-深度拥抱-mlir">Slide 17 · Triton 深度拥抱 MLIR</a></li><li class="toc-h3"><a href="#slide-18-mlir-最小示例构建-passmanager">Slide 18 · MLIR 最小示例：构建 PassManager</a></li><li class="toc-h3"><a href="#slide-19-mlir-优化示例cse-与-dce">Slide 19 · MLIR 优化示例：CSE 与 DCE</a></li><li class="toc-h3"><a href="#slide-20-mlir-通用优化-passcommon-passes">Slide 20 · MLIR 通用优化 Pass（Common Passes）</a></li><li class="toc-h3"><a href="#slide-21-triton-方言专属优化-passtriton-passes">Slide 21 · Triton 方言专属优化 Pass（Triton Passes）</a></li><li class="toc-h3"><a href="#slide-22-triton-gpu-pass-管线编排makettgir">Slide 22 · Triton GPU Pass 管线编排（make_ttgir）</a></li><li class="toc-h3"><a href="#slide-23-triton-gpu-核心硬件优化-pass-汇总">Slide 23 · Triton GPU 核心硬件优化 Pass 汇总</a></li><li class="toc-h2"><a href="#六逐行-ir-剖析addkernel-的-ttgir-与数据流图slides-2429">六、逐行 IR 剖析：add_kernel 的 TTGIR 与数据流图（Slides 24–29）</a></li><li class="toc-h3"><a href="#slide-24-ir-逐行导览addkernel-完整-ttgir">Slide 24 · IR 逐行导览：add_kernel 完整 TTGIR</a></li><li class="toc-h3"><a href="#slide-25-模块级硬件属性module-attributes">Slide 25 · 模块级硬件属性（Module Attributes）</a></li><li class="toc-h3"><a href="#slide-26-程序-id-获取与索引区间构造">Slide 26 · 程序 ID 获取与索引区间构造</a></li><li class="toc-h3"><a href="#slide-27-标量广播与算术指令splat-与-add">Slide 27 · 标量广播与算术指令（Splat 与 Add）</a></li><li class="toc-h3"><a href="#slide-28-内存加载与存储指令load-与-store">Slide 28 · 内存加载与存储指令（Load 与 Store）</a></li><li class="toc-h3"><a href="#slide-29-addkernel-的-mlir-ssa-数据流可视化">Slide 29 · add_kernel 的 MLIR SSA 数据流可视化</a></li><li class="toc-h2"><a href="#七gpu-mlir-pass-实例现场编码与参考资料slides-3034">七、GPU MLIR Pass 实例、现场编码与参考资料（Slides 30–34）</a></li><li class="toc-h3"><a href="#slide-30-gpu-mlir-pass-实例tritongpuacceleratematmul-的-tablegen-定义">Slide 30 · GPU MLIR Pass 实例：TritonGPUAccelerateMatmul 的 TableGen 定义</a></li><li class="toc-h3"><a href="#slide-31-tritongpuacceleratematmulpass-的-c-实现源码">Slide 31 · TritonGPUAccelerateMatmulPass 的 C++ 实现源码</a></li><li class="toc-h3"><a href="#slide-32-现场编码调试与扩展编译器-pass">Slide 32 · 现场编码：调试与扩展编译器 Pass</a></li><li class="toc-h3"><a href="#slide-33-参考资料与文献索引">Slide 33 · 参考资料与文献索引</a></li><li class="toc-h3"><a href="#slide-34-问答环节questions">Slide 34 · 问答环节（Questions!）</a></li><li class="toc-h2"><a href="#八随堂源码与-aot-生成文件完整解析">八、随堂源码与 AOT 生成文件完整解析</a></li><li class="toc-h3"><a href="#81-vectoraddpy-完整逐字源码">8.1 vector_add.py 完整逐字源码</a></li><li class="toc-h3"><a href="#82-addkernel9969bdda0123h-完整逐字源码">8.2 add_kernel.9969bdda_0123.h 完整逐字源码</a></li><li class="toc-h3"><a href="#83-addkernel9969bdda0123c-cuda-driver-api-启动器与内嵌-cubin-解析">8.3 add_kernel.9969bdda_0123.c CUDA Driver API 启动器与内嵌 CUBIN 解析</a></li></ul></aside>
   </div>
   <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
   <script src="../assets/app.js"></script>

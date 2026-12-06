@@ -91,160 +91,178 @@
           <a href="../guide/lecture-035/">切换至交互精学版 →</a>
         </div>
       </header>
-      <article class="prose"><p>本讲为 GPU MODE 第 35 讲 <strong>《SGLang 性能优化（SGLang Performance Optimization）》</strong>，由 Baseten 模型性能团队工程师、SGLang 核心开发者 <strong>Yineng Zhang</strong> 主讲。课件围绕开源大语言模型推理引擎 SGLang 的三大底层性能优化主线——<strong>CPU 重叠调度（CPU Overlap Optimization）</strong>、<strong>FlashInfer 核函数后端优化（JIT、Paged FA3 与 Stream-K 调度器）</strong>以及 <strong>TurboMind 低比特混合精度 GEMM 优化（LDSM 权重打包与 W4A16 内核）</strong>——展开系统剖析，并结合课件引用的 SGLang 运行时架构与技术里程碑，完整呈现 RadixAttention、压缩有限状态机（Compressed FSM）、面向 DeepSeek MLA 的数据并行注意力（DP Attention）、Chunked Prefill 与 CUDA Graphs 等核心子系统。</p>
-<blockquote>
-<p><strong>资料说明</strong>：第 1 至第 4 节与第 6 节严格逐页完整呈现原始课件 <code>SGLang-Performance-Optimization-YinengZhang.pdf</code>（共 31 页，含所有图表精确数值与伪代码）及 <code>README.md</code>；第 5 节依据课件 Slide 2 与 Slide 5 所引用的 SGLang 论文及官方架构文档，补全 SGLang 三进程运行时、RadixAttention、Compressed FSM 与 DP Attention 等关键引擎组件，构成无信息缺失的完整参考文本。</p>
-</blockquote>
-<hr>
-<h2 id="1-sglang-项目背景团队与发展里程碑slides-16">1. SGLang 项目背景、团队与发展里程碑（Slides 1–6）</h2>
-<h3 id="11-关于-sglangslide-2">1.1 关于 SGLang（Slide 2）</h3>
-<p><strong>SGLang</strong> 是一个面向大语言模型（LLM）与视觉语言模型（VLM）的高性能推理服务框架，由 <strong>LMSYS Org</strong> 孵化。其系统栈同时涵盖<strong>前端（Frontend）</strong>与<strong>后端（Backend）</strong>两部分：</p>
+      <article class="prose"><p>本讲为 <strong>GPU MODE</strong> 系列课程第 35 讲《SGLang 性能优化（SGLang Performance Optimization）》，由 Baseten 模型性能团队软件工程师、SGLang 核心成员 Yineng Zhang 主讲。全讲共 31 页课件，围绕 SGLang 的三大底层性能优化主线展开：消除控制面气泡的 CPU 重叠调度优化、面向注意力与采样的 FlashInfer 核函数后端优化（JIT、支持分页 KV 缓存的 FlashAttention-3 与 Stream-K 调度器），以及面向低比特量化与 MoE 线性层的 TurboMind 混合精度 GEMM 优化。</p>
+<h2 id="1-sglang-概览团队与演进里程碑">1. SGLang 概览、团队与演进里程碑</h2>
+<h3 id="slide-01-封面sglang-性能优化">Slide 01 · 封面：SGLang 性能优化</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-035/slide-01.jpg" alt="Slide 01：SGLang 性能优化封面" loading="lazy" /><figcaption>Slide 01：SGLang 性能优化封面</figcaption></figure>
 <ul>
-<li><strong>后端定位</strong>：功能上对标 <strong>TensorRT-LLM</strong> 与 <strong>vLLM</strong>，负责高吞吐连续批处理、KV Cache 管理、分布式推理与底层 GPU 核函数执行。</li>
-<li><strong>性能与采用度</strong>：在完全开源的 LLM 推理引擎中，SGLang 达到了当时的 <strong>SOTA（State-of-the-Art）性能</strong>；同时凭借轻量、模块化和高度可定制的架构设计，被众多大型科技公司与创业团队广泛采用。</li>
+<li><strong>报告标题</strong>：SGLang Performance Optimization（SGLang 性能优化）</li>
+<li><strong>主讲人</strong>：Yineng Zhang @ Baseten</li>
 </ul>
-<h3 id="12-核心团队与讲者介绍slides-34">1.2 核心团队与讲者介绍（Slides 3–4）</h3>
+<hr>
+<h3 id="slide-02-关于-sglang">Slide 02 · 关于 SGLang</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-035/slide-02.jpg" alt="Slide 02：关于 SGLang" loading="lazy" /><figcaption>Slide 02：关于 SGLang</figcaption></figure>
+<p><strong>项目简介</strong></p>
 <ul>
-<li><strong>团队负责人</strong>：Lianmin Zheng、Ying Sheng。</li>
-<li><strong>核心成员</strong>：Lianmin Zheng（Creator）、Ying Sheng（Creator）、Liangsheng Yin（Creator）、Yineng Zhang、Byron Hsu、Ke Bao、Chenyang Zhao，以及 100 余名开源社区贡献者。</li>
-<li><strong>特别致谢</strong>：Zihao Ye（FlashInfer）、Henry Xiao（AMD）、Li Zhang（LMDeploy）、Han Lyu（LMDeploy）、Jerry Zhang（TorchAO）、Mark Saroufim（TorchAO）。</li>
-<li><strong>讲者履历（Yineng Zhang）</strong>：
+<li><strong>GitHub 仓库卡片（<code>sgl-project/sglang</code>）</strong>：SGLang 是一个面向大语言模型（LLM）与视觉语言模型（VLM）的高速推理服务框架。页面快照显示项目当时已累计 148 位贡献者、78 个 Issues、83 个 Discussions、6k Stars 与 488 个 Forks。</li>
+<li>SGLang 是由 <strong>LMSYS Org</strong> 孵化的大语言模型推理引擎，系统同时包含<strong>前端</strong>（frontend）与<strong>后端</strong>（backend）两大组件。其后端功能对标 TensorRT-LLM 与 vLLM；在完全开源的 LLM 推理引擎中，SGLang 当时取得了 <strong>SOTA 性能</strong>。</li>
+<li>与此同时，SGLang 凭借<strong>轻量且高度可定制的架构设计</strong>，已吸引众多大型科技公司与创业公司采用。</li>
+</ul>
+<hr>
+<h3 id="slide-03-关于-sglang-团队">Slide 03 · 关于 SGLang 团队</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-035/slide-03.jpg" alt="Slide 03：关于 SGLang 团队" loading="lazy" /><figcaption>Slide 03：关于 SGLang 团队</figcaption></figure>
 <ul>
-<li><code>2024.09 – 至今</code>：Baseten 模型性能团队（Model Performance Team）软件工程师，专注 LLM 推理优化；</li>
-<li><code>2024.07 – 至今</code>：SGLang 核心团队与 LMSYS Org 成员；</li>
-<li><code>2021.08 – 2024.07</code>：美团机器学习引擎组（Machine Learning Engine Group）软件工程师，负责搜索推荐 CTR 预估引擎与 LLM 推理引擎；</li>
+<li><strong>团队负责人</strong>：SGLang 团队由 <strong>Lianmin Zheng</strong> 与 <strong>Ying Sheng</strong> 领导。</li>
+<li><strong>核心团队成员（Core Team Members）</strong>：Lianmin Zheng（Creator）、Ying Sheng（Creator）、Liangsheng Yin（Creator）、Yineng Zhang、Byron Hsu、Ke Bao、Chenyang Zhao。</li>
+<li><strong>社区贡献者（Contributors）</strong>：超过 100 名（页面嵌入的 GitHub 贡献者组件显示共 148 位贡献者）。</li>
+<li><strong>特别致谢（Special Acknowledgment）</strong>：Zihao Ye（FlashInfer）、Henry Xiao（AMD）、Li Zhang（LMDeploy）、Han Lyu（LMDeploy）、Jerry Zhang（TorchAO）、Mark Saroufim（TorchAO）。</li>
+</ul>
+<hr>
+<h3 id="slide-04-讲者介绍">Slide 04 · 讲者介绍</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-035/slide-04.jpg" alt="Slide 04：讲者介绍" loading="lazy" /><figcaption>Slide 04：讲者介绍</figcaption></figure>
+<p><strong>Yineng Zhang</strong></p>
+<p><strong>工作与开源经历（Experience）</strong></p>
+<ul>
+<li><code>2024.09 – 至今</code>：Baseten 模型性能团队（Model Performance Team）软件工程师，负责 LLM 推理优化（技术博客：<code>https://www.baseten.co/blog/</code>）。</li>
+<li><code>2024.07 – 至今</code>：SGLang 核心团队及 LMSYS Org 成员。</li>
+<li><code>2021.08 – 2024.07</code>：美团机器学习引擎组（Machine Learning Engine Group）软件工程师，负责搜索推荐场景的 CTR 预估引擎与 LLM 推理引擎。</li>
 <li><code>2020.06 – 2021.08</code>：百度语音技术部（Baidu Speech）软件工程师。</li>
 </ul>
-</li>
+<p><strong>联系方式</strong></p>
+<ul>
+<li><strong>Email</strong>：<code>me@zhyncs.com</code></li>
+<li><strong>GitHub</strong>：<code>https://github.com/zhyncs</code></li>
+<li><strong>LinkedIn</strong>：<code>https://linkedin.com/in/zhyncs</code></li>
+<li><strong>Twitter / X</strong>：<code>https://x.com/zhyncs42</code></li>
 </ul>
-<h3 id="13-sglang-演进里程碑slide-5">1.3 SGLang 演进里程碑（Slide 5）</h3>
-<div class="table-wrap"><table>
-<thead>
-<tr>
-<th style="text-align:left">时间</th>
-<th style="text-align:left">里程碑事件与核心技术突破</th>
-<th style="text-align:left">官方文献 / 博客索引</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td style="text-align:left"><strong>2023.08 – 2023.12</strong></td>
-<td style="text-align:left">初始动机：提出“面向 LLM 编程（Programming LLM）”范式与结构化生成语言</td>
-<td style="text-align:left"><code>arxiv.org/abs/2312.07104</code></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>2024.01</strong></td>
-<td style="text-align:left">业内首个支持自动 <strong>LLM 前缀缓存（Prefix Cache / RadixAttention）</strong> 的推理引擎</td>
-<td style="text-align:left"><code>lmsys.org/blog/2024-01-17-sglang/</code></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>2024.02</strong></td>
-<td style="text-align:left">业内首个基于 <strong>压缩有限状态机（Compressed FSM）</strong> 实现高效受限解码（Constrained Decoding）</td>
-<td style="text-align:left"><code>lmsys.org/blog/2024-02-05-compressed-fsm/</code></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>2024.07</strong></td>
-<td style="text-align:left">发布功能完备的 LLM 推理引擎（Llama-3 深度优化，性能大幅领先）</td>
-<td style="text-align:left"><code>lmsys.org/blog/2024-07-25-sglang-llama3/</code></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>2024.09</strong></td>
-<td style="text-align:left">发布 <strong>SGLang v0.3</strong>，持续推进特性完善与端到端性能提升</td>
-<td style="text-align:left"><code>lmsys.org/blog/2024-09-04-sglang-v0-3/</code></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>2024 Q4（预告）</strong></td>
-<td style="text-align:left">即将发布 <strong>SGLang v0.4</strong>，聚焦更高吞吐性能（零开销调度器）与生产稳定性</td>
-<td style="text-align:left">GitHub Roadmap <code>#1487</code></td>
-</tr>
-</tbody>
-</table></div>
-<h3 id="14-本讲性能优化三大议程slide-6">1.4 本讲性能优化三大议程（Slide 6）</h3>
-<p>本讲从系统调度、注意力核函数与量化矩阵乘三个正交层次展开：</p>
+<hr>
+<h3 id="slide-05-sglang-演进里程碑">Slide 05 · SGLang 演进里程碑</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-035/slide-05.jpg" alt="Slide 05：SGLang 演进里程碑" loading="lazy" /><figcaption>Slide 05：SGLang 演进里程碑</figcaption></figure>
+<p><strong>SGLang 关键里程碑（SGLang Milestone）</strong></p>
+<ul>
+<li><strong>2023 年 8 月 – 12 月</strong>：初始动机——提出“面向 LLM 编程（programming LLM）”范式，论文详见 <code>https://arxiv.org/abs/2312.07104</code>。</li>
+<li><strong>2024 年 1 月</strong>：业内首个支持 LLM 前缀缓存（LLM Prefix Cache / RadixAttention）的推理框架，博客详见 <code>https://lmsys.org/blog/2024-01-17-sglang/</code>。</li>
+<li><strong>2024 年 2 月</strong>：业内首个支持高效 LLM 受限解码（LLM Constrained Decoding / Compressed FSM）的推理框架，博客详见 <code>https://lmsys.org/blog/2024-02-05-compressed-fsm/</code>。</li>
+<li><strong>2024 年 7 月</strong>：演进为功能完备且性能表现突出的 LLM 推理引擎（Llama 3 深度优化），博客详见 <code>https://lmsys.org/blog/2024-07-25-sglang-llama3/</code>。</li>
+<li><strong>2024 年 9 月</strong>：发布 SGLang v0.3，持续推进功能增强与性能优化，博客详见 <code>https://lmsys.org/blog/2024-09-04-sglang-v0-3/</code>。</li>
+<li><strong>即将发布（Coming Soon）</strong>：<strong>SGLang v0.4</strong>，聚焦更高的性能与系统稳定性。</li>
+</ul>
+<hr>
+<h3 id="slide-06-性能优化议程">Slide 06 · 性能优化议程</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-035/slide-06.jpg" alt="Slide 06：SGLang 性能优化议程" loading="lazy" /><figcaption>Slide 06：SGLang 性能优化议程</figcaption></figure>
+<p><strong>SGLang 性能优化议程（SGLang Performance Optimization Agenda）</strong></p>
+<p>本讲从控制面调度、注意力及基础算子后端、量化与 MoE 矩阵乘三个层次展开：</p>
 <ol>
-<li><strong>CPU 重叠调度优化（CPU Overlap Optimization）</strong>：消除控制面 CPU 调度气泡；</li>
-<li><strong>FlashInfer 核函数优化（FlashInfer Optimization）</strong>：JIT 模板化代码生成、Paged KV 版 FlashAttention-3 与 Stream-K 负载均衡调度；</li>
-<li><strong>TurboMind GEMM 优化（TurboMind GEMM Optimization）</strong>：借助 <code>LDSM</code> 指令完成离线权重重排，实现零 Bank 冲突的混合精度量化与 MoE 矩阵乘加速。</li>
+<li><strong>CPU 重叠调度优化（CPU Overlap Optimization）</strong></li>
+<li><strong>FlashInfer 优化（FlashInfer Optimization）</strong></li>
+<li><strong>TurboMind GEMM 优化（TurboMind GEMM Optimization）</strong></li>
 </ol>
 <hr>
-<h2 id="2-议题一cpu-重叠调度优化zero-overhead-batch-schedulerslides-716">2. 议题一：CPU 重叠调度优化（Zero-Overhead Batch Scheduler，Slides 7–16）</h2>
-<p>该优化大幅降低了 SGLang 既有实现中的 CPU 调度开销，并已合入最新版本（可通过 <code>--enable-overlap</code> 开启）。</p>
-<h3 id="21-cpu-调度开销瓶颈slides-89">2.1 CPU 调度开销瓶颈（Slides 8–9）</h3>
-<p>在高性能 GPU 硬件上运行中小尺寸模型或高并发短解码步长工作负载时，CPU 端的控制面开销往往成为主导瓶颈。课件引用 WukLab 的实测分析（<code>mlsys.wuklab.io/posts/scheduling_overhead/</code>）指出：<strong>一个未经过调度优化的推理引擎，可能将超过 50% 的端到端时间浪费在 CPU 调度上。</strong></p>
-<p>课件 Slide 8 给出了 <strong>Llama 1.3B 推理耗时拆解（Cost breakdown of running Llama 1.3B）</strong> 的实测对比：</p>
+<h2 id="2-cpu-重叠调度优化cpu-overlap-optimization">2. CPU 重叠调度优化（CPU Overlap Optimization）</h2>
+<h3 id="slide-07-专题引出cpu-重叠调度优化">Slide 07 · 专题引出：CPU 重叠调度优化</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-035/slide-07.jpg" alt="Slide 07：CPU 重叠调度优化专题封面" loading="lazy" /><figcaption>Slide 07：CPU 重叠调度优化专题封面</figcaption></figure>
+<p><strong>SGLang 性能优化：CPU 重叠调度优化（CPU Overlap Optimization）</strong></p>
+<ul>
+<li>这项改进最大限度降低了 SGLang 既有实现中的 CPU 调度开销，并已在最新版本中提供支持。</li>
+</ul>
+<hr>
+<h3 id="slide-08-cpu-调度开销隐藏与实测拆解">Slide 08 · CPU 调度开销隐藏与实测拆解</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-035/slide-08.jpg" alt="Slide 08：CPU 调度开销隐藏与 Llama 1.3B 耗时拆解" loading="lazy" /><figcaption>Slide 08：CPU 调度开销隐藏与 Llama 1.3B 耗时拆解</figcaption></figure>
+<p><strong>CPU 开销隐藏（CPU overhead hiding）</strong></p>
+<ul>
+<li><strong>核心结论</strong>：一个未经调度优化的推理引擎，可能将超过 <strong>50%</strong> 的执行时间浪费在 CPU 调度上。</li>
+<li><strong>数据来源</strong>：<code>https://mlsys.wuklab.io/posts/scheduling_overhead/</code></li>
+</ul>
+<p><strong>左侧柱状图解读：运行 Llama 1.3B 的耗时拆解（Cost breakdown of running Llama 1.3B）</strong></p>
+<p>图表以堆叠柱状图对比了 <strong>vLLM v0.5.4</strong> 与 <strong>SGLang v0.2.13</strong> 的单步时间组成（蓝色为 <code>GPU Computation</code>，橙色为 <code>CPU Overhead</code>，纵轴范围 <code>0–40</code> ms）：</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
 <th style="text-align:left">推理引擎版本</th>
-<th style="text-align:center">GPU 计算耗时（ms）</th>
-<th style="text-align:center">CPU 调度开销（ms）</th>
-<th style="text-align:center">总步长耗时（ms）</th>
+<th style="text-align:center">GPU 计算耗时（蓝色）</th>
+<th style="text-align:center">CPU 调度开销（橙色）</th>
+<th style="text-align:center">总耗时</th>
 <th style="text-align:center">CPU 开销占比</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td style="text-align:left"><strong>vLLM v0.5.4</strong></td>
-<td style="text-align:center">$\approx 16$</td>
-<td style="text-align:center">$\approx 16$</td>
-<td style="text-align:center">$\approx 32$</td>
+<td style="text-align:center">$\approx 16\text{ ms}$</td>
+<td style="text-align:center">$\approx 16\text{ ms}$</td>
+<td style="text-align:center">$\approx 32\text{ ms}$</td>
 <td style="text-align:center">$\approx 50\%$</td>
 </tr>
 <tr>
 <td style="text-align:left"><strong>SGLang v0.2.13</strong></td>
-<td style="text-align:center">$\approx 16$</td>
-<td style="text-align:center">$\approx 1$</td>
-<td style="text-align:center">$\approx 17$</td>
-<td style="text-align:center">$\approx 5.9\%$</td>
+<td style="text-align:center">$\approx 16\text{ ms}$</td>
+<td style="text-align:center">$\approx 1\text{ ms}$</td>
+<td style="text-align:center">$\approx 17\text{ ms}$</td>
+<td style="text-align:center">$\approx 6\%$</td>
 </tr>
 </tbody>
 </table></div>
-<h4>CPU 调度器在每个迭代步的核心职责（Slide 9）</h4>
-<p>在经典的连续批处理（Continuous Batching）推理引擎中，CPU 调度器每执行一次迭代步（iteration）都需要顺序完成 5 项工作：</p>
-<ol>
-<li>接收来自用户的输入请求消息（<code>Receives input messages from the user</code>）；</li>
-<li>处理来自 GPU 模型工作进程（Model Worker）返回的采样结果（<code>Processes results from the model worker</code>）；</li>
-<li>检查每个请求的停止条件（EOS token、最大生成长度、停止词等，<code>Checks the stop conditions</code>）；</li>
-<li>执行前缀树匹配与请求队列重排（<code>Runs prefix matching and request reorder</code>）；</li>
-<li>为下一个批次分配 KV Cache 显存页并组装元数据（<code>Allocates memory for the next batch</code>）。</li>
-</ol>
-<h4>阻塞式调度主循环与时间线气泡（Slide 9）</h4>
-<p>在传统阻塞实现中，主循环的<strong>每一行代码都是同步阻塞的（every line is blocking）</strong>：</p>
-<pre><code class="hljs language-python"><span class="hljs-comment"># Pseudo code (every line is blocking)</span>
-<span class="hljs-keyword">while</span> <span class="hljs-literal">True</span>:
+<p>两款引擎在 GPU 实际计算耗时上几乎一致（约 $16\text{ ms}$），差异几乎全部来自 CPU 调度开销；当模型尺寸较小或步长较短时，CPU 控制面延迟会直接把端到端吞吐砍半。</p>
+<hr>
+<h3 id="slide-09-cpu-调度开销来源与阻塞式主循环">Slide 09 · CPU 调度开销来源与阻塞式主循环</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-035/slide-09.jpg" alt="Slide 09：CPU 调度开销时间线与阻塞式主循环伪代码" loading="lazy" /><figcaption>Slide 09：CPU 调度开销时间线与阻塞式主循环伪代码</figcaption></figure>
+<p><strong>CPU 开销（CPU overhead）</strong></p>
+<p><strong>顶部时间线示意图</strong></p>
+<p>CPU 与 GPU 按严格串行方式交替运行：CPU 运行 <code>Scheduler</code> 期间 GPU 完全空闲等待；GPU 运行 <code>Model Worker</code> 期间 CPU 处于阻塞状态，无法提前准备下一批请求，因此在每个迭代步之间都会出现明显的 GPU 气泡（Bubble）：</p>
+<pre><code class="hljs language-text">CPU: [ Scheduler ]              [ Scheduler ]              [ Scheduler ]
+GPU:              [Model Worker]             [Model Worker]             [Model Worker]
+</code></pre>
+<p><strong>CPU 调度器的五项职责（Jobs of the CPU scheduler）</strong></p>
+<ul>
+<li>接收来自用户的输入消息（Receives input messages from the user）</li>
+<li>处理来自模型工作进程（Model Worker）的执行结果（Processes results from the model worker）</li>
+<li>检查请求停止条件（Checks the stop conditions）</li>
+<li>执行前缀匹配与请求重排（Runs prefix matching and request reorder）</li>
+<li>为下一个批次分配显存（Allocates memory for the next batch）</li>
+</ul>
+<p><strong>伪代码：每一行均为同步阻塞调用（Pseudo code — every line is blocking）</strong></p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">while</span> <span class="hljs-literal">True</span>:
     recv_reqs = recv_requests()
     process_input_requests(recv_reqs)
     batch = get_next_batch_to_run()
     result = run_batch(batch)
-    process_batch_result(batch, result)
+    process_batch_result(batch , result)
 </code></pre>
-<p>其导致的 CPU/GPU 执行时间线呈现严格的串行交替，GPU 在 CPU 运行调度逻辑期间完全闲置：</p>
-<pre><code class="hljs language-text">CPU: [ Scheduler ]              [ Scheduler ]              [ Scheduler ]
-GPU:              [Model Worker]             [Model Worker]             [Model Worker]
-     ^^^^^^^^^^^^^              ^^^^^^^^^^^^^              ^^^^^^^^^^^^^
-      GPU 空转等待                GPU 空转等待                GPU 空转等待
-</code></pre>
-<h3 id="22-重叠调度器架构与-sglang-双循环实现slides-1011">2.2 重叠调度器架构与 SGLang 双循环实现（Slides 10–11）</h3>
-<p><strong>核心思想</strong>：将“第 $t+1$ 步的 CPU 调度准备”与“第 $t$ 步的 GPU 模型前向计算”在时间轴上完全重叠（Overlap），使 GPU 的 <code>Model Worker</code> 能够紧贴着背靠背执行：</p>
+<hr>
+<h3 id="slide-10-重叠调度器执行时间线对比">Slide 10 · 重叠调度器执行时间线对比</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-035/slide-10.jpg" alt="Slide 10：阻塞式调度器与重叠调度器时间线对比" loading="lazy" /><figcaption>Slide 10：阻塞式调度器与重叠调度器时间线对比</figcaption></figure>
+<p><strong>重叠调度器（Overlapped scheduler）</strong></p>
+<p>图示上下对比了<strong>阻塞式调度器</strong>（Blocking Scheduler）与<strong>重叠调度器</strong>（Overlapped Scheduler）在连续三个推理步上的 CPU/GPU 排布：</p>
 <pre><code class="hljs language-text">Blocking Scheduler:
 CPU: [ Scheduler ]              [ Scheduler ]              [ Scheduler ]
 GPU:              [Model Worker]             [Model Worker]             [Model Worker]
 
 Overlapped Scheduler:
-CPU: [ Scheduler ]     [ Scheduler ]     [ Scheduler ]
+CPU: [ Scheduler ]    [ Scheduler ]    [ Scheduler ]
 GPU:              [Model Worker][Model Worker][Model Worker]
 </code></pre>
-<p>在 SGLang 的代码库中（PR <code>#1738</code>、<code>#1677</code>、<code>#1687</code>），团队实现了两套高度复用底层函数的调度主循环，用户可以通过启动参数 <code>--enable-overlap</code> 开启重叠版本。Slide 11 给出了<strong>普通版（Normal version）</strong>与<strong>重叠版（Overlap version）</strong>主循环的直接代码对照：</p>
-<pre><code class="hljs language-python"><span class="hljs-comment"># Normal version</span>
-<span class="hljs-keyword">while</span> <span class="hljs-literal">True</span>:
+<ul>
+<li>在 <strong>Blocking Scheduler</strong> 中，第 $t+1$ 步的 <code>Scheduler</code> 必须等待第 $t$ 步的 <code>Model Worker</code> 完全结束后才启动，导致 GPU 存在大段空闲间隙。</li>
+<li>在 <strong>Overlapped Scheduler</strong> 中，除首个启动步骤外，下一轮 CPU 调度工作与当前轮 GPU <code>Model Worker</code> 执行并行重叠。只要单步 CPU 调度耗时短于 GPU 计算耗时，GPU 就能背靠背无缝连续执行，将 CPU 控制面开销完全隐藏。</li>
+</ul>
+<hr>
+<h3 id="slide-11-sglang-中的双调度循环实现">Slide 11 · SGLang 中的双调度循环实现</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-035/slide-11.jpg" alt="Slide 11：SGLang 中普通版与重叠版调度循环代码对比" loading="lazy" /><figcaption>Slide 11：SGLang 中普通版与重叠版调度循环代码对比</figcaption></figure>
+<p><strong>SGLang 中的实现（Implementation in the SGLang）</strong></p>
+<ul>
+<li>SGLang 实现了两套调度主循环（对应 GitHub PR <code>#1738</code>、<code>#1677</code>、<code>#1687</code>），两套循环复用了几乎全部其余底层函数。</li>
+<li>用户可以通过命令行参数 <code>--enable-overlap</code> 开启重叠调度版本。</li>
+</ul>
+<p><strong>普通版本（Normal version）</strong></p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">while</span> <span class="hljs-literal">True</span>:
     recv_reqs = recv_requests()
     process_input_requests(recv_reqs)
     batch = get_next_batch_to_run()
     result = run_batch(batch)
-    process_batch_result(batch, result)
+    process_batch_result(batch , result)
 </code></pre>
-<pre><code class="hljs language-python"><span class="hljs-comment"># Overlap version (--enable-overlap)</span>
-last_batch = <span class="hljs-literal">None</span>
+<p><strong>重叠版本（Overlap version）</strong></p>
+<pre><code class="hljs language-python">last_batch = <span class="hljs-literal">None</span>
 <span class="hljs-keyword">while</span> <span class="hljs-literal">True</span>:
     recv_reqs = recv_requests()
     process_input_requests(recv_reqs)
@@ -256,114 +274,157 @@ last_batch = <span class="hljs-literal">None</span>
         process_batch_result(tmp_batch, tmp_result)
     last_batch = batch.copy()
 </code></pre>
-<h3 id="23-三大关键工程挑战与解法slides-1215">2.3 三大关键工程挑战与解法（Slides 12–15）</h3>
-<p>Slide 12 提炼了落地重叠调度器必须解决的三个核心工程问题：</p>
-<ol>
-<li>如何打破相邻两个 Decode 步之间的强数据依赖？</li>
-<li>如何在重叠版本与非重叠版本之间最大化代码复用？</li>
-<li>如何绕过 Python 全局解释器锁（GIL）？</li>
-</ol>
-<h4>挑战一：打破步间依赖 —— 延迟停止条件检查（Slide 13）</h4>
-<p>在自回归解码中，第 $t+1$ 步原本需要等待第 $t$ 步采样完成并同步回 CPU，才能判断某个请求是否命中 EOS 或达到长度上限。</p>
+<p>可以看到，重叠版本在发射当前 <code>batch</code> 并将 <code>(batch, result)</code> 压入 <code>result_queue</code> 后，立即取出并处理<strong>上一轮</strong>（<code>last_batch</code>）的结果，使当前轮 GPU 执行与上一轮后处理及下一轮调度形成流水线错拍。</p>
+<hr>
+<h3 id="slide-12-三大关键实现挑战">Slide 12 · 三大关键实现挑战</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-035/slide-12.jpg" alt="Slide 12：重叠调度器的三大关键实现挑战" loading="lazy" /><figcaption>Slide 12：重叠调度器的三大关键实现挑战</figcaption></figure>
+<p><strong>关键实现挑战（Key implementation challenges）</strong></p>
+<p>落地重叠调度器必须正面解决三个核心工程问题：</p>
 <ul>
-<li><strong>SGLang 解法</strong>：<strong>延迟停止条件检查（Delay the finish condition check）</strong>。</li>
-<li>当第 $t$ 步仍在 GPU 上执行时，调度器直接<strong>乐观假设该请求尚未结束</strong>，立即将其编排进第 $t+1$ 步的解码批次中并发射给 GPU；待第 $t$ 步结果就绪后，再于 <code>process_batch_result(tmp_batch, tmp_result)</code> 中执行真正的停止判定。</li>
-<li><strong>代价分析</strong>：如果某请求恰在第 $t$ 步触发停止条件，系统会多解码 1 个随后被丢弃的无用 token；但在实际生成数十至数千 token 的工作负载下，额外 1 个 token 的计算开销完全可忽略不计。</li>
-</ul>
-<h4>挑战二：代码复用 —— 引入“Future Tokens”张量抽象（Slide 14）</h4>
-<p>第 $t+1$ 步的输入 token ID 依赖于第 $t$ 步的采样输出。为了避免为重叠调度重写全部批处理组装、KV 分配与注意力元数据代码，SGLang 引入了一种新的张量抽象——<strong>Future Tokens（未来 Token 占位对象）</strong>：</p>
-<ul>
-<li>Model Worker 在执行 <code>run_batch(batch)</code> 时<strong>不再同步等待 GPU 采样结果返回</strong>，而是立即返回一个代表下一批 token ID 的 <strong>Future 对象</strong>，从而使 <code>run_batch</code> 变为完全非阻塞调用。</li>
-<li>调度器中绝大多数元数据构建、长度更新与显存块分配操作<strong>只关心张量的形状（shape），并不需要 token ID 的真实数值</strong>，因此无需改动业务逻辑，即可直接操作 Future 对象完成下一批调度；真实 token ID 仅在 GPU 侧 CUDA 流内部、进入下一轮 Embedding 查表前完成就地解析（Resolve）。</li>
-</ul>
-<h4>挑战三：绕过 Python GIL（Slide 15，持续演进中）</h4>
-<p>即使引入异步队列，Python 单进程多线程仍受限于全局解释器锁（GIL）：</p>
-<ul>
-<li><strong>思路 1</strong>：尝试 <strong>Python 3.13</strong> 的 Free-Threaded（无 GIL）模式；</li>
-<li><strong>思路 2</strong>：采用<strong>多进程（Multi-process）架构</strong>，但必须将进程间张量与元数据序列化开销压到极低；</li>
-<li><strong>当前工程落地方案</strong>：保持<strong>单线程</strong>模型，利用 <strong>CUDA Graph Launch（极短耗时）完成之后、GPU 正在执行图内核期间的空闲 CPU 周期</strong>来运行下一轮调度逻辑，在无 GIL 竞争与零 IPC 序列化代价下实现高效重叠。</li>
-</ul>
-<h3 id="24-cpu-重叠调度下一步规划slide-16">2.4 CPU 重叠调度下一步规划（Slide 16）</h3>
-<ul>
-<li>验证无 GIL 的 Python 3.13 收益；</li>
-<li>实现低序列化开销的多进程版本；</li>
-<li>替换性能更高的 HTTP 服务前端；</li>
-<li>预计在即将发布的 <strong>SGLang v0.4</strong> 中，该优化可为各类工作负载带来 <strong>10%–20%</strong> 的端到端基础性能提升（完整基准测试将随 v0.4 发布同步公开）。</li>
+<li>如何消除相邻迭代步之间的数据与控制依赖？（How to resolve the dependency?）</li>
+<li>如何在重叠版本与非重叠版本之间尽可能多地共享代码？（How to share as much code as possible for overlap and non-overlap version?）</li>
+<li>如何绕过 Python 全局解释器锁（GIL）的限制？（How to workaround Python GIL?）</li>
 </ul>
 <hr>
-<h2 id="3-议题二flashinfer-核函数后端深度优化slides-1721">3. 议题二：FlashInfer 核函数后端深度优化（Slides 17–21）</h2>
-<p>自 <strong>SGLang v0.2</strong> 起，SGLang 已将 <strong>FlashInfer</strong> 设为默认注意力与基础算子后端。Yineng Zhang 在本节重点介绍了与 FlashInfer 作者 Zihao Ye 合作提前集成并验证的 <strong>FlashInfer v0.2</strong> 即将发布的三项核心特性及 H100 实测数据。</p>
-<h3 id="31-flashinfer-核心能力与集成范围slide-18">3.1 FlashInfer 核心能力与集成范围（Slide 18）</h3>
-<p><strong>FlashInfer</strong> 是一个专为大语言模型推理服务（LLM Serving &amp; Inference）打造的高性能 GPU 核函数库，提供 FlashAttention、SparseAttention、PagedAttention、Sampling 等算子的 SOTA 实现。</p>
-<p>SGLang 已深度集成 FlashInfer 的四大类 GPU 核函数：</p>
+<h3 id="slide-13-挑战一延迟停止条件检查以打破步间依赖">Slide 13 · 挑战一：延迟停止条件检查以打破步间依赖</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-035/slide-13.jpg" alt="Slide 13：通过延迟停止条件检查打破步间依赖" loading="lazy" /><figcaption>Slide 13：通过延迟停止条件检查打破步间依赖</figcaption></figure>
+<p><strong>消除步间依赖（Resolve the dependency）</strong></p>
 <ul>
-<li><strong>Attention</strong>（Prefill / Decode / Paged KV / Cascade Attention）</li>
-<li><strong>Sampling</strong>（Top-K / Top-P / Min-P 高速 GPU 采样）</li>
-<li><strong>Norm</strong>（RMSNorm / LayerNorm 融合算子）</li>
-<li><strong>Activation</strong>（SiLU-and-Mul / GeGLU 等激活融合算子）</li>
+<li><strong>核心思路：延迟完成条件检查（Idea: delay the finish condition check）</strong></li>
+<li>调度器可以直接假设当前请求尚未结束，立即将其编排进下一个解码批次（decoding batch）并下发执行。</li>
+<li>通过这种方式打破步间依赖的代价仅仅是“在请求实际结束时多解码 1 个无用 token”，而这部分开销微乎其微（negligible）。</li>
 </ul>
-<p>（注：课件同时预告 FlashInfer 创始人 Zihao Ye 将于 2025 年 1 月在 GPU MODE 带来专场技术分享。）</p>
-<h3 id="32-jit-编译模板与-paged-kv-cache-版-flashattention-3slide-19">3.2 JIT 编译模板与 Paged KV Cache 版 FlashAttention-3（Slide 19）</h3>
-<ol>
-<li>
-<p><strong>JIT 编译器（Just-In-Time Compilation）</strong>：</p>
+<hr>
+<h3 id="slide-14-挑战二引入-future-tokens-实现代码复用">Slide 14 · 挑战二：引入 Future Tokens 实现代码复用</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-035/slide-14.jpg" alt="Slide 14：通过 Future Tokens 张量类型复用调度代码" loading="lazy" /><figcaption>Slide 14：通过 Future Tokens 张量类型复用调度代码</figcaption></figure>
+<p><strong>在重叠与非重叠版本间复用代码（Reuse code between overlap and non-overlapped versions）</strong></p>
+<ul>
+<li><strong>核心思路：引入一种新的张量类型“Future tokens”（Idea: introduce a new tensor type &quot;Future tokens&quot;）</strong></li>
+</ul>
+<p><strong>左侧图示说明（箭头指向右侧代码中的 <code>result = run_batch(batch)</code>）</strong></p>
+<ul>
+<li>模型工作进程（Model Worker）返回一个代表下一批 token ID 的 Future 对象，从而让 <code>run_batch</code> 调用变为<strong>非阻塞（non-blocking）</strong>。</li>
+<li>调度器中的绝大多数操作只需要知道 token 张量的<strong>形状（shape）</strong>，并不需要其真实的数值（real values），因此可以直接对 Future 对象进行操作而无需等待 GPU 计算出具体 token ID。</li>
+</ul>
+<p><strong>右侧对应主循环代码</strong></p>
+<pre><code class="hljs language-python">last_batch = <span class="hljs-literal">None</span>
+<span class="hljs-keyword">while</span> <span class="hljs-literal">True</span>:
+    recv_reqs = recv_requests()
+    process_input_requests(recv_reqs)
+    batch = get_next_batch_to_run()
+    result = run_batch(batch)
+    result_queue.put((batch, result))
+    <span class="hljs-keyword">if</span> last_batch <span class="hljs-keyword">is</span> <span class="hljs-keyword">not</span> <span class="hljs-literal">None</span>:
+        tmp_batch, tmp_result = result_queue.get()
+        process_batch_result(tmp_batch, tmp_result)
+    last_batch = batch.copy()
+</code></pre>
+<hr>
+<h3 id="slide-15-挑战三绕过-python-gil进行中">Slide 15 · 挑战三：绕过 Python GIL（进行中）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-035/slide-15.jpg" alt="Slide 15：绕过 Python GIL 的探索与当前进展" loading="lazy" /><figcaption>Slide 15：绕过 Python GIL 的探索与当前进展</figcaption></figure>
+<p><strong>绕过 Python GIL（Workaround Python GIL — Work in progress）</strong></p>
+<ul>
+<li><strong>思路 1（Idea 1）</strong>：尝试可以移除 GIL 的 <strong>Python 3.13</strong>（自由线程模式）。</li>
+<li><strong>思路 2（Idea 2）</strong>：采用<strong>多进程</strong>（multiple processes）架构，但前提是必须将进程间序列化开销压到极低。</li>
+<li><strong>当前进展（Current progress）</strong>：目前仍保持<strong>单线程</strong>实现，但充分利用 <strong>CUDA Graph 发射（launch）之后的空闲 CPU 周期</strong>来执行下一轮调度逻辑（因为单次 CUDA Graph Launch 耗时极短，CPU 会立即从发射调用中返回，在 GPU 执行图内算子期间完成调度准备）。</li>
+</ul>
+<hr>
+<h3 id="slide-16-cpu-重叠调度后续规划与-v04-预期收益">Slide 16 · CPU 重叠调度后续规划与 v0.4 预期收益</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-035/slide-16.jpg" alt="Slide 16：CPU 重叠调度下一步工作与 SGLang v0.4 性能预期" loading="lazy" /><figcaption>Slide 16：CPU 重叠调度下一步工作与 SGLang v0.4 性能预期</figcaption></figure>
+<p><strong>下一步计划（Next steps）</strong></p>
+<ul>
+<li>尝试无 GIL 的 Python 3.13。</li>
+<li>实现多进程版本调度器。</li>
+<li>尝试性能更高的 HTTP 服务器前端。</li>
+<li><strong>性能预期</strong>：预计在下一个版本 <strong>SGLang v0.4</strong> 中，所有工作负载都将获得约 <strong>10%–20%</strong> 的基础性能提升。</li>
+<li>覆盖各类场景的详细基准测试结果将随 SGLang v0.4 正式发布一并公开。</li>
+</ul>
+<hr>
+<h2 id="3-flashinfer-核函数后端优化flashinfer-optimization">3. FlashInfer 核函数后端优化（FlashInfer Optimization）</h2>
+<h3 id="slide-17-专题引出flashinfer-优化">Slide 17 · 专题引出：FlashInfer 优化</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-035/slide-17.jpg" alt="Slide 17：FlashInfer 优化专题封面" loading="lazy" /><figcaption>Slide 17：FlashInfer 优化专题封面</figcaption></figure>
+<p><strong>SGLang 性能优化：FlashInfer 优化（FlashInfer Optimization）</strong></p>
+<ul>
+<li>自 <strong>v0.2</strong> 起，SGLang 已将 <strong>FlashInfer</strong> 集成为默认后端。</li>
+<li>本节重点介绍 FlashInfer 即将推出的若干核心底层优化。</li>
+<li>SGLang 已提前完成集成适配与性能基准测试，并计划在即将发布的新版本中正式上线。</li>
+</ul>
+<hr>
+<h3 id="slide-18-关于-flashinfer">Slide 18 · 关于 FlashInfer</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-035/slide-18.jpg" alt="Slide 18：关于 FlashInfer 核函数库" loading="lazy" /><figcaption>Slide 18：关于 FlashInfer 核函数库</figcaption></figure>
+<p><strong>项目简介（About FlashInfer）</strong></p>
+<ul>
+<li><strong>FlashInfer</strong> 是一个面向大语言模型（LLM）的高性能 GPU 核函数库，提供 FlashAttention、SparseAttention、PageAttention、Sampling 等算子的高效实现。FlashInfer 专注于 LLM 服务与推理场景，并在多种负载下交付 SOTA 性能。</li>
+<li><strong>GitHub 仓库卡片（<code>flashinfer-ai/flashinfer</code>）</strong>：标语为 <em>FlashInfer: Kernel Library for LLM Serving</em>；页面快照显示当时拥有 45 位贡献者、39 个 Issues、3 个 Discussions、1k Stars 与 128 个 Forks。</li>
+<li><strong>SGLang 集成范围</strong>：SGLang 已集成 FlashInfer 的 <strong>Attention</strong>（注意力）、<strong>Sampling</strong>（采样）、<strong>Norm</strong>（归一化）与 <strong>Activation</strong>（激活）四大类核函数。</li>
+<li><strong>后续分享预告</strong>：FlashInfer 作者 <strong>Zihao Ye</strong> 预计于 2025 年 1 月在 GPU MODE 带来 FlashInfer 专场技术报告。</li>
+</ul>
+<hr>
+<h3 id="slide-19-jit-编译器与支持分页-kv-缓存的-flashattention-3">Slide 19 · JIT 编译器与支持分页 KV 缓存的 FlashAttention-3</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-035/slide-19.jpg" alt="Slide 19：FlashInfer JIT 编译器与 Paged KV 版 FlashAttention-3" loading="lazy" /><figcaption>Slide 19：FlashInfer JIT 编译器与 Paged KV 版 FlashAttention-3</figcaption></figure>
+<p><strong>JIT 编译器（JIT）</strong></p>
 <ul>
 <li>设计灵感源自 PyTorch 的 <strong>FlexAttention</strong>。</li>
-<li>FlashInfer 设计了高度可定制的 CUDA 核函数模板与 JIT 编译器：接收具体的注意力变体规格（Attention Variant Specification，如自定义 Mask、Logits Soft-Cap、位置编码变体、精度组合等），动态生成并编译高度特化的 <strong>CUDA 或 CUTLASS</strong> 核函数代码。</li>
-<li>主分支在支持 JIT 的同时仍保留 AOT（Ahead-Of-Time）预编译路径，有效避免了因变体组合爆炸导致的安装包体积与编译时长灾难。</li>
+<li>FlashInfer 设计了可定制的 CUDA 核函数模板以及配套的 <strong>JIT（即时编译）编译器</strong>：以注意力变体规格（attention variant specification）作为输入，动态生成经过高度优化的核函数代码（如 CUDA 或 CUTLASS 代码）。</li>
+<li><strong>主分支在保留 AOT（预先编译）的同时已支持 JIT，尚未正式发布新版本。</strong></li>
 </ul>
-</li>
-<li>
-<p><strong>支持 Paged KV Cache 的 FlashAttention-3（FA3 with Paged KV Cache）</strong>：</p>
+<p><strong>FlashAttention-3（FlashAttention 3）</strong></p>
 <ul>
-<li>在官方原版 <strong>FlashAttention-3</strong>（充分利用 Hopper 架构的 TMA 异步搬运、WGMMA 矩阵指令与 Warp Specialization 流水线）的基础上，FlashInfer 补齐了原版 FA3 缺失的 <strong>Paged KV Cache（分页 KV 缓存）</strong> 支持，使其能够直接服务于真实生产环境的连续批处理与前缀复用引擎。该特性在演讲时已完成内部实现并即将开源发布。</li>
+<li>在原版 <strong>FlashAttention-3</strong>（<code>original FlashAttention 3</code>）优化的基础上，<strong>FlashInfer 新增了对分页 KV 缓存（paged KV cache）的支持</strong>——这是原版实现中所缺失的关键推理特性。</li>
+<li><strong>该部分实现已经完成，目前尚未公开，预计将在近期合入落地。</strong></li>
 </ul>
-</li>
-</ol>
-<h3 id="33-stream-k-负载均衡调度器stream-k-schedulerslide-20">3.3 Stream-K 负载均衡调度器（Stream-K Scheduler，Slide 20）</h3>
-<p>在真实 LLM 服务场景（尤其是 ShareGPT 或变长输入混合批处理）中，不同请求的 Query 长度与 KV Cache 长度差异极大。若按传统方式为每个 Query Tile 静态分配一个 CTA（Thread Block），长 KV 请求会成为“拖尾长板（Straggler）”，导致大量 SM 在 Wave 末尾空转。</p>
-<p><strong>FlashInfer Stream-K Scheduler</strong> 受经典矩阵乘 <strong>Stream-K</strong> 算法启发，核心目标是<strong>将不等长注意力计算均匀切分并派发到所有 SM，最小化 SM 空闲时间</strong>：</p>
+<hr>
+<h3 id="slide-20-stream-k-负载均衡调度器">Slide 20 · Stream-K 负载均衡调度器</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-035/slide-20.jpg" alt="Slide 20：FlashInfer Stream-K 调度器架构与原理" loading="lazy" /><figcaption>Slide 20：FlashInfer Stream-K 调度器架构与原理</figcaption></figure>
+<p><strong>Stream-K 调度器（Stream K Scheduler）</strong></p>
+<p><strong>右侧原理说明</strong></p>
 <ul>
-<li><strong>输入</strong>：批次中每个请求的 Query/Output 序列长度、Key/Value 序列长度，以及 Query Tile 大小。</li>
-<li><strong>输出</strong>：
+<li>灵感源自 <strong>Stream K</strong> 算法，核心目标是通过将计算负载均匀分布到所有 SM（流式多处理器）上，最大限度减少 SM 的空闲时间。</li>
+<li>算法以每个请求的 Query/Output 维度和 Key/Value 维度的序列长度信息作为输入，输出两份映射：
 <ol>
-<li><strong>CTA 工作队列映射（CTA Work Queue）</strong>：工作块（Work Tile）到各个 CTA 的均衡分配表；</li>
-<li><strong>归约索引映射（Reduction Map）</strong>：同一输出瓦片被切分到多个工作块后，部分结果到最终输出的聚合索引表。</li>
+<li>工作块（work）到各线程块（CTA）的调度映射；</li>
+<li>部分输出（partial outputs）到最终输出（final outputs）的归约索引映射。</li>
 </ol>
 </li>
+<li><strong>该实现已经完成，预计将在近期合入落地</strong>；在输入长度分布方差更大、负载更加不均衡的场景下，该优化带来的收益越显著。</li>
 </ul>
-<p>Slide 20 的架构图完整展示了三请求混合批处理的调度流程：</p>
-<pre><code class="hljs language-text">输入（Query/KV 长度 + Query Tile 大小）:
-  Request 0 (2 个 Q-Tile, 较长 KV):  [  work 0  ]
-                                    [  work 1  ][2]   &lt;-- KV 维度尾部切出 work 2
-  Request 1 (2 个 Q-Tile, 短 KV):    [work 3]
-                                    [work 4]
-  Request 2 (1 个 Q-Tile, 超长 KV):  [  work 5  ][  work 6  ] &lt;-- KV 维度一分为二
-
-Runtime Scheduler 均衡派发至 CTA Work Queue（5 个 CTA 负载近乎一致）:
-  CTA 0 : [  work 5  ]
-  CTA 1 : [  work 6  ][2]
-  CTA 2 : [  work 0  ]
-  CTA 3 : [  work 1  ]
-  CTA 4 : [work 4][work 3]
-
-Reduction Map（聚合索引映射）:
-  Output 0 &lt;- [0]
-  Output 1 &lt;- [1, 2]
-  Output 2 &lt;- [3]
-  Output 3 &lt;- [4]
-  Output 4 &lt;- [5, 6]
-
-两阶段执行流水线:
-  [Attention Kernel]  --&gt; 输出每个 work tile 的部分结果 (O&#x27;_i, LSE&#x27;_i)
-  [Contraction Kernel] --&gt; 按 Reduction Map 合并同一输出的 (O&#x27;_i, LSE&#x27;_i) --&gt; 最终 (O_j, LSE_j)
-</code></pre>
+<p><strong>左侧架构图详细解析（Runtime Scheduler）</strong></p>
+<p>图中展示了包含 3 个不等长请求（Request 0、Request 1、Request 2）的典型批次调度全流程：</p>
+<ol>
+<li><strong>输入（Input）</strong>：每个请求的 Query/KV 长度，以及 Query 瓦片大小（Query tile size）。在纵轴为 $Q/O$、横轴为 $K/V$ 的二维任务网格中：
 <ul>
-<li><strong>适用特征</strong>：当输入请求的序列长度分布方差越大、负载越不均衡时，Stream-K 调度器带来的吞吐与延迟收益越显著。</li>
+<li><code>Request 0</code> 包含 2 个 Q-Tile（中等偏长 KV）：切分为 <code>work 0</code>（第 1 行），以及第 2 行的 <code>work 1</code> 和尾部小块 <code>2</code>。</li>
+<li><code>Request 1</code> 包含 2 个 Q-Tile（短 KV）：分别构成 <code>work 3</code> 与 <code>work 4</code>。</li>
+<li><code>Request 2</code> 包含 1 个 Q-Tile（超长 KV）：沿 K/V 维度均分为 <code>work 5</code> 与 <code>work 6</code>。</li>
 </ul>
-<h3 id="34-flashinfer-v02-vs-sglang-triton-基准测试slide-21">3.4 FlashInfer v0.2 vs SGLang Triton 基准测试（Slide 21）</h3>
-<p>Yineng Zhang 提前将未发布的 <strong>FlashInfer v0.2</strong> 集成至 SGLang，并在 H100 上针对 <strong>ShareGPT</strong> 与 <strong>Variable（变长随机）</strong> 两类负载，对比了 <strong>SGLang (Triton 后端)</strong> 与 <strong>SGLang (FlashInfer v0.2 后端)</strong> 的首 Token 延迟（TTFT）与 Token 间延迟（ITL）。</p>
-<h4>首 Token 延迟（TTFT，越低越好）</h4>
+</li>
+<li><strong>派发至 CTA 工作队列（Dispatch work tile to CTAs → CTA Work Queue）</strong>：运行时调度器将工作块均衡打包到 5 个 CTA 中，使每个 CTA 的总 KV 计算量几乎相等：
+<ul>
+<li><code>CTA 0</code>：<code>work 5</code></li>
+<li><code>CTA 1</code>：<code>work 6</code> + <code>2</code></li>
+<li><code>CTA 2</code>：<code>work 0</code></li>
+<li><code>CTA 3</code>：<code>work 1</code></li>
+<li><code>CTA 4</code>：<code>work 4</code> + <code>work 3</code></li>
+</ul>
+</li>
+<li><strong>归约映射（Reduction Map）</strong>：记录哪些部分结果需要合并为同一个最终输出：
+<ul>
+<li><code>0 &lt;- [0]</code>，<code>1 &lt;- [1, 2]</code>，<code>2 &lt;- [3]</code>，<code>3 &lt;- [4]</code>，<code>4 &lt;- [5, 6]</code></li>
+</ul>
+</li>
+<li><strong>两阶段内核执行流水线</strong>：
+<ul>
+<li><code>Attention Kernel</code> 按 <code>CTA Work Queue</code> 并行计算，为每个工作瓦片输出部分结果（Partial output for each work tile，即局部输出与 log-sum-exp 状态 $(O'_i, \text{LSE}'_i)$）；</li>
+<li><code>Contraction Kernel</code> 依据 <code>Reduction Map</code> 将跨工作块切分的同一输出瓦片进行在线 Softmax 归约，产出全部最终输出（Final Outputs，即 $(O_0, \text{LSE}_0)$ 至 $(O_4, \text{LSE}_4)$）。</li>
+</ul>
+</li>
+</ol>
+<hr>
+<h3 id="slide-21-基准测试结果对比-sglang-triton">Slide 21 · 基准测试结果（对比 SGLang Triton）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-035/slide-21.jpg" alt="Slide 21：FlashInfer v0.2 对比 SGLang Triton 的 TTFT 与 ITL 基准测试" loading="lazy" /><figcaption>Slide 21：FlashInfer v0.2 对比 SGLang Triton 的 TTFT 与 ITL 基准测试</figcaption></figure>
+<p><strong>基准测试结果：对比 SGLang Triton（Benchmark Results vs SGLang Triton）</strong></p>
+<p>页面左右两组柱状图分别展示了 <strong>ShareGPT</strong> 与 <strong>Random（图中横轴标为 Variable）</strong> 两种负载下，<strong>SGLang (Triton)</strong>（浅蓝色实心柱）与 <strong>SGLang (FlashInfer v0.2)</strong>（深蓝色斜纹柱）在 <strong>首 Token 延迟（TTFT）</strong> 与 <strong>Token 间延迟（ITL）</strong> 上的实测表现。</p>
+<p><strong>左图：ShareGPT 与 Random（Variable）场景下的 TTFT（Time-To-First-Token，单位 ms，越低越好）</strong></p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -371,7 +432,7 @@ Reduction Map（聚合索引映射）:
 <th style="text-align:left">工作负载</th>
 <th style="text-align:center">SGLang (Triton)</th>
 <th style="text-align:center">SGLang (FlashInfer v0.2)</th>
-<th style="text-align:center">延迟降低 / 加速比</th>
+<th style="text-align:center">延迟降幅 / 加速比</th>
 </tr>
 </thead>
 <tbody>
@@ -405,7 +466,7 @@ Reduction Map（聚合索引映射）:
 </tr>
 </tbody>
 </table></div>
-<h4>Token 间延迟（ITL，越低越好）</h4>
+<p><strong>右图：ShareGPT 与 Random（Variable）场景下的 ITL（Inter-Token Latency，单位 ms，越低越好）</strong></p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -413,7 +474,7 @@ Reduction Map（聚合索引映射）:
 <th style="text-align:left">工作负载</th>
 <th style="text-align:center">SGLang (Triton)</th>
 <th style="text-align:center">SGLang (FlashInfer v0.2)</th>
-<th style="text-align:center">延迟降低 / 加速比</th>
+<th style="text-align:center">延迟降幅 / 加速比</th>
 </tr>
 </thead>
 <tbody>
@@ -447,246 +508,205 @@ Reduction Map（聚合索引映射）:
 </tr>
 </tbody>
 </table></div>
-<p>数据清晰印证了 Stream-K 调度器与高性能 Paged Attention 内核的价值：在长度方差最大的 <strong>Variable</strong> 场景（Llama 3.1 8B）中，ITL 从 <code>29.6 ms</code> 骤降至 <code>9.1 ms</code>，实现 <strong>$3.25\times$</strong> 加速；在 Llama 3.1 70B ShareGPT 场景下，ITL 亦实现了 <strong>$2.01\times$</strong> 翻倍加速。</p>
+<p><strong>底部说明</strong></p>
+<ul>
+<li>讲者的工作主要聚焦于将即将发布的 <strong>FlashInfer v0.2</strong> 集成至 SGLang 并开展功能验证与性能基准测试。</li>
+<li>欢迎加入 FlashInfer Slack 频道 <code>https://t.ly/tDs7r</code>，与 FlashInfer 作者 <strong>Zihao Ye</strong> 进行深入技术讨论。</li>
+</ul>
 <hr>
-<h2 id="4-议题三turbomind-低比特混合精度-gemm-优化slides-2228">4. 议题三：TurboMind 低比特混合精度 GEMM 优化（Slides 22–28）</h2>
-<p>SGLang 计划集成 <strong>TurboMind</strong> 以全面提升低比特权重量化（W4A16 等）与混合专家模型（MoE）的线性层矩阵乘性能。</p>
-<h3 id="41-关于-turbomind-与-lmdeployslide-23">4.1 关于 TurboMind 与 LMDeploy（Slide 23）</h3>
+<h2 id="4-turbomind-gemm-优化turbomind-gemm-optimization">4. TurboMind GEMM 优化（TurboMind GEMM Optimization）</h2>
+<h3 id="slide-22-专题引出turbomind-gemm-优化">Slide 22 · 专题引出：TurboMind GEMM 优化</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-035/slide-22.jpg" alt="Slide 22：TurboMind GEMM 优化专题封面" loading="lazy" /><figcaption>Slide 22：TurboMind GEMM 优化专题封面</figcaption></figure>
+<p><strong>SGLang 性能优化：TurboMind GEMM 优化（TurboMind GEMM Optimization）</strong></p>
 <ul>
-<li><strong>LMDeploy</strong> 是由上海人工智能实验室（Shanghai AI Lab）开发的 LLM 压缩、部署与服务工具包。其 2023 年 7 月的初始版本基于魔改的 FasterTransformer 构建，后续迭代对 Attention 与请求调度进行了彻底重写，大幅提升了推理性能。</li>
-<li><strong>TurboMind</strong> 原为 LMDeploy 中的专用高性能 GEMM 优化组件，现已抽离并独立开源，核心聚焦于<strong>低比特量化（Quantization）</strong>与 <strong>MoE 线性算子</strong>的极致加速。</li>
+<li>SGLang 计划集成 <strong>TurboMind</strong>，以全面提升现有量化（quantization）与混合专家模型（MoE）的计算性能。</li>
 </ul>
-<h3 id="42-tensor-core-时代的-gemm-数据通路与位宽失配难题slide-24">4.2 Tensor Core 时代的 GEMM 数据通路与位宽失配难题（Slide 24）</h3>
-<p>在现代 NVIDIA Tensor Core 上执行标准 FP16 GEMM 时，权重操作数遵循经典的三级搬运流水线：</p>
-<pre><code class="hljs language-text">Standard &quot;GEMM&quot;（权重操作数数据流水线）:
-  [ GMEM FP16 ] --(load)--&gt; [ SMEM ] --(LDSM)--&gt; [ RMEM fragments ] --&gt; [ consumed by MMA ]
+<hr>
+<h3 id="slide-23-关于-turbomind-与-lmdeploy">Slide 23 · 关于 TurboMind 与 LMDeploy</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-035/slide-23.jpg" alt="Slide 23：关于 TurboMind 与 LMDeploy" loading="lazy" /><figcaption>Slide 23：关于 TurboMind 与 LMDeploy</figcaption></figure>
+<p><strong>项目背景（About TurboMind）</strong></p>
+<ul>
+<li><strong>LMDeploy</strong> 是由<strong>上海人工智能实验室</strong>（Shanghai AI Lab）开发的 LLM 压缩、部署与推理服务工具包。</li>
+<li>其 2023 年 7 月的初始版本基于魔改版 FasterTransformer 构建；在后续迭代中，团队对 Attention 与请求调度进行了彻底重写，大幅提升了推理性能。</li>
+<li><strong>TurboMind</strong> 原本是 LMDeploy 内部专用的 GEMM 优化组件，现已抽离并独立开源，核心聚焦于加速线性层运算，包括低比特量化（quantization）与 MoE 算子。</li>
+<li><strong>GitHub 仓库卡片（<code>InternLM/turbomind</code>）</strong>：页面快照显示为刚独立开源的新仓库（1 位贡献者、2 个 Used by、17 Stars、1 Fork）。</li>
+</ul>
+<hr>
+<h3 id="slide-24-tensor-core-时代的-gemm-操作数与位宽失配">Slide 24 · Tensor Core 时代的 GEMM 操作数与位宽失配</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-035/slide-24.jpg" alt="Slide 24：Tensor Core 时代的 GEMM 权重数据流水线与位宽失配问题" loading="lazy" /><figcaption>Slide 24：Tensor Core 时代的 GEMM 权重数据流水线与位宽失配问题</figcaption></figure>
+<p><strong>Tensor Core 时代的 GEMM 操作数（GEMM operands in the tensor core era）</strong></p>
+<p><strong>顶部流程图：权重操作数的标准数据流水线（Data pipeline for weight operand — Standard &quot;GEMM&quot;）</strong></p>
+<pre><code class="hljs language-text">[ GMEM FP16 ] --(load)--&gt; [ SMEM ] --(LDSM)--&gt; [ RMEM fragments ] --&gt; [ consumed by MMA ]
 </code></pre>
+<p>在标准 Tensor Core GEMM 中，操作数加载经历三个步骤：</p>
 <ol>
-<li><strong>GMEM $\to$ SMEM</strong>：将操作数瓦片从全局显存加载至共享内存；</li>
-<li><strong>SMEM $\to$ RMEM</strong>：依赖硬件专用指令 <strong><code>LDSM</code>（<code>ldmatrix</code>）</strong>，将共享内存中的行主序/列主序瓦片高效地转置/映射为 Tensor Core <code>MMA</code> 指令所要求的 Warp 内寄存器片段布局（Fragment Layout）；</li>
-<li><strong>MMA 计算</strong>：将寄存器片段送入 Tensor Core <code>MMA</code> 指令执行矩阵乘加。</li>
+<li>将操作数从全局显存加载到共享内存（<code>GMEM -&gt; SMEM</code>）。</li>
+<li>将矩阵片段（matrix fragments）从共享内存加载到寄存器（<code>SMEM -&gt; RMEM</code>）。</li>
+<li>将寄存器中的矩阵片段送入 Tensor Core 的 <code>MMA</code> 指令进行矩阵乘加计算。</li>
 </ol>
-<p><strong>核心矛盾</strong>：在权重量化场景（如 <strong>INT4 / INT8 权重 $\times$ FP16 激活</strong>）下，权重操作数的存储位宽（4-bit 或 8-bit）与 Tensor Core 接收的计算位宽（16-bit）不一致。硬件 <code>LDSM</code> 指令并非为异构位宽映射而设计，直接用 <code>LDSM</code> 加载低比特权重会导致各线程寄存器中的数据严重错位（Misaligned）。</p>
-<h3 id="43-巧妙的权重打包策略复用-ldsm-离线生成目标布局slide-25">4.3 巧妙的权重打包策略：复用 <code>LDSM</code> 离线生成目标布局（Slide 25）</h3>
-<p>传统量化 GEMM 内核往往需要人工推导极其复杂的位域排布与 Swizzling 规则来迎合某一代架构特定的 MMA 指令布局。TurboMind 提出了一种截然不同的思路：<strong>与其手写复杂布局映射，不如在离线打包阶段直接复用硬件厂商提供的 <code>LDSM</code> 指令本身！</strong></p>
-<p>Slide 25 展示了三套数据通路的完美对应关系：</p>
+<p><strong>核心痛点</strong></p>
+<ul>
+<li>第 2 步依赖 <code>LDSM</code>（<code>ldmatrix</code>）等硬件指令，将共享内存中的行主序或列主序（col/row-major）布局高效地转换为 <code>MMA</code> 指令所需的寄存器片段布局。</li>
+<li>然而，当操作数的存储位宽与 Tensor Core 的输入位宽不一致时（例如权重为 <strong>INT4 / INT8</strong> 而 Tensor Core 输入为 <strong>FP16</strong>），直接加载出来的数据会出现<strong>错位（misaligned）</strong>，因为 <code>LDSM</code> 硬件指令原本并非为这类跨位宽映射而设计。</li>
+</ul>
+<hr>
+<h3 id="slide-25-权重打包策略复用-ldsm-硬件指令">Slide 25 · 权重打包策略：复用 LDSM 硬件指令</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-035/slide-25.jpg" alt="Slide 25：基于 LDSM 复用的离线权重打包与混合精度 GEMM 流水线" loading="lazy" /><figcaption>Slide 25：基于 LDSM 复用的离线权重打包与混合精度 GEMM 流水线</figcaption></figure>
+<p><strong>权重打包（Packing the weights）</strong></p>
+<p><strong>顶部三行对比流程图（Data pipeline for weight operand）</strong></p>
+<p>图中左侧双向弧线标明 <strong>Standard &quot;GEMM&quot;</strong> 与 <strong>Mixed-precision GEMM</strong> 共享同一套主循环结构（<code>Same mainloop</code>），而顶部灰色方框 <code>Same code</code> 框住了前两行的 <code>GMEM -&gt; load -&gt; SMEM -&gt; LDSM -&gt; RMEM fragments</code> 阶段，直观展示“离线打包直接复用标准 GEMM 数据加载代码”的精妙设计：</p>
 <pre><code class="hljs language-text">1. Standard &quot;GEMM&quot;:
-                                 +----------------- 复用同一套主循环代码 -----------------+
-                                 | [GMEM FP16] --load--&gt; [SMEM] --LDSM--&gt; [RMEM fragments] | --&gt; MMA
-                                 +-------------------------------------------------------+
+                                +---------------------- Same code -----------------------+
+                                | [GMEM FP16] --load--&gt; [SMEM] --LDSM--&gt; [RMEM fragments] | --&gt; [consumed by MMA]
+                                +--------------------------------------------------------+
 
-2. Weight packing（离线权重打包，加载模型时一次性执行）:
-                                 +----------------- 复用同一套主循环代码 -----------------+
-   [GMEM INT4] --extend--&gt;       | [GMEM INT16] --load--&gt; [SMEM] --LDSM--&gt; [RMEM fragments] |
-                                 +-------------------------------------------------------+
-                                                                     |--pack--&gt; [INT4 packed (RMEM)] --store--&gt; [INT4 packed (GMEM)]
+2. Weight packing:
+                                +---------------------- Same code -----------------------+
+   [GMEM INT4] --extend--&gt;      | [GMEM INT16] --load--&gt; [SMEM] --LDSM--&gt; [RMEM fragments] |
+                                +--------------------------------------------------------+
+                                                                   |--pack--&gt; [INT4 packed (RMEM)] --store--&gt; [INT4 packed (GMEM)]
 
-3. Mixed-precision GEMM（在线推理主循环）:
-   [INT4 packed (GMEM)] --load--&gt; [SMEM] --LDS--&gt; [RMEM INT4] --(I2F + scale)--&gt; [RMEM FP16] --&gt; MMA
+3. Mixed-precision GEMM:
+   [INT4 packed (GMEM)] --load--&gt; [SMEM] --LDS--&gt; [RMEM INT4] --(I2F + scale)--&gt; [RMEM FP16] --&gt; [consumed by MMA]
 </code></pre>
-<p>离线权重打包（Weight Packing）的 4 个精确步骤如下：</p>
+<p><strong>核心思想与四个步骤</strong></p>
+<p>与其为了迎合特定 Tensor Core 指令而手工设计复杂的量化权重布局，不如直接复用硬件厂商提供的原生指令（如 <code>LDSM</code>）：</p>
 <ol>
-<li><strong>位宽扩展（Bit-extend）</strong>：将 4-bit 量化权重扩展为 16-bit（INT16）；</li>
-<li><strong>标准加载（Reuse standard pipeline）</strong>：完全复用标准 FP16 GEMM 的 <code>GMEM -&gt; SMEM -&gt; LDSM -&gt; RMEM</code> 主循环代码，让硬件 <code>LDSM</code> 自动把每个元素搬运到对应 Warp 线程的精确 MMA 寄存器位置上；</li>
-<li><strong>反扩展与紧凑重排（Bit-unextend &amp; reorder）</strong>：在寄存器内将 16-bit 数据压缩还原回 4-bit（并做必要的寄存器内顺序重排以适配后续快速 <code>I2F</code> 反量化）；</li>
-<li><strong>Warp 写回（Store packed fragment）</strong>：每个 Warp 将已对齐 MMA 布局的紧凑 INT4 片段按连续地址写回 GMEM。</li>
+<li>将 4-bit 权重按位扩展（bit-extend）为 16-bit。</li>
+<li>使用与“标准”GEMM 完全相同的数据搬运流水线（<code>GMEM -&gt; SMEM -&gt; LDSM -&gt; RMEM</code>）加载权重片段。</li>
+<li>在寄存器内将 16-bit 数据反扩展回 4-bit（并附加必要的顺序重排，with additional reordering）。</li>
+<li>每个 Warp 将打包好的紧凑片段写回全局显存（GMEM）。</li>
 </ol>
-<p>由此，在<strong>在线混合精度 GEMM 推理</strong>时，线程只需执行普通无 Swizzling 的 <code>LDS</code> 从共享内存读取已排布好的 INT4 数据到寄存器，原地执行 <code>I2F + scale</code> 反量化为 FP16 后，寄存器片段的拓扑位置就<strong>天然与 <code>MMA</code> 指令完全吻合</strong>。</p>
-<h3 id="44-mmam16n8k16-操作数-a-打包示例slide-26">4.4 <code>mma.m16n8k16</code> 操作数 A 打包示例（Slide 26）</h3>
-<p>以 Ampere/Ada 架构最典型的 Tensor Core 指令 <code>mma.m16n8k16</code> 的操作数 A 为例：</p>
+<p>在线执行混合精度 GEMM 时，只需用普通 <code>LDS</code> 指令从共享内存读出已对齐布局的 <code>INT4</code> 片段到寄存器，就地完成 <code>I2F</code>（整数转浮点）与 <code>scale</code> 反量化得到 <code>RMEM FP16</code>，即可直接送入 <code>MMA</code> 指令消费。</p>
+<hr>
+<h3 id="slide-26-mmam16n8k16-操作数-a-的打包示例">Slide 26 · mma.m16n8k16 操作数 A 的打包示例</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-035/slide-26.jpg" alt="Slide 26：mma.m16n8k16 操作数 A 的二维瓦片打包示意图" loading="lazy" /><figcaption>Slide 26：mma.m16n8k16 操作数 A 的二维瓦片打包示意图</figcaption></figure>
+<p><strong><code>mma.m16n8k16</code> 指令的操作数 A（Operand A of mma.m16n8k16）</strong></p>
 <ul>
-<li>原始一个 <code>32×32</code> 矩阵可划分为 <code>2×2</code> 个 <code>(16, 16)</code> 切片（Slice）；</li>
-<li>每个 <code>(16, 16)</code> 跨步切片被打包为一个连续的 <code>32×8</code> 瓦片（对应 1 个 Warp 内的 32 个线程，每个线程连续持有 8 个元素）；</li>
-<li>打包后的 2D 逻辑形状为 <code>(2, 2 × 32 × 8) = (2, 512)</code>；</li>
-<li>原始二维坐标 <code>(m, n)</code> 到打包后张量的映射变换为：
-\[(m, n) \;\longmapsto\; \left(\frac{m}{16},\; n \times 16\right)\]</li>
+<li>以一个 $32 \times 32$ 矩阵为例，它可以被视为 $2 \times 2$ 个大小为 $16 \times 16$ 的跨步切片（strided slices）。</li>
+<li>每个 $16 \times 16$ 跨步瓦片经过打包后，会重排为一个内存连续的 $32 \times 8$ 瓦片（恰好对应 1 个 Warp 内的 32 个线程，每个线程连续持有 8 个元素）。</li>
+<li>打包后的二维逻辑形状为：</li>
 </ul>
-<pre><code class="hljs language-text">原始 (32, 32) 矩阵（2×2 个 16×16 切片）:         打包后 (2, 2*32*8) = (2, 512):
-+----------+----------+                        +----------------+----------------+
-| (16, 16) | (16, 16) |                        |     32 * 8     |     32 * 8     |
-+----------+----------+        =======&gt;        +----------------+----------------+
-| (16, 16) | (16, 16) |                        |     32 * 8     |     32 * 8     |
-+----------+----------+                        +----------------+----------------+
-</code></pre>
-<h3 id="45-turbomind-打包方案的六大核心优势slide-27">4.5 TurboMind 打包方案的六大核心优势（Slide 27）</h3>
-<ol>
-<li><strong>直连 Tensor Core 布局</strong>：保存的权重布局直接对应目标 Tensor Core 指令的寄存器片段映射；</li>
-<li><strong>朴素加载零 Bank 冲突</strong>：在线加载共享内存时无需复杂索引变换，即可无 Bank 冲突读取；</li>
-<li><strong>无 Swizzling、低寄存器压力</strong>：省去地址异或 Swizzling 与额外中转寄存器，显著缓解寄存器文件压力；</li>
-<li><strong>泛化适配任意 MMA 布局</strong>：即便遇到文档未详述（undefined）的硬件 MMA 片段映射，只要能调用对应的 <code>LDSM</code> 加载，即可自动导出合法的打包布局；</li>
-<li><strong>适配任意 2 的幂次位宽</strong>：统一支持 INT8、INT4、INT2 等 $2^k$-bit 量化格式；</li>
-<li><strong>打包片段数可配置</strong>：支持根据内核微架构参数灵活调节单次打包的片段数量。</li>
-</ol>
-<h3 id="46-w4a16-混合精度-gemm-跨架构实测对比slide-28">4.6 W4A16 混合精度 GEMM 跨架构实测对比（Slide 28）</h3>
-<p>测试配置：<strong>FP16 × INT4 非对称量化（<code>group_size = 128</code>，含 scale/zero-point 实际等效位宽 <code>4.25 bits/weight</code>）</strong>，对比 <strong>FP16 × FP16 <code>cublasGemmEx</code></strong>；数据取自 <strong>8 个 7B 至 72B 大语言模型中的 32 种真实权重形状的均值</strong>，覆盖 <strong>A100、H100、V100、RTX 4090、RTX 2080</strong> 五款 GPU，Batch Size 跨越 <code>8</code> 至 <code>8192</code>。</p>
-<p>从 Slide 28 曲线图读取的各架构关键点相对加速比（vs <code>cublasGemmEx</code>）与平台结论如下：</p>
+<p>\[(2,\; 2 \times 32 \times 8) = (2,\; 512)\]</p>
+<ul>
+<li>将原始矩阵坐标 $(m, n)$ 映射到打包后形状的坐标变换为：</li>
+</ul>
+<p>\[(m,\; n) \;\longmapsto\; \left(\frac{m}{16},\; n \times 16\right)\]</p>
+<p><strong>底部几何变换图示</strong></p>
+<ul>
+<li>左侧为标注 <code>(32, 32)</code> 的 $2 \times 2$ 彩色块网格，左上蓝、右上绿、左下黄、右下粉，每个子块标注 <code>(16, 16)</code>；</li>
+<li>经箭头映射为右侧标注 <code>(2, 2*32*8)</code> 的扁平两行连续条带：第 0 行依次排列蓝色与绿色的 <code>32*8</code> 连续块，第 1 行依次排列黄色与粉色的 <code>32*8</code> 连续块。</li>
+</ul>
+<hr>
+<h3 id="slide-27-权重打包方案的核心优势">Slide 27 · 权重打包方案的核心优势</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-035/slide-27.jpg" alt="Slide 27：TurboMind 权重打包方案的六大优势" loading="lazy" /><figcaption>Slide 27：TurboMind 权重打包方案的六大优势</figcaption></figure>
+<p><strong>方案优势（Advantages）</strong></p>
+<ul>
+<li>保存下来的权重布局直接映射到 Tensor Core 指令所需的片段排布。</li>
+<li>可以直接朴素加载（naively loaded），天然无共享内存 Bank 冲突（without bank-conflicts）。</li>
+<li>无需 Swizzling 地址变换，显著降低寄存器文件压力（lower pressure on register file）。</li>
+<li>可适配任意 <code>MMA</code> 指令所需的布局——甚至包括文档未明确定义的（undefined）内部布局。</li>
+<li>可适配任意 2 的幂次位宽（power-of-2 bit-width，如 2-bit、4-bit、8-bit）。</li>
+<li>单次打包的矩阵片段数量可灵活配置（configurable）。</li>
+</ul>
+<hr>
+<h3 id="slide-28-fp16int4-混合精度-gemm-跨架构性能对比">Slide 28 · FP16×INT4 混合精度 GEMM 跨架构性能对比</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-035/slide-28.jpg" alt="Slide 28：五款 GPU 上 FP16×INT4 对比 FP16×FP16 cublasGemmEx 性能曲线" loading="lazy" /><figcaption>Slide 28：五款 GPU 上 FP16×INT4 对比 FP16×FP16 cublasGemmEx 性能曲线</figcaption></figure>
+<p><strong>测试基准与核心结论（左侧文案）</strong></p>
+<ul>
+<li><strong>对比设置</strong>：<strong>FP16 × INT4</strong> 非对称量化（<code>group_size = 128</code>，计入 scale 与 zero-point 后的实际等效位宽为 <strong>4.25 bits</strong>）对比 <strong>FP16 × FP16 <code>cublasGemmEx</code></strong>；结果取自 8 个 7B 至 72B 大语言模型中共 <strong>32 种真实权重形状的平均值</strong>。</li>
+<li><strong>A100、RTX 4090</strong>：在所有测试 Batch Size 下均<strong>从未慢于 FP16×FP16</strong>。</li>
+<li><strong>V100、RTX 2080</strong>：在合理的解码 Batch Size 范围内明显胜出，且在合理的 Prefill 序列长度范围内快于“先反量化再执行 FP16×FP16”的回退方案（dequant+FP16xFP16 fallback）。</li>
+<li><strong>H100</strong>：面向 Hopper 架构的 <strong>TMA + WGMMA</strong> 专项优化正在开发中（on the way）。</li>
+</ul>
+<p><strong>右侧双纵轴曲线图详细解读</strong></p>
+<p>横轴为 <code>batch size</code>（离散刻度：<code>8, 16, 32, 48, 64, 96, 128, 192, 256, 512, 4096, 8192</code>）；左纵轴为相对 <code>cublasGemmEx</code> 的加速比（实线带圆点，范围 <code>0.5–3.75</code>）；右纵轴为绝对算力 <code>TFLOPS</code>（半透明浅色曲线，范围 <code>0–400+</code>）。五款 GPU 的关键读数汇总如下：</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:left">GPU 架构</th>
-<th style="text-align:center">Decode 小批次（BS = 8–16）</th>
-<th style="text-align:center">中等批次（BS = 64）</th>
-<th style="text-align:center">拐点批次（BS = 128–256）</th>
-<th style="text-align:center">大批次 Prefill（BS = 512–8192）</th>
-<th style="text-align:center">峰值实测算力（右轴 TFLOPS）</th>
+<th style="text-align:left">GPU 型号（曲线颜色）</th>
+<th style="text-align:center">小批次 Decode（<code>BS = 8–16</code>）</th>
+<th style="text-align:center">中等批次（<code>BS = 64</code>）</th>
+<th style="text-align:center">拐点区间（<code>BS = 128–256</code>）</th>
+<th style="text-align:center">大批次 Prefill（<code>BS = 512–8192</code>）</th>
+<th style="text-align:center">右轴峰值算力（TFLOPS）</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td style="text-align:left"><strong>RTX 4090</strong></td>
-<td style="text-align:center"><strong>$3.42\times – 3.47\times$</strong></td>
-<td style="text-align:center"><strong>$3.04\times$</strong></td>
-<td style="text-align:center">$1.81\times \to 1.17\times$</td>
-<td style="text-align:center"><strong>$1.11\times \to 1.03\times$（全程不慢于 FP16）</strong></td>
-<td style="text-align:center">$\approx 170$ TFLOPS</td>
+<td style="text-align:left"><strong>RTX 4090（绿）</strong></td>
+<td style="text-align:center">$3.43\times \to 3.47\times$</td>
+<td style="text-align:center">$3.03\times$</td>
+<td style="text-align:center">$1.81\times \to 1.18\times$</td>
+<td style="text-align:center">$1.11\times \to 1.03\times$</td>
+<td style="text-align:center">$\approx 170$</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>A100</strong></td>
-<td style="text-align:center"><strong>$3.04\times – 3.01\times$</strong></td>
-<td style="text-align:center"><strong>$1.90\times$</strong></td>
+<td style="text-align:left"><strong>A100（红）</strong></td>
+<td style="text-align:center">$3.04\times \to 3.01\times$</td>
+<td style="text-align:center">$1.90\times$</td>
 <td style="text-align:center">$1.41\times \to 1.13\times$</td>
-<td style="text-align:center"><strong>$1.07\times \to 1.03\times$（全程不慢于 FP16）</strong></td>
-<td style="text-align:center">$\approx 250$ TFLOPS</td>
+<td style="text-align:center">$1.08\times \to 1.03\times$</td>
+<td style="text-align:center">$\approx 250$</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>V100</strong></td>
-<td style="text-align:center"><strong>$3.62\times – 3.31\times$</strong></td>
-<td style="text-align:center"><strong>$2.34\times$</strong></td>
+<td style="text-align:left"><strong>V100（橙）</strong></td>
+<td style="text-align:center">$3.61\times \to 3.31\times$</td>
+<td style="text-align:center">$2.34\times$</td>
 <td style="text-align:center">$1.55\times \to 0.94\times$</td>
-<td style="text-align:center">$0.86\times \to 0.85\times$</td>
-<td style="text-align:center">$\approx 70$ TFLOPS</td>
+<td style="text-align:center">$0.86\times \to 0.86\times$</td>
+<td style="text-align:center">$\approx 70$</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>RTX 2080</strong></td>
-<td style="text-align:center"><strong>$3.73\times – 3.68\times$</strong></td>
+<td style="text-align:left"><strong>RTX 2080（紫）</strong></td>
+<td style="text-align:center">$3.73\times \to 3.67\times$</td>
 <td style="text-align:center">$1.22\times$</td>
 <td style="text-align:center">$1.16\times \to 1.11\times$</td>
 <td style="text-align:center">$1.00\times \to 0.98\times$</td>
-<td style="text-align:center">$\approx 40$ TFLOPS</td>
+<td style="text-align:center">$\approx 40$</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>H100</strong></td>
-<td style="text-align:center"><strong>$2.52\times – 2.50\times$</strong></td>
-<td style="text-align:center"><strong>$1.69\times$</strong></td>
+<td style="text-align:left"><strong>H100（蓝）</strong></td>
+<td style="text-align:center">$2.52\times \to 2.50\times$</td>
+<td style="text-align:center">$1.69\times$</td>
 <td style="text-align:center">$1.18\times \to 0.84\times$</td>
-<td style="text-align:center">$0.70\times \to 0.63\times$（待 TMA+WGMMA 适配）</td>
-<td style="text-align:center">$\approx 400$ TFLOPS</td>
+<td style="text-align:center">$0.71\times \to 0.63\times$</td>
+<td style="text-align:center">$\approx 400$</td>
 </tr>
 </tbody>
 </table></div>
-<p>课件总结的核心工程结论：</p>
+<p>曲线规律清晰呈现了带宽受限向计算受限的过渡：在 <code>BS = 8–64</code> 的内存带宽受限解码区间，W4A16 凭借近 $4\times$ 权重显存流量压缩获得 $1.7\times–3.7\times$ 加速；进入计算受限的大批次区间后，A100 与 RTX 4090 仍稳守 $\ge 1.03\times$ 优势，而 H100 受限于尚未启用 TMA+WGMMA，大批次相对速度降至 $0.63\times–0.71\times$，这正是后续 Hopper 专项优化的重点。</p>
+<hr>
+<h2 id="5-社区生态资源与-qampa">5. 社区生态、资源与 Q&amp;A</h2>
+<h3 id="slide-29-社区用户与贡献机构">Slide 29 · 社区用户与贡献机构</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-035/slide-29.jpg" alt="Slide 29：SGLang 社区用户与贡献机构标志墙" loading="lazy" /><figcaption>Slide 29：SGLang 社区用户与贡献机构标志墙</figcaption></figure>
+<p><strong>社区用户与贡献机构（Community users and contributors）</strong></p>
+<p>课件以三行 Logo 墙展示了采用或参与共建 SGLang 生态的 13 家机构与团队：</p>
 <ul>
-<li><strong>A100、RTX 4090</strong>：在所有 Batch Size（8 到 8192）上<strong>从未慢于 FP16×FP16 <code>cublasGemmEx</code></strong>，小批次享受高达 $3.0\times – 3.5\times$ 带宽加速，大批次亦维持 $\ge 1.0\times$；</li>
-<li><strong>V100、RTX 2080</strong>：在合理的解码 Batch Size 下大幅胜出，且在合理的 Prefill 序列长度范围内快于“先反量化再调 FP16×FP16 GEMM”的回退方案；</li>
-<li><strong>H100</strong>：当时使用 Ampere 风格 <code>mma</code> 指令尚未充分发挥 Hopper 峰值算力，<strong>基于 TMA + WGMMA 的 Hopper 专项优化正在开发中</strong>。</li>
+<li><strong>第一行</strong>：xAI、AMD、PyTorch、NVIDIA</li>
+<li><strong>第二行</strong>：Databricks、RunPod、ByteDance（字节跳动）、LinkedIn</li>
+<li><strong>第三行</strong>：DeepSeek、Hyperbolic、Etched、面壁智能（ModelBest）、Jam &amp; Tea Studios</li>
 </ul>
 <hr>
-<h2 id="5-sglang-运行时架构与核心子系统全景对应-slide-2-amp-slide-5-里程碑技术栈">5. SGLang 运行时架构与核心子系统全景（对应 Slide 2 &amp; Slide 5 里程碑技术栈）</h2>
-<p>为了与 Slide 2（轻量可定制的前后端推理引擎）和 Slide 5（RadixAttention、Compressed FSM、Llama-3 / v0.3 / v0.4 架构里程碑）形成完整闭环，本节系统梳理 SGLang 生产级运行时的六大核心子系统。</p>
-<h3 id="51-三进程解耦运行时架构tokenizer-manager-scheduler-detokenizer">5.1 三进程解耦运行时架构（Tokenizer Manager / Scheduler / Detokenizer）</h3>
-<p>传统单进程 Python 推理引擎容易因 HTTP 解析、JSON 序列化、BPE 分词与解码阻塞 GPU 调度线程。SGLang 采用基于 <strong>ZeroMQ（ZMQ）IPC</strong> 通信的三进程异步解耦架构：</p>
-<pre><code class="hljs language-text">[Client HTTP/OpenAI API]
-          |
-          v
-+--------------------+    ZMQ IPC (Token IDs)    +---------------------------+
-| Tokenizer Manager  | ------------------------&gt; |  Scheduler + TP Workers   |
-| (FastAPI + Tokenize|                           | (RadixCache, Overlap Loop,|
-|  + Load Routing)   | &lt;------------------------ |  FlashInfer, CUDA Graphs) |
-+--------------------+    ZMQ IPC (Output IDs)   +-------------+-------------+
-          ^                                                    |
-          |          ZMQ IPC (Text / Stream Chunks)            v
-          +--------------------------------------+---------------------------+
-                                                 |    Detokenizer Manager    |
-                                                 | (Incremental Detokenize)  |
-                                                 +---------------------------+
-</code></pre>
+<h3 id="slide-30-社区资源与-2024-q4-开发路线图">Slide 30 · 社区资源与 2024 Q4 开发路线图</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-035/slide-30.jpg" alt="Slide 30：SGLang 社区交流频道、文档与 2024 Q4 路线图" loading="lazy" /><figcaption>Slide 30：SGLang 社区交流频道、文档与 2024 Q4 路线图</figcaption></figure>
+<p><strong>补充信息（One More Thing）</strong></p>
 <ul>
-<li><strong>Tokenizer Manager</strong>：独立进程处理异步 HTTP 请求接入、图像预处理（VLM）与文本分词，仅向后端发送紧凑的 Token ID 列表，同时汇总来自 Detokenizer 的增量文本流。</li>
-<li><strong>Scheduler / Model Worker（每张 GPU 一个 TP/DP 进程）</strong>：只运行纯调度循环、RadixTree KV 索引管理与 GPU 前向执行，完全隔离文本 I/O 抖动。</li>
-<li><strong>Detokenizer Manager</strong>：独立进程消费采样产出的 Token ID 队列，处理多字节 UTF-8 与增量解词逻辑，彻底移出 GPU 步间关键路径。</li>
-</ul>
-<h3 id="52-radixattention基数树-kv-cache-自动复用与缓存感知调度">5.2 RadixAttention：基数树 KV Cache 自动复用与缓存感知调度</h3>
-<p><strong>RadixAttention</strong>（Slide 5 <code>2024-01-17</code> 里程碑）用一棵<strong>动态压缩基数树（Radix Tree）</strong>替代传统的“请求结束后立即释放 KV Cache”策略，实现了跨请求、跨多轮对话、跨 Few-Shot 示例、跨 Tree-of-Thoughts 分支与 Agent 工作流的<strong>零配置自动前缀复用</strong>：</p>
-<ul>
-<li><strong>树节点与动态分裂</strong>：基数树的每条边存储一段变长 Token ID 序列及其对应的物理 KV Cache 页索引（<code>kv_indices</code>）。当新请求只匹配某条边的前缀子串时，RadixTree 会在<strong>任意 Token 边界</strong>将该边分裂为公共前缀父节点与两个后缀子节点，不受固定 Block 大小（如 16 tokens）的哈希对齐限制。</li>
-<li><strong>引用计数与 LRU 叶节点驱逐</strong>：每个节点维护引用计数 <code>lock_ref</code>（正在运行中的请求锁定其从匹配节点到根节点的整条路径）与最近访问时间戳 <code>last_access_time</code>。当空闲 KV 页不足时，驱逐器仅从<strong>无锁叶节点（<code>lock_ref == 0</code> 且无子节点）</strong>的最小堆中按 LRU 顺序逐层回收物理页，天然保证被高频共享的公共系统提示词祖先节点常驻显存。</li>
-<li><strong>缓存感知调度（Cache-Aware Scheduling / LPM）</strong>：当等待队列中存在多个请求时，若按传统先来先服务（FCFS）调度，不同前缀的请求交替执行会引发严重的缓存抖动（Thrashing）。SGLang 采用<strong>最长前缀匹配优先（Longest-Prefix-Match, LPM）</strong>对等待队列重排，优先批处理共享同一树分支的请求，将 KV 命中率最大化。</li>
-</ul>
-<h3 id="53-compressed-fsm压缩有限状态机与-jump-forward-结构化解码">5.3 Compressed FSM：压缩有限状态机与 Jump-Forward 结构化解码</h3>
-<p>在 Function Calling、JSON Schema 输出与正则约束生成场景中，传统受限解码每生成一个 token 都要做一次全词表掩码（Logit Masking），并对确定的语法骨架（如 <code>{&quot;name&quot;: &quot;</code>, <code>&quot;, &quot;age&quot;: </code>）逐 token 运行完整的 LLM Decode 前向计算。</p>
-<p>SGLang（Slide 5 <code>2024-02-05</code> 里程碑）提出了<strong>压缩有限状态机（Compressed Finite State Machine）</strong>：</p>
-<ol>
-<li><strong>单边压缩</strong>：离线将正则表达式或 JSON Schema 编译为确定性有限状态机（FSM），并将所有<strong>出度为 1 的连续单转移状态链</strong>压缩为一条带有完整确定字符串的“超级边（Singular Transition Edge）”。</li>
-<li><strong>Jump-Forward 跳跃解码</strong>：当解码状态进入一条压缩边时，模型<strong>直接跳过所有中间自回归 Decode 步</strong>，将整段确定性字符串一次性拼接到输出序列中，再通过一次极低代价的 <strong>Prefill / Extend</strong> 步（结合 RadixAttention 复用已有 KV）补齐这些跳跃 token 的 KV Cache，随后继续解码下一个真正存在不确定分支的字段。</li>
-<li><strong>协同收益</strong>：配合 RadixAttention 与 FlashInfer，结构化 JSON 生成的吞吐量可提升 <strong>$3\times$ 以上</strong>，且保证 100% 语法合规。</li>
-</ol>
-<h3 id="54-data-parallelism-for-attentiondp-attention面向-deepseek-mla">5.4 Data Parallelism for Attention（DP Attention，面向 DeepSeek MLA）</h3>
-<p>在 <strong>DeepSeek-V2 / DeepSeek-V3 / DeepSeek-R1</strong> 等采用 <strong>Multi-head Latent Attention（MLA）</strong> 架构的模型上，每一层每个 token 只需缓存极低维度的压缩潜在向量 $c_t^{KV}$（512 维）与解耦 RoPE 键 $k_t^R$（64 维），所有查询头共享同一份压缩 KV。</p>
-<ul>
-<li><strong>纯 Tensor Parallelism（TP）的显存陷阱</strong>：如果对 8 卡节点沿 Attention 层采用 $N_{\text{TP}} = 8$ 的张量并行，由于 MLA 只有 1 份压缩 KV 无法按头切分，<strong>8 张 GPU 必须各自完整复制同一份全局 KV Cache</strong>，造成 <strong>$8\times$ 的显存冗余浪费</strong>，直接将最大并发 Batch Size 压缩为原来的 $1/8$。</li>
-<li><strong>SGLang DP Attention 架构</strong>：在 <strong>Attention 层采用数据并行（DP）</strong>——将不同请求切分到各张 GPU 独立计算 Attention 并仅存储本地请求对应的 KV Cache（消除 $8\times$ KV 冗余与 Attention 内的 AllReduce）；随后通过一次轻量级激活通信（<code>AllGather</code> / MoE <code>All-to-All</code>）进入 <strong>MLP / MoE 层执行张量并行（TP）或专家并行（EP）</strong>，计算完毕后再通过 <code>ReduceScatter</code> / <code>All-to-All</code> 回到各卡的 DP Attention 空间。</li>
-<li><strong>端到端收益</strong>：在 DeepSeek 系列模型上，DP Attention 使单节点有效 KV 容量扩大至 $N_{\text{DP}}\times$，大幅拉高解码 Batch Size，将 MoE/MLP 层从带宽受限推向更高算术强度区间，显著提升高并发解码吞吐。</li>
-</ul>
-<h3 id="55-chunked-prefillcuda-graphs-与-torchcompile">5.5 Chunked Prefill、CUDA Graphs 与 <code>torch.compile</code></h3>
-<ul>
-<li><strong>Chunked Prefill（分块预填充）</strong>：将超长 Prompt 切分为固定 Token 预算（如 4096 或 8192 tokens）的分块，与正在运行的 Decode 请求组成混合批次（Mixed Batch）共同执行。一方面避免超长 Prompt 独占 GPU 数百毫秒导致并发 Decode 请求出现严重的 ITL 尖刺，另一方面利用 Prefill 算力填充 Decode 阶段的算术强度洼地。</li>
-<li><strong>CUDA Graphs</strong>：Decode 阶段单步 GPU 执行时间极短（数毫秒级），PyTorch 逐层发射数百个小型 CUDA Kernel 会产生显著的 Host Launch Overhead。SGLang 在启动阶段针对一系列离散 Batch Size 桶（如 $1, 2, 4, 8, \dots, 256$）预先捕获（Capture）完整的 Decode 前向计算图，运行时直接单次 <code>cudaGraphLaunch</code> 重放整图；更重要的是，<strong>单次图发射耗时仅数十微秒，立即释放出整段 GPU 执行窗口给单线程 CPU Overlap Scheduler 执行下一轮调度</strong>（呼应 Slide 15）。</li>
-<li><strong><code>torch.compile</code> 算子融合</strong>：对除核心 Attention / GEMM 外的 RMSNorm、Residual Add、RoPE、SiluAndMul 等大量带宽受限的逐元素小算子启用 <code>torch.compile</code>（TorchInductor），减少中间张量写回 HBM 的往返次数。</li>
-</ul>
-<h3 id="56-多模型综合基准表现llama-3-deepseek-mixtral">5.6 多模型综合基准表现（Llama-3 / DeepSeek / Mixtral）</h3>
-<p>结合 SGLang v0.2–v0.4 的工程优化矩阵（Zero-Overhead Scheduler + RadixAttention + FlashInfer v0.2 + DP Attention + CUDA Graphs + TurboMind W4A16），不同架构模型的主要加速驱动因素汇总如下：</p>
-<div class="table-wrap"><table>
-<thead>
-<tr>
-<th style="text-align:left">模型家族与代表规模</th>
-<th style="text-align:left">核心硬件瓶颈</th>
-<th style="text-align:left">主导优化技术组合</th>
-<th style="text-align:left">典型性能收益特征</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td style="text-align:left"><strong>Llama-3 / 3.1 8B（<code>1×H100</code>）</strong></td>
-<td style="text-align:left">CPU 调度气泡 + 变长 Attention 拖尾 + Kernel Launch</td>
-<td style="text-align:left">CPU Overlap + CUDA Graphs + FlashInfer Stream-K</td>
-<td style="text-align:left">ITL 相比 Triton 后端降低至 <code>9.1 ms</code>（$3.25\times$）；重叠调度再降 10%–20% 端到端开销</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>Llama-3 / 3.1 70B（<code>4×–8×H100</code>）</strong></td>
-<td style="text-align:left">Paged Attention 访存 + 长尾 ShareGPT 负载不均 + 权重量化带宽</td>
-<td style="text-align:left">FlashInfer Paged FA3 / Stream-K + TurboMind W4A16 + Chunked Prefill</td>
-<td style="text-align:left">ShareGPT ITL 从 <code>48.3 ms</code> 降至 <code>24.0 ms</code>（$2.01\times$）；多轮/前缀场景由 RadixAttention 带来数倍 TTFT 加速</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>DeepSeek-V2 / V3（MLA + MoE）</strong></td>
-<td style="text-align:left">纯 TP 下的 $N_{\text{TP}}\times$ KV 显存冗余 + MoE 路由通信</td>
-<td style="text-align:left"><strong>DP Attention</strong> + EP/TP MoE + FlashInfer MLA 内核 + Zero-Overhead Loop</td>
-<td style="text-align:left">有效 KV 容量扩大 $8\times$（8 卡节点），大幅抬升最大并发 Batch Size 与解码总吞吐</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>Mixtral 8×7B / 8×22B（MoE）</strong></td>
-<td style="text-align:left">MoE 稀疏专家权重带宽 + 小批次线性层利用率低</td>
-<td style="text-align:left">TurboMind 量化/MoE GEMM + CUDA Graphs + Prefix Cache</td>
-<td style="text-align:left">显著压缩 W4A16 解码阶段 HBM 读带宽需求，并在多任务提示共享场景降低 Prefill 成本</td>
-</tr>
-</tbody>
-</table></div>
-<hr>
-<h2 id="6-社区生态与-2024-q4-发展路线图slides-2931">6. 社区生态与 2024 Q4 发展路线图（Slides 29–31）</h2>
-<h3 id="61-社区用户与贡献机构slide-29">6.1 社区用户与贡献机构（Slide 29）</h3>
-<p>课件展示了 SGLang 迅速壮大的开源生态合作与生产采用机构，包括：
-<strong>xAI、AMD、PyTorch、NVIDIA、Databricks、RunPod、ByteDance（字节跳动）、LinkedIn、DeepSeek、Hyperbolic、Etched、ModelBest（面壁智能）、Jam &amp; Tea Studios</strong> 等。</p>
-<h3 id="62-社区资源与-2024-q4-核心路线图slides-3031">6.2 社区资源与 2024 Q4 核心路线图（Slides 30–31）</h3>
-<ul>
-<li><strong>SGLang Slack 频道</strong>：<code>https://t.ly/AqR62</code>（深度技术交流）</li>
+<li><strong>SGLang Slack 频道</strong>：<code>https://t.ly/AqR62</code>（<strong>欢迎加入频道进行深入技术讨论</strong>）</li>
 <li><strong>双周开发者会议（Bi-Weekly Development Meeting）</strong>：<code>https://t.ly/8YKlf</code></li>
-<li><strong>官方文档（支持 Jupyter Notebook 交互）</strong>：<code>https://sgl-project.github.io/</code></li>
-<li><strong>系统学习资料库</strong>：<code>https://github.com/sgl-project/sgl-learning-materials/</code></li>
-<li><strong>2024 Q4 开发路线图（GitHub Issue <code>#1487</code>）</strong>：<code>https://github.com/sgl-project/sglang/issues/1487</code>
+<li><strong>官方文档（Documentation）</strong>：<code>https://sgl-project.github.io/</code>（支持 Jupyter Notebook）</li>
+<li><strong>学习资料（Learning Materials）</strong>：<code>https://github.com/sgl-project/sgl-learning-materials/</code></li>
+<li><strong>2024 Q4 开发路线图（2024 Q4 Development Roadmap）</strong>：<code>https://github.com/sgl-project/sglang/issues/1487</code>
 <ul>
-<li>核心重点方向包括：<strong>推测解码（Speculative Decoding）</strong>、<strong>超长上下文优化（Long Context Optimization）</strong>、<strong>Prefill 与 Decoding 分离部署（Disaggregated Prefill and Decoding）</strong>等。</li>
+<li>核心亮点：推测解码（Speculative Decoding）、长上下文优化（Long Context Optimization）、Prefill 与 Decoding 分离部署（Disaggregated Prefill and Decoding）等。</li>
 </ul>
 </li>
+</ul>
+<hr>
+<h3 id="slide-31-问答环节qampa">Slide 31 · 问答环节（Q&amp;A）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-035/slide-31.jpg" alt="Slide 31：问答环节（Q&amp;A）" loading="lazy" /><figcaption>Slide 31：问答环节（Q&amp;A）</figcaption></figure>
+<ul>
+<li><strong>Q&amp;A</strong>：现场问答与技术交流环节。</li>
 </ul>
 </article>
       
@@ -695,7 +715,7 @@ Reduction Map（聚合索引映射）:
         <a class="pager-card next" href="../lecture-071/"><span class="pager-dir">下一讲 (L71) →</span><span class="pager-title">L71 FlexOlmo 灵活数据 MoE</span></a>
       </nav>
     </main>
-    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-sglang-项目背景团队与发展里程碑slides-16">1. SGLang 项目背景、团队与发展里程碑（Slides 1–6）</a></li><li class="toc-h3"><a href="#11-关于-sglangslide-2">1.1 关于 SGLang（Slide 2）</a></li><li class="toc-h3"><a href="#12-核心团队与讲者介绍slides-34">1.2 核心团队与讲者介绍（Slides 3–4）</a></li><li class="toc-h3"><a href="#13-sglang-演进里程碑slide-5">1.3 SGLang 演进里程碑（Slide 5）</a></li><li class="toc-h3"><a href="#14-本讲性能优化三大议程slide-6">1.4 本讲性能优化三大议程（Slide 6）</a></li><li class="toc-h2"><a href="#2-议题一cpu-重叠调度优化zero-overhead-batch-schedulerslides-716">2. 议题一：CPU 重叠调度优化（Zero-Overhead Batch Scheduler，Slides 7–16）</a></li><li class="toc-h3"><a href="#21-cpu-调度开销瓶颈slides-89">2.1 CPU 调度开销瓶颈（Slides 8–9）</a></li><li class="toc-h3"><a href="#22-重叠调度器架构与-sglang-双循环实现slides-1011">2.2 重叠调度器架构与 SGLang 双循环实现（Slides 10–11）</a></li><li class="toc-h3"><a href="#23-三大关键工程挑战与解法slides-1215">2.3 三大关键工程挑战与解法（Slides 12–15）</a></li><li class="toc-h3"><a href="#24-cpu-重叠调度下一步规划slide-16">2.4 CPU 重叠调度下一步规划（Slide 16）</a></li><li class="toc-h2"><a href="#3-议题二flashinfer-核函数后端深度优化slides-1721">3. 议题二：FlashInfer 核函数后端深度优化（Slides 17–21）</a></li><li class="toc-h3"><a href="#31-flashinfer-核心能力与集成范围slide-18">3.1 FlashInfer 核心能力与集成范围（Slide 18）</a></li><li class="toc-h3"><a href="#32-jit-编译模板与-paged-kv-cache-版-flashattention-3slide-19">3.2 JIT 编译模板与 Paged KV Cache 版 FlashAttention-3（Slide 19）</a></li><li class="toc-h3"><a href="#33-stream-k-负载均衡调度器stream-k-schedulerslide-20">3.3 Stream-K 负载均衡调度器（Stream-K Scheduler，Slide 20）</a></li><li class="toc-h3"><a href="#34-flashinfer-v02-vs-sglang-triton-基准测试slide-21">3.4 FlashInfer v0.2 vs SGLang Triton 基准测试（Slide 21）</a></li><li class="toc-h2"><a href="#4-议题三turbomind-低比特混合精度-gemm-优化slides-2228">4. 议题三：TurboMind 低比特混合精度 GEMM 优化（Slides 22–28）</a></li><li class="toc-h3"><a href="#41-关于-turbomind-与-lmdeployslide-23">4.1 关于 TurboMind 与 LMDeploy（Slide 23）</a></li><li class="toc-h3"><a href="#42-tensor-core-时代的-gemm-数据通路与位宽失配难题slide-24">4.2 Tensor Core 时代的 GEMM 数据通路与位宽失配难题（Slide 24）</a></li><li class="toc-h3"><a href="#43-巧妙的权重打包策略复用-ldsm-离线生成目标布局slide-25">4.3 巧妙的权重打包策略：复用 LDSM 离线生成目标布局（Slide 25）</a></li><li class="toc-h3"><a href="#44-mmam16n8k16-操作数-a-打包示例slide-26">4.4 mma.m16n8k16 操作数 A 打包示例（Slide 26）</a></li><li class="toc-h3"><a href="#45-turbomind-打包方案的六大核心优势slide-27">4.5 TurboMind 打包方案的六大核心优势（Slide 27）</a></li><li class="toc-h3"><a href="#46-w4a16-混合精度-gemm-跨架构实测对比slide-28">4.6 W4A16 混合精度 GEMM 跨架构实测对比（Slide 28）</a></li><li class="toc-h2"><a href="#5-sglang-运行时架构与核心子系统全景对应-slide-2-amp-slide-5-里程碑技术栈">5. SGLang 运行时架构与核心子系统全景（对应 Slide 2 &amp;amp; Slide 5 里程碑技术栈）</a></li><li class="toc-h3"><a href="#51-三进程解耦运行时架构tokenizer-manager-scheduler-detokenizer">5.1 三进程解耦运行时架构（Tokenizer Manager / Scheduler / Detokenizer）</a></li><li class="toc-h3"><a href="#52-radixattention基数树-kv-cache-自动复用与缓存感知调度">5.2 RadixAttention：基数树 KV Cache 自动复用与缓存感知调度</a></li><li class="toc-h3"><a href="#53-compressed-fsm压缩有限状态机与-jump-forward-结构化解码">5.3 Compressed FSM：压缩有限状态机与 Jump-Forward 结构化解码</a></li><li class="toc-h3"><a href="#54-data-parallelism-for-attentiondp-attention面向-deepseek-mla">5.4 Data Parallelism for Attention（DP Attention，面向 DeepSeek MLA）</a></li><li class="toc-h3"><a href="#55-chunked-prefillcuda-graphs-与-torchcompile">5.5 Chunked Prefill、CUDA Graphs 与 torch.compile</a></li><li class="toc-h3"><a href="#56-多模型综合基准表现llama-3-deepseek-mixtral">5.6 多模型综合基准表现（Llama-3 / DeepSeek / Mixtral）</a></li><li class="toc-h2"><a href="#6-社区生态与-2024-q4-发展路线图slides-2931">6. 社区生态与 2024 Q4 发展路线图（Slides 29–31）</a></li><li class="toc-h3"><a href="#61-社区用户与贡献机构slide-29">6.1 社区用户与贡献机构（Slide 29）</a></li><li class="toc-h3"><a href="#62-社区资源与-2024-q4-核心路线图slides-3031">6.2 社区资源与 2024 Q4 核心路线图（Slides 30–31）</a></li></ul></aside>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-sglang-概览团队与演进里程碑">1. SGLang 概览、团队与演进里程碑</a></li><li class="toc-h3"><a href="#slide-01-封面sglang-性能优化">Slide 01 · 封面：SGLang 性能优化</a></li><li class="toc-h3"><a href="#slide-02-关于-sglang">Slide 02 · 关于 SGLang</a></li><li class="toc-h3"><a href="#slide-03-关于-sglang-团队">Slide 03 · 关于 SGLang 团队</a></li><li class="toc-h3"><a href="#slide-04-讲者介绍">Slide 04 · 讲者介绍</a></li><li class="toc-h3"><a href="#slide-05-sglang-演进里程碑">Slide 05 · SGLang 演进里程碑</a></li><li class="toc-h3"><a href="#slide-06-性能优化议程">Slide 06 · 性能优化议程</a></li><li class="toc-h2"><a href="#2-cpu-重叠调度优化cpu-overlap-optimization">2. CPU 重叠调度优化（CPU Overlap Optimization）</a></li><li class="toc-h3"><a href="#slide-07-专题引出cpu-重叠调度优化">Slide 07 · 专题引出：CPU 重叠调度优化</a></li><li class="toc-h3"><a href="#slide-08-cpu-调度开销隐藏与实测拆解">Slide 08 · CPU 调度开销隐藏与实测拆解</a></li><li class="toc-h3"><a href="#slide-09-cpu-调度开销来源与阻塞式主循环">Slide 09 · CPU 调度开销来源与阻塞式主循环</a></li><li class="toc-h3"><a href="#slide-10-重叠调度器执行时间线对比">Slide 10 · 重叠调度器执行时间线对比</a></li><li class="toc-h3"><a href="#slide-11-sglang-中的双调度循环实现">Slide 11 · SGLang 中的双调度循环实现</a></li><li class="toc-h3"><a href="#slide-12-三大关键实现挑战">Slide 12 · 三大关键实现挑战</a></li><li class="toc-h3"><a href="#slide-13-挑战一延迟停止条件检查以打破步间依赖">Slide 13 · 挑战一：延迟停止条件检查以打破步间依赖</a></li><li class="toc-h3"><a href="#slide-14-挑战二引入-future-tokens-实现代码复用">Slide 14 · 挑战二：引入 Future Tokens 实现代码复用</a></li><li class="toc-h3"><a href="#slide-15-挑战三绕过-python-gil进行中">Slide 15 · 挑战三：绕过 Python GIL（进行中）</a></li><li class="toc-h3"><a href="#slide-16-cpu-重叠调度后续规划与-v04-预期收益">Slide 16 · CPU 重叠调度后续规划与 v0.4 预期收益</a></li><li class="toc-h2"><a href="#3-flashinfer-核函数后端优化flashinfer-optimization">3. FlashInfer 核函数后端优化（FlashInfer Optimization）</a></li><li class="toc-h3"><a href="#slide-17-专题引出flashinfer-优化">Slide 17 · 专题引出：FlashInfer 优化</a></li><li class="toc-h3"><a href="#slide-18-关于-flashinfer">Slide 18 · 关于 FlashInfer</a></li><li class="toc-h3"><a href="#slide-19-jit-编译器与支持分页-kv-缓存的-flashattention-3">Slide 19 · JIT 编译器与支持分页 KV 缓存的 FlashAttention-3</a></li><li class="toc-h3"><a href="#slide-20-stream-k-负载均衡调度器">Slide 20 · Stream-K 负载均衡调度器</a></li><li class="toc-h3"><a href="#slide-21-基准测试结果对比-sglang-triton">Slide 21 · 基准测试结果（对比 SGLang Triton）</a></li><li class="toc-h2"><a href="#4-turbomind-gemm-优化turbomind-gemm-optimization">4. TurboMind GEMM 优化（TurboMind GEMM Optimization）</a></li><li class="toc-h3"><a href="#slide-22-专题引出turbomind-gemm-优化">Slide 22 · 专题引出：TurboMind GEMM 优化</a></li><li class="toc-h3"><a href="#slide-23-关于-turbomind-与-lmdeploy">Slide 23 · 关于 TurboMind 与 LMDeploy</a></li><li class="toc-h3"><a href="#slide-24-tensor-core-时代的-gemm-操作数与位宽失配">Slide 24 · Tensor Core 时代的 GEMM 操作数与位宽失配</a></li><li class="toc-h3"><a href="#slide-25-权重打包策略复用-ldsm-硬件指令">Slide 25 · 权重打包策略：复用 LDSM 硬件指令</a></li><li class="toc-h3"><a href="#slide-26-mmam16n8k16-操作数-a-的打包示例">Slide 26 · mma.m16n8k16 操作数 A 的打包示例</a></li><li class="toc-h3"><a href="#slide-27-权重打包方案的核心优势">Slide 27 · 权重打包方案的核心优势</a></li><li class="toc-h3"><a href="#slide-28-fp16int4-混合精度-gemm-跨架构性能对比">Slide 28 · FP16×INT4 混合精度 GEMM 跨架构性能对比</a></li><li class="toc-h2"><a href="#5-社区生态资源与-qampa">5. 社区生态、资源与 Q&amp;amp;A</a></li><li class="toc-h3"><a href="#slide-29-社区用户与贡献机构">Slide 29 · 社区用户与贡献机构</a></li><li class="toc-h3"><a href="#slide-30-社区资源与-2024-q4-开发路线图">Slide 30 · 社区资源与 2024 Q4 开发路线图</a></li><li class="toc-h3"><a href="#slide-31-问答环节qampa">Slide 31 · 问答环节（Q&amp;amp;A）</a></li></ul></aside>
   </div>
   <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
   <script src="../assets/app.js"></script>

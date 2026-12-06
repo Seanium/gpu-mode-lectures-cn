@@ -1,39 +1,74 @@
-本讲为 GPU MODE 第 31 讲 **《Beginner's Guide to Metal Kernels》**，由 PyTorch MPS 后端核心维护者 **Nikita Shulga**（GitHub: `malfet`，Discord: `__malfet__`）主讲。本页完整保留并系统化整理了原始 18 页讲义（`Beginner's guide to Metal kernels.pdf`）、仓库说明（`README.md`）以及全部 211 行可编译运行的 Objective-C++ / Metal 性能基准测试源码（`gemm_perf_studies.mm`），涵盖 GPGPU 演进简史、Metal 编程模型与术语体系、PyTorch ATen MPS 自定义核函数集成、Xcode 与命令行剖析/调试工具链、GemV/GEMM 核函数的逐级向量化与访存优化实测，以及 `torch.special.i0` 的现场实现挑战。
+本讲为 GPU MODE 第 31 讲《Beginner's guide to Metal kernels》，由 PyTorch MPS 后端核心维护者 Nikita Shulga（GitHub：`malfet`，Discord：`__malfet__`）主讲。全文按原版 18 页幻灯片逐页还原图文与代码内容，并在文末完整收录上游仓库配套的 211 行基准测试源码 `gemm_perf_studies.mm`。
 
-## 一、引言与 GPGPU 演进简史（Slide 1–4）
+## 一、课程引入与 GPGPU 演进简史（Slide 01–04）
 
-### 1.1 为什么要在 Apple Silicon 上编写 Metal 核函数（Slide 2）
+### Slide 01 · 封面：Metal 内核入门指南
 
-主讲人以现场用于推流演示的 Mac 笔记本为例，指出了在 Apple 生态下掌握 Metal 核函数编程的现实动机：
+![Slide 01：Metal 内核入门指南封面](/assets/slides/lecture-031/slide-01.jpg)
 
-- **巨大的 CPU/GPU 算力差距**：这台笔记本的 CPU 算力约为 **110 GFLOPs**，而片上集成 GPU 的峰值算力高达 **7 TFLOPs**（超过 CPU 约 $60\times$）。
-- **CUDA 生态缺口**：由于 Apple GPU 不支持 CUDA，传统以 CUDA 为中心的机器学习框架原本无法调用这部分硬件算力。
-- **PyTorch MPS 后端的引入与边界**：PyTorch 在 **1.12 版本** 首次发布 **MPS（Metal Performance Shaders）** 后端，向 PyTorch 用户开放更多 Apple Silicon 硬件能力。但 MPS 目前尚未覆盖开发者所需的全部算子；而由于 MPS 与底层 **Metal** 具备良好的互操作性，直接学习并编写自定义 Metal 核函数成为补齐算子缺口与榨干硬件性能的必经之路。
-- **极低的跨平台迁移门槛**：所有 GPU 编程语言在核心抽象上高度相似——**只要会写 CUDA，就同样能够上手 Metal**。
+**标题**：Metal 内核入门指南（Beginner's guide to Metal kernels）
 
-### 1.2 GPGPU 发展脉络（Slide 3–4）
+- 画面中央将 Apple Metal 徽标嵌入单词 `Metal` 的首字母 `M` 位置。
+- 左下角标注主讲人社交账号：
+  - GitHub：`malfet`
+  - Discord：`__malfet__`
 
-| 年份 | 里程碑 | 关键架构与编程模型特征 |
-| :--- | :--- | :--- |
-| **1992** | **OpenGL 1.0** 发布 | 仅支持固定功能管线（Fixed Pipelines / Static Pipelines），开发者无法自定义渲染或计算阶段代码。 |
-| **2004** | **OpenGL 1.4 GLSLang ARB / OpenGL 2.0** | 首次引入**可编程着色器（Programmable Shaders）**。同期研究者（参见 Ian Buck 的博士论文）发现片元着色器（Fragment Shaders）可被复用以执行通用科学计算。 |
-| **2007** | **CUDA** 诞生 | NVIDIA 推出面向通用 GPU 计算（GPGPU）的专用编程模型与工具链，摆脱图形管线伪装。 |
-| **2009** | **OpenCL** 诞生 | 两年后由 **Apple 主导发起**的跨平台异构计算开放标准发布。 |
-| **2014–2015** | **Metal** 发布 | Apple 推出低开销图形与计算统一框架 Metal，逐步取代 OpenGL 与 OpenCL，成为 macOS / iOS / visionOS 等全部 Apple 设备的原生底层标准。 |
+### Slide 02 · 开场白：为什么在 Apple Silicon 上学习 Metal
 
-## 二、开发前置条件、核心术语与 Metal 编程模型（Slide 5–6）
+![Slide 02：开场白与学习动机](/assets/slides/lecture-031/slide-02.jpg)
 
-### 2.1 前置条件与最小宿主-设备代码结构（Slide 5）
+**标题**：开场白（Preamble）
 
-要为 Mac、iPhone 或 Apple Vision Pro 编写 Metal Shader，需要满足以下基础条件：
+- 正在推流本组幻灯片的这台笔记本本身就是一台性能相当强劲的机器：
+  - CPU 算力为 **110 Gflop**，而 GPU 算力高达 **7 Tflop**（两者相差超过 $60\times$）。
+  - 遗憾的是，这颗 GPU 不支持 CUDA，因此现有的主流机器学习框架原本无法直接调用它。
+- PyTorch 在 **PyTorch 1.12** 中首次推出了 **MPS** 后端，以便向 PyTorch 用户开放更多硬件特性：
+  - 但它并未覆盖开发者可能需要的全部算子。
+  - 另一方面，**MPS**（即 Metal Performance Shaders）能够与底层 **Metal** 良好互操作，因此学习编写 Metal 内核不仅实用而且很有趣。
+- 各种 GPU 编程语言在核心概念上都很相似：
+  - 只要你会写 **CUDA**，就同样能够上手 **Metal**。
 
-1. **硬件与工具链**：一台安装了开发者工具（Xcode / Command Line Tools）的 macOS 设备；
-2. **宿主机语言**：对 **Objective-C** 或 **Swift** 有基本了解（尽管 Apple 官方也提供了纯 C++ 封装接口 `metal-cpp`，但在 PyTorch MPS 源码与官方示例中 Objective-C++ `.mm` 文件仍是最主流的宿主写法）；
-3. **着色器语言规范**：熟悉 Apple 官方 *Metal Shading Language Specification*（MSL 规范，语法基于 C++14/17 子集并附加地址空间与线程属性修饰符）。
+### Slide 03 · GPGPU 简史（一）：OpenGL 固定管线时代
 
-Slide 5 给出了典型的**宿主机 Objective-C++ 调度代码**（左侧）与**设备端 MSL 核函数代码**（右侧，以 PyTorch `triu_indices` 为例）：
+![Slide 03：GPGPU 简史与 OpenGL 固定管线](/assets/slides/lecture-031/slide-03.jpg)
 
-**宿主机端（Objective-C++ 命令编码与提交）：**
+**标题**：GPGPU 发展史（History of GPGPU）
+
+- **OpenGL 1.0** 发布于 **1992 年**，但当时只支持**固定功能管线**（fixed pipelines）。
+
+**配图说明**：
+
+- **左图**：复古科幻风格海报，画面上方写着 *"Once Upon a Time, There Were OPENGL"*，下方为线框山脉与透视网格日出场景，用来致敬早期图形 API 时代。
+- **右图**：发布会舞台屏幕实拍图，标题为 *"At the beginning, only static pipelines were supported"*（最初只支持静态管线），画面展示了两颗由固定管线渲染的球体——左侧为单色平滑着色的基础球体，右侧为叠加地球贴图的纹理球体。
+
+### Slide 04 · GPGPU 简史（二）：从可编程着色器到 Metal
+
+![Slide 04：从可编程着色器到 CUDA、OpenCL 与 Metal](/assets/slides/lecture-031/slide-04.jpg)
+
+**标题**：GPGPU 发展史（History of GPGPU）
+
+- **OpenGL 1.4 GLSlang ARB / OpenGL 2.0**（2004 年）首次引入了**可编程着色器**（programmable shaders）。
+- 大约在同一时期，研究者注意到片元着色器（fragment shaders）同样可以用于科学计算（参见 **Ian Buck 的博士论文**，*Ian Buck's PHD thesis*）。
+- 由此，**CUDA** 在 **2007 年**诞生。
+- 两年后，由 **Apple 主导起草**的 **OpenCL** 问世（2009 年）。
+- 在 **2014/2015 年**，**Metal** 取代了 OpenGL 与 OpenCL，成为 Apple 全系设备的统一图形与计算标准。
+
+## 二、前置条件、核心术语与 PyTorch MPS 调用方式（Slide 05–07）
+
+### Slide 05 · 前置条件与最小宿主-设备代码示例
+
+![Slide 05：Metal 开发前置条件与双栏代码示例](/assets/slides/lecture-031/slide-05.jpg)
+
+**标题**：前置条件（Prerequisites）
+
+- 要编写 Metal 着色器（无论目标平台是 Mac、iPhone 还是 Vision Pro），必须具备一台已安装开发者工具（Xcode / Command Line Tools）的 **macOS** 设备。
+- 需要对 **Objective-C / Swift** 有一定了解：
+  - 尽管技术上也存在 Metal 的 C++ 接口（`metal-cpp`）。
+- 当然，还必须熟悉官方文档 **Metal Shading Language Spec**（Metal 着色语言规范）。
+
+页面下方并排展示了**宿主机端调度代码**（左栏，Objective-C++）与**设备端计算内核代码**（右栏，Metal Shading Language，以 `triu_indices` 为例）：
+
+**左栏：宿主机端（Objective-C++ 命令编码与派发）**
 
 ```objectivec
 id<MTLCommandBuffer> cmdBuffer = [queue commandBufferWithDescriptor:desc];
@@ -48,7 +83,7 @@ id<MTLComputeCommandEncoder> encoder = [cmdBuffer computeCommandEncoder];
 [cmdBuffer waitUntilCompleted];
 ```
 
-**设备端（Metal Shading Language 核函数）：**
+**右栏：设备端（Metal Shading Language 核函数片段）**
 
 ```cpp
 template <typename scalar_t>
@@ -63,24 +98,28 @@ kernel void triu_indices(device scalar_t * tensor,
     c = linear_index % col;
 ```
 
-上述代码清晰展现了 Metal 计算调度的核心步骤：从 `MTLCommandQueue` 获取 `MTLCommandBuffer` → 创建 `MTLComputeCommandEncoder` → 绑定编译好的计算管线状态 `MTLComputePipelineState`（`cpl`）→ 通过 `setBuffer:offset:atIndex:` 绑定显存缓冲区、通过 `setBytes:length:atIndex:` 传入小规模常量参数 → 调用 `dispatchThreads:threadsPerThreadgroup:` 启动网格 → `endEncoding` 结束编码 → `commit` 提交至 GPU 执行 → `waitUntilCompleted` 阻塞等待完成。
+**代码要点**：宿主机从 `MTLCommandQueue` 创建 `MTLCommandBuffer` 与 `MTLComputeCommandEncoder`，绑定计算管线状态 `cpl`、缓冲区 `rc`（索引 `0`）以及标量常量 `triu_size`（索引 `5`），以总线程数 `(triu_size, 1, 1)`、线程组大小 `(32, 1, 1)` 启动核函数，随后结束编码、提交执行并阻塞等待完成；设备端通过 `device` / `constant` 地址空间修饰符接收参数，并以 `[[thread_position_in_grid]]` 获取全局线程索引。
 
-### 2.2 核心术语表（Slide 6）
+### Slide 06 · Metal 核心术语表
 
-- **Metal Shader（Metal 着色器）**：编译并在 GPU 上执行的设备端代码（在通用计算场景下通常特指 `kernel` 修饰的 Compute Shader）。
-- **`MTLBuffer`**：GPU 内存缓冲区抽象对象，在 Apple Silicon 统一内存架构下可直接与 CPU 共享物理内存。
-- **Command Buffer（命令缓冲区）**：用于录制一系列 GPU 编码命令的容器，概念上近似于 CUDA 中的命令流（Command Stream）。
-- **Metal Performance Shaders（MPS）**：Apple 官方提供的面向常见高性能计算与深度学习算子的高度优化着色器库（角色等同于 NVIDIA 的 **cuBLAS / cuDNN**），例如 MPS 中内置的矩阵 **LU 分解（LU factorization）**。
-- **Metal Performance Shaders Graph（MPSGraph）**：一种基于计算图的编译器框架，可将多个独立着色器自动融合（Fuse）为一个或多个优化后的内核执行，是 PyTorch MPS 后端访问 GPU 的默认高层接口。
+![Slide 06：Metal 与 MPS 核心术语](/assets/slides/lecture-031/slide-06.jpg)
 
-## 三、从 PyTorch（ATen）调用自定义 Metal 内核（Slide 7）
+**标题**：核心术语（Terminology）
 
-当 MPS 或 MPSGraph 无法直接表达特定算子或性能未达预期时，PyTorch 的 ATen MPS 后端允许直接嵌入并调用手写的 Metal 核函数：
+- **Metal Shader**：运行在 GPU 上的设备端代码（在计算场景下即由 `kernel` 修饰的计算着色器）。
+- **`MTLBuffer`**：GPU 内存缓冲区对象，在 Apple Silicon 上可与 CPU 共享。
+- **Command Buffer**（命令缓冲区）：概念上大体等同于命令流（command stream）。
+- **Metal Performance Shaders**（因此简称 **MPS**）：面向常见高性能计算与深度学习算子的优化着色器集合，角色相当于 **cuBLAS / cuDNN**，例如可参考 **MPS 上的 LU 分解**（*LU factorization on MPS*）。
+- **Metal Performance Shaders Graph**（**MPSGraph**）：一种类计算图编译器，可将多个着色器融合（fuse）到一起执行，也是访问 GPU 的默认高层接口。
 
-- 通过 `MetalShaderLibrary` 工具类在运行时对 MSL 源码进行 **JIT 编译** 并缓存 `MTLComputePipelineState`；
-- 在 ATen C++/Objective-C++ 算子实现（如 `aten/src/ATen/native/mps/operations/CrossKernel.mm`）中，通过 `mpsStream` 队列同步派发计算任务。
+### Slide 07 · 如何从 PyTorch（ATen）调用 Metal 内核
 
-Slide 7 展示的完整 ATen 调用范式如下：
+![Slide 07：从 PyTorch ATen 调用 Metal 内核](/assets/slides/lecture-031/slide-07.jpg)
+
+**标题**：如何从 PyTorch 调用 Metal 内核（How to call Metal kernels from PyTorch）
+
+- 使用 `MetalShaderLibrary` 类对自定义内核进行即时编译（JIT-compile）。
+- 在 ATen 中的内核调用方式如下所示（源自 `CrossKernel.mm`）：
 
 ```objectivec
 dispatch_sync_with_rethrow(mpsStream->queue(), ^() {
@@ -100,38 +139,44 @@ dispatch_sync_with_rethrow(mpsStream->queue(), ^() {
 });
 ```
 
-关键工程要点解析：
-1. **`dispatch_sync_with_rethrow(mpsStream->queue(), ^() { ... })`**：将命令编码操作串行化提交到当前 MPS 流的 GCD 队列，避免多线程并发操作同一个 `MTLCommandEncoder`；
-2. **`@autoreleasepool`**：管理 Objective-C 临时对象的生命周期，防止高频算子调用导致宿主内存持续累积；
-3. **`mtl_setBuffer`**：PyTorch 封装的辅助函数，自动提取 `at::Tensor` 底层对应的 `MTLBuffer` 及其 `storage_offset` 并绑定到指定缓冲区槽位（Index `0, 1, 2`）；
-4. **`mtl_dispatch1DJob`**：根据 `crossPSO` 的 `maxTotalThreadsPerThreadgroup` 与 `numThreads` 自动推导合适的 1D Threadgroup 大小并完成派发。
+**调用流程说明**：通过 `dispatch_sync_with_rethrow` 将命令编码安全派发到 `mpsStream->queue()` 串行队列；借助 `@autoreleasepool` 及时释放 Objective-C 临时对象；从 `lib` 获取对应输出数据类型的计算管线状态对象 `crossPSO`；使用 `mtl_setBuffer` 依次绑定 `input`、`other`、`out` 三个张量缓冲区，再手动绑定 `kernelDataOffsets` 与三个步长常量；最后通过 `mtl_dispatch1DJob` 启动一维计算网格。
 
-## 四、Metal 核函数的性能剖析（Profiling）与调试（Debugging）（Slide 8–10）
+## 三、Metal 内核性能剖析与调试工具链（Slide 08–10）
 
-### 4.1 使用 Xcode 与 `.gputrace` 进行图形化性能剖析（Slide 8）
+### Slide 08 · 如何在 Mac 上剖析与调试 Metal 内核
 
-- 在 macOS 平台上，**Xcode** 是剖析与调试 Metal 内核最强大、无可替代的原生工具；
-- 运行目标程序前设置环境变量 **`MTL_CAPTURE_ENABLED=1`**（配合代码中的 `MTLCaptureManager`），即可将 GPU 命令流与硬件性能计数器捕获为 **`.gputrace`** 文件；
-- 使用 Xcode 打开生成的 `.gputrace` 文档，即可按算子、管线与时间轴检视逐指令耗时和全部硬件计数器。
+![Slide 08：使用 Xcode 与 .gputrace 剖析 Metal 内核](/assets/slides/lecture-031/slide-08.jpg)
 
-Slide 8 展示了一张典型的 Xcode Metal Profiler 剖析截图（优化前的基线内核）：
+**标题**：如何剖析/调试 Metal 内核（How to profile/debug Metal Kernels）
 
-| Xcode Profiler 视图字段 | 基线内核实测观测值（Slide 8 截图） |
+**右侧要点**：
+
+- 在 Mac 上，没有比 **Xcode** 更好的工具了 :)
+- 设置环境变量 `MTL_CAPTURE_ENABLED` 来启用 GPU 帧/计算捕获。
+- 随后直接用 Xcode 打开生成的 `.gputrace` 文件即可分析。
+
+**左侧 Xcode Metal Profiler 截图详解（优化前基线）**：
+
+| Profiler 面板字段 | 截图观测信息 |
 | :--- | :--- |
-| **Compute Shader 名称** | `int8pack_mm_bfloat`（`Compute Pipeline 0x13790dab0`） |
-| **执行时间轴跨度** | `000.000.000 ms` 至 `118.155.375 ms`（指针位于 `023.360.784 ms`） |
-| **Occupancy（% Shader Core Resources）** | 较低且呈锯齿状波动下降 |
-| **GPU Read Bandwidth** | **`48.2788 GiB/s`** |
-| **GPU Write Bandwidth** | **`0.8226 GiB/s`** |
-| **GPU Main Memory Limiter** | 处于低位波动，反映内存请求未能充分饱和主存通道 |
-| **ALU / F32 Utilization** | 曲线贴近底部，算术单元严重闲置 |
+| 时间轴（GPU） | 总跨度 `000.000.000` 至 `118.155.375` ms，刻度标有 `050.000.000`，当前蓝色游标停在 `023.360.784` ms |
+| Shaders → Compute Shader | `int8pack_mm_bfloat`（`Compute Pipeline 0x13790dab0`） |
+| 计数器筛选栏 | 选中 `All Counters`，其余分类为 `Occupancy`、`Limiter`、`Utilization`、`Memory`、`Other` |
+| Occupancy（% Shader Core Resources） | 黄色与绿色曲线整体偏低且呈锯齿状波动下降 |
+| Bandwidth（GiB / Second） | 游标悬停浮窗显示：**GPU Read Bandwidth: `48.2788 GiB/s`**，**GPU Write Bandwidth: `0.8226 GiB/s`** |
+| GPU Main Memory Limiter（% Peak Memory Read Performance） | 开端短暂冲高后长期处于低位 |
+| ALU（% Peak ALU Performance） | 曲线贴近底部，算术单元利用率极低 |
+| F32 Utilization（% Peak F32 Performance） | 曲线紧贴底轴，FP32 单元几乎空转 |
 
-### 4.2 命令行端到端性能计时（Slide 9）
+### Slide 09 · 如何从命令行剖析 Metal 性能
 
-- **简短结论**：无法直接通过命令行获取类似 NVIDIA `ncu` 的底层硬件性能计数器报告；
-- **可行替代方案**：通过测量 **CPU 墙钟时间（Wall Clock Time）** 来估算核函数吞吐与延迟，但**必须确保在每次计时迭代末尾显式同步 GPU 流水线**（MPS 使用 `torch.mps.synchronize()`，CUDA 使用 `torch.cuda.synchronize()`），否则测得的仅仅是异步入队（Dispatch）开销而非 GPU 实际执行耗时。
+![Slide 09：通过命令行与 CPU 墙钟时间估算 Metal 内核性能](/assets/slides/lecture-031/slide-09.jpg)
 
-Slide 9 给出的 `benchmark_unary` 基准脚本示例（基于 `torch.utils.benchmark.Timer`）：
+**标题**：如何从命令行剖析 Metal（How to profile Metal from command line）
+
+- 简短回答：**做不到**（无法像 CUDA 那样直接在命令行拉取底层硬件性能计数器）。
+- 但你可以通过测量 **CPU 墙钟时间**（CPU wall clock time）来估算内核性能——**务必在末尾同步 GPU 流水线**（sync your pipeline at the end）。
+- 参考示例：`benchmark_unary`
 
 ```python
 def bench_unary(m, n, unary_func, dtype=torch.float32, device="cpu"):
@@ -150,37 +195,40 @@ def bench_unary(m, n, unary_func, dtype=torch.float32, device="cpu"):
     return t.blocked_autorange()
 ```
 
-### 4.3 命令行 Metal Shader 越界调试（Slide 10）
+### Slide 10 · 如何从命令行调试 Metal 越界错误
 
-依据 Apple 官方文档 *Validating your app Metal API usage* 以及终端手册 `man MetalValidation`，可以在命令行通过环境变量启用 **Metal Shader Validation**（功能类似 CUDA 的 `compute-sanitizer --tool memcheck`），精准捕获 GPU 核函数中的非法访存越界。
+![Slide 10：通过命令行启用 Metal Shader Validation 调试越界写入](/assets/slides/lecture-031/slide-10.jpg)
 
-Slide 10 演示了一个完整的终端调试案例：在 `benchmarks/mps_sum_sincos.mm` 中人为将写偏移 `out[index]` 修改为越界写入 `out[index + 1]`：
+**标题**：如何从命令行调试 Metal（How to debug Metal from command line）
+
+**出处**：摘自 Apple 官方文档 *Validating your app Metal API usage* / 终端手册 `man MetalValidation`：
+
+**终端截图完整还原**：
+
+首先，在 `benchmarks/mps_sum_sincos.mm` 中故意引入一个越界写入（将 `out[index]` 改为 `out[index + 1]`）：
 
 ```diff
+(base) malfet@Nikitas-MacBook-Pro benchmarks % git diff mps_sum_sincos.mm
 diff --git a/benchmarks/mps_sum_sincos.mm b/benchmarks/mps_sum_sincos.mm
 index 252f107..e646dad 100644
 --- a/benchmarks/mps_sum_sincos.mm
 +++ b/benchmarks/mps_sum_sincos.mm
 @@ -9,7 +9,7 @@ kernel void sum_sincos(constant T* x,
-                           device T* out,
+                           device   T* out,
                            uint index [[thread_position_in_grid]])
  {
 -  out[index] = static_cast<T>(sin(x[index]) + cos(x[index]));
 +  out[index + 1] = static_cast<T>(sin(x[index]) + cos(x[index]));
  }
+
+ template [[host_name("sum_sincos_float")]] kernel void sum_sincos(constant float*, device float*, uint);
 ```
 
-其中核函数模板通过 `[[host_name(...)]]` 显式实例化：
-
-```cpp
-template [[host_name("sum_sincos_float")]] kernel void sum_sincos(constant float*, device float*, uint);
-```
-
-开启校验环境变量运行脚本后，终端立即输出精确到内核函数名、缓冲区大小、非法偏移字节与 MSL 源码行列号的诊断信息：
+随后，设置 `MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1` 与 `MTL_SHADER_VALIDATION=1` 运行基准脚本，Metal 运行时立刻在标准错误流中精准定位到越界偏移量、缓冲区大小与着色器源码的行列号：
 
 ```bash
-MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1 MTL_SHADER_VALIDATION=1 \
-  python benchmark_torch_trig.py
+(base) malfet@Nikitas-MacBook-Pro benchmarks % MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1 MTL_SHADER_VALIDATION=1 \
+>   python benchmark_torch_trig.py
 ```
 
 ```text
@@ -191,14 +239,38 @@ pipeline: "(null)", UID: "B40D46B1D6AF128BEE8071FBAB2E3F50822CFAD15AB54497A963B2
     * frame #0: sum_sincos<float>() - /program_source:9:20
 ```
 
-## 五、案例研究 1：加速 GemV / GEMM 核函数（Slide 11–16）
+## 四、案例研究 1：GemV 内核逐级优化实测（Slide 11–16）
 
-### 5.1 插曲：让 Llama2 编写快速 Metal GemV 内核（Slide 11–12）
+### Slide 11 · 章节分隔：案例研究 1——加速 GemV
 
-在正式优化前，主讲人测试了向 Llama2 提问 `> Write fast matrix vector multiplication metal kernel` 的结果。模型不仅没有输出高性能实现，甚至直接将 **OpenCL** 代码错当作 Metal 输出：
+![Slide 11：案例研究 1 加速 GemV](/assets/slides/lecture-031/slide-11.jpg)
+
+**标题**：案例研究 1：加速 GemV（Case study 1: Accelerating GemV）
+
+本页为案例研究章节过渡页，正式进入矩阵-向量乘（GemV）及瘦矩阵乘法内核的逐步优化演练。
+
+### Slide 12 · 中场插曲：AI 准备好取代我们了吗（求助 Llama2）
+
+![Slide 12：中场插曲——向 Llama2 求助编写 Metal GemV 内核](/assets/slides/lecture-031/slide-12.jpg)
+
+**标题**：（中场插曲）AI 准备好取代我们了吗？（向 Llama2 求助）
+*原文：(Intermission) Is AI ready to replace us? (by seeking Llama2 help)*
+
+**用户输入提示词**：
+
+```text
+> Write fast matrix vector multiplication metal kernel
+```
+
+**Llama2 回复正文（直译）**：
+
+- 使用 OpenCL 进行矩阵-向量乘法的 GPU 加速（*GPU acceleration of matrix vector multiplication using OpenCL*）
+- 这是一个用 OpenCL 编写的 GPU 加速矩阵-向量乘法内核示例，演示了如何使用 OpenCL 实现一个简单的矩阵-向量乘法运算（*This is an example of a GPU-accelerated matrix vector multiplication kernel written in OpenCL. It demonstrates how to implement a simple matrix vector multiplication operation using OpenCL.*）。
+
+**Llama2 生成的代码（误将 OpenCL 当作 Metal 输出）**：
 
 ```c
-// Matrix vector multiplication kernel (Llama2 错误生成的 OpenCL 示例)
+// Matrix vector multiplication kernel
 kernel void MatrixVectorMul(
   global float *A, // Input matrix A
   global float *x, // Input vector x
@@ -215,13 +287,17 @@ kernel void MatrixVectorMul(
 }
 ```
 
-由此引出本讲核心工程实践：如何从最朴素的标量实现出发，循序渐进地挖掘 Apple GPU 的向量化与层级访存性能。
+**槽点**：提示词明确要求编写高速 **Metal** 内核，但 Llama2 不仅写出了最朴素的标量循环，还直接张冠李戴地输出了 **OpenCL** 代码（使用了 `global` 修饰符和 `get_global_id(0)`）。
 
-### 5.2 第一步优化：经典 SIMD 向量化（`float4` 与 `dot`）（Slide 13）
+### Slide 13 · 优化第一步：经典 SIMD 向量化（`float4`）
 
-假设矩阵 $A$ 为行主序（Row-Major，$M \times K$），矩阵 $B$ 为列主序（Column-Major，$N \times K$，即逻辑上计算 $C = A B^\top$）。将标量指针强转为 `constant float4 *`，每次迭代加载 4 个连续 `float` 并调用 MSL 内置的 `dot()` 函数，将循环次数与访存事务数缩减为原来的 $1/4$：
+![Slide 13：第一步优化——从标量循环升级为 float4 SIMD 向量化](/assets/slides/lecture-031/slide-13.jpg)
 
-**优化前（标量朴素版）：**
+**标题**：迈向更高性能的第一步：经典 SIMD（First step towards better perf: classic SIMD）
+
+页面以左右双栏对比展示了从逐元素标量乘加到 `float4` 向量化点积的改造：
+
+**左栏：朴素标量版本**
 
 ```cpp
 constant float *A_ptr = A + m * lda;
@@ -236,7 +312,7 @@ for (uint k = 0; k < sizes.y; k++) {
 outputData[m * ldc + n] = rc;
 ```
 
-**优化后（`float4` SIMD 版）：**
+**右栏：`float4` SIMD 向量化版本**
 
 ```cpp
 constant float4 *A_ptr = reinterpret_cast<constant float4 *>(A + m * lda);
@@ -251,38 +327,64 @@ for (uint k = 0; k < sizes.y / 4; k++) {
 outputData[m * ldc + n] = rc;
 ```
 
-### 5.3 第二步优化：使用 `float4x4` 矩阵-向量 SIMD（Slide 14）
+**改动解析**：将输入指针重解释为 `constant float4 *`，单次访存读取 4 个连续单精度浮点数，循环次数缩减至 `sizes.y / 4`，并使用 Metal 内置的 `dot(a_val, b_val)` 完成 4 路乘加累加。
 
-进一步提高单个线程的工作粒度（Thread Coarsening / Register Blocking）：让每个线程同时计算沿着 $N$ 维相邻的 **4 个输出元素**（累加器从 `float rc` 升级为 `float4 rc`）。在每次 $k$ 迭代中，将 $B$ 中相邻 4 列对应的 `float4` 组装为 $4\times 4$ 矩阵 `float4x4 b_mat`，再与单个 `a_vec = A_ptr[k]` 执行一次矩阵-向量乘法 `transpose(b_mat) * a_vec`：
+### Slide 14 · 优化第二步：使用 `mat4` 矩阵 SIMD（`float4x4`）
+
+![Slide 14：第二步优化——从 float4 升级为 float4x4 矩阵 SIMD](/assets/slides/lecture-031/slide-14.jpg)
+
+**标题**：第二步：使用 `mat4` SIMD（2nd step: using mat4 SIMD）
+
+页面以左右双栏对比展示了从单输出 `float4` 点积升级为每线程同时计算 4 个输出的 `float4x4` 矩阵-向量乘法：
+
+**左栏：第一步的 `float4` SIMD 版本**
+
+```cpp
+float rc = 0.0;
+for (uint k = 0; k < sizes.y / 4; k++) {
+  const auto a_val = A_ptr[k];
+  const auto b_val = B_ptr[k];
+  rc += dot(a_val, b_val);
+}
+outputData[m * ldc + n] = rc;
+```
+
+**右栏：第二步的 `float4x4` 矩阵 SIMD 版本**
 
 ```cpp
 float4 rc = 0.0;
 for (uint k = 0; k < sizes.y / 4; k++) {
   float4x4 b_mat;
-  for (int j = 0; j < 4; ++j) {
-    b_mat[j] = B_ptr[k + j * lda / 4];
+  for(int j = 0; j < 4; ++j) {
+    b_mat[j] = B_ptr[k + j * lda /4];
   }
   const auto a_vec = A_ptr[k];
   rc += transpose(b_mat) * a_vec;
 }
 ```
 
-这一改动使得加载一次 `A_ptr[k]` 可以被 4 列权重复用（将 $A$ 的全局读取流量降至 $1/4$），同时增加了每轮迭代内的独立浮点指令数以隐藏访存延迟。
+**改动解析**：累加器从标量 `float rc` 扩展为 4 元素向量 `float4 rc`；内层小循环从 $B$ 矩阵连续 4 列加载 4 个 `float4` 组装为 `float4x4 b_mat`，再通过 `transpose(b_mat) * a_vec` 将同一份 `a_vec` 复用于 4 个输出元素的计算，大幅降低 $A$ 的访存带宽开销并提升指令级并行度。
 
-### 5.4 第三步优化：优化内存访问模式与线程组协同（Slide 15）
+### Slide 15 · 优化第三步：优化访存模式与线程组协同
 
-向量化之后，进一步突破吞吐瓶颈的关键在于适配 GPU 的硬件线程层级与内存子系统：
+![Slide 15：第三步优化——利用 Threadgroup 与 Simdgroup 优化访存模式](/assets/slides/lecture-031/slide-15.jpg)
 
-- GPU 线程首先按 **Threadgroup（线程组）** 组织；
-- 线程组内部进一步划分为 **Simdgroup（SIMD 组，语义类似 CUDA Warp）**；
-- 调度**单个 Threadgroup 内的线程并发、连续地访问主存**（例如让同一 Simdgroup 内相邻线程沿 $K$ 维连续加载权重矩阵 $B$，再执行组内归约），可大幅提高内存合并效率与片上缓存命中率；
-- 讲义推荐参考 **MLX 框架的 GEMVT 核函数**（`mlx/backend/metal/kernels/gemv.metal`）中关于线程组协同分块与归约的详尽注释。
+**标题**：第三步：优化内存访问模式（3rd step: optimize memory access pattern）
 
-### 5.5 阶段性优化成果与 Apple M1 Pro 实测数据（Slide 16）
+- GPU 线程按 **threadgroups**（线程组）组织。
+- 线程进一步被划分为 **simd groups**（SIMD 组，概念类似于 CUDA 中的 **warps**）。
+- 调度来自同一个 threadgroup 的线程**并发访问内存**（concurrent memory access），可以显著提升性能。
+- 更多实现细节可参见 **MLX GEMVT 内核**中写得非常清晰的注释说明。
 
-Slide 16 展示了上述逐级优化在 **Apple M1 Pro** 设备上针对维度 `32x4128x4096`（`bfloat` 激活、`int8` 打包权重矩阵乘）的终端实测吞吐与优化后的 Xcode GPU Trace 对比：
+### Slide 16 · 阶段性进展与实测性能对比
 
-**终端实测吞吐（Apple M1 Pro，`dim 32x4128x4096`，`bfloat`）：**
+![Slide 16：优化后的 Xcode GPU Trace 与 Apple M1 Pro 实测吞吐](/assets/slides/lecture-031/slide-16.jpg)
+
+**标题**：目前为止的进展……（Progress so far…）
+
+本页左侧展示了优化后的 Xcode GPU Trace 截图，右侧展示了在 **Apple M1 Pro** 上的终端基准输出。
+
+**右侧终端实测输出完整还原**：
 
 ```text
 Using device Apple M1 Pro
@@ -292,38 +394,69 @@ Perf of reduce_mat4_int8mm type bfloat dim 32x4128x4096 is 147.826 GFLOPs
 Perf of reduce_group_int8mm type bfloat dim 32x4128x4096 is 231.306 GFLOPs
 ```
 
-| 优化阶段 | 核函数变体 | 实测吞吐（GFLOPs） | 相对朴素版加速比 | 核心优化手段 |
-| :--- | :--- | :---: | :---: | :--- |
-| 基线 | `naive_int8mm` | 8.9569 | $1.00\times$ | 单线程标量逐元素乘加 |
-| 第一步 | `reduce_vec4_int8mm` | 35.5667 | $3.97\times$ | `vec4` 向量化加载与点积 |
-| 第二步 | `reduce_mat4_int8mm` | 147.826 | $16.50\times$ | `mat4` 寄存器分块与输入复用 |
-| 第三步 | `reduce_group_int8mm` | 231.306 | $25.82\times$ | Threadgroup / Simdgroup 协同访存与归约 |
+*(注：终端截图最底端被裁切的一行仍隐约可见更进一步的组合优化版本，性能继续跃升。)*
 
-*(注：Slide 16 终端截图底部被裁切的下一行还进一步展示了将线程组协同与 `mat4` 向量化结合后的变体，吞吐继续跃升至约 577 GFLOPs 级别。)*
+| 优化阶段 | 内核名称 | Apple M1 Pro 实测吞吐（GFLOPs） | 相对朴素版加速比 |
+| :--- | :--- | :---: | :---: |
+| 基线 | `naive_int8mm` | 8.9569 | $1.00\times$ |
+| 第一步 | `reduce_vec4_int8mm` | 35.5667 | $3.97\times$ |
+| 第二步 | `reduce_mat4_int8mm` | 147.826 | $16.50\times$ |
+| 第三步 | `reduce_group_int8mm` | 231.306 | $25.82\times$ |
 
-**Xcode GPU Trace 优化前后对比（Slide 8 vs Slide 16 截图）：**
+**左侧 Xcode Metal Profiler 截图对比（对比 Slide 08 优化前）**：
 
-| Xcode GPU 硬件指标 | 优化前（Slide 8：`0x13790dab0`） | 优化后（Slide 16：`0x126f040c0`） | 变化幅度 |
-| :--- | :---: | :---: | :---: |
-| **总执行耗时** | `118.155 ms` | **`6.358 ms`** | **提速 $18.58\times$** |
-| **GPU Read Bandwidth** | `48.2788 GiB/s` | **`91.0379 GiB/s`** | **$1.89\times$** |
-| **GPU Write Bandwidth** | `0.8226 GiB/s` | `0.5271 GiB/s` | 保持极低写开销 |
-| **Occupancy & ALU / F32 / F16 Utilization** | 低且剧烈波动 | 显著抬升且在执行窗口内高度平稳 | 硬件资源利用率全面改善 |
+| Profiler 指标 | 优化前（Slide 08：`0x13790dab0`） | 优化后（Slide 16：`0x126f040c0`） | 变化说明 |
+| :--- | :---: | :---: | :--- |
+| 计算着色器 | `int8pack_mm_bfloat` | `int8pack_mm_bfloat` | 同维度 `32x4128x4096` 任务 |
+| 总执行耗时 | `118.155.375` ms | **`006.358.458` ms**（游标位于 `002.400.006` ms） | 耗时缩短约 **$18.58\times$** |
+| GPU Read Bandwidth | `48.2788 GiB/s` | **`91.0379 GiB/s`** | 读带宽提升 **$1.89\times$** |
+| GPU Write Bandwidth | `0.8226 GiB/s` | `0.5271 GiB/s` | 写带宽保持低位 |
+| Occupancy / ALU / F32 / F16 | 曲线偏低、剧烈锯齿波动 | 曲线整体抬升且在执行全程平稳饱满 | 硬件核心与访存通道利用率显著改善 |
 
-## 六、完整基准测试源码：`gemm_perf_studies.mm`
+## 五、参考链接与互动实现任务（Slide 17–18）
 
-仓库 `upstream/lecture_031/README.md` 链接了讲义 PDF 与配套源码 `gemm_perf_studies.mm`。该单文件 Objective-C++ 程序完整演示了如何在不依赖 PyTorch 的情况下，使用原生 Metal 框架在 macOS 上编译、调度、捕获 `.gputrace` 并对比 `naive_gemm`、`vec4_gemm` 与 `mat4_gemm` 三种 FP32 矩阵乘法核函数的性能。
+### Slide 17 · 参考链接汇总
 
-编译与运行命令：
+![Slide 17：本讲推荐参考链接](/assets/slides/lecture-031/slide-17.jpg)
+
+**标题**：参考链接（Links）
+
+- PyTorch 本地安装指引：<https://pytorch.org/get-started/locally/>
+- PyTorch ATen MPS 算子调用示例（`CrossKernel.mm`）：<https://github.com/pytorch/pytorch/blob/main/aten/src/ATen/native/mps/operations/CrossKernel.mm>
+- Apple MLX Metal GemV 内核源码（`gemv.metal`）：<https://github.com/ml-explore/mlx/blob/main/mlx/backend/metal/kernels/gemv.metal>
+- 本讲性能研究源码（`gemm_perf_studies.mm`）：<https://github.com/malfet/llm_experiments/blob/main/metal-perf/gemm_perf_studies.mm>
+- **Metal Shading Language Specification - Apple Developer**（Apple 官方 MSL 语言规范）
+- **MPS missing ops issue**（PyTorch 仓库中 MPS 缺失算子追踪 Issue）
+- **Metal Puzzles**（交互式 Metal 核函数编程练习题集）
+
+### Slide 18 · 现场互动环节：动手实现 `torch.special.i0`
+
+![Slide 18：现场互动环节——实现零阶修正贝塞尔函数 i0](/assets/slides/lecture-031/slide-18.jpg)
+
+**标题**：互动环节：一起来尝试实现 `i0`（Interactive part: let's try to implement i0）
+
+在 **torch.special — PyTorch 2.4 documentation** 中，`torch.special.i0`（零阶第一类修正贝塞尔函数）定义如下：
+
+$$\text{out}_i = I_0(\text{input}_i) = \sum_{k=0}^{\infty} \frac{(\text{input}_i^2 / 4)^k}{(k!)^2}$$
+
+- 官方实现已合入：<https://github.com/pytorch/pytorch/pull/137849>
+
+**工程实现提示**：在 GPU 内核中不能直接截断幂级数暴力求和——当 $|x|$ 增大时，$(x^2/4)^k$ 与 $(k!)^2$ 会迅速触发单精度浮点上溢并引入严重的数值误差；工业实现通常采用分段 Chebyshev 多项式逼近（以 $|x| = 3.75$ 为分界，大参数区结合渐近因子 $e^{|x|} / \sqrt{|x|}$）来同时保证 FP32 精度与无分支吞吐。
+
+## 六、配套基准测试源码：`gemm_perf_studies.mm`
+
+上游仓库 `upstream/lecture_031` 随讲义附带了完整可编译运行的单文件 Objective-C++ 性能基准程序 `gemm_perf_studies.mm`，用于在无 PyTorch 依赖的原生 Metal 环境下对比 `naive_gemm`、`vec4_gemm` 与 `mat4_gemm` 三种 FP32 矩阵乘核函数，并支持通过 `MTL_CAPTURE_ENABLED=1` 导出 `.gputrace`。
+
+**编译与运行命令**：
 
 ```bash
 clang++ --std=c++17 gemm_perf_studies.mm -framework Metal -framework Foundation -o gemm_perf_studies
 ./gemm_perf_studies
-# 如需导出 Xcode 可打开的 .gputrace 文件：
+# 捕获供 Xcode 分析的 .gputrace 文件：
 MTL_CAPTURE_ENABLED=1 ./gemm_perf_studies
 ```
 
-### 6.1 完整原始源码（211 行，逐行保留）
+### 完整原始源码（211 行）
 
 ```objectivec
 // Compile me as
@@ -539,33 +672,10 @@ int main() {
 }
 ```
 
-### 6.2 源码关键工程细节解读
+### 源码关键实现细节
 
-1. **输入布局约定**：$A$ 形状为 $M \times K$（行主序，`lda = K = sizes.y`），$B$ 形状为 $N \times K$（可视作 $K \times N$ 的列主序存储），输出 $C$ 形状为 $M \times N$（行主序，`ldc = N = sizes.z`）。
-2. **`uint3` 的 16 字节对齐填充**：MSL 中的 `uint3` 占用 **16 字节**（与 `uint4` 相同），因此宿主机传入了 4 个无符号整数 `std::vector<unsigned> sizes = {M, K, N, 0};`（共 16 字节）以确保与核函数形参 `constant uint3 &sizes [[buffer(3)]]` 内存布局严格一致。
-3. **Threadgroup 形状配置**：当 `col_div == 1`（`naive_gemm` / `vec4_gemm`）时，线程组维度取 `MTLSizeMake(min(maxTpG, M), 1, 1)`，即沿着网格 `x` 方向（$N$ 维）聚合 32 个线程；当 `col_div == 4`（`mat4_gemm`）时，网格维度缩减为 `(N/4, M, 1)`，线程组设为 `MTLSizeMake(8, 8, 1)`（64 线程 = 2 个 Simdgroup）。
-4. **程序化 `.gputrace` 捕获**：第 187–195 行通过 `MTLCaptureManager` 将每个核函数的单次 `do_compute()` 直接录制为 `<shader_name>.gputrace`，运行前仅需设置 `MTL_CAPTURE_ENABLED=1` 即可生成供 Xcode 分析的追踪包。
-5. **性能口径说明**：第 198 行 `auto gflops = (M * N * K * 1e-9) / measure_time(200, do_compute);` 统计的是每秒十亿次乘加（GMAC/s）并计入了每次同步提交的 Dispatch 开销；若按传统 GEMM 将一次乘加计为 2 FLOPs（即 $2MNK$），对应 GFLOPs 数值为该打印值的 2 倍。
-
-## 七、互动实践与参考资料（Slide 17–18）
-
-### 7.1 推荐参考资料（Slide 17）
-
-- **PyTorch 本地安装指南**：`https://pytorch.org/get-started/locally/`
-- **PyTorch ATen MPS 算子调用示例（`CrossKernel.mm`）**：`https://github.com/pytorch/pytorch/blob/main/aten/src/ATen/native/mps/operations/CrossKernel.mm`
-- **Apple MLX 高性能 Metal GemV 核函数（`gemv.metal`）**：`https://github.com/ml-explore/mlx/blob/main/mlx/backend/metal/kernels/gemv.metal`
-- **本讲性能研究源码仓库（`gemm_perf_studies.mm`）**：`https://github.com/malfet/llm_experiments/blob/main/metal-perf/gemm_perf_studies.mm`
-- **Apple 官方文档**：*Metal Shading Language Specification - Apple Developer*
-- **社区贡献入口**：PyTorch *MPS missing ops issue*（待补齐的 MPS 算子跟踪清单）
-- **交互式练习题集**：*Metal Puzzles*（仿照 GPU Puzzles 设计的 Metal 核函数入门练习）
-
-### 7.2 现场互动环节：在 PyTorch MPS 中实现 `torch.special.i0`（Slide 18）
-
-讲座最后进入互动编码环节，引导听众尝试为 PyTorch MPS 后端从零实现特殊函数 **`torch.special.i0`**（零阶第一类修正贝塞尔函数，Modified Bessel Function of the First Kind of Order 0）。
-
-根据 PyTorch 2.4 官方文档，其数学定义为：
-
-$$\text{out}_i = I_0(\text{input}_i) = \sum_{k=0}^{\infty} \frac{(\text{input}_i^2 / 4)^k}{(k!)^2}$$
-
-- 该算子的完整官方 MPS 实现已合入 PyTorch 主干：**`https://github.com/pytorch/pytorch/pull/137849`**。
-- 在实际 GPU 核函数实现中，不能直接截断幂级数暴力累加（当 $|x|$ 较大时 $(x^2/4)^k$ 与 $(k!)^2$ 会迅速发生 FP32 上溢并产生严重舍入误差），工程上需采用分段 Chebyshev 多项式有理逼近（$|x| \le 3.75$ 与 $|x| > 3.75$ 结合渐近因子 $e^{|x|}/\sqrt{|x|}$）以兼顾精度、指令吞吐与无分支向量化。完整的数值分析与 MSL 核函数实现见本讲精学版。
+1. **矩阵布局约定**：$A$ 为行主序 $M \times K$（`lda = K = sizes.y`），$B$ 为列主序 $K \times N$（按 $N \times K$ 连续存储），输出 $C$ 为行主序 $M \times N$（`ldc = N = sizes.z`）。
+2. **`uint3` 内存对齐**：MSL 中 `uint3` 占 16 字节（与 `uint4` 对齐一致），因此宿主机传入 4 元数组 `{M, K, N, 0}` 以匹配 `constant uint3 &sizes [[buffer(3)]]`。
+3. **线程组划分**：`naive_gemm` 与 `vec4_gemm` 使用 `MTLSizeMake(min(maxTpG, M), 1, 1)`，而 `mat4_gemm` 将网格 $x$ 维缩减为 `N / 4` 并采用 `8x8` 二维线程组（64 线程，即 2 个 Simdgroup）。
+4. **程序化 `.gputrace` 录制**：通过 `MTLCaptureManager` 与 `MTLCaptureDestinationGPUTraceDocument` 为每个内核自动导出 `<shader_name>.gputrace`。
+5. **吞吐统计口径**：第 198 行按 `M * N * K * 1e-9 / time` 计算（计入同步派发开销的 GMAC/s）；若按一次 FMA 计 2 FLOPs（$2MNK$），对应数值为打印值的 2 倍。

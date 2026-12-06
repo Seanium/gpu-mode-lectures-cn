@@ -91,71 +91,83 @@
           <a href="../guide/lecture-086/">切换至交互精学版 →</a>
         </div>
       </header>
-      <article class="prose"><p>本讲由 NVIDIA 工程师 <strong>Vicki Wang</strong> 主讲（2025 年 12 月 6 日，对应上游讲稿 <a href="https://github.com/gpu-mode/lectures/blob/main/lecture_086/cute_dsl_introduce.pdf"><code>upstream/lecture_086/cute_dsl_introduce.pdf</code></a>，共 39 页），系统介绍了 NVIDIA 在 <strong>CUTLASS 4.x</strong> 中推出的 Python 原生低级张量编程前端 <strong>CuTeDSL（<code>nvidia-cutlass-dsl</code> / <code>cutlass.cute</code>）</strong>。</p>
-<p>整场讲座以 GPU MODE / NVIDIA Blackwell NVFP4 内核竞赛实战场景为主线，完整演示了如何完全在 Python 中编写逼近硬件光速（Speed-of-Light, SOL）的 GPU 内核：从最小 <code>Hello World</code> 出发，依次推进至 <strong>NVFP4 Block-Scaled GEMV</strong>（<code>@cute.jit</code>、<code>@cute.kernel</code>、<code>local_tile</code>、<code>TensorSSA</code>、AST 控制流与软件流水线）、<strong>Blackwell (<code>SM100</code> / <code>tcgen05</code>) Block-Scaled GEMM</strong>（TMA 异步加载、SMEM→TMEM 的 S2T 拷贝、<code>tcgen05.MmaMXF4NVF4Op</code> 张量核心指令、TMEM→Register 的 T2R 拷贝、<code>@cute.struct</code>/<code>SmemAllocator</code> 与 Warp-Specialized 异步流水线）、<strong>Dual GEMM（SwiGLU Epilogue 融合）</strong>、<strong>Grouped GEMM（设备端动态更新 TMA 描述符）</strong>，最后覆盖 <strong>JIT 预编译缓存、调试打印、IR/PTX/CUBIN 导出、Nsight Compute 源码-SASS 关联与内联 PTX 逃生舱</strong>。</p>
+      <article class="prose"><p>本讲由 NVIDIA 工程师 <strong>Vicki Wang</strong> 于 2025 年 12 月 6 日主讲（对应上游讲稿 <a href="https://github.com/gpu-mode/lectures/blob/main/lecture_086/cute_dsl_introduce.pdf"><code>upstream/lecture_086/cute_dsl_introduce.pdf</code></a>），系统介绍 CUTLASS 4.x 中的 Python 原生低级张量编程前端 <strong>CuTeDSL</strong>（<code>nvidia-cutlass-dsl</code> / <code>cutlass.cute</code>）。内容依次覆盖 CUTLASS 架构定位、NVFP4 块缩放 GEMV 核心编程原语、Blackwell（<code>SM100</code> / <code>tcgen05</code>）块缩放 GEMM 的 TMA/S2T/MMA/T2R 硬件特性与异步流水线、Dual GEMM SwiGLU Epilogue 融合、Grouped GEMM 设备端动态 TMA 描述符更新，以及预编译缓存、调试分析与内联 PTX 扩展。</p>
 <hr>
-<h2 id="1-为什么选择-cutlass-与-cutedslslides-24">1. 为什么选择 CUTLASS 与 CuTeDSL？（Slides 2–4）</h2>
-<h3 id="11-追求硬件光速sol性能的抽象光谱slide-2">1.1 追求硬件光速（SOL）性能的抽象光谱（Slide 2）</h3>
-<p>为什么在已经存在高层编译型内核生成器（如 Triton）的今天，依然需要 CUTLASS 与 CuTeDSL？讲稿从三类 GPU 编程抽象层次给出定位：</p>
-<pre><code class="hljs language-text">抽象层次 / 自动化程度                                     底层硬件控制力 / Day-0 新特性覆盖
-┌─────────────────────────┐   ┌─────────────────────────┐   ┌─────────────────────────┐
-│         TRITON          │   │         CUTLASS         │   │           PTX           │
-│  高层编译器自动代码生成   │   │  结构化、可组合的底层原语 │   │   手工编写虚拟汇编指令   │
-│  （隐藏大部分硬件细节）   │   │  （生产力与控制力平衡）  │   │  （极高控制力/极高开发成本）│
-└─────────────────────────┘   └─────────────────────────┘   └─────────────────────────┘
-  常见算子性能优秀，但难以表达    Day-0 完整暴露最新硬件特性    完全手动管理寄存器/同步/布局
-  前沿算法创新与细粒度硬件特性    跨代 GPU 架构模块化可扩展     工程维护成本极高
-</code></pre>
-<p>核心工程动因如下：</p>
+<h2 id="一引言与-cutlass-python-生态定位slides-0104">一、引言与 CUTLASS Python 生态定位（Slides 01–04）</h2>
+<h3 id="slide-01-封面cute-dsl-简介">Slide 01 · 封面：CuTe DSL 简介</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-01.jpg" alt="Slide 01：CuTe DSL 简介" loading="lazy" /><figcaption>Slide 01：CuTe DSL 简介</figcaption></figure>
 <ul>
-<li><strong>基于编译器的高层生成器（High-level Generators）非常流行</strong>：它们隐藏并自动化了大量内存布局、同步与调度细节，在常见算子场景下可以获得优秀性能；但存在两大局限：
+<li><strong>标题</strong>：CuTe DSL 简介（CuTe DSL Introduce）</li>
+<li><strong>主讲人与日期</strong>：Vicki Wang，2025-12-06（NVIDIA）</li>
+</ul>
+<hr>
+<h3 id="slide-02-为什么选择-cutlass以底层抽象实现硬件光速性能">Slide 02 · 为什么选择 CUTLASS：以底层抽象实现硬件光速性能</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-02.jpg" alt="Slide 02：为什么选择 CUTLASS" loading="lazy" /><figcaption>Slide 02：为什么选择 CUTLASS</figcaption></figure>
+<p><strong>副标题</strong>：以底层创新能力实现硬件光速性能（Enabling innovation for SOL performance）</p>
+<ul>
+<li><strong>基于编译器的高层内核生成器非常流行</strong>（High-level generators leveraging compilers are popular）：
+<ul>
+<li>隐藏并自动化了大量底层实现细节（Hide and automate a lot of details）。</li>
+<li>在常见算子场景下可以获得优异性能，但是……（Get excellent performance on common use cases, but…）</li>
+<li><strong>算法创新需要更底层的抽象</strong>（Algorithmic innovations require lower-level <em>abstractions</em>）。</li>
+<li><strong>前沿硬件特性需要细粒度控制</strong>（Advanced features like <a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/#programmatic-dependent-launch-and-synchronization">PDL</a> require fine grain control；PDL 即 Programmatic Dependent Launch，可编程依赖启动与同步）。</li>
+</ul>
+</li>
+<li><strong>选择 CUTLASS 的核心优势</strong>（With CUTLASS）：
+<ul>
+<li><strong>发布首日即具备完整控制权</strong>（Available on day 0 with full control!）。</li>
+<li><strong>富有表达力的抽象</strong>，在各类计算场景下均可释放极致性能（Expressive abstractions for performance in all cases）。</li>
+<li><strong>模块化且可扩展的架构设计</strong>，在多代 GPU 架构演进中保持稳健（Modular and extensible design robust throughout GPU generations）。</li>
+</ul>
+</li>
+</ul>
+<p><strong>右侧插图解析（三类 GPU 编程抽象类比）</strong>：</p>
+<p>插图将三种不同抽象层次的 GPU 编程工具形象地类比为三种通往目标性能高度的垂直通道：</p>
+<ul>
+<li><strong>TRITON（左侧，电梯）</strong>：全自动封闭轿厢，省心易用、常见路径直达高层，但无法走出既定轨道进行细粒度干预。</li>
+<li><strong>CUTLASS（中间，自动扶梯）</strong>：兼具自动化推进力与人工自主控制权——既可以借力默认抽象快速前进，也可以在需要时亲自加速攀登、精细掌控每一步。</li>
+<li><strong>PTX（右侧，陡峭的螺旋楼梯，顶栏挂有警示牌）</strong>：直接操作虚拟汇编指令，具备极限自由度，但开发门槛与维护成本极高，几乎没有退路。</li>
+</ul>
+<hr>
+<h3 id="slide-03-python-中的-cutlass-软件栈与-cutedsl-定位">Slide 03 · Python 中的 CUTLASS 软件栈与 CuTeDSL 定位</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-03.jpg" alt="Slide 03：CUTLASS 软件栈与 CuTeDSL 定位" loading="lazy" /><figcaption>Slide 03：CUTLASS 软件栈与 CuTeDSL 定位</figcaption></figure>
+<p><strong>右侧要点</strong>：</p>
+<ul>
+<li><strong>CUTLASS</strong>：面向全范围、全规模场景的一套兼具开发效率与极致性能的实用抽象（A set of useful abstractions for productivity and performance at all scopes and scales）。
+<ul>
+<li>开源仓库：<a href="https://github.com/NVIDIA/cutlass">https://github.com/NVIDIA/cutlass</a></li>
+<li>依据实际需求提供多层级接入入口（Multiple entry points depending on your needs）。</li>
+</ul>
+</li>
+<li><strong>CuTe DSL</strong>：
+<ul>
+<li>首个发布版本开放了<strong>成熟的底层张量编程模型</strong>，让开发者以完全控制权直接访问 Tensor Core（This first release makes available a <em>mature</em> low-level tensor programming model, giving access to tensor cores with full control.）。</li>
+<li>赋能 AI 研究人员与系统工程师进行快速原型设计与迭代（Empower AI researchers and engineers to facilitate rapid prototyping）。</li>
+<li>发布于 <a href="https://www.nvidia.com/en-us/on-demand/session/gtc25-s74639/">GTC'25</a>。</li>
+</ul>
+</li>
+</ul>
+<p><strong>左侧架构分层图解析（自顶向下从“更多预调优配方”过渡到“更强硬件控制力”）</strong>：</p>
+<p>图中绿色双向箭头标示了架构光谱：<strong>向上</strong>代表更多预调优配方（More pre-tuned recipes），<strong>向下</strong>代表更精细的控制权（More Control）；最底部两层被红色圆角框标出为 <strong>CuTeDSL</strong> 首批开放范围：</p>
 <ol>
-<li><strong>算法创新需要更底层的抽象（Lower-level Abstractions）</strong>：例如块缩放微精度格式（MXFP4 / NVFP4）、定制 Warp Specialization 拓扑或非常规融合 Epilogue；</li>
-<li><strong>前沿硬件特性需要细粒度控制</strong>：例如 Hopper/Blackwell 上的 <strong>PDL（<a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/#programmatic-dependent-launch-and-synchronization">Programmatic Dependent Launch and Synchronization</a>）</strong>、TMEM 显式生命周期管理与设备端 TMA 描述符更新。</li>
+<li><strong>Device Layer（设备层，蓝色）</strong>：<code>Gemm Universal</code>、<code>Conv</code> 等完整设备级算子接口。</li>
+<li><strong>CUTLASS Kernel Layer（内核层，浅绿）</strong>：包含 <code>SM90 GEMM TMA Warp Specialized Ping-pong</code>、<code>SM90 GEMM TMA Warp Specialized Cooperative</code>、<code>SM100 GEMM TMA Warp Specialized</code>、<code>SM100 GEMM TMA A from TMEM</code> 等整核模板。</li>
+<li><strong>Collective Layer（协作层，深绿）</strong>：包含 <code>Collective MMA SM90 TMA SS</code>、<code>Collective MMA SM100 TMA</code>、<code>Collective MMA SM100 ATMEM</code>、<code>Collective Epilogue TMA</code> 等主循环与尾声协作组件。</li>
+<li><strong>CuTe 层（金色，CuTeDSL 开放层）</strong>：<code>Tiled Copy &amp; Tiled MMA</code>（分块拷贝与分块矩阵乘加抽象）。</li>
+<li><strong>CuTe Atoms 层（灰色，CuTeDSL 开放层）</strong>：直接映射底层硬件指令的原子操作，包括 <code>TMEM load</code>、<code>TMEM store</code>、<code>TMA</code>、<code>MMA SM90</code>、<code>MMA SM100</code> 等。</li>
 </ol>
-</li>
-<li><strong>使用 CUTLASS 的核心优势</strong>：
-<ul>
-<li><strong>Day-0 即可用且具备完整控制权（Available on day 0 with full control）</strong>：新架构发布首日即可直接调用新硬件指令；</li>
-<li><strong>全场景高性能的表达性抽象（Expressive abstractions for performance in all cases）</strong>；</li>
-<li><strong>跨 GPU 架构代际稳健的模块化与可扩展设计（Modular and extensible design robust throughout GPU generations）</strong>。</li>
-</ul>
-</li>
-</ul>
-<h3 id="12-cutlass-软件栈与-python-化定位slide-3">1.2 CUTLASS 软件栈与 Python 化定位（Slide 3）</h3>
-<p>CUTLASS 开源托管于 <a href="https://github.com/NVIDIA/cutlass"><code>https://github.com/NVIDIA/cutlass</code></a>，提供面向不同规模与控制粒度的多层入口。在 <strong>GTC'25（<a href="https://www.nvidia.com/en-us/on-demand/session/gtc25-s74639/">Session S74639</a>）</strong> 推出的 <strong>CuTeDSL</strong> 首批开放了最底层的 <strong>CuTe</strong> 与 <strong>CuTe Atoms</strong> 两层，将成熟的底层张量编程模型与 Tensor Core 完全控制权直接带入 Python 生态，支持 AI 研究人员与系统工程师进行快速原型验证与秒级迭代（相较传统 C++ 模板元编程动辄数分钟的 <code>nvcc</code> 编译时间）。</p>
-<pre><code class="hljs language-text">  ▲  更多预调优配方（More pre-tuned recipes）
-  │
-  │  ┌─────────────────────────────────────────────────────────────────────────┐
-  │  │                 Device Layer (Gemm Universal, Conv, etc.)               │
-  │  └─────────────────────────────────────────────────────────────────────────┘
-  │  ┌─────────────────────────────────────────────────────────────────────────┐
-  │  │                           CUTLASS Kernel Layer                          │
-  │  │  [SM90 GEMM TMA WS Ping-pong]  [SM90 GEMM TMA WS Cooperative]           │
-  │  │  [SM100 GEMM TMA WS]           [SM100 GEMM TMA A from TMEM]   ...       │
-  │  └─────────────────────────────────────────────────────────────────────────┘
-  │  ┌─────────────────────────────────────────────────────────────────────────┐
-  │  │                             Collective Layer                            │
-  │  │  [Collective MMA SM90 TMA SS]  [Collective MMA SM100 TMA]               │
-  │  │  [Collective MMA SM100 ATMEM]  [Collective Epilogue TMA]      ...       │
-  │  └─────────────────────────────────────────────────────────────────────────┘
-  │  ╔═════════════════════════════════════════════════════════════════════════╗
-  │  ║                   CuTe: Tiled Copy &amp; Tiled MMA                          ║ ◄── CuTeDSL
-  │  ╠═════════════════════════════════════════════════════════════════════════╣     首批开放层
-  │  ║                              CuTe Atoms                                 ║     （直接暴露
-  │  ║  [TMEM load]  [TMEM store]  [TMA]  [MMA SM90]  [MMA SM100]    ...       ║      底层原语）
-  │  ╚═════════════════════════════════════════════════════════════════════════╝
-  ▼  更精细的硬件控制力（More Control）
-</code></pre>
-<h3 id="13-快速上手安装与-hello-worldslide-4">1.3 快速上手：安装与 <code>Hello World</code>（Slide 4）</h3>
-<p>CuTeDSL 通过标准 Python Wheel 分发，无需配置庞大的 C++ CMake 工程，三步即可在 GPU 上编译并运行内核：</p>
+<hr>
+<h3 id="slide-04-快速上手安装与最小-hello-world-内核">Slide 04 · 快速上手：安装与最小 Hello World 内核</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-04.jpg" alt="Slide 04：快速上手与 Hello World" loading="lazy" /><figcaption>Slide 04：快速上手与 Hello World</figcaption></figure>
+<p><strong>副标题</strong>：如何开始使用？（How will you get started?）</p>
+<p>本页通过两个绿色向右箭头展示了从安装到在 GPU 上运行的极简三步流程：</p>
 <ol>
-<li>安装依赖包：</li>
+<li><strong>安装 Python 包</strong>：</li>
 </ol>
 <pre><code class="hljs language-bash">pip install nvidia-cutlass-dsl
 </code></pre>
 <ol start="2">
-<li>编写 <code>hello_world.py</code>：</li>
+<li><strong>编写 <code>hello_world.py</code></strong>：</li>
 </ol>
 <pre><code class="hljs language-python"><span class="hljs-keyword">import</span> cutlass
 <span class="hljs-keyword">import</span> cutlass.cute <span class="hljs-keyword">as</span> cute
@@ -169,21 +181,31 @@
 <span class="hljs-meta">@cute.jit</span>
 <span class="hljs-keyword">def</span> <span class="hljs-title function_">host</span>():
     kernel().launch(
-        grid=(<span class="hljs-number">1</span>, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>), block=(<span class="hljs-number">32</span>, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>)
-    )
+        grid=(<span class="hljs-number">1</span>, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>), block=(<span class="hljs-number">32</span>, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>))
 
 host()
 </code></pre>
+<p>（注：原图代码第 12 行末尾多写了一个右括号 <code>block=(32, 1, 1)))</code>，实际编写时应保持括号匹配。）</p>
 <ol start="3">
-<li>直接执行：</li>
+<li><strong>运行脚本</strong>：</li>
 </ol>
 <pre><code class="hljs language-bash">python3 hello_world.py
 </code></pre>
 <hr>
-<h2 id="2-用-python-编写-nvfp4-block-scaled-gemvslides-510">2. 用 Python 编写 NVFP4 Block-Scaled GEMV（Slides 5–10）</h2>
-<p>本节以带块缩放因子（Block Scaling Factors）的批处理矩阵-向量乘（Batched GEMV，即 $N = 1$ 的特例：$A$ 形状 $(M, K, L)$、$B$ 形状 $(N=1, K, L)$、输出 $C$ 形状 $(M, N=1, L)$，附带 <code>sfa</code> 与 <code>sfb</code> 缩放因子张量）为例，展示原生实现（从全局内存加载到寄存器、反量化为 FP32 执行 FMA 并写回全局内存）中 CuTeDSL 的核心语法与编译语义。</p>
-<h3 id="21-cutejit-主机端入口slide-5">2.1 <code>@cute.jit</code> 主机端入口（Slide 5）</h3>
-<p><code>@cute.jit</code> 是主机端（Host-side）的 JIT 编译入口，负责根据原始指针和问题维度构造 CuTe 张量视图、计算 Grid 启动维度、配置内核参数，或被其他 DSL 函数调用：</p>
+<h2 id="二用-python-编写-gemvcutedsl-核心编程模型slides-0510">二、用 Python 编写 GEMV：CuTeDSL 核心编程模型（Slides 05–10）</h2>
+<h3 id="slide-05-主机端入口-cutejit-与张量布局构造">Slide 05 · 主机端入口 <code>@cute.jit</code> 与张量布局构造</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-05.jpg" alt="Slide 05：GEMV 主机端 @cute.jit 入口" loading="lazy" /><figcaption>Slide 05：GEMV 主机端 @cute.jit 入口</figcaption></figure>
+<p><strong>副标题</strong>：<code>@cute.jit</code> / <code>@cute.kernel</code></p>
+<p><strong>右上要点</strong>：</p>
+<ul>
+<li><strong><code>cute.jit</code> 是主机端入口点</strong>（<code>cute.jit</code> is the entry point from host side）：
+<ul>
+<li>为 GPU 核函数准备张量视图、布局与网格参数（Prepare parameters for the kernel）。</li>
+<li>也可被其他 DSL 函数直接调用（Called by other DSL function）。</li>
+</ul>
+</li>
+</ul>
+<p><strong>左侧主机端代码</strong>：</p>
 <pre><code class="hljs language-python"><span class="hljs-meta">@cute.jit</span>
 <span class="hljs-keyword">def</span> <span class="hljs-title function_">my_kernel</span>(<span class="hljs-params">
     a_ptr: cute.Pointer,
@@ -196,9 +218,9 @@ host()
     <span class="hljs-comment"># Unpack the problem size.</span>
     m, _, k, l = problem_size
 
-    <span class="hljs-comment"># Create the A Tensor with (M, K, L) : (K, 1, M * K) layout.</span>
+    <span class="hljs-comment"># Create the A Tensor with (M, K, L) : (K, 1, L) layout.</span>
     a_tensor = cute.make_tensor(
-        a_ptr, cute.make_layout((m, cute.assume(k, <span class="hljs-number">32</span>), l), stride=(cute.assume(k, <span class="hljs-number">32</span>), <span class="hljs-number">1</span>, cute.assume(m * k, <span class="hljs-number">32</span>)))
+        a_ptr, cute.make_layout((m, cute.assume(k, <span class="hljs-number">32</span>), l), stride=(cute.assume(k, <span class="hljs-number">32</span>), <span class="hljs-number">1</span>, cute.assume(m * k, <span class="hljs-number">32</span>)),)
     )
     <span class="hljs-comment"># Create the scale A Tensor with (((32, 4), REST_M), ((SF_K, 4), REST_K), (1, REST_L)) shape.</span>
     <span class="hljs-comment"># Details see https://docs.nvidia.com/cuda/cublas/index.html?highlight=fp4#d-block-scaling-factors-layout</span>
@@ -216,11 +238,25 @@ host()
     )
     <span class="hljs-keyword">return</span>
 </code></pre>
-<blockquote>
-<p><strong>关键细节说明</strong>：<code>cute.assume(k, 32)</code> 向编译器注入静态整除性假设（$k$ 是 32 的整数倍），这是后续生成 128-bit 宽向量访存指令与无对齐分支代码的关键信息；<code>blockscaled_utils.tile_atom_to_shape_SF</code> 则依据 cuBLAS FP4 块缩放因子规范构造 <code>(((32, 4), REST_M), ((SF_K, 4), REST_K), (1, REST_L))</code> 分层布局。</p>
-</blockquote>
-<h3 id="22-cutekernel-设备端内核与调用兼容性规则slide-6">2.2 <code>@cute.kernel</code> 设备端内核与调用兼容性规则（Slide 6）</h3>
-<p><code>@cute.kernel</code> 定义实际在 GPU 上执行的核函数，语义等价于 CUDA C++ 中的 <code>__global__ void kernel(...)</code>：</p>
+<p>（注：代码注释中 <code>(M, K, L) : (K, 1, L)</code> 为原页笔误，实际代码中第 3 维步长是 <code>m * k</code>，即布局为 $(M, K, L) : (K, 1, M \cdot K)$；<code>cute.assume(k, 32)</code> 向编译器提供 $k$ 为 32 整数倍的静态对齐信息。）</p>
+<p><strong>右下示意图与底部说明</strong>：</p>
+<ul>
+<li>示意图展示了批处理 GEMV（$N = 1$）的几何结构：左侧为多批次（$L_0, L_1$）的 $M \times K$ 绿色矩阵 $A$，上方为宽度 $N=1$ 的黄色向量 $B$，右侧为对应的蓝色输出向量 $C$。</li>
+<li><strong>底部文字（原生实现策略）</strong>：原生实现直接将数据从全局内存缓冲区加载至寄存器，执行融合乘加（FMA），再将结果写回全局内存（Native Implementation: Load data from global buffer to register, do FMA and store results to global memory）。</li>
+</ul>
+<hr>
+<h3 id="slide-06-设备端核函数-cutekernel-与调用兼容性规则">Slide 06 · 设备端核函数 <code>@cute.kernel</code> 与调用兼容性规则</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-06.jpg" alt="Slide 06：@cute.kernel 与调用兼容性表" loading="lazy" /><figcaption>Slide 06：@cute.kernel 与调用兼容性表</figcaption></figure>
+<p><strong>副标题</strong>：<code>@cute.jit</code> / <code>@cute.kernel</code></p>
+<p><strong>右上要点</strong>：</p>
+<ul>
+<li><strong><code>cute.kernel</code> 即 GPU 设备端核函数</strong>（<code>cute.kernel</code> is the GPU kernel）。
+<ul>
+<li>语义等价于 CUDA C++ 中的 <code>__global__ void kernel(...)</code>（Equal to <code>__global__ void kernel(...)</code>）。</li>
+</ul>
+</li>
+</ul>
+<p><strong>左侧核函数骨架代码</strong>：</p>
 <pre><code class="hljs language-python"><span class="hljs-meta">@cute.kernel</span>
 <span class="hljs-keyword">def</span> <span class="hljs-title function_">kernel</span>(<span class="hljs-params">
     mA_mkl: cute.Tensor,
@@ -235,14 +271,14 @@ host()
 
     <span class="hljs-comment"># Do other computation ...</span>
 </code></pre>
-<p>普通 Python 函数、<code>@cute.jit</code> 函数与 <code>@cute.kernel</code> 函数之间的相互调用严格遵循下表所示的 <strong>Caller-Callee Compatibility</strong> 规则：</p>
+<p><strong>右下表格：调用方与被调方兼容性（Caller-Callee Compatibility）</strong></p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
 <th style="text-align:left">调用方（Caller）</th>
 <th style="text-align:left">被调方（Callee）</th>
-<th style="text-align:center">是否允许</th>
-<th style="text-align:left">编译 / 运行时行为（Compilation / Runtime）</th>
+<th style="text-align:center">是否允许（Allowed）</th>
+<th style="text-align:left">编译与运行时行为（Compilation/Runtime）</th>
 </tr>
 </thead>
 <tbody>
@@ -250,13 +286,13 @@ host()
 <td style="text-align:left">Python function</td>
 <td style="text-align:left"><code>@jit</code></td>
 <td style="text-align:center">允许</td>
-<td style="text-align:left">通过 DSL 运行时（DSL runtime）触发编译与调用</td>
+<td style="text-align:left">经由 DSL 运行时编译并执行（DSL runtime）</td>
 </tr>
 <tr>
 <td style="text-align:left">Python function</td>
 <td style="text-align:left"><code>@kernel</code></td>
 <td style="text-align:center">禁止</td>
-<td style="text-align:left">N/A（抛出错误；必须经由 <code>@jit</code> 启动内核）</td>
+<td style="text-align:left">不适用，直接报错（N/A, error raised）</td>
 </tr>
 <tr>
 <td style="text-align:left"><code>@jit</code></td>
@@ -292,12 +328,20 @@ host()
 <td style="text-align:left"><code>@kernel</code></td>
 <td style="text-align:left"><code>@kernel</code></td>
 <td style="text-align:center">禁止</td>
-<td style="text-align:left">N/A（抛出错误；不支持在核函数内直接调另一核函数）</td>
+<td style="text-align:left">不适用，直接报错（N/A, error raised）</td>
 </tr>
 </tbody>
 </table></div>
-<h3 id="23-cute-基础布局切分与索引slide-7">2.3 CuTe 基础布局切分与索引（Slide 7）</h3>
-<p>在执行 <code>cute.copy</code> 与 <code>cute.gemm</code> 之前，必须先对全局张量缓冲区执行层级切分（Partition），随后通过 <code>slice</code> 或 Python 下标 <code>[]</code> 按 Block、Warp 或 Thread 粒度索引子视图：</p>
+<hr>
+<h3 id="slide-07-cute-基础布局切分与多维索引">Slide 07 · CuTe 基础布局切分与多维索引</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-07.jpg" alt="Slide 07：CuTe 基础布局与切分视角" loading="lazy" /><figcaption>Slide 07：CuTe 基础布局与切分视角</figcaption></figure>
+<p><strong>副标题</strong>：CuTe 基础布局（CuTe Basic Layout）</p>
+<p><strong>右上要点</strong>：</p>
+<ul>
+<li>在执行 <code>cute.copy</code> 和 <code>cute.gemm</code> 之前，先对缓冲区执行分区切分（Do partition to split buffer before doing <code>cute.copy</code> and <code>cute.gemm</code>）。</li>
+<li>使用 <code>slice</code> 或 <code>[]</code> 下标运算符，分别为每个线程块（Block）、线程束（Warp）或单个线程（Thread）索引对应的子缓冲区（Using slice or <code>[]</code> to index the buffer for each block, warp, or threads）。</li>
+</ul>
+<p><strong>左上切分代码</strong>：</p>
 <pre><code class="hljs language-python"><span class="hljs-comment"># Partition matrix A into local tiles (shape: [block_M, block_K, rest_M, rest_K, rest_L])</span>
 gA_mkl = cute.local_tile(
     mA_mkl, cute.slice_(mma_tiler_mnk, (<span class="hljs-literal">None</span>, <span class="hljs-number">0</span>, <span class="hljs-literal">None</span>)), (<span class="hljs-literal">None</span>, <span class="hljs-literal">None</span>, <span class="hljs-literal">None</span>)
@@ -306,33 +350,27 @@ gA_mkl = cute.local_tile(
 <span class="hljs-comment"># Each thread handles one row inside the tile</span>
 tAgA = gA_mkl[tidx, <span class="hljs-literal">None</span>, bidx, <span class="hljs-literal">None</span>, bidz]
 </code></pre>
-<p>上述切分的双重视角几何对应关系如下：</p>
-<pre><code class="hljs language-text">  [1] 按 Batch 的 Block 切分视角 (gA_mkl)        [2] 单个 Block 内的 Thread 切分视角 (tAgA)
-  ┌──────────────┬──────────────┐   ┌───┐        ┌──────────────┐   ┌───┐
-  │   block_K    │              │   │   │        │ tidx=0 ─────►│   │ 0 │
-  ├──────────────┤              │   │ b │        ├──────────────┤   ├───┤
-  │  (bidx, 0)   │              │   │ l │        │ tidx=1 ─────►│   │ 1 │
-  │   block_M    │    rest_K    │   │ o │        ├──────────────┤   ├───┤
-  ├──────────────┼──────────────┤   │ c │        │ tidx=2 ─────►│   │ 2 │
-  │              │              │   │ k │        ├──────────────┤   ├───┤
-  │   rest_M     │              │   │ _ │        │ ...          │   │...│
-  │              │              │   │ N │        └──────────────┘   └───┘
-  └──────────────┴──────────────┘   └───┘        每个线程处理当前 Tile 内的一整行 K 元素
-       矩阵 A (M × K, Batch L)      向量 B
-</code></pre>
-<h3 id="24-tensor-与-tensorssa-寄存器向量建模slide-8">2.4 <code>Tensor</code> 与 <code>TensorSSA</code> 寄存器向量建模（Slide 8）</h3>
-<p>CuTeDSL 明确区分了内存视图类型的 <strong><code>Tensor</code></strong>（参考 <a href="https://github.com/NVIDIA/cutlass/blob/main/examples/python/CuTeDSL/notebooks/tensor.ipynb"><code>tensor.ipynb</code></a>）与线程私有值语义类型的 <strong><code>TensorSSA</code></strong>（参考 <a href="https://github.com/NVIDIA/cutlass/blob/main/examples/python/CuTeDSL/notebooks/tensorssa.ipynb"><code>tensorssa.ipynb</code></a>）：</p>
+<p><strong>下方双视角示意图解析</strong>：</p>
 <ul>
-<li><strong><code>Tensor</code></strong>：由一个迭代器（指针/基址）和一个布局（Layout）复合而成（$\text{Tensor} = \text{Iterator} \circ \text{Layout}$），描述内存或寄存器缓冲区的寻址映射；</li>
-<li><strong><code>TensorSSA</code></strong>：面向 CuTe <code>Tensor</code> 的线程本地数据模型，采用<strong>值语义（Value Semantics）且不可变（Immutable）</strong>：
+<li><strong>左图——按批次划分的 Block 分区与切片视角</strong>（Block view of partition and slice per Batch）：矩阵 $A$ 被切分为形状为 <code>(block_M, block_K)</code> 的网格块，沿行和列方向分别延伸 <code>rest_M</code> 和 <code>rest_K</code> 个块；左上角亮绿色块对应当前线程块 <code>bidx</code> 处理的 $A$ 子块，配合顶部宽度为 <code>block_N</code> 的黄色向量块 $B$，共同计算右侧深蓝色的输出子段。</li>
+<li><strong>右图——单 Block 内的 Thread 分区与切片视角</strong>（Thread view of partition and slice per Block）：在当前线程块负责的 <code>(block_M, block_K)</code> 绿块内部，按行进一步切分给各个线程 <code>tidx=0, 1, 2, ...</code>，每个线程独占一整行 $K$ 维数据并对应写出右侧输出向量的单个标量槽位；向量 $B$ 的对应切片则被该 Block 内所有线程（<code>tidx=0,1,2...</code>）共享读取。</li>
+</ul>
+<hr>
+<h3 id="slide-08-tensor-与-tensorssa-寄存器向量建模">Slide 08 · <code>Tensor</code> 与 <code>TensorSSA</code> 寄存器向量建模</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-08.jpg" alt="Slide 08：Tensor 与 TensorSSA 寄存器向量建模" loading="lazy" /><figcaption>Slide 08：Tensor 与 TensorSSA 寄存器向量建模</figcaption></figure>
+<p><strong>副标题</strong>：<code>Tensor</code> 与 <code>TensorSSA</code>（Tensor and Tensor SSA）</p>
+<p><strong>右上要点</strong>：</p>
 <ul>
-<li>基于硬件向量寄存器，完整支持嵌套 CuTe Shape；</li>
-<li>通过 <code>.load()</code> 将张量元素加载为向量值，通过 <code>.store()</code> 将向量数据写回目标张量；</li>
-<li>支持运算符重载（如 <code>+</code>、<code>*</code>、<code>.to(...)</code>）以表达向量化逐元素运算。</li>
+<li><strong><a href="https://github.com/NVIDIA/cutlass/blob/main/examples/python/CuTeDSL/notebooks/tensor.ipynb"><code>Tensor</code></a></strong>：由一个迭代器（Iterator）与一个布局（Layout）复合而成（Tensor is the composition of an iterator and a layout）。</li>
+<li><strong><a href="https://github.com/NVIDIA/cutlass/blob/main/examples/python/CuTeDSL/notebooks/tensorssa.ipynb"><code>TensorSSA</code></a></strong>：面向 CuTe <code>Tensor</code> 的线程本地数据模型，具备<strong>值语义</strong>（value semantics）且<strong>不可变</strong>（immutable）：
+<ul>
+<li>基于向量寄存器建模，支持嵌套 CuTe 形状（Vector based with nested CuTe shape support）。</li>
+<li>支持将张量元素按向量加载（<code>.load()</code>），以及将向量数据写回张量（<code>.store()</code>）（Load tensor elements as vector / store vector data into tensor）。</li>
+<li>通过运算符重载支持向量化运算（Operator overloading for vectorized operations）。</li>
 </ul>
 </li>
 </ul>
-<p>以下为简化后的 NVFP4 GEMV 核心计算循环（展示 <code>Tensor</code> 与 <code>TensorSSA</code> 的关键 API）：</p>
+<p><strong>左侧核心计算代码</strong>（绿色高亮框标出寄存器张量创建、NVFP4 向量加载、FP32 类型转换与存回 Rmem 的关键段落）：</p>
 <pre><code class="hljs language-python">res = cute.zeros_like(tCgC, cutlass.Float32)
 <span class="hljs-comment"># Get the number of k tiles of the reduction loop</span>
 k_tile_cnt = gA_mkl.layout[<span class="hljs-number">3</span>].shape
@@ -359,20 +397,43 @@ k_tile_cnt = gA_mkl.layout[<span class="hljs-number">3</span>].shape
     tArA.store(a_val)
     tBrB.store(b_val)
 
-    <span class="hljs-comment"># Iterate over SF vector tiles and compute the scale &amp; matmul accumulation</span>
+    <span class="hljs-comment"># Iterate over SF vector tiles and compute the scale&amp;matmul accumulation</span>
     <span class="hljs-keyword">for</span> i <span class="hljs-keyword">in</span> cutlass.range_constexpr(mma_tiler_mnk[<span class="hljs-number">2</span>]):
         res += tArA[i] * tBrB[i]
 </code></pre>
-<h3 id="25-python-ast-控制流重写静态求值-vs-动态-scf-irslide-9">2.5 Python AST 控制流重写：静态求值 vs 动态 SCF IR（Slide 9）</h3>
-<p>在控制流处理上（详见官方文档 <a href="https://github.com/NVIDIA/cutlass/blob/main/media/docs/pythonDSL/cute_dsl_general/dsl_control_flow.rst"><code>dsl_control_flow.rst</code></a>），CuTeDSL 会遍历 Python 的抽象语法树（AST），并将遇到的控制流结构转换为结构化中间表示（MLIR SCF IR）。用户可以直接编写标准 Python 循环与分支，编译器将根据控制流类型决定<strong>在编译期通过 Python 直接求值展开</strong>，还是<strong>生成动态 MLIR SCF 控制流节点</strong>。</p>
-<p>此外，<code>cutlass.range</code> 支持高级循环展开（<code>unroll</code> / <code>unroll_full</code>）与软件流水线（<code>prefetch_stages</code>）控制（详见 <a href="https://github.com/NVIDIA/cutlass/blob/main/examples/python/CuTeDSL/blackwell/tutorial_gemm/fp16_gemm_0.py"><code>blackwell/tutorial_gemm/fp16_gemm_0.py</code></a>）。完整处理矩阵如下：</p>
+<p><strong>底部脚注与右下配图</strong>：</p>
+<ul>
+<li><strong>脚注</strong>：代码已做简化，以突出核心 API 与概念（The code is simplified to show key APIs and concepts）。</li>
+<li><strong>右下配图</strong>：复用 Slide 07 的 Block 切分视角与 Thread 切分视角示意图，直观对应循环体中 <code>tAgA</code> / <code>tBgB</code> 按 <code>k_tile</code> 切片的数据区域。</li>
+</ul>
+<hr>
+<h3 id="slide-09-python-到-python-代码生成控制流-ast-重写与-scf-ir">Slide 09 · Python 到 Python 代码生成：控制流 AST 重写与 SCF IR</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-09.jpg" alt="Slide 09：Python 控制流 AST 重写与 SCF IR" loading="lazy" /><figcaption>Slide 09：Python 控制流 AST 重写与 SCF IR</figcaption></figure>
+<p><strong>副标题</strong>：Python 到 Python 代码生成：<code>for</code>/<code>if</code>/<code>while</code>（Python to Python code generation: for/if/while）</p>
+<p><strong>右上要点</strong>：</p>
+<ul>
+<li><strong><a href="https://github.com/NVIDIA/cutlass/blob/main/media/docs/pythonDSL/cute_dsl_general/dsl_control_flow.rst">控制流（Control flow）</a></strong>：
+<ul>
+<li>CuTe DSL 遍历 Python 的抽象语法树（AST），将遇到的每个控制流结构转换为结构化中间表示（IR）。这使得开发者可以直接书写标准的 Python 循环和分支，由编译器自动判定：若属于原生 Python 静态控制流则在编译期直接求值展开，若属于动态控制流则生成对应的结构化 IR（CuTe DSL navigates through Python's AST and transforms each control-flow construct it encounters into a structured intermediate representation (IR). This allows users to write standard Python loops and branches, while the compiler determines whether to evaluate it at compile time if it's a native Python control flow, or to generate intermediate representation (IR) if the control flow is dynamic.）。</li>
+<li><strong><code>cutlass.range</code></strong>（原页拼作 <code>cutlass.rang</code>）：支持高级循环展开与软件流水线控制（supports advanced unrolling and pipelining control）。</li>
+<li><strong><a href="https://github.com/NVIDIA/cutlass/blob/main/examples/python/CuTeDSL/blackwell/tutorial_gemm/fp16_gemm_0.py">软件流水线示例（Software Pipeline example）</a></strong>。</li>
+</ul>
+</li>
+</ul>
+<p><strong>左侧代码高亮说明</strong>：</p>
+<p>左侧展示了与 Slide 08 相同的 GEMV 循环代码，但绿色高亮框精准移至两处控制流语句，形成鲜明对照：</p>
+<ol>
+<li>外层动态循环 <code>for k_tile in range(k_tile_cnt):</code> —— 由 AST 重写为 MLIR SCF 动态循环；</li>
+<li>内层静态循环 <code>for i in cutlass.range_constexpr(mma_tiler_mnk[2]):</code> —— 在 Python 编译期完全展开，不生成动态循环节点。</li>
+</ol>
+<p><strong>右下表格：控制流处理规则（Control Flow Process）</strong></p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
 <th style="text-align:left">控制流写法（Control Flow）</th>
 <th style="text-align:center">AST 重写（AST Rewrite）</th>
 <th style="text-align:center">Python 编译期求值（Python Evaluation）</th>
-<th style="text-align:center">生成 MLIR SCF 节点（Scf Node Generation）</th>
+<th style="text-align:center">生成 SCF 节点（Scf Node Generation）</th>
 </tr>
 </thead>
 <tbody>
@@ -420,9 +481,12 @@ k_tile_cnt = gA_mkl.layout[<span class="hljs-number">3</span>].shape
 </tr>
 </tbody>
 </table></div>
-<h3 id="26-软件流水线software-pipeline自动展开slide-10">2.6 软件流水线（Software Pipeline）自动展开（Slide 10）</h3>
-<p>借助 <code>cutlass.range(k_tile_cnt, prefetch_stages=self.num_ab_stage - 2)</code>，开发者只需编写简洁的单层主循环，编译器即可自动重写生成完整的<strong>前置预取（Prefetch Prologue）+ 异步非阻塞探测（<code>try_wait</code> / <code>try_acquire</code>）+ 稳态主循环（Mainloop）</strong>代码：</p>
-<p><strong>开发者编写的高层流水线代码（左栏）</strong>：</p>
+<hr>
+<h3 id="slide-10-软件流水线cutlassrange-自动展开与手动实现对照">Slide 10 · 软件流水线：<code>cutlass.range</code> 自动展开与手动实现对照</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-10.jpg" alt="Slide 10：软件流水线自动展开对照" loading="lazy" /><figcaption>Slide 10：软件流水线自动展开对照</figcaption></figure>
+<p><strong>副标题</strong>：软件流水线（Software Pipeline）</p>
+<p>本页通过左右分栏对比，直观展示在 <code>cutlass.range</code> 中指定 <code>prefetch_stages=self.num_ab_stage - 2</code> 时，编译器如何自动把简洁的单层循环重写为包含<strong>预取序言</strong>（Prefetch Prologue）与<strong>非阻塞探测</strong>（<code>try_acquire</code> / <code>try_wait</code>）的完整软件流水线。</p>
+<p><strong>左栏：使用 <code>prefetch_stages</code> 的简洁写法（绿色高亮 <code>cutlass.range</code> 声明行）</strong>：</p>
 <pre><code class="hljs language-python"><span class="hljs-comment"># ((atom_v, rest_v), RestK)</span>
 tBgB = tBgB[(<span class="hljs-literal">None</span>, mma_tile_coord_mnl[<span class="hljs-number">1</span>], <span class="hljs-literal">None</span>, mma_tile_coord_mnl[<span class="hljs-number">2</span>])]
 
@@ -460,7 +524,7 @@ tBgB = tBgB[(<span class="hljs-literal">None</span>, mma_tile_coord_mnl[<span cl
     <span class="hljs-keyword">if</span> is_leader_cta:
         acc_pipeline.producer_commit(acc_producer_state)
 </code></pre>
-<p><strong>编译器等价展开的显式软件流水线实现（右栏）</strong>：</p>
+<p><strong>右栏：等价的显式手动软件流水线（绿色高亮两个关键区域：序言预取循环与主循环条件发射判断）</strong>：</p>
 <pre><code class="hljs language-python">tBgB = tBgB[(<span class="hljs-literal">None</span>, mma_tile_coord_mnl[<span class="hljs-number">1</span>], <span class="hljs-literal">None</span>, mma_tile_coord_mnl[<span class="hljs-number">2</span>])]
 
 <span class="hljs-comment"># Pipelining TMA load A/B and MMA mainloop</span>
@@ -521,59 +585,97 @@ prefetch_k_tile_cnt = cutlass.<span class="hljs-built_in">min</span>(<span class
         acc_pipeline.producer_commit(acc_producer_state)
 </code></pre>
 <hr>
-<h2 id="3-用-python-编写-blackwellsm100-tcgen05block-scaled-gemmslides-1127">3. 用 Python 编写 Blackwell（<code>SM100</code> / <code>tcgen05</code>）Block-Scaled GEMM（Slides 11–27）</h2>
-<p>本节完整剖析如何在 CuTeDSL 中驾驭 NVIDIA Blackwell（<code>SM100</code>）架构的高级硬件特性，实现带缩放因子（<code>sfa</code>, <code>sfb</code>）的 NVFP4/MXFP4 矩阵乘法（$C = (A \cdot \text{SFA}) \times (B \cdot \text{SFB})$）。</p>
-<h3 id="31-五阶段数据通路总览slide-11">3.1 五阶段数据通路总览（Slide 11）</h3>
-<p>Blackwell 块缩放 GEMM 的端到端数据搬运与计算管线分为五个阶段：</p>
+<h2 id="三用-python-编写-blackwellsm100block-scaled-gemmslides-1127">三、用 Python 编写 Blackwell（SM100）Block-Scaled GEMM（Slides 11–27）</h2>
+<h3 id="slide-11-使用高级-gpu-特性blackwell-tensor-core-五阶段数据通路">Slide 11 · 使用高级 GPU 特性：Blackwell Tensor Core 五阶段数据通路</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-11.jpg" alt="Slide 11：Blackwell 块缩放 GEMM 五阶段数据通路" loading="lazy" /><figcaption>Slide 11：Blackwell 块缩放 GEMM 五阶段数据通路</figcaption></figure>
+<p><strong>副标题</strong>：使用高级 GPU 特性——Tensor Core（Use advance GPU feature: Tensor core）</p>
+<p><strong>左侧五阶段流程</strong>：</p>
 <ol>
-<li><strong>TMA Load（GMEM → SMEM）</strong>：使用硬件 Tensor Memory Accelerator（TMA）将 $A$、$B$、$\text{scaleA}$、$\text{scaleB}$ 四个张量从全局内存异步加载至共享内存（Shared Memory）；</li>
-<li><strong>S2T Load（SMEM → TMEM）</strong>：使用 <code>tcgen05</code> 专用拷贝指令将 $\text{scaleA}$、$\text{scaleB}$ 从共享内存搬运至 Blackwell 新增的片上张量内存（Tensor Memory, TMEM）；</li>
-<li><strong>Tensor Core 计算（<code>tcgen05</code> MMA）</strong>：从 SMEM 读取 $A, B$、从 TMEM 读取缩放因子并直接向 TMEM 中的累加器张量执行矩阵乘加；</li>
-<li><strong>T2R Load（TMEM → Register）</strong>：使用 SIMT 线程级加载指令将累加结果从 TMEM 读入寄存器文件；</li>
-<li><strong>Global Store（Register → GMEM）</strong>：完成 Epilogue 变换后将结果从寄存器写回全局内存张量 $C$。</li>
+<li><strong>TMA Load（GMEM → SMEM）</strong>：使用 TMA 加载指令将 <code>A</code>、<code>B</code>、<code>scaleA</code>、<code>scaleB</code> 张量从全局内存加载到共享内存（Using TMA Load to load A, B, scaleA, scaleB tensors from global memory to shared memory）。</li>
+<li><strong>S2T Load（SMEM → TMEM）</strong>：使用 S2T 加载指令将 <code>scaleA</code>、<code>scaleB</code> 张量从共享内存加载到张量内存（Using S2T Load to load scaleA, scaleB tensors from shared memory to tensor memory）。</li>
+<li><strong>Tensor Core 矩阵计算</strong>：使用 Tensor Core 指令完成块缩放矩阵乘加运算（Using tensor core instruction to do math computation）。</li>
+<li><strong>T2R Load（TMEM → Register）</strong>：使用 T2R 加载指令将累加结果从张量内存加载至寄存器（Using T2R Load to load accumulation result from tensor memory to register）。</li>
+<li><strong>写回全局内存（Register → GMEM）</strong>：将最终结果从寄存器存储至全局内存中的 <code>C</code> 张量（Store results from register to global C tensor）。</li>
 </ol>
-<h3 id="32-高级特性一tma-loadslides-1214">3.2 高级特性一：TMA Load（Slides 12–14）</h3>
-<p>TMA 加载遵循经典的 <strong>“主机端构造 Atom 与坐标张量 → 设备端分区准备视图 → 主循环内发起异步 <code>cute.copy</code>”</strong> 三步曲：</p>
-<pre><code class="hljs language-python"><span class="hljs-comment"># ==============================================================================</span>
-<span class="hljs-comment"># Step 1 [Host @cute.jit]: 构造 TMA Atom 与 TMA 坐标张量</span>
-<span class="hljs-comment"># ==============================================================================</span>
-<span class="hljs-comment"># Setup TMA for A</span>
+<p><strong>右侧矩阵分块示意图解析</strong>：</p>
+<p>示意图描绘了块缩放矩阵乘法 $C = (A \cdot \text{sfa}) \times (B \cdot \text{sfb})$ 的分块对应关系：</p>
+<ul>
+<li>左侧绿色矩阵 <code>A</code> 沿 <code>M</code>、<code>K</code> 维按 <code>(block_M, block_K)</code> 分块，其左侧紧邻对应的缩放因子张量 <code>sfa</code>（当前计算的行带高亮为亮绿色）。</li>
+<li>上方黄色矩阵 <code>B</code> 沿 <code>K</code>、<code>N</code> 维按 <code>(block_K, block_N)</code> 分块，其上方紧邻对应的缩放因子张量 <code>sfb</code>（当前计算的列带高亮为亮黄色）。</li>
+<li>右下蓝色矩阵 <code>C</code> 的左上深蓝色块即当前 CTA 沿 <code>K</code> 维累加得到的 <code>(block_M, block_N)</code> 输出块。</li>
+</ul>
+<hr>
+<h3 id="slide-12-tma-加载一主机端构造-tma-atom-与坐标张量">Slide 12 · TMA 加载（一）：主机端构造 TMA Atom 与坐标张量</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-12.jpg" alt="Slide 12：TMA 加载步骤 1——主机端配置" loading="lazy" /><figcaption>Slide 12：TMA 加载步骤 1——主机端配置</figcaption></figure>
+<p><strong>副标题</strong>：使用高级 GPU 特性——TMA 加载（Use advance GPU feature: TMA load）</p>
+<p>本页及随后两页（Slides 12–14）以同一份 TMA 完整代码为背景，通过逐段移动绿色高亮框与右侧标注，分三步拆解 TMA 加载流程。</p>
+<p><strong>本页高亮步骤（中部标注）</strong>：</p>
+<ul>
+<li><strong>Host 端代码</strong>：在 <code>@cute.jit</code> 中配置 TMA Atom 与 TMA 坐标张量（Host codes to setup TMA atom and TMA coord tensor (in <code>@cute.jit</code>)）。</li>
+</ul>
+<p><strong>本页绿色高亮代码段（Host 端，虚线之上）</strong>：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Setup TMA for A</span>
 tma_atom_a, tma_tensor_a = cute.nvgpu.make_tiled_tma_atom_A(
     cpasync.CopyBulkTensorTileG2SOp(tcgen05.CtaGroup.ONE),
-    a_tensor,        <span class="hljs-comment"># a_tensor.layout: (M, K, L) : (K, 1, M * K)</span>
+    a_tensor,        <span class="hljs-comment"># a_tensor.layout: (M, K, L): (K, 1, M * K)</span>
     a_smem_layout,   <span class="hljs-comment"># a_smem_layout: S&lt;3,4,3&gt; o 0 o ((128,64),1,4):((256,1),0,64)</span>
     mma_tiler_mnk,   <span class="hljs-comment"># (128, 128, 256)</span>
     tiled_mma,       <span class="hljs-comment"># mma_op: MmaMXF4NVF4Op(sf_dtype, (128, 128, 64),</span>
                      <span class="hljs-comment">#         CtaGroup.ONE, OperandSource.SMEM)</span>
 )
-
-<span class="hljs-comment"># ==============================================================================</span>
-<span class="hljs-comment"># Step 2 [Device @cute.kernel]: 对 GMEM 与 SMEM 缓冲区进行分区以适配 TMA 指令</span>
-<span class="hljs-comment"># ==============================================================================</span>
-<span class="hljs-comment"># Partition global tensor via mma_tiler shape (128, 128, 256)</span>
+</code></pre>
+<p><strong>页面其余信息</strong>：</p>
+<ul>
+<li>虚线下方预览了设备端的分区与 <code>k_tile</code> 循环代码（将在 Slide 13 与 Slide 14 逐段高亮展开）。</li>
+<li><strong>右侧配图</strong>：与 Slide 11 相同的 <code>A</code>/<code>sfa</code>、<code>B</code>/<code>sfb</code>、<code>C</code> 块缩放 GEMM 分块图。</li>
+<li><strong>底部脚注</strong>：代码已做简化，以突出核心 API 与概念（The code is simplified to show key APIs and concepts）。</li>
+</ul>
+<hr>
+<h3 id="slide-13-tma-加载二设备端对-gmem-与-smem-缓冲区执行分区">Slide 13 · TMA 加载（二）：设备端对 GMEM 与 SMEM 缓冲区执行分区</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-13.jpg" alt="Slide 13：TMA 加载步骤 2——设备端缓冲区分区" loading="lazy" /><figcaption>Slide 13：TMA 加载步骤 2——设备端缓冲区分区</figcaption></figure>
+<p><strong>副标题</strong>：使用高级 GPU 特性——TMA 加载（Use advance GPU feature: TMA load）</p>
+<p><strong>本页高亮步骤（中部新增标注）</strong>：</p>
+<ul>
+<li>上方保留步骤 1 标注：Host 端代码在 <code>@cute.jit</code> 中配置 TMA Atom 与 TMA 坐标张量。</li>
+<li><strong>新增核心标注（本页焦点）</strong>：GPU 端代码——对全局内存（Gmem）与共享内存（Smem）缓冲区执行分区，为 TMA 加载指令准备输入张量（GPU codes: Partition Gmem and Smem buffer to prepare inputs for TMA load instruction）。</li>
+</ul>
+<p><strong>本页绿色高亮代码段（Device 端缓冲区准备）</strong>：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Partition global tensor via mma_tiler shape(128, 128, 256)</span>
 <span class="hljs-comment"># (bM, bK, RestM, RestK, RestL)</span>
 gA_mkl = cute.local_tile(
     mA_mkl, cute.slice_(<span class="hljs-variable language_">self</span>.mma_tiler, (<span class="hljs-literal">None</span>, <span class="hljs-number">0</span>, <span class="hljs-literal">None</span>)), (<span class="hljs-literal">None</span>, <span class="hljs-literal">None</span>, <span class="hljs-literal">None</span>)
 )
-<span class="hljs-comment"># Partition global tensor via MMA op shape (128, 128, 64)</span>
+<span class="hljs-comment"># Partition global tensor via MMA op shape(128, 128, 64)</span>
 <span class="hljs-comment"># (MMA, MMA_M, MMA_K, RestM, RestK, RestL)</span>
 tCgA = thr_mma.partition_A(gA_mkl)
-
 <span class="hljs-comment"># Partition global/shared tensor to fit TMA load</span>
-<span class="hljs-comment"># tAsA: ((atom_v, rest_v), STAGE)</span>
-<span class="hljs-comment"># tAgA: ((atom_v, rest_v), RestM, RestK, RestL)</span>
+<span class="hljs-comment"># ((atom_v, rest_v), STAGE)</span>
+<span class="hljs-comment"># ((atom_v, rest_v), RestM, RestK, RestL)</span>
 tAsA, tAgA = cpasync.tma_partition(
     tma_atom_a,
-    <span class="hljs-number">0</span>,                         <span class="hljs-comment"># Used for CGA config</span>
-    cute.make_layout(<span class="hljs-number">1</span>),       <span class="hljs-comment"># Used for CGA config</span>
-    cute.group_modes(sA, <span class="hljs-number">0</span>, <span class="hljs-number">3</span>),   <span class="hljs-comment"># sA.shape: ((128,64), 1, 4, 1) -&gt; (MMA, MMA_M, MMA_K, STAGE)</span>
-    cute.group_modes(tCgA, <span class="hljs-number">0</span>, <span class="hljs-number">3</span>), <span class="hljs-comment"># tCgA.shape: ((128,64), 1, 4, 1, 1, 1) -&gt; (MMA, MMA_M, MMA_K, RestM, RestK, RestL)</span>
+    <span class="hljs-number">0</span>,                            <span class="hljs-comment"># Used for CGA config</span>
+    cute.make_layout(<span class="hljs-number">1</span>),          <span class="hljs-comment"># Used for CGA config</span>
+    cute.group_modes(sA, <span class="hljs-number">0</span>, <span class="hljs-number">3</span>),   <span class="hljs-comment"># sA.shape: ((128,64),1,4,1)</span>
+                                  <span class="hljs-comment">#           (MMA, MMA_M, MMA_K, STAGE)</span>
+    cute.group_modes(tCgA, <span class="hljs-number">0</span>, <span class="hljs-number">3</span>), <span class="hljs-comment"># tCgA.shape: ((128,64),1,4,1,1,1)</span>
+                                  <span class="hljs-comment">#             (MMA, MMA_M, MMA_K, RestM, RestK, RestL)</span>
 )
-
-<span class="hljs-comment"># ==============================================================================</span>
-<span class="hljs-comment"># Step 3 [Device @cute.kernel]: 在 k_tile 循环中触发 TMA 异步加载</span>
-<span class="hljs-comment"># ==============================================================================</span>
-<span class="hljs-comment"># Execute k_tile loop</span>
+</code></pre>
+<p><strong>关键维度变换说明</strong>：先由 <code>local_tile</code> 按 CTA 瓦片 <code>(128, 128, 256)</code> 切分全局矩阵 $A$，再由 <code>thr_mma.partition_A</code> 按单条 MMA 指令形状 <code>(128, 128, 64)</code> 细分，最后用 <code>cute.group_modes(..., 0, 3)</code> 将前三维 <code>(MMA, MMA_M, MMA_K)</code> 合并后传入 <code>cpasync.tma_partition</code>，生成适配 TMA 硬件加载的一对视图 <code>tAsA</code>（SMEM 目标）与 <code>tAgA</code>（GMEM 源）。</p>
+<ul>
+<li><strong>底部脚注</strong>：代码已做简化，以突出核心 API 与概念（The code is simplified to show key APIs and concepts）。</li>
+</ul>
+<hr>
+<h3 id="slide-14-tma-加载三在-ktile-主循环中发射异步-tma-拷贝">Slide 14 · TMA 加载（三）：在 <code>k_tile</code> 主循环中发射异步 TMA 拷贝</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-14.jpg" alt="Slide 14：TMA 加载步骤 3——循环调用 TMA 指令" loading="lazy" /><figcaption>Slide 14：TMA 加载步骤 3——循环调用 TMA 指令</figcaption></figure>
+<p><strong>副标题</strong>：使用高级 GPU 特性——TMA 加载（Use advance GPU feature: TMA load）</p>
+<p><strong>本页高亮步骤（中部新增第三段标注）</strong>：</p>
+<ul>
+<li>保留前两步标注：Host 端配置 TMA Atom 与坐标张量；GPU 端对 Gmem 与 Smem 执行分区。</li>
+<li><strong>新增核心标注（本页焦点）</strong>：GPU 端代码——针对每个 <code>k_tile</code> 迭代调用 TMA 加载指令（GPU codes: Call TMA load instruction For each <code>k_tile</code>）。</li>
+</ul>
+<p><strong>本页绿色高亮代码段（Device 端主循环发射）</strong>：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Execute k_tile loop</span>
 <span class="hljs-keyword">for</span> k_tile <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(k_tile_cnt):
     <span class="hljs-comment"># TMA Load A Tensor</span>
     cute.copy(
@@ -583,12 +685,23 @@ tAsA, tAgA = cpasync.tma_partition(
         tma_bar_ptr=ab_empty.barrier,  <span class="hljs-comment"># TMA barrier pointer</span>
     )
 </code></pre>
-<h3 id="33-高级特性二s2t-copyshared-memory-tensor-memoryslides-1517">3.3 高级特性二：S2T Copy（Shared Memory → Tensor Memory，Slides 15–17）</h3>
-<p>对于缩放因子张量 <code>SFA</code> / <code>SFB</code>，Blackwell <code>tcgen05</code> 要求在发起块缩放 MMA 之前将其从 SMEM 搬入 TMEM，同样遵循“构造 Tiled Copy → 分区源/目标张量 → 循环调用 <code>cute.copy</code>”的三步范式：</p>
-<pre><code class="hljs language-python"><span class="hljs-comment"># ==============================================================================</span>
-<span class="hljs-comment"># Step 1: 构造带有合适配置的 Tiled S2T Copy</span>
-<span class="hljs-comment"># ==============================================================================</span>
+<p>每次迭代按 <code>k_tile</code> 切片全局坐标张量 <code>tAgA</code>，按环形缓冲区槽位 <code>ab_empty.index</code> 切片共享内存目标 <code>tAsA</code>，并传入异步事务屏障指针 <code>tma_bar_ptr=ab_empty.barrier</code>，由 TMA 引擎在完成传输后自动到达该 <code>mbarrier</code>。</p>
+<ul>
+<li><strong>底部脚注</strong>：代码已做简化，以突出核心 API 与概念（The code is simplified to show key APIs and concepts）。</li>
+</ul>
+<hr>
+<h3 id="slide-15-s2t-拷贝一构造-tiled-s2t-copyatom">Slide 15 · S2T 拷贝（一）：构造 Tiled S2T CopyAtom</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-15.jpg" alt="Slide 15：S2T 拷贝步骤 1——构造 Tiled S2T Copy" loading="lazy" /><figcaption>Slide 15：S2T 拷贝步骤 1——构造 Tiled S2T Copy</figcaption></figure>
+<p><strong>副标题</strong>：使用高级 GPU 特性——S2T 拷贝（Use advance GPU feature: S2T copy）</p>
+<p>Slides 15–17 展示如何将缩放因子张量 <code>SFA</code> / <code>SFB</code> 从共享内存（SMEM）搬运到 Blackwell 专用的张量内存（TMEM）。</p>
+<p><strong>本页高亮步骤（中部标注）</strong>：</p>
+<ul>
+<li>使用合适的硬件配置构造 Tiled S2T Copy（Construct the Tiled S2T copy with proper configure）。</li>
+</ul>
+<p><strong>本页绿色高亮代码段</strong>：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment">#</span>
 <span class="hljs-comment"># Partition for S2T copy of SFA/SFB</span>
+<span class="hljs-comment">#</span>
 <span class="hljs-comment"># Make S2T CopyAtom</span>
 copy_atom_s2t = cute.make_copy_atom(
     tcgen05.Cp4x32x128bOp(tcgen05.CtaGroup.ONE),
@@ -596,19 +709,41 @@ copy_atom_s2t = cute.make_copy_atom(
 )
 tiled_copy_s2t_sfa = tcgen05.make_s2t_copy(copy_atom_s2t, tCtSFA)
 thr_copy_s2t_sfa = tiled_copy_s2t_sfa.get_slice(<span class="hljs-number">0</span>)
-
-<span class="hljs-comment"># ==============================================================================</span>
-<span class="hljs-comment"># Step 2: 分区共享内存（Source）与张量内存（Destination）</span>
-<span class="hljs-comment"># ==============================================================================</span>
-<span class="hljs-comment"># ((ATOM_V, REST_V), Rest_Tiler, MMA_MN, MMA_K, STAGE)</span>
+</code></pre>
+<p>此处选用 Blackwell 专用指令 <code>tcgen05.Cp4x32x128bOp(tcgen05.CtaGroup.ONE)</code> 构造拷贝原子，并通过 <code>tcgen05.make_s2t_copy</code> 将其与 TMEM 目标张量 <code>tCtSFA</code> 绑定；因 S2T 拷贝由单个代表线程发射，故调用 <code>.get_slice(0)</code> 获取切片视图。</p>
+<ul>
+<li><strong>底部脚注</strong>：代码已做简化，以突出核心 API 与概念（The code is simplified to show key APIs and concepts）。</li>
+</ul>
+<hr>
+<h3 id="slide-16-s2t-拷贝二分区共享内存与张量内存">Slide 16 · S2T 拷贝（二）：分区共享内存与张量内存</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-16.jpg" alt="Slide 16：S2T 拷贝步骤 2——分区 SMEM 与 TMEM" loading="lazy" /><figcaption>Slide 16：S2T 拷贝步骤 2——分区 SMEM 与 TMEM</figcaption></figure>
+<p><strong>副标题</strong>：使用高级 GPU 特性——S2T 拷贝（Use advance GPU feature: S2T copy）</p>
+<p><strong>本页高亮步骤（中部新增标注）</strong>：</p>
+<ul>
+<li>上方保留步骤 1 标注：使用合适配置构造 Tiled S2T Copy。</li>
+<li><strong>新增核心标注（本页焦点）</strong>：为 S2T 拷贝分区共享内存与张量内存（Partition the shared memory and tensor memory for S2T copy）。</li>
+</ul>
+<p><strong>本页绿色高亮代码段</strong>：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># ((ATOM_V, REST_V), Rest_Tiler, MMA_MN, MMA_K, STAGE)</span>
 tCsSFA_s2t = thr_copy_s2t_sfa.partition_S(sSFA)
 <span class="hljs-comment"># ((ATOM_V, REST_V), Rest_Tiler, MMA_MN, MMA_K)</span>
 tCtSFA_s2t = thr_copy_s2t_sfa.partition_D(tCtSFA)
-
-<span class="hljs-comment"># ==============================================================================</span>
-<span class="hljs-comment"># Step 3: 在主循环中针对每个 k_tile 阶段执行 S2T 拷贝</span>
-<span class="hljs-comment"># ==============================================================================</span>
-<span class="hljs-keyword">for</span> k_tile <span class="hljs-keyword">in</span> cutlass.<span class="hljs-built_in">range</span>(k_tile_cnt):
+</code></pre>
+<p>通过 <code>partition_S</code> 与 <code>partition_D</code> 分别对带流水线阶段维度（<code>STAGE</code>）的共享内存源张量 <code>sSFA</code> 和片上张量内存目标张量 <code>tCtSFA</code> 完成分区对齐。</p>
+<ul>
+<li><strong>底部脚注</strong>：代码已做简化，以突出核心 API 与概念（The code is simplified to show key APIs and concepts）。</li>
+</ul>
+<hr>
+<h3 id="slide-17-s2t-拷贝三按阶段将缩放因子拷贝至-tmem">Slide 17 · S2T 拷贝（三）：按阶段将缩放因子拷贝至 TMEM</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-17.jpg" alt="Slide 17：S2T 拷贝步骤 3——循环调用 S2T 拷贝" loading="lazy" /><figcaption>Slide 17：S2T 拷贝步骤 3——循环调用 S2T 拷贝</figcaption></figure>
+<p><strong>副标题</strong>：使用高级 GPU 特性——S2T 拷贝（Use advance GPU feature: S2T copy）</p>
+<p><strong>本页高亮步骤（中部新增第三段标注）</strong>：</p>
+<ul>
+<li>保留前两步标注：构造 Tiled S2T Copy；分区共享内存与张量内存。</li>
+<li><strong>新增核心标注（本页焦点）</strong>：针对每个 <code>kBlock</code>（阶段）调用 S2T 拷贝（Call S2T copy for each <code>kBlock</code>）。</li>
+</ul>
+<p><strong>本页绿色高亮代码段</strong>：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">for</span> k_tile <span class="hljs-keyword">in</span> cutlass.<span class="hljs-built_in">range</span>(k_tile_cnt):
     <span class="hljs-comment"># ... copy data from global to shared memory</span>
 
     <span class="hljs-comment"># Copy SFA/SFB to tmem</span>
@@ -620,12 +755,21 @@ tCtSFA_s2t = thr_copy_s2t_sfa.partition_D(tCtSFA)
         tCtSFA_s2t,
     )
 </code></pre>
-<h3 id="34-高级特性三blackwell-tensor-coretcgen05-mmaslides-1820">3.4 高级特性三：Blackwell Tensor Core（<code>tcgen05</code> MMA，Slides 18–20）</h3>
-<p>构造面向 NVFP4/MXFP4 块缩放矩阵乘的 <code>tcgen05.MmaMXF4NVF4Op</code>，通过 <code>make_fragment_A/B/C</code> 绑定 SMEM 源操作数与 TMEM 累加器，并在全展开的 <code>kblock_idx</code> 内循环中更新缩放因子迭代器后发起 <code>cute.gemm</code>：</p>
-<pre><code class="hljs language-python"><span class="hljs-comment"># ==============================================================================</span>
-<span class="hljs-comment"># Step 1: 构造匹配目标 Tensor Core 配置的 Tiled MMA</span>
-<span class="hljs-comment"># ==============================================================================</span>
-<span class="hljs-comment"># Pick the right tensor core operation</span>
+<p>待当前流水线槽位 <code>ab_full.index</code> 的 TMA 加载完成后，按阶段坐标 <code>s2t_stage_coord</code> 切出共享内存中的 <code>SFA</code> 子视图，并调用统一的 <code>cute.copy</code> 原语写入 TMEM。</p>
+<ul>
+<li><strong>底部脚注</strong>：代码已做简化，以突出核心 API 与概念（The code is simplified to show key APIs and concepts）。</li>
+</ul>
+<hr>
+<h3 id="slide-18-blackwell-tensor-core一构造-tiled-mma-指令配置">Slide 18 · Blackwell Tensor Core（一）：构造 Tiled MMA 指令配置</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-18.jpg" alt="Slide 18：Tensor Core 步骤 1——构造 Tiled MMA" loading="lazy" /><figcaption>Slide 18：Tensor Core 步骤 1——构造 Tiled MMA</figcaption></figure>
+<p><strong>副标题</strong>：使用高级 GPU 特性——Tensor Core（Use advance GPU feature: Tensor core）</p>
+<p>Slides 18–20 拆解 Blackwell 块缩放张量核心指令 <code>tcgen05.MmaMXF4NVF4Op</code> 的完整使用流程。</p>
+<p><strong>本页高亮步骤（中部标注）</strong>：</p>
+<ul>
+<li>使用正确的 Tensor Core 配置构造 Tiled MMA（Construct the Tiled MMA with right TensorCore configure）。</li>
+</ul>
+<p><strong>本页绿色高亮代码段</strong>：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Pick the right tensor core operation</span>
 mma_op = tcgen05.MmaMXF4NVF4Op(
     sf_dtype,
     (<span class="hljs-number">128</span>, <span class="hljs-number">128</span>, <span class="hljs-number">64</span>),  <span class="hljs-comment"># (MMA, MMA_M, MMA_K)</span>
@@ -633,21 +777,43 @@ mma_op = tcgen05.MmaMXF4NVF4Op(
     tcgen05.OperandSource.SMEM,
 )
 tiled_mma = cute.make_tiled_mma(mma_op)
-
-<span class="hljs-comment"># ==============================================================================</span>
-<span class="hljs-comment"># Step 2: 构造 Tensor Core 的 A、B、Acc 操作数（A/B 来自 SMEM，Acc 驻留 TMEM）</span>
-<span class="hljs-comment"># ==============================================================================</span>
-<span class="hljs-comment"># (MMA, MMA_M, MMA_K, STAGE)</span>
+</code></pre>
+<p>该配置显式指定缩放因子数据类型 <code>sf_dtype</code>、单条 MMA 指令的 $(M, N, K) = (128, 128, 64)$ 形状、单 CTA 协作组 <code>CtaGroup.ONE</code>，以及 $A$/$B$ 操作数直接来自共享内存（<code>OperandSource.SMEM</code>）。</p>
+<ul>
+<li><strong>底部脚注</strong>：代码已做简化，以突出核心 API 与概念（The code is simplified to show key APIs and concepts）。</li>
+</ul>
+<hr>
+<h3 id="slide-19-blackwell-tensor-core二构造-ab-与-tmem-累加器操作数">Slide 19 · Blackwell Tensor Core（二）：构造 A/B 与 TMEM 累加器操作数</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-19.jpg" alt="Slide 19：Tensor Core 步骤 2——构造 A/B/Acc 操作数" loading="lazy" /><figcaption>Slide 19：Tensor Core 步骤 2——构造 A/B/Acc 操作数</figcaption></figure>
+<p><strong>副标题</strong>：使用高级 GPU 特性——Tensor Core（Use advance GPU feature: Tensor core）</p>
+<p><strong>本页高亮步骤（中部新增标注）</strong>：</p>
+<ul>
+<li>上方保留步骤 1 标注：使用正确的 Tensor Core 配置构造 Tiled MMA。</li>
+<li><strong>新增核心标注（本页焦点）</strong>：为 Tensor Core 构造 A、B、C 操作数，其中 A 和 B 来自共享内存（Smem），累加器 Acc 来自张量内存（TMEM）（Construct A, B, C operands for the TensorCore, A and B come from Smem and Acc comes from TMEM）。</li>
+</ul>
+<p><strong>本页绿色高亮代码段</strong>：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># (MMA, MMA_M, MMA_K, STAGE)</span>
 tCrA = tiled_mma.make_fragment_A(sA)
 <span class="hljs-comment"># (MMA, MMA_N, MMA_K, STAGE)</span>
 tCrB = tiled_mma.make_fragment_B(sB)
 <span class="hljs-comment"># (MMA, MMA_M, MMA_N)</span>
 tCtAcc = tiled_mma.make_fragment_C(mma_tiler_mnk[:<span class="hljs-number">2</span>])
-
-<span class="hljs-comment"># ==============================================================================</span>
-<span class="hljs-comment"># Step 3: 遍历每个 kBlock，更新缩放因子迭代器并执行矩阵乘累加</span>
-<span class="hljs-comment"># ==============================================================================</span>
-<span class="hljs-comment"># For each k block, set the scale factor tensors iterator in tiled_mma</span>
+</code></pre>
+<p>在 Blackwell <code>tcgen05</code> 架构下，<code>make_fragment_A(sA)</code> 与 <code>make_fragment_B(sB)</code> 封装指向共享内存矩阵块的描述符视图，而 <code>make_fragment_C</code> 则生成对应 TMEM 累加器布局的张量句柄 <code>tCtAcc</code>。</p>
+<ul>
+<li><strong>底部脚注</strong>：代码已做简化，以突出核心 API 与概念（The code is simplified to show key APIs and concepts）。</li>
+</ul>
+<hr>
+<h3 id="slide-20-blackwell-tensor-core三遍历-kblock-更新缩放因子并执行累加">Slide 20 · Blackwell Tensor Core（三）：遍历 <code>kBlock</code> 更新缩放因子并执行累加</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-20.jpg" alt="Slide 20：Tensor Core 步骤 3——循环执行块缩放 MMA" loading="lazy" /><figcaption>Slide 20：Tensor Core 步骤 3——循环执行块缩放 MMA</figcaption></figure>
+<p><strong>副标题</strong>：使用高级 GPU 特性——Tensor Core（Use advance GPU feature: Tensor core）</p>
+<p><strong>本页高亮步骤（中部新增第三段标注）</strong>：</p>
+<ul>
+<li>保留前两步标注：构造 Tiled MMA；构造来自 Smem 的 A/B 与来自 TMEM 的 Acc 操作数。</li>
+<li><strong>新增核心标注（本页焦点）</strong>：对 <code>kBlock</code> 中的每次 Tensor Core 运算，更新缩放因子迭代器并执行矩阵乘累加（For each TensorCore in the <code>kBlock</code>, update scaling factor iterators and do the accumulation）。</li>
+</ul>
+<p><strong>本页绿色高亮代码段</strong>：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># For each k block, set the scale factor tensors iterator in tiled_mma</span>
 <span class="hljs-comment"># and perform the blockscaled GEMM tensor-core operation.</span>
 num_kblocks = cute.size(tCrA, mode=[<span class="hljs-number">2</span>])
 <span class="hljs-keyword">for</span> kblock_idx <span class="hljs-keyword">in</span> cutlass.<span class="hljs-built_in">range</span>(num_kblocks, unroll_full=<span class="hljs-literal">True</span>):
@@ -667,25 +833,59 @@ num_kblocks = cute.size(tCrA, mode=[<span class="hljs-number">2</span>])
         tCtAcc,
     )
 </code></pre>
-<h3 id="35-高级特性四t2r-copytensor-memory-registerslides-2124">3.5 高级特性四：T2R Copy（Tensor Memory → Register，Slides 21–24）</h3>
-<p>由于 TMEM 到寄存器的加载（T2R）是 <strong>SIMT 线程级指令</strong>（与单线程发射的 TMA/UMMA/S2T 不同），因此必须按线程编号 <code>tidx</code> 执行 <code>get_slice(tidx)</code> 切片，随后分区 TMEM 与全局输出张量、按目标切片形状分配寄存器缓冲区并调用 <code>cute.copy</code>：</p>
-<pre><code class="hljs language-python"><span class="hljs-comment"># ==============================================================================</span>
-<span class="hljs-comment"># Step 1: 构造 Tiled T2R Copy（tcgen05.Ld32x32bOp）</span>
-<span class="hljs-comment"># ==============================================================================</span>
-<span class="hljs-comment"># Epilogue: Partition for epilogue</span>
+<p>内层循环通过 <code>unroll_full=True</code> 在编译期全展开，每次迭代先通过 <code>tiled_mma.set</code> 更新当前 <code>kblock_idx</code> 对应的 <code>SFA</code>/<code>SFB</code> 缩放因子 TMEM 迭代器，随后调用 <code>cute.gemm</code> 原地累加至 <code>tCtAcc</code>。</p>
+<ul>
+<li><strong>底部脚注</strong>：代码已做简化，以突出核心 API 与概念（The code is simplified to show key APIs and concepts）。</li>
+</ul>
+<hr>
+<h3 id="slide-21-t2r-拷贝一构造-epilogue-阶段的-tiled-t2r-拷贝">Slide 21 · T2R 拷贝（一）：构造 Epilogue 阶段的 Tiled T2R 拷贝</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-21.jpg" alt="Slide 21：T2R 拷贝步骤 1——构造 Tiled T2R Copy" loading="lazy" /><figcaption>Slide 21：T2R 拷贝步骤 1——构造 Tiled T2R Copy</figcaption></figure>
+<p><strong>副标题</strong>：使用高级 GPU 特性——T2R 拷贝（Use advance GPU feature: T2R copy；原页主标题拼作 <code>Writing GEMM in Pyhton</code>）</p>
+<p>Slides 21–24 逐步展示 Epilogue 阶段如何将 TMEM 中的 FP32 累加器读入各线程寄存器（Tensor Memory to Register, T2R）。</p>
+<p><strong>本页高亮步骤（中部标注）</strong>：</p>
+<ul>
+<li>使用合适的配置构造 Tiled T2R Copy（Construct the Tiled T2R copy with proper configure）。</li>
+</ul>
+<p><strong>本页绿色高亮代码段</strong>：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment">#</span>
+<span class="hljs-comment"># Epilogue</span>
+<span class="hljs-comment"># Partition for epilogue</span>
+<span class="hljs-comment">#</span>
 op = tcgen05.Ld32x32bOp(tcgen05.Repetition.x128, tcgen05.Pack.NONE)
 copy_atom_t2r = cute.make_copy_atom(op, cutlass.Float32)
 tiled_copy_t2r = tcgen05.make_tmem_copy(copy_atom_t2r, tCtAcc)
-
-<span class="hljs-comment"># ==============================================================================</span>
-<span class="hljs-comment"># Step 2: 按线程视角切片（因 T2R 属于 SIMT 指令）</span>
-<span class="hljs-comment"># ==============================================================================</span>
-thr_copy_t2r = tiled_copy_t2r.get_slice(tidx)
-
-<span class="hljs-comment"># ==============================================================================</span>
-<span class="hljs-comment"># Step 3: 分区 TMEM 累加器与全局张量 C，并据此构造寄存器缓冲区</span>
-<span class="hljs-comment"># ==============================================================================</span>
-<span class="hljs-comment"># (T2R_M, T2R_N, EPI_M, EPI_N)</span>
+</code></pre>
+<p>选用 <code>tcgen05.Ld32x32bOp</code>（重复次数 <code>Repetition.x128</code>、无压缩打包 <code>Pack.NONE</code>）构造 <code>Float32</code> 拷贝原子，再结合 TMEM 累加器张量 <code>tCtAcc</code> 构造 <code>tiled_copy_t2r</code>。</p>
+<ul>
+<li><strong>底部脚注</strong>：代码已做简化，以突出核心 API 与概念（The code is simplified to show key APIs and concepts）。</li>
+</ul>
+<hr>
+<h3 id="slide-22-t2r-拷贝二按线程视角切片simt-指令">Slide 22 · T2R 拷贝（二）：按线程视角切片（SIMT 指令）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-22.jpg" alt="Slide 22：T2R 拷贝步骤 2——按线程视角切片" loading="lazy" /><figcaption>Slide 22：T2R 拷贝步骤 2——按线程视角切片</figcaption></figure>
+<p><strong>副标题</strong>：使用高级 GPU 特性——T2R 拷贝（Use advance GPU feature: T2R copy）</p>
+<p><strong>本页高亮步骤（中部新增标注）</strong>：</p>
+<ul>
+<li>上方保留步骤 1 标注：构造 Tiled T2R Copy。</li>
+<li><strong>新增核心标注（本页焦点）</strong>：由于 T2R 属于 SIMT 线程级指令，因此必须按线程视角进行切片（Slice via thread view as T2R is SIMT instruction）。</li>
+</ul>
+<p><strong>本页绿色高亮代码段</strong>：</p>
+<pre><code class="hljs language-python">thr_copy_t2r = tiled_copy_t2r.get_slice(tidx)
+</code></pre>
+<p>与单线程发射的 S2T 拷贝使用 <code>.get_slice(0)</code> 不同，T2R 需要每个参与 Epilogue 的线程各自加载属于自己的寄存器分量，因而必须传入当前线程编号 <code>tidx</code>。</p>
+<ul>
+<li><strong>底部脚注</strong>：代码已做简化，以突出核心 API 与概念（The code is simplified to show key APIs and concepts）。</li>
+</ul>
+<hr>
+<h3 id="slide-23-t2r-拷贝三分区-tmem-与全局张量并分配寄存器缓冲">Slide 23 · T2R 拷贝（三）：分区 TMEM 与全局张量并分配寄存器缓冲</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-23.jpg" alt="Slide 23：T2R 拷贝步骤 3——分区张量与分配寄存器" loading="lazy" /><figcaption>Slide 23：T2R 拷贝步骤 3——分区张量与分配寄存器</figcaption></figure>
+<p><strong>副标题</strong>：使用高级 GPU 特性——T2R 拷贝（Use advance GPU feature: T2R copy）</p>
+<p><strong>本页高亮步骤（中部新增第三段标注）</strong>：</p>
+<ul>
+<li>保留前两步标注：构造 Tiled T2R Copy；因 T2R 是 SIMT 指令按线程视角切片。</li>
+<li><strong>新增核心标注（本页焦点）</strong>：对张量内存和全局张量执行分区，并基于全局张量的分区形状创建寄存器张量以供 T2R 拷贝使用（Partition the tensor memory and global tensor and make register tensor based on global tensor shape for T2R copy）。</li>
+</ul>
+<p><strong>本页绿色高亮代码段</strong>：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># (T2R_M, T2R_N, EPI_M, EPI_M)</span>
 tTR_tAcc = thr_copy_t2r.partition_S(tCtAcc)
 <span class="hljs-comment"># (T2R_M, T2R_N, EPI_M, EPI_N, RestM, RestN, RestL)</span>
 tTR_gC = thr_copy_t2r.partition_D(tCgC)
@@ -694,70 +894,93 @@ tTR_gC = thr_copy_t2r.partition_D(tCgC)
 tTR_rAcc = cute.make_rmem_tensor(
     tTR_gC[<span class="hljs-literal">None</span>, <span class="hljs-literal">None</span>, <span class="hljs-literal">None</span>, <span class="hljs-literal">None</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>].shape, cutlass.Float32
 )
-
-<span class="hljs-comment"># ==============================================================================</span>
-<span class="hljs-comment"># Step 4: 执行 T2R 拷贝，将累加器加载到寄存器</span>
-<span class="hljs-comment"># ==============================================================================</span>
-<span class="hljs-comment"># Copy accumulator to register</span>
+</code></pre>
+<p>（注：原页第一行注释中末尾 <code>EPI_M</code> 为笔误，实际第 4 维与后续 <code>tTR_rAcc</code> 注释一致，为 <code>EPI_N</code>。）</p>
+<ul>
+<li><strong>底部脚注</strong>：代码已做简化，以突出核心 API 与概念（The code is simplified to show key APIs and concepts）。</li>
+</ul>
+<hr>
+<h3 id="slide-24-t2r-拷贝四调用-t2r-拷贝将累加器加载到寄存器">Slide 24 · T2R 拷贝（四）：调用 T2R 拷贝将累加器加载到寄存器</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-24.jpg" alt="Slide 24：T2R 拷贝步骤 4——执行 T2R 拷贝" loading="lazy" /><figcaption>Slide 24：T2R 拷贝步骤 4——执行 T2R 拷贝</figcaption></figure>
+<p><strong>副标题</strong>：使用高级 GPU 特性——T2R 拷贝（Use advance GPU feature: T2R copy）</p>
+<p><strong>本页高亮步骤（中部新增第四段标注）</strong>：</p>
+<ul>
+<li>保留前三步标注：构造 Tiled T2R Copy；按线程视角切片；分区 TMEM/GMEM 并构造寄存器张量。</li>
+<li><strong>新增核心标注（本页焦点）</strong>：调用 T2R 拷贝指令（Call the T2R copy）。</li>
+</ul>
+<p><strong>本页绿色高亮代码段</strong>：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Copy accumulator to register</span>
 cute.copy(tiled_copy_t2r, tTR_tAcc, tTR_rAcc)
 </code></pre>
-<h3 id="36-cute-编程模型标准-api-序列与命名规范slide-25">3.6 CuTe 编程模型标准 API 序列与命名规范（Slide 25）</h3>
-<p>纵观上述 TMA、S2T、MMA 与 T2R 流程，CuTe 高度统一的编程模式可归纳为两条核心 API 流水线（参见官方文档 <a href="https://github.com/NVIDIA/cutlass/blob/main/media/docs/cpp/cute/0x_gemm_tutorial.md#copy-partitioning"><code>0x_gemm_tutorial.md#copy-partitioning</code></a>）：</p>
+<p>完成此步后，每个线程即可在本地寄存器 <code>tTR_rAcc</code> 上执行类型转换、激活函数融合或直接写回全局内存 <code>tTR_gC</code>。</p>
 <ul>
-<li><strong>Copy 典型 API 序列</strong>：
+<li><strong>底部脚注</strong>：代码已做简化，以突出核心 API 与概念（The code is simplified to show key APIs and concepts）。</li>
+</ul>
+<hr>
+<h3 id="slide-25-cute-编程模型总结标准-api-序列与-txay-命名规范">Slide 25 · CuTe 编程模型总结：标准 API 序列与 <code>tXaY</code> 命名规范</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-25.jpg" alt="Slide 25：CuTe 编程模型 API 序列与命名规范" loading="lazy" /><figcaption>Slide 25：CuTe 编程模型 API 序列与命名规范</figcaption></figure>
+<p><strong>副标题</strong>：CuTe 编程模型（Cute Programming Model）</p>
+<p><strong>左侧要点：执行 Copy 与 GEMM 的典型代码 API 序列</strong>（Typical code sequence (APIs) used to do copy and gemm）</p>
+<ul>
+<li><strong>Copy 流程</strong>：
 <ol>
-<li><code>local_tile</code>（对全局张量执行分块）；</li>
-<li><code>partition_S</code>、<code>partition_D</code> 或 <code>tma_partition</code>；</li>
-<li><code>cute.copy</code>。</li>
+<li><code>local_tile</code>（对全局张量执行分块，tiling global tensor）</li>
+<li><code>partition_S</code>、<code>partition_D</code> <strong>或</strong> <code>tma_partition</code></li>
+<li><code>cute.copy</code></li>
 </ol>
 </li>
-<li><strong>MMA 典型 API 序列</strong>：
+<li><strong>MMA 流程</strong>：
 <ol>
-<li><code>make_fragment_A</code>；</li>
-<li><code>make_fragment_B</code>；</li>
-<li><code>make_fragment_C</code>；</li>
-<li><code>cute.gemm</code>。</li>
+<li><code>make_fragment_A</code></li>
+<li><code>make_fragment_B</code></li>
+<li><code>make_fragment_C</code></li>
+<li><code>cute.gemm</code></li>
 </ol>
 </li>
 </ul>
-<p><strong>变量命名规范（Variable Naming Convention）：<code>tXaY</code></strong></p>
+<p><strong>右侧要点：变量命名规范</strong>（Variable Naming Convention，参考 <a href="https://github.com/NVIDIA/cutlass/blob/main/media/docs/cpp/cute/0x_gemm_tutorial.md#copy-partitioning"><code>0x_gemm_tutorial.md#copy-partitioning</code></a>）</p>
 <ul>
-<li><strong><code>tX</code></strong>：表示施加在张量上的分区模式（Partitioning Pattern，如 <code>tC</code>、<code>tA</code>、<code>tTR</code>）；</li>
-<li><strong><code>a</code></strong>：表示张量所在的存储空间或语义类别：
+<li><strong><code>tXaY</code></strong>：表示将分区模式 <code>tX</code> 施加到张量 <code>aY</code> 上（Partitioning pattern <code>tX</code> applied to tensor <code>aY</code>）。
 <ul>
-<li><code>r</code>：寄存器（Register / Rmem）</li>
+<li>其中字母 <strong><code>a</code></strong> 表示张量所属的存储空间或语义类型：
+<ul>
+<li><code>r</code>：寄存器（register）</li>
 <li><code>g</code>：全局内存（Gmem）</li>
 <li><code>s</code>：共享内存（Smem）</li>
-<li><code>c</code>：坐标张量（Coordinate）</li>
-<li><code>p</code>：谓词张量（Predicate）</li>
+<li><code>c</code>：坐标张量（coordinate）</li>
+<li><code>p</code>：谓词张量（predicate）</li>
 <li><code>t</code>：张量内存（Tmem）</li>
 </ul>
 </li>
-<li><strong><code>Y</code></strong>：原始逻辑张量名称（如 <code>A</code>、<code>B</code>、<code>C</code>、<code>Acc</code>、<code>SFA</code>）。</li>
 </ul>
-<p>示例：</p>
+</li>
+<li><strong>代码示例（For example）</strong>：</li>
+</ul>
 <pre><code class="hljs language-python"><span class="hljs-comment"># Define thread layouts (static)</span>
-tC = make_layout((<span class="hljs-number">16</span>, <span class="hljs-number">16</span>), stride=(<span class="hljs-number">16</span>, <span class="hljs-number">1</span>))
-<span class="hljs-comment"># Partition gC (M, N) by the tile of tC</span>
-tCgC = cute.local_partition(gC, tC, tidx, (<span class="hljs-number">1</span>, <span class="hljs-number">1</span>))
+tC = make_layout((<span class="hljs-number">16</span>, <span class="hljs-number">16</span>), stride=(<span class="hljs-number">16</span>, <span class="hljs-number">1</span>));
+<span class="hljs-comment"># Partition gC (M,N) by the tile of tC</span>
+tCgC = cute.local_partition(gC, tC, tidx, (<span class="hljs-number">1</span>, <span class="hljs-number">1</span>));
 </code></pre>
-<h3 id="37-cutestruct-与-smemallocatorslide-26">3.7 <code>@cute.struct</code> 与 <code>SmemAllocator</code>（Slide 26）</h3>
-<p>为在 Python 中实现与 C/C++ <code>struct</code> 同等精度的共享内存排布与对齐控制，CuTeDSL 提供了 <code>@cute.struct</code> 装饰器与 <code>utils.SmemAllocator</code>：</p>
+<hr>
+<h3 id="slide-26-cutestruct-内存映射结构体与-smemallocator-共享内存分配">Slide 26 · <code>@cute.struct</code> 内存映射结构体与 <code>SmemAllocator</code> 共享内存分配</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-26.jpg" alt="Slide 26：@cute.struct 与 SmemAllocator" loading="lazy" /><figcaption>Slide 26：@cute.struct 与 SmemAllocator</figcaption></figure>
+<p><strong>副标题</strong>：<code>@cute.struct</code> —— 类 C 结构体的自定义数据类型（<code>@cute.struct</code> - Customized C struct like data types）</p>
+<p><strong>上方要点</strong>：</p>
 <ul>
-<li><strong><code>@cute.struct</code> 装饰器</strong>：
+<li><strong><code>cute.struct</code> 装饰器</strong>（<code>cute.struct</code> decorator）：
 <ul>
-<li>将 Python 类转换为内存映射结构体，精确掌控字段布局、字节对齐（Alignment）与偏移量（Offset）；</li>
-<li>支持标量、<code>cute.struct.MemRange</code> 数组或嵌套结构体作为成员；</li>
-<li>允许自定义数据对齐（如 128 字节对齐以满足 TMA / Swizzle 硬件约束），对性能至关重要。</li>
+<li>将 Python 类转换为内存映射结构体，精确控制内存布局、对齐方式与字节偏移（Transform a Python class into a memory-mapped structure with precise control over memory layout, alignment and offsets）。</li>
+<li>支持标量（scalar）、<code>MemRange</code> 数组或嵌套结构体（nested struct）作为数据成员（Support scalar, MemRange or nested struct as data members）。</li>
+<li>允许自定义数据对齐，这对释放硬件极致性能至关重要（Allow customized data alignment which is essential for better performance）。</li>
 </ul>
 </li>
 <li><strong><code>SmemAllocator</code></strong>：
 <ul>
-<li>统一管理共享内存上的原始字节、数值类型以及静态布局张量（含 Swizzle 参数）分配。</li>
+<li>统一管理共享内存上原始字节、数值类型以及静态布局张量的分配（Manage shared memory allocation of raw bytes, numeric types, and tensors with static layout）。</li>
 </ul>
 </li>
 </ul>
-<p>代码与对应的自然对齐内存布局如下：</p>
+<p><strong>左下代码</strong>（绿色高亮框标出 <code>@cute.struct</code> 定义的 <code>SharedStorage</code>）：</p>
 <pre><code class="hljs language-python"><span class="hljs-meta">@cute.struct</span>
 <span class="hljs-keyword">class</span> <span class="hljs-title class_">SharedStorage</span>:
     ab_mbar_ptr: cute.struct.MemRange[cutlass.Int64, <span class="hljs-variable language_">self</span>.num_ab_stage * <span class="hljs-number">2</span>]
@@ -774,13 +997,14 @@ sA = smem.allocate_tensor(
     swizzle=a_smem_layout_staged.inner,
 )
 </code></pre>
+<p><strong>右下内存布局示意图还原（按数据类型自然对齐，Natural alignment per dtype）</strong>：</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:left">相对偏移量（Offset）</th>
-<th style="text-align:left"><code>SharedStorage</code> 字段名</th>
-<th style="text-align:center">自然对齐字节数（Alignment）</th>
-<th style="text-align:left">字段说明</th>
+<th style="text-align:left">偏移量（offset）</th>
+<th style="text-align:left"><code>SharedStorage</code> 成员</th>
+<th style="text-align:center">对齐字节（alignment）</th>
+<th style="text-align:left">说明</th>
 </tr>
 </thead>
 <tbody>
@@ -788,30 +1012,31 @@ sA = smem.allocate_tensor(
 <td style="text-align:left"><code>0</code></td>
 <td style="text-align:left"><code>ab_mbar_ptr</code></td>
 <td style="text-align:center"><code>8</code></td>
-<td style="text-align:left">TMA ↔ UMMA 阶段 <code>mbarrier</code> 数组（每阶段 Empty/Full 各 8B）</td>
+<td style="text-align:left"><code>Int64</code> 屏障数组，每阶段 2 个（Empty/Full），共占 <code>8 * 2 * num_ab_stage</code> 字节</td>
 </tr>
 <tr>
 <td style="text-align:left"><code>+ 8 * 2 * num_ab_stage</code></td>
 <td style="text-align:left"><code>acc_mbar_ptr</code></td>
 <td style="text-align:center"><code>8</code></td>
-<td style="text-align:left">UMMA ↔ Epilogue 阶段 <code>mbarrier</code> 数组（每阶段 16B）</td>
+<td style="text-align:left"><code>Int64</code> 累加器屏障数组，共占 <code>8 * 2 * num_acc_stage</code> 字节</td>
 </tr>
 <tr>
 <td style="text-align:left"><code>+ 8 * 2 * num_acc_stage</code></td>
 <td style="text-align:left"><code>tmem_holding_buf</code></td>
 <td style="text-align:center"><code>4</code></td>
-<td style="text-align:left">保存已分配 TMEM 基地址的 32 位共享内存槽位</td>
+<td style="text-align:left"><code>Int32</code> 标量，存放已分配的 TMEM 基址句柄</td>
 </tr>
 </tbody>
 </table></div>
-<h3 id="38-异步流水线与-warp-specializationslide-27">3.8 异步流水线与 Warp Specialization（Slide 27）</h3>
-<p>异步流水线（参考官方 Notebook <a href="https://github.com/NVIDIA/cutlass/blob/main/examples/python/CuTeDSL/notebooks/async_pipeline.ipynb"><code>async_pipeline.ipynb</code></a>）允许生产者（Producer）与消费者（Consumer）在不同 Warp 上高度并发执行，以隐藏访存与计算延迟。Blackwell GEMM 中典型包含两级异步流水线：</p>
-<ol>
-<li><strong><code>PipelineTmaUmma</code></strong>：衔接 <strong>TMA Load（Producer）</strong> 与 <strong>Tensor Core UMMA（Consumer）</strong>；</li>
-<li><strong><code>PipelineUmmaAsync</code></strong>：衔接 <strong>Tensor Core UMMA（Producer）</strong> 与 <strong>Epilogue T2R/Store（Consumer）</strong>。</li>
-</ol>
-<p><strong>流水线与参与者（Producer / Consumer）初始化</strong>：</p>
-<pre><code class="hljs language-python"><span class="hljs-comment"># Initialize mainloop ab_pipeline, acc_pipeline and their states</span>
+<hr>
+<h3 id="slide-27-异步流水线与-warp-specializationpipelinetmaumma-pipelineummaasync">Slide 27 · 异步流水线与 Warp Specialization（<code>PipelineTmaUmma</code> / <code>PipelineUmmaAsync</code>）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-27.jpg" alt="Slide 27：异步流水线与 Warp Specialization" loading="lazy" /><figcaption>Slide 27：异步流水线与 Warp Specialization</figcaption></figure>
+<p><strong>副标题</strong>：<a href="https://github.com/NVIDIA/cutlass/blob/main/examples/python/CuTeDSL/notebooks/async_pipeline.ipynb">流水线</a> —— 线程束特化（Pipeline – warp specialization）</p>
+<p><strong>左下核心结语</strong>：异步流水线允许生产者与消费者并发执行，以获取最佳性能（Async pipeline allow producer and consumer work concurrently for best performance）。</p>
+<p><strong>左侧代码：初始化主循环 <code>ab_pipeline</code>、<code>acc_pipeline</code> 及其参与者状态</strong>：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment">#</span>
+<span class="hljs-comment"># Initialize mainloop ab_pipeline, acc_pipeline and their states</span>
+<span class="hljs-comment">#</span>
 ab_pipeline_producer_group = pipeline.CooperativeGroup(pipeline.Agent.Thread)
 ab_pipeline_consumer_group = pipeline.CooperativeGroup(pipeline.Agent.Thread, <span class="hljs-number">1</span>)
 ab_producer, ab_consumer = pipeline.PipelineTmaUmma.create(
@@ -832,8 +1057,9 @@ acc_producer, acc_consumer = pipeline.PipelineUmmaAsync.create(
     ),
 ).make_participants()
 </code></pre>
-<p><strong>流水线一：TMA 与 Tensor Core 之间的并发协作（<code>PipelineTmaUmma</code>）</strong>：</p>
-<pre><code class="hljs language-python"><span class="hljs-comment"># --- Producer 侧（TMA Load）---</span>
+<p><strong>右上代码块：TMA 与 Tensor Core 之间（Between TMA and Tensor Core：<code>PipelineTmaUmma</code>）</strong></p>
+<p>左为生产者（TMA 异步加载，高亮 <code>ab_empty</code>），右为消费者（Tensor Core UMMA 消费并释放，高亮 <code>ab_full</code>）：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># --- 生产者：TMA Load ---</span>
 <span class="hljs-keyword">if</span> warp_idx == <span class="hljs-number">0</span>:
     <span class="hljs-comment"># Execute k_tile loop</span>
     <span class="hljs-keyword">for</span> k_tile <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(k_tile_cnt):
@@ -846,13 +1072,14 @@ acc_producer, acc_consumer = pipeline.PipelineUmmaAsync.create(
         cute.copy(...)
         cute.copy(...)
 
-<span class="hljs-comment"># --- Consumer 侧（Tensor Core UMMA）---</span>
+<span class="hljs-comment"># --- 消费者：Tensor Core UMMA ---</span>
 <span class="hljs-comment"># Wait for AB buffer full</span>
 ab_full = ab_consumer.wait_and_advance()
 <span class="hljs-comment"># tCtAcc += tCrA * tCrSFA * tCrB * tCrSFB</span>
 num_kblocks = cute.size(tCrA, mode=[<span class="hljs-number">2</span>])
 <span class="hljs-keyword">for</span> kblock_idx <span class="hljs-keyword">in</span> cutlass.<span class="hljs-built_in">range</span>(num_kblocks, unroll_full=<span class="hljs-literal">True</span>):
     kblock_coord = (...)
+
     <span class="hljs-comment"># Set SFA/SFB tensor to tiled_mma</span>
     sf_kblock_coord = (<span class="hljs-literal">None</span>, <span class="hljs-literal">None</span>, kblock_idx)
     tiled_mma.<span class="hljs-built_in">set</span>(...)
@@ -864,8 +1091,9 @@ num_kblocks = cute.size(tCrA, mode=[<span class="hljs-number">2</span>])
 <span class="hljs-comment"># Async arrive AB buffer empty</span>
 ab_full.release()
 </code></pre>
-<p><strong>流水线二：Tensor Core 与 Epilogue 之间的并发协作（<code>PipelineUmmaAsync</code>）</strong>：</p>
-<pre><code class="hljs language-python"><span class="hljs-comment"># --- Producer 侧（Mainloop UMMA 写入 TMEM 累加器）---</span>
+<p><strong>右下代码块：Tensor Core 与 Epilogue 之间（Between Tensor Core and Epilogue：<code>PipelineUmmaAsync</code>）</strong></p>
+<p>左为生产者（Tensor Core 累加完成后提交 <code>acc_empty.commit()</code>，高亮 <code>acc_empty</code>），右为消费者（Epilogue 等待累加器就绪 <code>acc_full</code>，执行 T2R 拷贝、Epilogue 变换、写回全局内存并释放 <code>acc_full.release()</code>）：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># --- 生产者：Tensor Core 写入累加器 ---</span>
 <span class="hljs-comment"># Wait for accumulator buffer empty</span>
 acc_empty = acc_producer.acquire_and_advance()
 <span class="hljs-comment"># Set ACCUMULATE field to False for the first k_tile iteration</span>
@@ -874,6 +1102,7 @@ tiled_mma.<span class="hljs-built_in">set</span>(tcgen05.Field.ACCUMULATE, <span
 <span class="hljs-keyword">for</span> k_tile <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(k_tile_cnt):
     <span class="hljs-comment"># Wait for AB buffer empty</span>
     ab_empty = ab_producer.acquire_and_advance()
+
     <span class="hljs-comment"># TMA Load A/B/SFA/SFB</span>
     cute.copy(...)
     <span class="hljs-comment"># ...</span>
@@ -892,7 +1121,7 @@ tiled_mma.<span class="hljs-built_in">set</span>(tcgen05.Field.ACCUMULATE, <span
     ab_full.release()
 acc_empty.commit()
 
-<span class="hljs-comment"># --- Consumer 侧（Epilogue 消费 TMEM 累加器并写回全局内存）---</span>
+<span class="hljs-comment"># --- 消费者：Epilogue 读取并写回 ---</span>
 <span class="hljs-comment"># Wait for accumulator buffer full</span>
 acc_full = acc_consumer.wait_and_advance()
 
@@ -906,17 +1135,17 @@ cute.copy(simt_atom, tTR_rC, tTR_gC)
 acc_full.release()
 </code></pre>
 <hr>
-<h2 id="4-dual-gemm-与-epilogue-融合constexpr-与-tensorssaslides-2829">4. Dual GEMM 与 Epilogue 融合：<code>Constexpr</code> 与 <code>TensorSSA</code>（Slides 28–29）</h2>
-<p>在现代 LLM 的 SwiGLU 前馈层（FFN）中，Dual GEMM 需要共享输入矩阵 $A$（及 <code>sfa</code>），分别与两组权重 $B_1$（<code>sfb1</code>）和 $B_2$（<code>sfb2</code>）相乘得到两个累加器 $\text{Acc}_1$、$\text{Acc}_2$，随后在寄存器内融合执行：</p>
-<p>\[C = \text{SiLU}(\text{Acc}_1) \odot \text{Acc}_2 = \left(\text{Acc}_1 \cdot \frac{1}{1 + e^{-\text{Acc}_1}}\right) \odot \text{Acc}_2\]</p>
-<h3 id="41-静态参数-vs-动态参数slide-28">4.1 静态参数 vs 动态参数（Slide 28）</h3>
-<p>依据 CuTeDSL 的 JIT 参数生成机制（详见 <a href="https://github.com/NVIDIA/cutlass/blob/main/media/docs/pythonDSL/cute_dsl_general/dsl_jit_arg_generation.rst"><code>dsl_jit_arg_generation.rst</code></a>）：</p>
+<h2 id="四dual-gemm-与-epilogue-融合slides-2829">四、Dual GEMM 与 Epilogue 融合（Slides 28–29）</h2>
+<h3 id="slide-28-静态参数-vs-动态参数使用-cutlassconstexpr-定义-swiglu-融合">Slide 28 · 静态参数 vs 动态参数：使用 <code>cutlass.Constexpr</code> 定义 SwiGLU 融合</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-28.jpg" alt="Slide 28：Dual GEMM 静态参数与 Constexpr" loading="lazy" /><figcaption>Slide 28：Dual GEMM 静态参数与 Constexpr</figcaption></figure>
+<p><strong>副标题</strong>：静态参数 vs 动态参数（Static argument vs. Dynamic argument，参见<a href="https://github.com/NVIDIA/cutlass/blob/main/media/docs/pythonDSL/cute_dsl_general/dsl_jit_arg_generation.rst">官方文档</a>）</p>
+<p><strong>左上要点</strong>：</p>
 <ul>
-<li><strong>静态参数（Static Arguments）</strong>：在编译期即已知的值，<strong>不会被包含在生成的 JIT 核函数二进制签名中</strong>，可通过类型注解 <code>cutlass.Constexpr</code> 显式声明（支持直接传入 Python <code>lambda</code> 函数作为 Epilogue 融合算子）；</li>
-<li><strong>动态参数（Dynamic Arguments）</strong>：仅在运行时才确定的值（默认行为），会作为内核实参传递至设备端。</li>
+<li><strong>静态参数（Static arguments）</strong>：保存编译期即已知的值，不会被包含在生成的 JIT 核函数签名中（Static arguments hold values that are known at compile time. It is not included in the generated JIT function signature.）。</li>
+<li><strong>动态参数（Dynamic arguments）</strong>：保存仅在运行时才确定的值，此为默认行为（Dynamic arguments hold values that are only known at runtime (default behavior)）。</li>
+<li>可使用 <strong><code>cutlass.Constexpr</code></strong> 显式指定一个静态参数（<code>cutlass.Constexpr</code> can be used to specify a static argument.）。</li>
 </ul>
-<h3 id="42-基于-tensorssa-的向量化-swiglu-epilogue-融合slide-29">4.2 基于 <code>TensorSSA</code> 的向量化 SwiGLU Epilogue 融合（Slide 29）</h3>
-<p>将两个 TMEM 累加器 <code>tTR_tAcc1</code>、<code>tTR_tAcc2</code> 通过 T2R 分别拷贝至寄存器张量 <code>tTR_rAcc1</code>、<code>tTR_rAcc2</code> 后，调用 <code>.load()</code> 获得不可变的 <code>TensorSSA</code> 向量值，借助 <code>Constexpr</code> 传入的 <code>epilogue_op</code> 与重载的 <code>*</code> 运算符直接生成寄存器内联融合指令，彻底消除中间结果的全局内存读写：</p>
+<p><strong>左下代码与中部标注</strong>（绿色高亮框标出 <code>epilogue_op: cutlass.Constexpr</code> 参数定义，中部标注：<strong>使用 <code>Constexpr</code> 在 Epilogue 中定义 SwiGLU 融合</strong> / <code>Constexpr to define swiglu fusion in epilogue</code>）：</p>
 <pre><code class="hljs language-python"><span class="hljs-comment"># GPU device kernel</span>
 <span class="hljs-meta">@cute.kernel</span>
 <span class="hljs-keyword">def</span> <span class="hljs-title function_">kernel</span>(<span class="hljs-params">
@@ -945,11 +1174,49 @@ acc_full.release()
     acc_vec2 = tTR_rAcc2.load()
     acc_vec = acc_vec1 * acc_vec2
 </code></pre>
+<p><strong>右侧 Dual GEMM 数据流示意图解析</strong>：</p>
+<p>输入矩阵 <code>A</code>（连同缩放因子 <code>sfa</code>）同时与两组权重 <code>B1</code>（及 <code>sfb1</code>）和 <code>B2</code>（及 <code>sfb2</code>）执行块缩放矩阵乘法，得到两个紫色中间累加结果矩阵（$\text{Acc}_1$、$\text{Acc}_2$）；左侧分支经由 <code>swiglu</code>（实际对应代码中的 SiLU 门控激活）变换后，与右侧分支在圆圈 <code>*</code> 节点执行逐元素相乘，直接生成最终蓝色输出矩阵 <code>C</code>：</p>
+<p>\[C = \text{SiLU}(\text{Acc}_1) \odot \text{Acc}_2 = \left(\text{Acc}_1 \cdot \frac{1}{1 + e^{-\text{Acc}_1}}\right) \odot \text{Acc}_2\]</p>
 <hr>
-<h2 id="5-grouped-gemm设备端动态更新-tma-描述符slides-3033">5. Grouped GEMM：设备端动态更新 TMA 描述符（Slides 30–33）</h2>
-<p>在 MoE（Mixture of Experts）等 <strong>Grouped GEMM</strong> 场景下，不同分组的矩阵具有各自独立的维度 $(M_g, N_g, K_g)$ 与全局内存首地址。每个 CTA 在设备端动态确定自己当前要计算的分组后，必须在发起 <code>cute.copy</code> 之前<strong>在 GPU 设备端即时修改 TMA TensorMap 描述符</strong>。</p>
-<p>CuTeDSL 提供了 <code>utils.TensorMapManager</code> 工具类来统一管理 TensorMap 的初始化、修改与内存栅栏同步，完整流程分为四步：</p>
-<h3 id="step-1为每个-cta-获取专属的-gmem-tensormap-指针slide-30">Step 1：为每个 CTA 获取专属的 GMEM TensorMap 指针（Slide 30）</h3>
+<h3 id="slide-29-基于-tensorssa-的寄存器内-swiglu-激活与逐元素乘法">Slide 29 · 基于 <code>TensorSSA</code> 的寄存器内 SwiGLU 激活与逐元素乘法</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-29.jpg" alt="Slide 29：Dual GEMM 的 TensorSSA 融合计算" loading="lazy" /><figcaption>Slide 29：Dual GEMM 的 TensorSSA 融合计算</figcaption></figure>
+<p><strong>副标题</strong>：<code>Tensor</code> 与 <code>TensorSSA</code>（Tensor and TensorSSA，参见<a href="https://github.com/NVIDIA/cutlass/blob/main/examples/python/CuTeDSL/notebooks/tensorssa.ipynb">官方文档</a>）</p>
+<p><strong>左上要点</strong>：</p>
+<ul>
+<li><strong><code>TensorSSA</code></strong>：面向 CuTe <code>Tensor</code> 的线程本地数据模型，采用值语义且不可变（<code>TensorSSA</code> thread local data modeling for CuTe Tensor in value semantics and immutable）：
+<ul>
+<li>基于向量建模，支持嵌套 CuTe 形状（Vector based with nested CuTe shape support）。</li>
+<li>将张量元素按向量加载 / 将向量数据写回张量（Load tensor elements as vector / store vector data into tensor）。</li>
+<li>通过运算符重载实现向量化操作（Operator overloading for vectorized operations）。</li>
+</ul>
+</li>
+</ul>
+<p><strong>本页绿色高亮代码与中部双标注</strong>：</p>
+<p>代码整体承接 Slide 28，上方保留标注 <code>Constexpr to define swiglu fusion in epilogue</code>，绿色高亮框移至最底部 4 行向量化融合代码，对应中部新增标注：<strong>将数据加载到寄存器，对 <code>Acc1</code> 执行 SwiGLU（SiLU），随后对 <code>Acc1</code> 与 <code>Acc2</code> 执行逐元素乘法</strong>（Load data to register, do swiglu on Acc1 and then do elementwise multiply for Acc1 and Acc2）：</p>
+<pre><code class="hljs language-python">    <span class="hljs-comment"># Silu activation on acc1 and multiply with acc2</span>
+    acc_vec1 = epilogue_op(tTR_rAcc1.load())
+    acc_vec2 = tTR_rAcc2.load()
+    acc_vec = acc_vec1 * acc_vec2
+</code></pre>
+<ul>
+<li><strong>右侧配图</strong>：与 Slide 28 相同的 Dual GEMM 共享 <code>A</code>/<code>sfa</code>、双分支 <code>B1</code>/<code>B2</code> 融合输出 <code>C</code> 的结构图。</li>
+</ul>
+<hr>
+<h2 id="五grouped-gemm设备端动态更新-tma-描述符slides-3033">五、Grouped GEMM：设备端动态更新 TMA 描述符（Slides 30–33）</h2>
+<h3 id="slide-30-动态-tma-更新步骤-1获取各-cta-专属-gmem-tensormap-指针">Slide 30 · 动态 TMA 更新（步骤 1）：获取各 CTA 专属 GMEM TensorMap 指针</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-30.jpg" alt="Slide 30：Grouped GEMM 动态更新 TMA——Step 1" loading="lazy" /><figcaption>Slide 30：Grouped GEMM 动态更新 TMA——Step 1</figcaption></figure>
+<p><strong>副标题</strong>：运行时动态更新 TMA（Update TMA on the fly）</p>
+<p><strong>左上要点</strong>：</p>
+<ul>
+<li>每个 CTA 需在设备端动态判断当前要计算哪一个分组（Group），因此在调用 <code>cute.copy</code> 之前必须从设备端即时更新 TMA 描述符（CTA will figure which group to compute on device and thus need to update TMA desc from device before doing <code>cute.copy</code>）。</li>
+<li><strong><code>TensorMapManager</code></strong>：提供一组用于管理 TensorMap 操作的工具函数，涵盖初始化与更新流程（provides a set of utils to manage TensorMap operations, including initialization and updates）。</li>
+<li><strong>步骤 1（Step1）</strong>：
+<ul>
+<li>每个 CTA 获取专属于自身的 <code>A</code>/<code>B</code>/<code>SFA</code>/<code>SFB</code> 张量的全局内存 TensorMap 指针（Each CTA gets its own Gmem tensormap pointers for A/B/SFA/SFB tensors）。</li>
+</ul>
+</li>
+</ul>
+<p><strong>左下代码</strong>：</p>
 <pre><code class="hljs language-python">tensormap_manager = utils.TensorMapManager(
     utils.TensorMapUpdateMode.SMEM,
     <span class="hljs-number">128</span>,
@@ -967,8 +1234,23 @@ tensormap_sfb_gmem_ptr = tensormap_manager.get_tensormap_ptr(
     tensormaps[(bidz, <span class="hljs-number">3</span>, <span class="hljs-literal">None</span>)].iterator
 )
 </code></pre>
-<h3 id="step-2在共享内存中初始化模板-tensormap-描述符slide-31">Step 2：在共享内存中初始化模板 TensorMap 描述符（Slide 31）</h3>
-<p>由 <code>warp_idx == 0</code> 将主机端预置（带有占位 <code>globalAddress</code>、<code>globalDim</code>、<code>globalStrides</code>）的模板 TensorMap 从常量内存拷贝到共享内存缓冲区：</p>
+<p><strong>右侧 Grouped GEMM 示意图解析</strong>：</p>
+<p>示意图叠加展示了两个不同尺寸分组的矩阵乘法：分组 1 维度为 $(M_1, N_1, K_1)$（浅色前景矩阵块），分组 2 维度为 $(M_2, N_2, K_2)$（深色背景矩阵块）。因为各分组的矩阵形状与内存首址互不相同，无法在主机端仅凭静态单一描述符完成全部拷贝，必须按 CTA 动态刷新 TensorMap。</p>
+<hr>
+<h3 id="slide-31-动态-tma-更新步骤-2从常量内存向共享内存初始化模板描述符">Slide 31 · 动态 TMA 更新（步骤 2）：从常量内存向共享内存初始化模板描述符</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-31.jpg" alt="Slide 31：Grouped GEMM 动态更新 TMA——Step 2" loading="lazy" /><figcaption>Slide 31：Grouped GEMM 动态更新 TMA——Step 2</figcaption></figure>
+<p><strong>副标题</strong>：运行时动态更新 TMA（Update TMA on the fly）</p>
+<p><strong>左上要点</strong>：</p>
+<ul>
+<li>承接背景说明：CTA 在设备端确定目标分组，需借助 <code>TensorMapManager</code> 在调用 <code>cute.copy</code> 前完成 TMA 描述符更新。</li>
+<li><strong>步骤 2（Step2）</strong>：
+<ul>
+<li>在共享内存中构造 TMA 描述符（Construct tma desc in shared memory）。</li>
+<li>将带有占位 <code>globalAddress</code>、<code>globalDim</code>、<code>globalStrides</code> 的模板 TensorMap 从常量内存拷贝至共享内存（Copying tensormap (with fake <code>globalAddress</code>, <code>globalDim</code>, <code>globalStrides</code>) from const memory to Smem）。</li>
+</ul>
+</li>
+</ul>
+<p><strong>左下代码</strong>：</p>
 <pre><code class="hljs language-python"><span class="hljs-keyword">if</span> warp_idx == <span class="hljs-number">0</span>:
     tensormap_manager.init_tensormap_from_atom(
         tma_atom_a, tensormap_a_smem_ptr, <span class="hljs-number">0</span>
@@ -983,8 +1265,24 @@ tensormap_sfb_gmem_ptr = tensormap_manager.get_tensormap_ptr(
         tma_atom_sfb, tensormap_sfb_smem_ptr, <span class="hljs-number">0</span>
     )
 </code></pre>
-<h3 id="step-3写入真实张量元数据并回写至全局-tensormap-空间slide-32">Step 3：写入真实张量元数据并回写至全局 TensorMap 空间（Slide 32）</h3>
-<p>用当前分组实际的全局内存地址与矩阵尺寸更新 TensorMap 中的 <code>globalAddress</code>、<code>globalDim</code> 和 <code>globalStrides</code>，并将更新后的 128 字节描述符写回该 CTA 专属的全局 TensorMap 槽位：</p>
+<ul>
+<li><strong>右侧配图</strong>：与 Slide 30 相同的多尺寸分组矩阵乘法（$(M_1, N_1, K_1)$ 与 $(M_2, N_2, K_2)$）示意图。</li>
+</ul>
+<hr>
+<h3 id="slide-32-动态-tma-更新步骤-3写入真实张量元数据并回写至-gmem">Slide 32 · 动态 TMA 更新（步骤 3）：写入真实张量元数据并回写至 GMEM</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-32.jpg" alt="Slide 32：Grouped GEMM 动态更新 TMA——Step 3" loading="lazy" /><figcaption>Slide 32：Grouped GEMM 动态更新 TMA——Step 3</figcaption></figure>
+<p><strong>副标题</strong>：运行时动态更新 TMA（Update TMA on the fly）</p>
+<p><strong>左上要点</strong>：</p>
+<ul>
+<li>承接背景说明：CTA 在设备端确定目标分组，使用 <code>TensorMapManager</code> 更新描述符。</li>
+<li><strong>步骤 3（Step3）</strong>：
+<ul>
+<li>用真实的全局内存首地址与当前分组问题尺寸，更新各 TensorMap 的 <code>globalAddress</code>、<code>globalDim</code> 和 <code>globalStrides</code>（Update tensormaps' <code>globalAddress</code>, <code>globalDim</code>, <code>globalStrides</code> with real global memory addresses and problem sizes.）。</li>
+<li>将更新完成的 TMA 描述符存储回全局 TensorMap 空间（Store tma desc to global tensormap space）。</li>
+</ul>
+</li>
+</ul>
+<p><strong>左下代码</strong>：</p>
 <pre><code class="hljs language-python">tensormap_manager.update_tensormap(
     (
         real_tensor_a,
@@ -1008,8 +1306,23 @@ tensormap_sfb_gmem_ptr = tensormap_manager.get_tensormap_ptr(
     ),
 )
 </code></pre>
-<h3 id="step-4插入-tensormap-更新栅栏以确保-gmem-可见性slide-33">Step 4：插入 TensorMap 更新栅栏以确保 GMEM 可见性（Slide 33）</h3>
-<p>在发起实际 TMA 拷贝前，必须执行 <code>fence_tensormap_update</code>，确保通用存储通路对全局 TensorMap 的修改对 TMA 硬件代理（Proxy）全局可见：</p>
+<ul>
+<li><strong>右侧配图</strong>：与 Slide 30 相同的多尺寸分组矩阵乘法示意图。</li>
+</ul>
+<hr>
+<h3 id="slide-33-动态-tma-更新步骤-4插入内存栅栏确保-tma-描述符全局可见">Slide 33 · 动态 TMA 更新（步骤 4）：插入内存栅栏确保 TMA 描述符全局可见</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-33.jpg" alt="Slide 33：Grouped GEMM 动态更新 TMA——Step 4" loading="lazy" /><figcaption>Slide 33：Grouped GEMM 动态更新 TMA——Step 4</figcaption></figure>
+<p><strong>副标题</strong>：运行时动态更新 TMA（Update TMA on the fly）</p>
+<p><strong>左上要点</strong>：</p>
+<ul>
+<li>承接背景说明：CTA 在设备端确定目标分组，使用 <code>TensorMapManager</code> 完成 TMA 描述符更新闭环。</li>
+<li><strong>步骤 4（Step4）</strong>：
+<ul>
+<li>确保更新后的 TMA 描述符已完整落盘至全局内存并对 TMA 硬件代理可见（Ensure TMA desc are stored in Gmem）。</li>
+</ul>
+</li>
+</ul>
+<p><strong>左下代码</strong>：</p>
 <pre><code class="hljs language-python"><span class="hljs-comment"># Let warp 0 initialize tensormap</span>
 <span class="hljs-keyword">if</span> warp_idx == <span class="hljs-number">0</span>:
     tensormap_manager.fence_tensormap_update(tensormap_a_gmem_ptr)
@@ -1017,33 +1330,37 @@ tensormap_sfb_gmem_ptr = tensormap_manager.get_tensormap_ptr(
     tensormap_manager.fence_tensormap_update(tensormap_sfa_gmem_ptr)
     tensormap_manager.fence_tensormap_update(tensormap_sfb_gmem_ptr)
 </code></pre>
+<p>完成此步栅栏同步后，即可安全使用更新后的全局 TensorMap 发起后续的 <code>cute.copy</code> TMA 异步加载。</p>
+<ul>
+<li><strong>右侧配图</strong>：与 Slide 30 相同的多尺寸分组矩阵乘法示意图。</li>
+</ul>
 <hr>
-<h2 id="6-内核预编译缓存与零重复编译调度slide-34">6. 内核预编译、缓存与零重复编译调度（Slide 34）</h2>
-<p>在实际生产与竞赛评测（需要多次调用内核测量纯 GPU 执行时间）中，必须避免每次调用重复触发 JIT 追踪与编译（详见 <a href="https://github.com/NVIDIA/cutlass/blob/main/media/docs/pythonDSL/cute_dsl_general/dsl_jit_caching.rst"><code>dsl_jit_caching.rst</code></a>）。标准工程范式是利用 <code>cute.compile</code> 与全局缓存字典 <code>_compiled_kernel_cache</code>：</p>
+<h2 id="六编译缓存调试分析内联-ptx-与参考资源slides-3439">六、编译缓存、调试分析、内联 PTX 与参考资源（Slides 34–39）</h2>
+<h3 id="slide-34-编译与运行基于-nullptr-预编译与分组维度缓存-cubin">Slide 34 · 编译与运行：基于 <code>nullptr</code> 预编译与分组维度缓存 CUBIN</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-34.jpg" alt="Slide 34：内核编译与 CUBIN 缓存策略" loading="lazy" /><figcaption>Slide 34：内核编译与 CUBIN 缓存策略</figcaption></figure>
+<p><strong>副标题</strong>：<a href="https://github.com/NVIDIA/cutlass/blob/main/media/docs/pythonDSL/cute_dsl_general/dsl_jit_caching.rst">缓存（Cache）</a></p>
+<p>本页以左右双栏代码配合四个红色标注与彩色箭头，完整演示如何避免重复 JIT 编译开销：</p>
 <ol>
-<li><strong>按分组数/静态规格构造缓存键（Cache Key）</strong>；</li>
-<li><strong>首次编译时使用 <code>nullptr</code>（地址 <code>0</code>）占位指针调用 <code>cute.compile(...)</code></strong>，生成可复用的 CUBIN 可调用对象并存入缓存；</li>
-<li><strong>每次推理/测时仅提取真实 PyTorch 张量的 <code>.data_ptr()</code> 封装为 CuTe 指针，直接调用缓存好的 <code>compiled_func(...)</code></strong>。</li>
+<li><strong>按分组数量缓存核函数</strong>（绿色双向弯箭头，红字标注：<code>Cache the kernel based on group sizes</code>）：以 <code>cache_key = f&quot;{len(problem_sizes)}&quot;</code> 作为字典键，在 <code>_compiled_kernel_cache</code> 中查询与回填编译产物。</li>
+<li><strong>运行时先检查缓存是否已包含对应 CUBIN</strong>（黄色直箭头，红字标注：<code>Check if the cache contain the cubin</code>）：<code>custom_kernel</code> 入口首先调用 <code>compile_kernel(problem_sizes)</code>。</li>
+<li><strong>编译阶段使用 <code>nullptr</code> 占位指针</strong>（左侧黄色高亮 <code>0</code>，红字标注：<code>Use nullptr to compile</code>）：构造地址为 <code>0</code> 的虚拟 <code>make_ptr</code> 传入 <code>cute.compile(...)</code>，仅需类型、地址空间和对齐假设即可完成编译。</li>
+<li><strong>实际运行核函数时传入真实数据指针</strong>（右侧黄色高亮 <code>tensor_of_abc_ptrs.data_ptr()</code>，红字标注：<code>Pass the real data when run the kernel</code>）：将真实输入张量的 <code>.data_ptr()</code> 封装为 CuTe 指针后直接调用缓存的 <code>compiled_func(...)</code>。</li>
 </ol>
-<pre><code class="hljs language-python"><span class="hljs-comment"># ==============================================================================</span>
-<span class="hljs-comment"># 左侧：使用 nullptr 占位编译并按 group 数量缓存 CUBIN</span>
-<span class="hljs-comment"># ==============================================================================</span>
-<span class="hljs-comment"># Global cache for compiled kernels (keyed by group size)</span>
+<p><strong>左栏：预编译与缓存函数 <code>compile_kernel</code></strong>：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Global cache for compiled kernels (keyed by group size)</span>
 _compiled_kernel_cache = {}
-
 <span class="hljs-comment"># This function is used to compile the kernel once and cache it and then allow users to</span>
 <span class="hljs-comment"># run the kernel multiple times to get more accurate timing results.</span>
 <span class="hljs-keyword">def</span> <span class="hljs-title function_">compile_kernel</span>(<span class="hljs-params">problem_sizes</span>):
     <span class="hljs-keyword">global</span> _compiled_kernel_cache
 
-    <span class="hljs-comment"># Convert problem_sizes list to a hashable tuple/string for use as dictionary key</span>
+    <span class="hljs-comment"># Convert problem_sizes list to a hashable tuple for use as dictionary key</span>
     cache_key = <span class="hljs-string">f&quot;<span class="hljs-subst">{<span class="hljs-built_in">len</span>(problem_sizes)}</span>&quot;</span>
 
     <span class="hljs-comment"># Check if we already have a compiled kernel for these problem sizes</span>
     <span class="hljs-keyword">if</span> cache_key <span class="hljs-keyword">in</span> _compiled_kernel_cache:
         <span class="hljs-keyword">return</span> _compiled_kernel_cache[cache_key]
 
-    <span class="hljs-comment"># Use nullptr (0) to compile</span>
     cute_ptr_of_tensor_of_problem_sizes = make_ptr(
         cutlass.Int32, <span class="hljs-number">0</span>, cute.AddressSpace.gmem, assumed_align=<span class="hljs-number">16</span>,
     )
@@ -1056,17 +1373,14 @@ _compiled_kernel_cache = {}
         cute_ptr_of_tensor_of_tensormap,
         total_num_clusters,
         problem_sizes,
-        num_groups,
+        num_groups
     )
     <span class="hljs-comment"># Store compiled kernel in cache with problem_sizes as key</span>
     _compiled_kernel_cache[cache_key] = compiled_func
     <span class="hljs-keyword">return</span> compiled_func
-
-
-<span class="hljs-comment"># ==============================================================================</span>
-<span class="hljs-comment"># 右侧：运行时命中缓存并传入真实数据指针执行内核</span>
-<span class="hljs-comment"># ==============================================================================</span>
-<span class="hljs-keyword">def</span> <span class="hljs-title function_">custom_kernel</span>(<span class="hljs-params">data: input_t</span>) -&gt; output_t:
+</code></pre>
+<p><strong>右栏：运行时入口 <code>custom_kernel</code></strong>：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">custom_kernel</span>(<span class="hljs-params">data: input_t</span>) -&gt; output_t:
     abc_tensors, _, sfasfb_reordered_tensors, problem_sizes = data
 
     compiled_func = compile_kernel(problem_sizes)
@@ -1086,7 +1400,7 @@ _compiled_kernel_cache = {}
     <span class="hljs-comment"># ... codes to prepare arguments of the kernel</span>
 
     <span class="hljs-comment"># Create CuTe pointers to the metadata tensors that will be passed to the kernel</span>
-    <span class="hljs-comment"># Pass the real data when running the kernel</span>
+    <span class="hljs-comment"># These allow the GPU kernel to read problem sizes and tensor pointers</span>
     cute_ptr_of_tensor_of_abc_ptrs = make_ptr(
         cutlass.Int64,
         tensor_of_abc_ptrs.data_ptr(),
@@ -1108,15 +1422,20 @@ _compiled_kernel_cache = {}
     )
 </code></pre>
 <hr>
-<h2 id="7-调试性能分析与内联-ptx-逃生舱slides-3537">7. 调试、性能分析与内联 PTX 逃生舱（Slides 35–37）</h2>
-<h3 id="71-三种打印工具对比print-cuteprintf-cuteprinttensorslide-35">7.1 三种打印工具对比：<code>print</code> / <code>cute.printf</code> / <code>cute.print_tensor</code>（Slide 35）</h3>
-<p>CuTeDSL 提供了编译期与运行期分层调试手段（参考 <a href="https://github.com/NVIDIA/cutlass/blob/main/examples/python/CuTeDSL/notebooks/print.ipynb"><code>print.ipynb</code></a>）：</p>
+<h3 id="slide-35-python-调试打印printcuteprintf-与-cuteprinttensor">Slide 35 · Python 调试打印：<code>print</code>、<code>cute.printf</code> 与 <code>cute.print_tensor</code></h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-35.jpg" alt="Slide 35：调试打印工具对比" loading="lazy" /><figcaption>Slide 35：调试打印工具对比</figcaption></figure>
+<p><strong>副标题</strong>：<a href="https://github.com/NVIDIA/cutlass/blob/main/examples/python/CuTeDSL/notebooks/print.ipynb"><code>cute.print</code> / <code>cute.print_tensor</code></a></p>
+<p><strong>左上要点</strong>：</p>
 <ul>
-<li><strong>Python 原生 <code>print</code></strong>：仅在<strong>编译追踪期（Compile-time）</strong>执行，只能显示静态已知的张量类型、对齐属性与静态维度（动态维度显示为 <code>?</code> 或 <code>?{div=32}</code>）；</li>
-<li><strong><code>cute.printf</code></strong>：生成设备端 <code>printf</code> 调用，在<strong>运行时（Runtime）</strong>同时打印静态与动态数值（含真实物理地址与运行时维度）；</li>
-<li><strong><code>cute.print_tensor</code></strong>：在设备端完整转储张量元素内容（支持 <code>verbose=True</code> 逐索引输出），目前支持 <code>Float16</code>、<code>Float32</code>、<code>Float64</code> 数据类型。</li>
+<li><strong><code>print</code></strong>：只能在编译期显示静态已知值（Can only show static values at compile time）。</li>
+<li><strong><code>cute.printf</code></strong>：可在运行时同时显示静态值与动态值（Can display both static and dynamic values at runtime）。</li>
+<li><strong><code>cute.print_tensor</code></strong>：完整转储张量的实际元素内容（Dump contents of the tensor）：
+<ul>
+<li>仅支持 <code>Float16</code> / <code>Float32</code> / <code>Float64</code> 数据类型（Only support Float16/Float32/Float64 data type）。</li>
 </ul>
-<p>调试代码片段：</p>
+</li>
+</ul>
+<p><strong>左下示例代码</strong>：</p>
 <pre><code class="hljs language-python"><span class="hljs-comment"># (bM, bN, RestM, RestN, RestL)</span>
 gC_mnl = cute.local_tile(
     mC_mnl, cute.slice_(<span class="hljs-variable language_">self</span>.mma_tiler, (<span class="hljs-literal">None</span>, <span class="hljs-literal">None</span>, <span class="hljs-number">0</span>)), (<span class="hljs-literal">None</span>, <span class="hljs-literal">None</span>, <span class="hljs-literal">None</span>)
@@ -1130,7 +1449,12 @@ gC_mnl = cute.local_tile(
     cute.print_tensor(gC_mnl[<span class="hljs-literal">None</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>])
     cute.print_tensor(gC_mnl[<span class="hljs-literal">None</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>, <span class="hljs-number">0</span>], verbose=<span class="hljs-literal">True</span>)
 </code></pre>
-<p>对应的实际终端输出（前两行为编译期 <code>print</code>，后续为运行期 <code>cute.printf</code> 与 <code>cute.print_tensor</code>）：</p>
+<p><strong>右侧终端输出解析</strong>：</p>
+<ul>
+<li>前两行（原图绿色高亮）为编译期 <code>print</code> 输出：动态维度与步长均以 <code>?</code> 或带整除属性 <code>?{div=32}</code> / <code>?{div=128}</code> 表示，尚无具体指针地址。</li>
+<li>第 3–4 行（原图黄色高亮）为运行期 <code>cute.printf</code> 输出：显示真实设备物理地址 <code>0x0000738313008000</code> 及具体运行维度 <code>(128,128,1):(128,1,16384)</code>。</li>
+<li>后续三段分别为 <code>cute.print_tensor(mC_mnl)</code> 的三维矩阵摘要、单列切片 <code>gC_mnl[None, 0, 0, 0, 0]</code> 的紧凑输出，以及 <code>verbose=True</code> 模式下带索引 <code>(0)=...</code> 到 <code>(20)=...</code> 的逐元素输出：</li>
+</ul>
 <pre><code class="hljs language-text">mC_mnl: tensor&lt;ptr&lt;f16, gmem, align&lt;16&gt;&gt; o (?{div=32},?,?):(?,1,?)&gt;
 gC_mnl: tensor&lt;ptr&lt;f16, gmem, align&lt;16&gt;&gt; o (128,128,?,?,?):(?,1,?{div=128},128,?)&gt;
 mC_mnl: raw_ptr(0x0000738313008000: f16, gmem, align&lt;16&gt;) o (128,128,1):(128,1,16384)
@@ -1174,14 +1498,23 @@ tensor(raw_ptr(0x0000738313008000: f16, gmem, align&lt;16&gt;) o (128):(128), da
    (19)=-0.118774
    (20)= 2.476562
 </code></pre>
-<h3 id="72-编译器中间产物导出与-nsight-compute-源码-sass-关联slide-36">7.2 编译器中间产物导出与 Nsight Compute 源码-SASS 关联（Slide 36）</h3>
-<p>调试与深度调优阶段（详见 <a href="https://github.com/NVIDIA/cutlass/blob/main/media/docs/pythonDSL/cute_dsl_general/debugging.rst"><code>debugging.rst</code></a>），可通过环境变量落盘编译管线各阶段产物：</p>
-<pre><code class="hljs language-bash"><span class="hljs-built_in">export</span> CUTE_DSL_KEEP_IR=1     <span class="hljs-comment"># 保留生成的 CuTe MLIR IR</span>
-<span class="hljs-built_in">export</span> CUTE_DSL_KEEP_PTX=1    <span class="hljs-comment"># 将生成的 PTX 保留在 *.ptx 文件中</span>
-<span class="hljs-built_in">export</span> CUTE_DSL_KEEP_CUBIN=1  <span class="hljs-comment"># 将生成的 CUBIN 保留在 *.cubin 文件中</span>
-</code></pre>
-<p>同时，在编译选项中启用 <code>cute.GenerateLineInfo(True)</code>，即可在 <strong>NVIDIA Nsight Compute</strong> 中实现 <strong>Python 源码行 ↔ Blackwell SASS 汇编指令</strong> 的逐行精确映射：</p>
-<pre><code class="hljs language-python"><span class="hljs-comment"># Compile gemm kernel with lineinfo enabled</span>
+<hr>
+<h3 id="slide-36-调试与性能剖析irptxcubin-导出与-nsight-compute-源码-sass-关联">Slide 36 · 调试与性能剖析：IR/PTX/CUBIN 导出与 Nsight Compute 源码-SASS 关联</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-36.jpg" alt="Slide 36：编译产物导出与 Nsight Compute 关联" loading="lazy" /><figcaption>Slide 36：编译产物导出与 Nsight Compute 关联</figcaption></figure>
+<p><strong>副标题</strong>：<a href="https://github.com/NVIDIA/cutlass/blob/main/media/docs/pythonDSL/cute_dsl_general/debugging.rst">调试（Debugging）</a></p>
+<p><strong>左侧要点</strong>：</p>
+<ul>
+<li><strong>常用调试环境变量</strong>（Some useful flag）：
+<ul>
+<li><code>export CUTE_DSL_KEEP_IR=1</code>：保留生成的 CuTe IR（Keep generated CuTe IR）。</li>
+<li><code>export CUTE_DSL_KEEP_PTX=1</code>：将生成的 PTX 保留至 <code>*.ptx</code> 文件（Keep ptx in a <code>*.ptx</code> file）。</li>
+<li><code>export CUTE_DSL_KEEP_CUBIN=1</code>：将生成的 CUBIN 保留至 <code>*.cubin</code> 文件（Keep cubin in a <code>*.cubin</code> file）。</li>
+</ul>
+</li>
+<li>启用 <code>lineinfo</code> 以在 <strong>Nsight Compute</strong> 中执行源码与 SASS 汇编指令关联分析（Enable lineinfo to do source/sass correlation in nsight-compute）。</li>
+</ul>
+<p><strong>右上代码（绿色高亮编译选项 <code>cute.compile[cute.GenerateLineInfo(True)]</code>）</strong>：</p>
+<pre><code class="hljs language-python"><span class="hljs-comment"># Compile gemm kernel</span>
 compiled_gemm = cute.<span class="hljs-built_in">compile</span>[cute.GenerateLineInfo(<span class="hljs-literal">True</span>)](
     gemm,
     a_ptr,
@@ -1193,11 +1526,22 @@ compiled_gemm = cute.<span class="hljs-built_in">compile</span>[cute.GenerateLin
     current_stream,
 )
 </code></pre>
-<blockquote>
-<p><strong>Nsight Compute 实测剖析（Slide 36，NVIDIA B200 1.80 GHz）</strong>：在 <code>Sm100BlockScaledDenseGemmKernel</code>（耗时 <code>22.72 us</code>，<code>40,819 cycles</code>）的 Source &amp; SASS 对比视图中，Python 中第 595–623 行的 <code>cute.copy(...)</code>（TMA / S2T）与 <code>ab_consumer.wait_and_advance()</code> 精确对应到底层 Blackwell SASS 指令：<code>SYNCS.ARRIVE.TRANS64</code>、<code>UTMALDG.3D</code> / <code>UTMALDG.4D</code>（TMA 加载）、<code>SYNCS.PHASECHK.TRANS64.TRYWAIT</code>（<code>mbarrier</code> 轮询等待）以及 <code>UTCCP.T.S.4x32dp128bit tmem[UR31+0x80], gdesc[UR74]</code>（S2T 拷贝至 TMEM）。</p>
-</blockquote>
-<h3 id="73-在-python-中嵌入内联-ptxinline-ptxslide-37">7.3 在 Python 中嵌入内联 PTX（Inline PTX，Slide 37）</h3>
-<p>当某个最新或特种硬件指令尚未在 <code>nvidia-cutlass-dsl</code> Wheel 中提供高层封装时，开发者可以直接调用 MLIR LLVM 方言的 <code>llvm.inline_asm</code> 嵌入原生 PTX 指令以解除阻塞。以下示例取自官方 <a href="https://github.com/NVIDIA/cutlass/blob/main/examples/python/CuTeDSL/ampere/hstu_attention.py#L674"><code>ampere/hstu_attention.py#L674</code></a>，利用硬件快速双曲正切近似指令 <code>tanh.approx.f32</code> 实现高性能 SiLU 激活（基于恒等式 $\text{SiLU}(x) = \frac{x}{2}(1 + \tanh(x/2)) = \frac{x}{2}\tanh(\frac{x}{2}) + \frac{x}{2}$）：</p>
+<p><strong>右下 Nsight Compute 截图解析</strong>：</p>
+<p>截图展示了在 <strong>NVIDIA B200（1.80 GHz）</strong> 上剖析 <code>Sm100BlockScaledDenseGemmKernel</code>（执行耗时 <code>22.72 us</code>，<code>40,819 cycles</code>）的 <strong>Source and SASS</strong> 并排关联视图：</p>
+<ul>
+<li>左窗格为 Python 源文件（约第 595–630 行），包含 TMA <code>cute.copy</code>、<code>ab_consumer.wait_and_advance()</code>、S2T <code>cute.copy</code> 以及 <code>kblock_idx</code> MMA 循环。</li>
+<li>右窗格为逐行高亮对应的 Blackwell SASS 指令流，可直接定位到 <code>UTMALDG.3D</code>/<code>UTMALDG.4D</code>（TMA 加载）、<code>SYNCS.PHASECHK.TRANS64.TRYWAIT</code>（<code>mbarrier</code> 等待检查）以及多条 <code>UTCCP.T.S.4x32dp128bit tmem[UR31+...], gdesc[...]</code>（S2T 拷贝到 TMEM）指令。</li>
+</ul>
+<hr>
+<h3 id="slide-37-扩展新硬件特性通过-llvminlineasm-在-python-中内联-ptx">Slide 37 · 扩展新硬件特性：通过 <code>llvm.inline_asm</code> 在 Python 中内联 PTX</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-37.jpg" alt="Slide 37：在 Python 中内联 PTX" loading="lazy" /><figcaption>Slide 37：在 Python 中内联 PTX</figcaption></figure>
+<p><strong>副标题</strong>：内联 PTX（Inline ptx）</p>
+<p><strong>左侧要点</strong>：</p>
+<ul>
+<li>当发布的 Wheel 尚缺乏某些新特性或指令封装支持时，开发者可以直接内联 PTX 来解除阻塞（For cases that lack feature supports in wheel, users can inline ptx to unblock themselves）。</li>
+</ul>
+<p><strong>右侧代码示例（源自 <a href="https://github.com/NVIDIA/cutlass/blob/main/examples/python/CuTeDSL/ampere/hstu_attention.py#L674"><code>hstu_attention</code></a>）</strong>：</p>
+<p>该示例利用快速双曲正切近似指令 <code>tanh.approx.f32</code> 与恒等式 $\text{SiLU}(x) = \frac{x}{2}\tanh\!\left(\frac{x}{2}\right) + \frac{x}{2}$ 实现高速 SiLU 激活：</p>
 <pre><code class="hljs language-python"><span class="hljs-comment"># //////////////////////////////////////////////////////////////////////////////</span>
 <span class="hljs-comment"># silu activation</span>
 <span class="hljs-comment"># //////////////////////////////////////////////////////////////////////////////</span>
@@ -1223,20 +1567,18 @@ compiled_gemm = cute.<span class="hljs-built_in">compile</span>[cute.GenerateLin
     acc_S.store(t4)
 </code></pre>
 <hr>
-<h2 id="8-官方学习资源汇总slide-38">8. 官方学习资源汇总（Slide 38）</h2>
+<h3 id="slide-38-其他官方学习资源">Slide 38 · 其他官方学习资源</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-38.jpg" alt="Slide 38：其他学习资源" loading="lazy" /><figcaption>Slide 38：其他学习资源</figcaption></figure>
+<p><strong>本页链接清单（Other Resources）</strong>：</p>
 <ul>
-<li><strong>CuTe at GPU Mode 讲座录像</strong>：<a href="https://www.youtube.com/watch?v=vzUhbDO_0qk">YouTube — Cris Cecka 讲解 CuTe</a></li>
-<li><strong>CuTeDSL 官方文档</strong>：<a href="https://github.com/NVIDIA/cutlass/tree/main/media/docs/pythonDSL"><code>NVIDIA/cutlass/media/docs/pythonDSL</code></a></li>
-<li><strong>CuTeDSL 官方示例代码库（含 Ampere/Hopper/Blackwell 教程与 Notebook）</strong>：<a href="https://github.com/NVIDIA/cutlass/tree/main/examples/python/CuTeDSL"><code>NVIDIA/cutlass/examples/python/CuTeDSL</code></a></li>
-<li><strong>讲稿引用的核心专题文档与 Notebook</strong>：
-<ul>
-<li><code>Tensor</code> 与 <code>TensorSSA</code>：<a href="https://github.com/NVIDIA/cutlass/blob/main/examples/python/CuTeDSL/notebooks/tensor.ipynb"><code>tensor.ipynb</code></a> · <a href="https://github.com/NVIDIA/cutlass/blob/main/examples/python/CuTeDSL/notebooks/tensorssa.ipynb"><code>tensorssa.ipynb</code></a></li>
-<li>控制流与流水线：<a href="https://github.com/NVIDIA/cutlass/blob/main/media/docs/pythonDSL/cute_dsl_general/dsl_control_flow.rst"><code>dsl_control_flow.rst</code></a> · <a href="https://github.com/NVIDIA/cutlass/blob/main/examples/python/CuTeDSL/notebooks/async_pipeline.ipynb"><code>async_pipeline.ipynb</code></a> · <a href="https://github.com/NVIDIA/cutlass/blob/main/examples/python/CuTeDSL/blackwell/tutorial_gemm/fp16_gemm_0.py"><code>fp16_gemm_0.py</code></a></li>
-<li>静态/动态参数与编译缓存：<a href="https://github.com/NVIDIA/cutlass/blob/main/media/docs/pythonDSL/cute_dsl_general/dsl_jit_arg_generation.rst"><code>dsl_jit_arg_generation.rst</code></a> · <a href="https://github.com/NVIDIA/cutlass/blob/main/media/docs/pythonDSL/cute_dsl_general/dsl_jit_caching.rst"><code>dsl_jit_caching.rst</code></a></li>
-<li>调试与打印：<a href="https://github.com/NVIDIA/cutlass/blob/main/examples/python/CuTeDSL/notebooks/print.ipynb"><code>print.ipynb</code></a> · <a href="https://github.com/NVIDIA/cutlass/blob/main/media/docs/pythonDSL/cute_dsl_general/debugging.rst"><code>debugging.rst</code></a></li>
+<li><strong><a href="https://www.youtube.com/watch?v=vzUhbDO_0qk">CuTe at GPU Mode</a></strong>：GPU Mode 社区 CuTe 专题讲座录像。</li>
+<li><strong><a href="https://github.com/NVIDIA/cutlass/tree/main/media/docs/pythonDSL">CuTeDSL documentations</a></strong>：CUTLASS 官方 Python DSL 文档目录。</li>
+<li><strong><a href="https://github.com/NVIDIA/cutlass/tree/main/examples/python/CuTeDSL">CuTeDSL examples</a></strong>：官方 CuTeDSL 示例代码库（含 Ampere/Hopper/Blackwell 教程与 Notebook）。</li>
 </ul>
-</li>
-</ul>
+<hr>
+<h3 id="slide-39-致谢">Slide 39 · 致谢</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-086/slide-39.jpg" alt="Slide 39：致谢" loading="lazy" /><figcaption>Slide 39：致谢</figcaption></figure>
+<p><strong>页面内容</strong>：THANK YOU !（感谢聆听！）</p>
 </article>
       
       <nav class="chapter-pager" aria-label="章节导航">
@@ -1244,7 +1586,7 @@ compiled_gemm = cute.<span class="hljs-built_in">compile</span>[cute.GenerateLin
         <a class="pager-card next" href="../lecture-103/"><span class="pager-dir">下一讲 (L103) →</span><span class="pager-title">L103 CuTe 布局代数与范畴论</span></a>
       </nav>
     </main>
-    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-为什么选择-cutlass-与-cutedslslides-24">1. 为什么选择 CUTLASS 与 CuTeDSL？（Slides 2–4）</a></li><li class="toc-h3"><a href="#11-追求硬件光速sol性能的抽象光谱slide-2">1.1 追求硬件光速（SOL）性能的抽象光谱（Slide 2）</a></li><li class="toc-h3"><a href="#12-cutlass-软件栈与-python-化定位slide-3">1.2 CUTLASS 软件栈与 Python 化定位（Slide 3）</a></li><li class="toc-h3"><a href="#13-快速上手安装与-hello-worldslide-4">1.3 快速上手：安装与 Hello World（Slide 4）</a></li><li class="toc-h2"><a href="#2-用-python-编写-nvfp4-block-scaled-gemvslides-510">2. 用 Python 编写 NVFP4 Block-Scaled GEMV（Slides 5–10）</a></li><li class="toc-h3"><a href="#21-cutejit-主机端入口slide-5">2.1 @cute.jit 主机端入口（Slide 5）</a></li><li class="toc-h3"><a href="#22-cutekernel-设备端内核与调用兼容性规则slide-6">2.2 @cute.kernel 设备端内核与调用兼容性规则（Slide 6）</a></li><li class="toc-h3"><a href="#23-cute-基础布局切分与索引slide-7">2.3 CuTe 基础布局切分与索引（Slide 7）</a></li><li class="toc-h3"><a href="#24-tensor-与-tensorssa-寄存器向量建模slide-8">2.4 Tensor 与 TensorSSA 寄存器向量建模（Slide 8）</a></li><li class="toc-h3"><a href="#25-python-ast-控制流重写静态求值-vs-动态-scf-irslide-9">2.5 Python AST 控制流重写：静态求值 vs 动态 SCF IR（Slide 9）</a></li><li class="toc-h3"><a href="#26-软件流水线software-pipeline自动展开slide-10">2.6 软件流水线（Software Pipeline）自动展开（Slide 10）</a></li><li class="toc-h2"><a href="#3-用-python-编写-blackwellsm100-tcgen05block-scaled-gemmslides-1127">3. 用 Python 编写 Blackwell（SM100 / tcgen05）Block-Scaled GEMM（Slides 11–27）</a></li><li class="toc-h3"><a href="#31-五阶段数据通路总览slide-11">3.1 五阶段数据通路总览（Slide 11）</a></li><li class="toc-h3"><a href="#32-高级特性一tma-loadslides-1214">3.2 高级特性一：TMA Load（Slides 12–14）</a></li><li class="toc-h3"><a href="#33-高级特性二s2t-copyshared-memory-tensor-memoryslides-1517">3.3 高级特性二：S2T Copy（Shared Memory → Tensor Memory，Slides 15–17）</a></li><li class="toc-h3"><a href="#34-高级特性三blackwell-tensor-coretcgen05-mmaslides-1820">3.4 高级特性三：Blackwell Tensor Core（tcgen05 MMA，Slides 18–20）</a></li><li class="toc-h3"><a href="#35-高级特性四t2r-copytensor-memory-registerslides-2124">3.5 高级特性四：T2R Copy（Tensor Memory → Register，Slides 21–24）</a></li><li class="toc-h3"><a href="#36-cute-编程模型标准-api-序列与命名规范slide-25">3.6 CuTe 编程模型标准 API 序列与命名规范（Slide 25）</a></li><li class="toc-h3"><a href="#37-cutestruct-与-smemallocatorslide-26">3.7 @cute.struct 与 SmemAllocator（Slide 26）</a></li><li class="toc-h3"><a href="#38-异步流水线与-warp-specializationslide-27">3.8 异步流水线与 Warp Specialization（Slide 27）</a></li><li class="toc-h2"><a href="#4-dual-gemm-与-epilogue-融合constexpr-与-tensorssaslides-2829">4. Dual GEMM 与 Epilogue 融合：Constexpr 与 TensorSSA（Slides 28–29）</a></li><li class="toc-h3"><a href="#41-静态参数-vs-动态参数slide-28">4.1 静态参数 vs 动态参数（Slide 28）</a></li><li class="toc-h3"><a href="#42-基于-tensorssa-的向量化-swiglu-epilogue-融合slide-29">4.2 基于 TensorSSA 的向量化 SwiGLU Epilogue 融合（Slide 29）</a></li><li class="toc-h2"><a href="#5-grouped-gemm设备端动态更新-tma-描述符slides-3033">5. Grouped GEMM：设备端动态更新 TMA 描述符（Slides 30–33）</a></li><li class="toc-h3"><a href="#step-1为每个-cta-获取专属的-gmem-tensormap-指针slide-30">Step 1：为每个 CTA 获取专属的 GMEM TensorMap 指针（Slide 30）</a></li><li class="toc-h3"><a href="#step-2在共享内存中初始化模板-tensormap-描述符slide-31">Step 2：在共享内存中初始化模板 TensorMap 描述符（Slide 31）</a></li><li class="toc-h3"><a href="#step-3写入真实张量元数据并回写至全局-tensormap-空间slide-32">Step 3：写入真实张量元数据并回写至全局 TensorMap 空间（Slide 32）</a></li><li class="toc-h3"><a href="#step-4插入-tensormap-更新栅栏以确保-gmem-可见性slide-33">Step 4：插入 TensorMap 更新栅栏以确保 GMEM 可见性（Slide 33）</a></li><li class="toc-h2"><a href="#6-内核预编译缓存与零重复编译调度slide-34">6. 内核预编译、缓存与零重复编译调度（Slide 34）</a></li><li class="toc-h2"><a href="#7-调试性能分析与内联-ptx-逃生舱slides-3537">7. 调试、性能分析与内联 PTX 逃生舱（Slides 35–37）</a></li><li class="toc-h3"><a href="#71-三种打印工具对比print-cuteprintf-cuteprinttensorslide-35">7.1 三种打印工具对比：print / cute.printf / cute.print_tensor（Slide 35）</a></li><li class="toc-h3"><a href="#72-编译器中间产物导出与-nsight-compute-源码-sass-关联slide-36">7.2 编译器中间产物导出与 Nsight Compute 源码-SASS 关联（Slide 36）</a></li><li class="toc-h3"><a href="#73-在-python-中嵌入内联-ptxinline-ptxslide-37">7.3 在 Python 中嵌入内联 PTX（Inline PTX，Slide 37）</a></li><li class="toc-h2"><a href="#8-官方学习资源汇总slide-38">8. 官方学习资源汇总（Slide 38）</a></li></ul></aside>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一引言与-cutlass-python-生态定位slides-0104">一、引言与 CUTLASS Python 生态定位（Slides 01–04）</a></li><li class="toc-h3"><a href="#slide-01-封面cute-dsl-简介">Slide 01 · 封面：CuTe DSL 简介</a></li><li class="toc-h3"><a href="#slide-02-为什么选择-cutlass以底层抽象实现硬件光速性能">Slide 02 · 为什么选择 CUTLASS：以底层抽象实现硬件光速性能</a></li><li class="toc-h3"><a href="#slide-03-python-中的-cutlass-软件栈与-cutedsl-定位">Slide 03 · Python 中的 CUTLASS 软件栈与 CuTeDSL 定位</a></li><li class="toc-h3"><a href="#slide-04-快速上手安装与最小-hello-world-内核">Slide 04 · 快速上手：安装与最小 Hello World 内核</a></li><li class="toc-h2"><a href="#二用-python-编写-gemvcutedsl-核心编程模型slides-0510">二、用 Python 编写 GEMV：CuTeDSL 核心编程模型（Slides 05–10）</a></li><li class="toc-h3"><a href="#slide-05-主机端入口-cutejit-与张量布局构造">Slide 05 · 主机端入口 @cute.jit 与张量布局构造</a></li><li class="toc-h3"><a href="#slide-06-设备端核函数-cutekernel-与调用兼容性规则">Slide 06 · 设备端核函数 @cute.kernel 与调用兼容性规则</a></li><li class="toc-h3"><a href="#slide-07-cute-基础布局切分与多维索引">Slide 07 · CuTe 基础布局切分与多维索引</a></li><li class="toc-h3"><a href="#slide-08-tensor-与-tensorssa-寄存器向量建模">Slide 08 · Tensor 与 TensorSSA 寄存器向量建模</a></li><li class="toc-h3"><a href="#slide-09-python-到-python-代码生成控制流-ast-重写与-scf-ir">Slide 09 · Python 到 Python 代码生成：控制流 AST 重写与 SCF IR</a></li><li class="toc-h3"><a href="#slide-10-软件流水线cutlassrange-自动展开与手动实现对照">Slide 10 · 软件流水线：cutlass.range 自动展开与手动实现对照</a></li><li class="toc-h2"><a href="#三用-python-编写-blackwellsm100block-scaled-gemmslides-1127">三、用 Python 编写 Blackwell（SM100）Block-Scaled GEMM（Slides 11–27）</a></li><li class="toc-h3"><a href="#slide-11-使用高级-gpu-特性blackwell-tensor-core-五阶段数据通路">Slide 11 · 使用高级 GPU 特性：Blackwell Tensor Core 五阶段数据通路</a></li><li class="toc-h3"><a href="#slide-12-tma-加载一主机端构造-tma-atom-与坐标张量">Slide 12 · TMA 加载（一）：主机端构造 TMA Atom 与坐标张量</a></li><li class="toc-h3"><a href="#slide-13-tma-加载二设备端对-gmem-与-smem-缓冲区执行分区">Slide 13 · TMA 加载（二）：设备端对 GMEM 与 SMEM 缓冲区执行分区</a></li><li class="toc-h3"><a href="#slide-14-tma-加载三在-ktile-主循环中发射异步-tma-拷贝">Slide 14 · TMA 加载（三）：在 k_tile 主循环中发射异步 TMA 拷贝</a></li><li class="toc-h3"><a href="#slide-15-s2t-拷贝一构造-tiled-s2t-copyatom">Slide 15 · S2T 拷贝（一）：构造 Tiled S2T CopyAtom</a></li><li class="toc-h3"><a href="#slide-16-s2t-拷贝二分区共享内存与张量内存">Slide 16 · S2T 拷贝（二）：分区共享内存与张量内存</a></li><li class="toc-h3"><a href="#slide-17-s2t-拷贝三按阶段将缩放因子拷贝至-tmem">Slide 17 · S2T 拷贝（三）：按阶段将缩放因子拷贝至 TMEM</a></li><li class="toc-h3"><a href="#slide-18-blackwell-tensor-core一构造-tiled-mma-指令配置">Slide 18 · Blackwell Tensor Core（一）：构造 Tiled MMA 指令配置</a></li><li class="toc-h3"><a href="#slide-19-blackwell-tensor-core二构造-ab-与-tmem-累加器操作数">Slide 19 · Blackwell Tensor Core（二）：构造 A/B 与 TMEM 累加器操作数</a></li><li class="toc-h3"><a href="#slide-20-blackwell-tensor-core三遍历-kblock-更新缩放因子并执行累加">Slide 20 · Blackwell Tensor Core（三）：遍历 kBlock 更新缩放因子并执行累加</a></li><li class="toc-h3"><a href="#slide-21-t2r-拷贝一构造-epilogue-阶段的-tiled-t2r-拷贝">Slide 21 · T2R 拷贝（一）：构造 Epilogue 阶段的 Tiled T2R 拷贝</a></li><li class="toc-h3"><a href="#slide-22-t2r-拷贝二按线程视角切片simt-指令">Slide 22 · T2R 拷贝（二）：按线程视角切片（SIMT 指令）</a></li><li class="toc-h3"><a href="#slide-23-t2r-拷贝三分区-tmem-与全局张量并分配寄存器缓冲">Slide 23 · T2R 拷贝（三）：分区 TMEM 与全局张量并分配寄存器缓冲</a></li><li class="toc-h3"><a href="#slide-24-t2r-拷贝四调用-t2r-拷贝将累加器加载到寄存器">Slide 24 · T2R 拷贝（四）：调用 T2R 拷贝将累加器加载到寄存器</a></li><li class="toc-h3"><a href="#slide-25-cute-编程模型总结标准-api-序列与-txay-命名规范">Slide 25 · CuTe 编程模型总结：标准 API 序列与 tXaY 命名规范</a></li><li class="toc-h3"><a href="#slide-26-cutestruct-内存映射结构体与-smemallocator-共享内存分配">Slide 26 · @cute.struct 内存映射结构体与 SmemAllocator 共享内存分配</a></li><li class="toc-h3"><a href="#slide-27-异步流水线与-warp-specializationpipelinetmaumma-pipelineummaasync">Slide 27 · 异步流水线与 Warp Specialization（PipelineTmaUmma / PipelineUmmaAsync）</a></li><li class="toc-h2"><a href="#四dual-gemm-与-epilogue-融合slides-2829">四、Dual GEMM 与 Epilogue 融合（Slides 28–29）</a></li><li class="toc-h3"><a href="#slide-28-静态参数-vs-动态参数使用-cutlassconstexpr-定义-swiglu-融合">Slide 28 · 静态参数 vs 动态参数：使用 cutlass.Constexpr 定义 SwiGLU 融合</a></li><li class="toc-h3"><a href="#slide-29-基于-tensorssa-的寄存器内-swiglu-激活与逐元素乘法">Slide 29 · 基于 TensorSSA 的寄存器内 SwiGLU 激活与逐元素乘法</a></li><li class="toc-h2"><a href="#五grouped-gemm设备端动态更新-tma-描述符slides-3033">五、Grouped GEMM：设备端动态更新 TMA 描述符（Slides 30–33）</a></li><li class="toc-h3"><a href="#slide-30-动态-tma-更新步骤-1获取各-cta-专属-gmem-tensormap-指针">Slide 30 · 动态 TMA 更新（步骤 1）：获取各 CTA 专属 GMEM TensorMap 指针</a></li><li class="toc-h3"><a href="#slide-31-动态-tma-更新步骤-2从常量内存向共享内存初始化模板描述符">Slide 31 · 动态 TMA 更新（步骤 2）：从常量内存向共享内存初始化模板描述符</a></li><li class="toc-h3"><a href="#slide-32-动态-tma-更新步骤-3写入真实张量元数据并回写至-gmem">Slide 32 · 动态 TMA 更新（步骤 3）：写入真实张量元数据并回写至 GMEM</a></li><li class="toc-h3"><a href="#slide-33-动态-tma-更新步骤-4插入内存栅栏确保-tma-描述符全局可见">Slide 33 · 动态 TMA 更新（步骤 4）：插入内存栅栏确保 TMA 描述符全局可见</a></li><li class="toc-h2"><a href="#六编译缓存调试分析内联-ptx-与参考资源slides-3439">六、编译缓存、调试分析、内联 PTX 与参考资源（Slides 34–39）</a></li><li class="toc-h3"><a href="#slide-34-编译与运行基于-nullptr-预编译与分组维度缓存-cubin">Slide 34 · 编译与运行：基于 nullptr 预编译与分组维度缓存 CUBIN</a></li><li class="toc-h3"><a href="#slide-35-python-调试打印printcuteprintf-与-cuteprinttensor">Slide 35 · Python 调试打印：print、cute.printf 与 cute.print_tensor</a></li><li class="toc-h3"><a href="#slide-36-调试与性能剖析irptxcubin-导出与-nsight-compute-源码-sass-关联">Slide 36 · 调试与性能剖析：IR/PTX/CUBIN 导出与 Nsight Compute 源码-SASS 关联</a></li><li class="toc-h3"><a href="#slide-37-扩展新硬件特性通过-llvminlineasm-在-python-中内联-ptx">Slide 37 · 扩展新硬件特性：通过 llvm.inline_asm 在 Python 中内联 PTX</a></li><li class="toc-h3"><a href="#slide-38-其他官方学习资源">Slide 38 · 其他官方学习资源</a></li><li class="toc-h3"><a href="#slide-39-致谢">Slide 39 · 致谢</a></li></ul></aside>
   </div>
   <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
   <script src="../assets/app.js"></script>

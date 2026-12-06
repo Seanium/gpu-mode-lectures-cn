@@ -91,99 +91,67 @@
           <a href="../guide/lecture-017/">切换至交互精学版 →</a>
         </div>
       </header>
-      <article class="prose"><p>本讲由 <strong>Dan Johnson</strong>（Stanford PhysBAM / NVIDIA 与 GPU 系统研究者）主讲，系统剖析 <strong>NVIDIA 集合通信库（NCCL, NVIDIA Collective Communications Library）</strong> 的设计目标、核心通信原语、PyTorch 分布式数据并行（DDP）的底层集成路径、C/C++ 通信器编程接口，以及 NCCL 设备端 CUDA 内核中 <strong>Ring AllReduce</strong>、<strong>Tree AllReduce</strong> 与 <strong>Simple / LL / LL128</strong> 三种同步原语协议的底层实现。本页完整整理上游仓库 <code>lecture_017</code> 中的全部 32 页讲义幻灯片（<code>slides.pdf</code>）与全部可执行源码（<code>README.md</code>、<code>ddp_simple.py</code>、<code>ddp_example.py</code>）。</p>
+      <article class="prose"><p>本讲由 <a href="https://physbam.stanford.edu/~dansj/">Dan Johnson</a> 主讲，围绕 <strong>NVIDIA 集合通信库（NCCL）</strong> 展开，依次拆解多 GPU 通信原语、PyTorch 分布式数据并行（DDP）的底层调用链路、NCCL C API 与通信器初始化模式、设备端 <strong>Ring AllReduce</strong> 内核逐拍推演，以及 <strong>Tree AllReduce</strong> 与 <strong>Simple / LL / LL128</strong> 三种底层同步协议。上游配套源码文件为 <code>ddp_simple.py</code> 与 <code>ddp_example.py</code>（注：上游 <code>README.md</code> 误将日期写作 <code>5/4/2012</code>，实际为 2024 年 5 月 4 日讲座）。</p>
 <hr>
-<h2 id="一课程简介与上游资料说明readmemd">一、课程简介与上游资料说明（<code>README.md</code>）</h2>
-<p>上游目录 <code>lecture_017/README.md</code> 对本讲主旨概述如下：</p>
+<h2 id="一课程主题与-nccl-通信原语概览">一、课程主题与 NCCL 通信原语概览</h2>
+<h3 id="slide-01-gpu-集合通信与-nccl">Slide 01 · GPU 集合通信与 NCCL</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-01.jpg" alt="Slide 01：GPU 集合通信与 NCCL" loading="lazy" /><figcaption>Slide 01：GPU 集合通信与 NCCL</figcaption></figure>
 <ul>
-<li><strong>主讲人</strong>：<a href="https://physbam.stanford.edu/~dansj/">Dan Johnson</a></li>
-<li><strong>讲义摘要</strong>：NVIDIA 集合通信库（NCCL）为多 GPU 之间提供高速数据通信能力，是大规模分布式训练的核心基础设施。本讲围绕三个问题展开：（1）NCCL 是什么；（2）为什么分布式训练必须依赖 NCCL；（3）NCCL 在 CUDA 内核与通信协议层面的底层工作机制。</li>
-<li><strong>配套源码文件</strong>：<code>ddp_simple.py</code>、<code>ddp_example.py</code>（注：上游 <code>README.md</code> 中日期误记为 <code>5/4/2012</code>，实际为 GPU MODE 2024 年 5 月 4 日讲座）。</li>
+<li><strong>讲题</strong>：GPU 集合通信（NCCL，GPU Collective Communication）</li>
+<li><strong>主讲人</strong>：Dan Johnson</li>
+<li><strong>讲义核心问题</strong>（上游 <code>README.md</code> 摘要）：NCCL 实现了 GPU 之间的高速数据通信，是分布式训练的关键基础设施。本讲回答三个核心问题：NCCL 是什么、为什么分布式训练需要 NCCL，以及它在底层是如何工作的。</li>
 </ul>
-<hr>
-<h2 id="二nccl-概览与多-gpu-通信原语体系slides-13">二、NCCL 概览与多 GPU 通信原语体系（Slides 1–3）</h2>
-<h3 id="21-nccl-定位与原语分类slide-2">2.1 NCCL 定位与原语分类（Slide 2）</h3>
-<p><strong>NCCL（NVIDIA Collective Communications Library）</strong> 专为 NVIDIA GPU 集群提供高吞吐、低延迟的多卡数据通信能力。其通信操作按通信模式划分为两大类（幻灯片中分别以蓝色和绿色区分）：</p>
+<h3 id="slide-02-nccl-概览与通信原语分类">Slide 02 · NCCL 概览与通信原语分类</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-02.jpg" alt="Slide 02：NCCL 概览与通信原语分类" loading="lazy" /><figcaption>Slide 02：NCCL 概览与通信原语分类</figcaption></figure>
+<p>本页概括了 NCCL 的定位、所支持的通信原语分类以及 AllGather 操作示意图：</p>
+<ul>
+<li><strong>全称</strong>：NVIDIA 集合通信库（NVIDIA Collective Communications Library）</li>
+<li><strong>核心作用</strong>：为多张 GPU 之间提供高速的数据通信通道</li>
+<li><strong>通信模式分类</strong>：面向 GPU 的<strong>点对点</strong>（Point-to-point，图中蓝色标注）与<strong>集合通信</strong>（Collective，图中绿色标注）操作：
+<ul>
+<li><strong>点对点通信原语（蓝色）</strong>：
+<ul>
+<li><code>Scatter</code>（散播）：将单个根节点的连续缓冲区切片并分别发送到各 Rank；</li>
+<li><code>Gather</code>（收集）：将各 Rank 的本地数据收集并拼接到指定根节点；</li>
+<li><code>All-to-all</code>（全对全交换）：每个 Rank 分别向所有其他 Rank 发送独立分片并接收对应分片。</li>
+</ul>
+</li>
+<li><strong>集合通信原语（绿色）</strong>：
+<ul>
+<li><code>AllReduce</code>（全归约）：对所有 Rank 的输入逐元素归约，并将相同的归约结果写入每个 Rank；</li>
+<li><code>Broadcast</code>（广播）：将指定根节点的数据复制到通信组内所有 Rank；</li>
+<li><code>Reduce</code>（归约）：对所有 Rank 的输入逐元素归约，结果仅保留在指定根节点；</li>
+<li><code>AllGather</code>（全收集）：收集各 Rank 的本地片段并按 Rank 顺序拼接，最终所有 Rank 均持有完整结果；</li>
+<li><code>ReduceScatter</code>（归约散播）：先跨 Rank 逐元素归约，再将归约结果按份切分并分散写入各 Rank。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<p><strong>插图解析（AllGather 示意图）</strong>：</p>
+<ul>
+<li>图中展示 4 张卡（<code>rank 0</code> 至 <code>rank 3</code>）执行 <code>AllGather</code> 前后的数据分布：操作前，<code>rank 0</code> 持有蓝色块 <code>in0</code>，<code>rank 1</code> 持有红色块 <code>in1</code>，<code>rank 2</code> 持有绿色块 <code>in2</code>，<code>rank 3</code> 持有黄色块 <code>in3</code>；操作后，4 个 Rank 均持有按 Rank 顺序从上到下堆叠的完整输出缓冲区 <code>out</code>（依次为蓝、红、绿、黄四块）。</li>
+<li>图中公式与图注：<code>out[Y*count+i] = inY[i]</code>；<strong>AllGather 操作</strong>：每个 Rank 均按 Rank 顺序接收来自所有 Rank 的数据聚合结果。</li>
+<li><strong>图片来源</strong>：<a href="https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html">NVIDIA NCCL User Guide — Collective Operations</a></li>
+</ul>
+<h3 id="slide-03-allreduce-操作前后数据状态">Slide 03 · AllReduce 操作前后数据状态</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-03.jpg" alt="Slide 03：AllReduce 操作前后数据状态" loading="lazy" /><figcaption>Slide 03：AllReduce 操作前后数据状态</figcaption></figure>
+<p>本页以 3 张 GPU（<code>GPU 0</code>、<code>GPU 1</code>、<code>GPU 2</code>）为例，直观对比执行求和语义 <code>AllReduce</code> 操作前（<code>Before</code>）与操作后（<code>After</code>）的设备内存状态。每张 GPU 本地均持有 3 个数据分块（Chunk）：</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:left">类别</th>
-<th style="text-align:left">原语名称</th>
-<th style="text-align:left">语义说明与数据映射</th>
-<th style="text-align:left">NCCL 实现方式</th>
+<th style="text-align:center">分块槽位</th>
+<th style="text-align:center">操作前 · GPU 0</th>
+<th style="text-align:center">操作前 · GPU 1</th>
+<th style="text-align:center">操作前 · GPU 2</th>
+<th style="text-align:center">操作后 · GPU 0</th>
+<th style="text-align:center">操作后 · GPU 1</th>
+<th style="text-align:center">操作后 · GPU 2</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td style="text-align:left"><strong>点对点通信（Point-to-Point）</strong></td>
-<td style="text-align:left"><strong>Scatter</strong></td>
-<td style="text-align:left">根节点将长度为 $P \cdot N$ 的缓冲区切片，分别发送不同切片到各 Rank</td>
-<td style="text-align:left">基于 <code>ncclGroupStart</code> / <code>ncclSend</code> / <code>ncclRecv</code> / <code>ncclGroupEnd</code> 组合实现</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>点对点通信（Point-to-Point）</strong></td>
-<td style="text-align:left"><strong>Gather</strong></td>
-<td style="text-align:left">各 Rank 将本地数据发送至指定根节点并按 Rank 顺序拼接</td>
-<td style="text-align:left">同上（分组点对点原语）</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>点对点通信（Point-to-Point）</strong></td>
-<td style="text-align:left"><strong>All-to-All</strong></td>
-<td style="text-align:left">每个 Rank 向其他所有 Rank 发送个性化切片并接收来自各 Rank 的对应切片（MoE Token 路由核心原语）</td>
-<td style="text-align:left">同上（分组点对点原语）</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>集合通信（Collective）</strong></td>
-<td style="text-align:left"><strong>AllReduce</strong></td>
-<td style="text-align:left">对所有 Rank 的输入张量逐元素归约（如求和 <code>Sum</code>），并将完全相同的归约结果写入所有 Rank 的输出缓冲区</td>
-<td style="text-align:left">原生集合通信内核（Ring / Tree / CollNet）</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>集合通信（Collective）</strong></td>
-<td style="text-align:left"><strong>Broadcast</strong></td>
-<td style="text-align:left">将指定 Root Rank 的张量复制到通信组内所有其他 Rank</td>
-<td style="text-align:left">原生集合通信内核</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>集合通信（Collective）</strong></td>
-<td style="text-align:left"><strong>Reduce</strong></td>
-<td style="text-align:left">对所有 Rank 的输入张量逐元素归约，但最终结果仅写入指定的 Root Rank</td>
-<td style="text-align:left">原生集合通信内核</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>集合通信（Collective）</strong></td>
-<td style="text-align:left"><strong>AllGather</strong></td>
-<td style="text-align:left">收集所有 Rank 的本地片段并按 Rank 顺序拼接，最终每个 Rank 都持有完整的聚合结果：<code>out[Y*count+i] = inY[i]</code></td>
-<td style="text-align:left">原生集合通信内核</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>集合通信（Collective）</strong></td>
-<td style="text-align:left"><strong>ReduceScatter</strong></td>
-<td style="text-align:left">对所有 Rank 的完整输入张量逐元素归约，再将归约结果均分为 $P$ 份分散存储，Rank $Y$ 仅保留第 $Y$ 份：<code>outY[i] = sum(inX[Y*count+i])</code></td>
-<td style="text-align:left">原生集合通信内核</td>
-</tr>
-</tbody>
-</table></div>
-<blockquote>
-<p>幻灯片插图来源（Slide 2）：<a href="https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html">NVIDIA NCCL User Guide — Collective Operations</a>，展示 4 卡（rank 0–3）执行 <strong>AllGather</strong> 的数据布局变换：操作前 rank 0 持有 <code>in0</code>、rank 1 持有 <code>in1</code>、rank 2 持有 <code>in2</code>、rank 3 持有 <code>in3</code>；操作后 4 张卡均持有按 rank 顺序堆叠的完整张量 <code>[in0, in1, in2, in3]</code>，满足 <code>out[Y*count+i] = inY[i]</code>。</p>
-</blockquote>
-<h3 id="22-allreduce-操作前后状态slide-3">2.2 AllReduce 操作前后状态（Slide 3）</h3>
-<p>以 3 张 GPU、每张 GPU 持有 3 个数据分块（Chunk）为例，执行求和（<code>ncclSum</code>）语义的 <strong>AllReduce</strong> 前后内存状态如下：</p>
-<div class="table-wrap"><table>
-<thead>
-<tr>
-<th style="text-align:center">切片槽位</th>
-<th style="text-align:center">操作前：GPU 0</th>
-<th style="text-align:center">操作前：GPU 1</th>
-<th style="text-align:center">操作前：GPU 2</th>
-<th style="text-align:center">操作后：GPU 0</th>
-<th style="text-align:center">操作后：GPU 1</th>
-<th style="text-align:center">操作后：GPU 2</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td style="text-align:center">Chunk 0</td>
+<td style="text-align:center">槽位 0</td>
 <td style="text-align:center">$A$</td>
 <td style="text-align:center">$D$</td>
 <td style="text-align:center">$G$</td>
@@ -192,7 +160,7 @@
 <td style="text-align:center">$A+D+G$</td>
 </tr>
 <tr>
-<td style="text-align:center">Chunk 1</td>
+<td style="text-align:center">槽位 1</td>
 <td style="text-align:center">$B$</td>
 <td style="text-align:center">$E$</td>
 <td style="text-align:center">$H$</td>
@@ -201,7 +169,7 @@
 <td style="text-align:center">$B+E+H$</td>
 </tr>
 <tr>
-<td style="text-align:center">Chunk 2</td>
+<td style="text-align:center">槽位 2</td>
 <td style="text-align:center">$C$</td>
 <td style="text-align:center">$F$</td>
 <td style="text-align:center">$I$</td>
@@ -211,30 +179,54 @@
 </tr>
 </tbody>
 </table></div>
-<p>AllReduce 结束后，所有参与通信的 GPU 均拥有全局逐元素归约后的同一份副本。</p>
+<p>操作完成后，所有参与通信的 GPU 在每个分块槽位上均获得全局逐元素求和的完全一致副本。</p>
 <hr>
-<h2 id="三为什么需要-ncclpytorch-ddp-原理与实战源码slides-47">三、为什么需要 NCCL？PyTorch DDP 原理与实战源码（Slides 4–7）</h2>
-<h3 id="31-分布式数据并行ddp的计算与同步流程slides-45">3.1 分布式数据并行（DDP）的计算与同步流程（Slides 4–5）</h3>
-<p>在<strong>分布式数据并行（Distributed Data Parallel, DDP）</strong>训练中，每个 GPU（Rank）持有完全相同的模型权重副本，但处理全局 Batch 中互不重叠的数据分片（例如 GPU 0 接收 $x_0$，GPU 1 接收 $x_1$）：</p>
+<h2 id="二为什么需要-ncclpytorch-ddp-与底层调用链路">二、为什么需要 NCCL：PyTorch DDP 与底层调用链路</h2>
+<h3 id="slide-04-分布式数据并行ddp数据流示意">Slide 04 · 分布式数据并行（DDP）数据流示意</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-04.jpg" alt="Slide 04：分布式数据并行数据流示意" loading="lazy" /><figcaption>Slide 04：分布式数据并行数据流示意</figcaption></figure>
+<ul>
+<li><strong>核心问题</strong>：为什么需要 NCCL？</li>
+<li><strong>示例场景</strong>：分布式数据并行（Distributed Data Parallel, DDP）模型训练示例。</li>
+</ul>
+<p><strong>架构图解析</strong>：</p>
 <ol>
-<li><strong>独立前向传播</strong>：GPU 0 计算 $y_0 = f(x_0; w)$，GPU 1 计算 $y_1 = f(x_1; w)$。</li>
-<li><strong>独立反向传播</strong>：各卡分别计算本地梯度 $\nabla_w \mathcal{L}_0$ 与 $\nabla_w \mathcal{L}_1$。</li>
-<li><strong>跨卡梯度同步（NCCL AllReduce）</strong>：通过 NCCL AllReduce 对各卡的局部梯度求平均，使所有 GPU 获得完全一致的全局平均梯度 $\bar{g} = \frac{1}{P}\sum_{r=0}^{P-1} g_r$。</li>
-<li><strong>独立参数更新</strong>：各卡的优化器基于相同的初始权重与相同的平均梯度执行步进，从而保证下一轮迭代开始时所有 Rank 上的模型参数依然严格同步。</li>
+<li><strong>数据切分</strong>：左侧全局输入批次（<code>Data</code>）被划分为互不重叠的两份子批次 $x_0$ 与 $x_1$，分别送入 <code>GPU 0</code> 和 <code>GPU 1</code>。</li>
+<li><strong>独立前向与反向计算</strong>：两张 GPU 上各自维护一份相同的模型副本（<code>Model</code>）：
+<ul>
+<li><code>GPU 0</code> 接收 $x_0$，前向计算出输出 $y_0$，反向计算出本地梯度（<code>Local Gradients</code>）；</li>
+<li><code>GPU 1</code> 接收 $x_1$，前向计算出输出 $y_1$，反向计算出本地梯度（<code>Local Gradients</code>）。</li>
+</ul>
+</li>
+<li><strong>跨卡梯度同步（NCCL AllReduce）</strong>：图中两条交叉箭头标注 <code>NCCL AllReduce</code>，将 <code>GPU 0</code> 与 <code>GPU 1</code> 的 <code>Local Gradients</code> 汇总求平均，在两张卡上同时产出完全一致的全局平均梯度（<code>Avg. Gradients</code>）。</li>
+<li><strong>同步参数更新</strong>：两张卡各自基于相同的 <code>Avg. Gradients</code> 执行优化器步进，得到同步一致的更新后模型（<code>Updated Model</code>）。</li>
 </ol>
-<p>幻灯片（Slide 5）以一个极简线性模型演示上述流程：</p>
-<p>\[y = w \cdot 7 \cdot x\]</p>
+<h3 id="slide-05-极简线性模型-ddp-演示ddpsimplepy">Slide 05 · 极简线性模型 DDP 演示（ddp_simple.py）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-05.jpg" alt="Slide 05：极简线性模型 DDP 演示" loading="lazy" /><figcaption>Slide 05：极简线性模型 DDP 演示</figcaption></figure>
 <ul>
-<li>$w$ 为可训练参数（初始值 $w = 5.0$），所有 Rank 必须保持一致；</li>
-<li>$x$ 为模型输入，在不同 Rank 上取值不同（Rank 0 取 $x_0 = 0.0$，Rank 1 取 $x_1 = 1.0$）。</li>
-</ul>
-<p>在 2 张 GPU 上运行 <code>ddp_simple.py</code> 的实际数值流转与控制台输出如下：</p>
+<li><strong>核心问题</strong>：为什么需要 NCCL？</li>
+<li><strong>分布式数据并行（DDP）模型示例</strong>：
 <ul>
-<li><strong>GPU 0</strong>：$x_0 = 0 \implies y_0 = 5 \times 7 \times 0 = 0$，局部梯度 $\frac{\partial y_0}{\partial w} = 7 x_0 = 0$；</li>
-<li><strong>GPU 1</strong>：$x_1 = 1 \implies y_1 = 5 \times 7 \times 1 = 35$，局部梯度 $\frac{\partial y_1}{\partial w} = 7 x_1 = 7$；</li>
-<li><strong>NCCL AllReduce（平均）</strong>：$\frac{\partial y}{\partial w} = \frac{0 + 7}{2} = 3.5$，写回 GPU 0 与 GPU 1 的 <code>w.grad</code>。</li>
+<li><strong>极简模型</strong>：$y = w \cdot 7 \cdot x$
+<ul>
+<li>$w$ 是可训练参数，必须在所有 Rank 之间保持完全一致；</li>
+<li>$x$ 是模型输入，在不同 Rank 上取值互不相同。</li>
 </ul>
-<p>幻灯片终端实测输出（Slide 5）：</p>
+</li>
+<li><strong>演示代码</strong>：<code>ddp_simple.py</code></li>
+</ul>
+</li>
+</ul>
+<p><strong>右侧数值流转图解析</strong>：</p>
+<ul>
+<li>全局输入 <code>Data</code> 分为 <code>0</code>（送入 <code>GPU 0</code>）与 <code>1</code>（送入 <code>GPU 1</code>），两张卡初始模型均为 $w = 5,\ y = 7wx$：
+<ul>
+<li><strong>GPU 0</strong>：输入 $x_0 = 0$，前向输出 $y_0 = 0$，本地梯度 $\frac{\partial y_0}{\partial w} = 0$；</li>
+<li><strong>GPU 1</strong>：输入 $x_1 = 1$，前向输出 $y_1 = 35$，本地梯度 $\frac{\partial y_1}{\partial w} = 7$。</li>
+</ul>
+</li>
+<li><strong>NCCL AllReduce</strong>：交叉汇总两张卡的本地梯度并取均值，得到 $\frac{\partial y}{\partial w} = \frac{0 + 7}{2} = 3.5$，同时写回两张卡用于产出一致的 <code>Updated Model</code>。</li>
+</ul>
+<p><strong>左侧终端实测输出</strong>：</p>
 <pre><code class="hljs language-text">rank 0: y=w*7*x: 0.0=5.0*7*0.0
 rank 0: dy/dw=7*x: 0.0
 rank 1: y=w*7*x: 35.0=5.0*7*1.0
@@ -242,8 +234,7 @@ rank 1: dy/dw=7*x: 7.0
 rank 0: reduced dy/dw: 3.5
 rank 1: reduced dy/dw: 3.5
 </code></pre>
-<h3 id="32-源码实战-1ddpsimplepy完整原始代码">3.2 源码实战 1：<code>ddp_simple.py</code>（完整原始代码）</h3>
-<p>以下为上游仓库 <code>lecture_017/ddp_simple.py</code> 的逐行完整源码：</p>
+<p><strong>上游配套完整源码（<code>ddp_simple.py</code>）</strong>：</p>
 <pre><code class="hljs language-python"><span class="hljs-comment"># modified from https://pytorch.org/tutorials/intermediate/ddp_tutorial.html</span>
 
 <span class="hljs-keyword">import</span> torch
@@ -290,22 +281,31 @@ rank 1: reduced dy/dw: 3.5
 
 <span class="hljs-comment"># torchrun --nnodes=1 --nproc_per_node=2 --rdzv_id=100 --rdzv_backend=c10d --rdzv_endpoint=localhost:29400 ddp_simple.py</span>
 </code></pre>
-<h3 id="33-pytorch-如何在真实训练中调度-nccl-与-cuda-streamslide-6">3.3 PyTorch 如何在真实训练中调度 NCCL 与 CUDA Stream（Slide 6）</h3>
-<p>在更贴近实际训练的多层神经网络示例 <code>ddp_example.py</code> 中，用户代码并未显式调用任何 <code>dist.all_reduce</code>，但在导出的 Chrome Trace（<code>trace_ddp_example.json</code>）中可以清晰观察到两条并行执行的 GPU CUDA Stream：</p>
+<h3 id="slide-06-pytorch-如何调度-nccl-与独立-cuda-stream">Slide 06 · PyTorch 如何调度 NCCL 与独立 CUDA Stream</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-06.jpg" alt="Slide 06：PyTorch 如何调度 NCCL 与独立 CUDA Stream" loading="lazy" /><figcaption>Slide 06：PyTorch 如何调度 NCCL 与独立 CUDA Stream</figcaption></figure>
+<p>本页展示真实多层训练脚本的性能追踪视图，并引出 CUDA Stream 的作用：</p>
 <ul>
-<li><strong><code>stream 7</code>（默认计算流）</strong>：依次执行反向传播的矩阵乘法核函数（多个 <code>sgemm_128x128x...</code>），随后执行优化器更新（<code>Op...</code>）并进入下一个迭代步。</li>
-<li><strong><code>stream 14</code>（NCCL 专用通信流）</strong>：在 <code>stream 7</code> 仍在计算前序网络层的反向 <code>sgemm</code> 时，先后异步并发启动了 3 个 <code>nccl:all_reduce</code>（底层内核 <code>ncclKernel_AllReduce...</code>），与反向计算形成直接的重叠（Overlap）。</li>
+<li><strong>PyTorch 如何使用 NCCL？</strong>
+<ul>
+<li>训练示例（<code>ddp_example.py</code>）</li>
+<li>查看本示例导出的 Profiler Trace</li>
+<li>用户脚本中并未显式编写通信调用，但底层代码已经自动触发了 NCCL AllReduce</li>
+<li><strong>补充话题：CUDA Stream</strong>
+<ul>
+<li>什么是 CUDA Stream？（GPU 上的有序操作队列：同一流内内核严格按入队顺序串行执行，不同流之间在硬件资源允许且无显式同步依赖时可以并发执行。）</li>
+<li>为什么 AllReduce 必须运行在专属的独立 Stream 上？（避免被阻塞在默认计算流的末尾，从而让已经就绪的深层梯度桶在独立通信流上立即发起跨卡归约，与浅层的反向 GEMM 计算实现时间重叠。）</li>
 </ul>
-<p>幻灯片由此引出关于 <strong>CUDA Stream</strong> 的两个核心问题：</p>
-<ol>
-<li><strong>什么是 CUDA Stream？</strong> CUDA Stream 是 GPU 上按提交顺序依次执行操作（Kernel 启动、设备内存拷贝等）的指令队列；同一个 Stream 内的内核严格串行执行，而不同 Stream 之间的操作在硬件资源允许且无显式依赖同步的前提下可以并发执行。</li>
-<li><strong>为什么 AllReduce 必须放在独立的 CUDA Stream 上？</strong> 如果将 <code>ncclKernel_AllReduce</code> 提交到默认计算流（<code>stream 7</code>），它会被强制排在所有已入队的反向计算核之后串行执行，彻底丧失通信与计算重叠的机会；将其分配至独立的 NCCL 通信流（<code>stream 14</code>），就能在浅层梯度仍在通过 GEMM 计算的同时，让已经就绪的深层梯度桶立即通过 NVLink/InfiniBand 发起跨卡归约。</li>
-</ol>
-<blockquote>
-<p>延伸阅读（Slide 6 推荐）：Simon Boehm，<a href="https://siboehm.com/articles/22/data-parallel-training">Data-Parallel Distributed Training of Deep Learning Models</a>。</p>
-</blockquote>
-<h3 id="34-源码实战-2ddpexamplepy完整原始代码">3.4 源码实战 2：<code>ddp_example.py</code>（完整原始代码）</h3>
-<p>以下为上游仓库 <code>lecture_017/ddp_example.py</code> 的逐行完整源码，构建了 3 层 $4000 \times 4000$ 的 <code>nn.Linear</code> 网络，并以 <code>bucket_cap_mb=25</code> 配置 DDP 梯度桶容量：</p>
+</li>
+<li><strong>延伸阅读博客</strong>：<a href="https://siboehm.com/articles/22/data-parallel-training">https://siboehm.com/articles/22/data-parallel-training</a></li>
+</ul>
+</li>
+</ul>
+<p><strong>底部 Chrome Trace 时序图解析</strong>：</p>
+<ul>
+<li><strong><code>stream 7</code>（默认计算流）</strong>：时间轴从左到右依次执行数据/分布生成内核（紫色 <code>Dist...</code> 与下方青色 <code>maxw...</code>），随后连续执行多层前反向矩阵乘核函数（交替出现的绿色 <code>sgemm_128x12...</code> / <code>sgemm_128x128x...</code> 与洋红色 <code>sgemm_128x1...</code> / <code>sgemm_128x12...</code>），最后执行优化器更新（蓝色 <code>Op...</code>）并进入下一轮迭代的 <code>Distr...</code>。</li>
+<li><strong><code>stream 14</code>（NCCL 独立通信流）</strong>：在 <code>stream 7</code> 仍在执行中间层与浅层的 <code>sgemm</code> 反向计算时，<code>stream 14</code> 异步并发启动了 3 段 <code>nccl:all_reduce</code>（底层对应绿色 <code>ncclKernel_AllRe...</code> / <code>ncclKernel_AllReduc...</code> 内核），清晰呈现了<strong>通信与反向计算重叠</strong>（Overlap）的硬件执行特征，并在优化器步进 <code>Op...</code> 开始前全部同步汇合。</li>
+</ul>
+<p><strong>上游配套完整源码（<code>ddp_example.py</code>）</strong>：</p>
 <pre><code class="hljs language-python"><span class="hljs-comment"># modified from https://pytorch.org/tutorials/intermediate/ddp_tutorial.html</span>
 
 <span class="hljs-keyword">import</span> torch
@@ -364,43 +364,53 @@ SIZE = <span class="hljs-number">4000</span>
 
 <span class="hljs-comment"># torchrun --nnodes=1 --nproc_per_node=2 --rdzv_id=100 --rdzv_backend=c10d --rdzv_endpoint=localhost:29400 ddp_example.py</span>
 </code></pre>
-<h3 id="35-pytorch-ddp-底层实现机制slide-7">3.5 PyTorch DDP 底层实现机制（Slide 7）</h3>
-<p>Slide 7 引用了 PyTorch 官方文档（<a href="https://pytorch.org/docs/master/notes/ddp.html">DDP Design Notes</a>）对 DDP 内部工作流的权威定义：</p>
+<h3 id="slide-07-pytorch-ddp-底层机制">Slide 07 · PyTorch DDP 底层机制</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-07.jpg" alt="Slide 07：PyTorch DDP 底层机制" loading="lazy" /><figcaption>Slide 07：PyTorch DDP 底层机制</figcaption></figure>
+<p>本页直接引用 PyTorch 官方 DDP 设计文档，揭示了 <code>y.backward()</code> 隐式触发 NCCL 的内部机制：</p>
+<ul>
+<li><strong>官方原话完整翻译</strong>：
 <blockquote>
-<p>“DDP 在构造阶段向各个参数注册 <strong>autograd hook</strong> 以触发梯度同步……当某一个梯度桶（Bucket）中的所有参数梯度均计算就绪时，<strong><code>Reducer</code></strong> 会立即针对该桶发起一次<strong>异步 AllReduce</strong>，计算跨所有进程的梯度均值……当所有桶的异步通信完成后，平均后的梯度会被写回各个参数的 <code>param.grad</code> 字段。因此，在反向传播结束时，不同 DDP 进程中同一对应参数的 <code>.grad</code> 字段严格一致。”</p>
+<p>“DDP 在构造阶段注册 autograd hook（自动求导钩子）以触发梯度同步……当某一个梯度桶（bucket）就绪时，Reducer 会针对该桶启动一次异步 AllReduce，计算跨所有进程的梯度均值……当所有操作完成后，平均后的梯度会被写入全部参数的 <code>param.grad</code> 字段。因此，在反向传播结束后，不同 DDP 进程中同一对应参数的 <code>grad</code> 字段应当完全一致。”</p>
 </blockquote>
 <ul>
-<li><strong>多通信后端抽象</strong>：PyTorch <code>torch.distributed</code> 支持多种通信后端，包括 <strong>NCCL</strong>（GPU 首选）、<strong>MPI</strong> 以及 <strong>Gloo</strong>（CPU / 通用网络）。</li>
-<li><strong>C++ 调用链</strong>：DDP 的 <code>Reducer</code> 最终调用 <code>ProcessGroupNCCL.cpp</code> 中的实现，进而下发底层的 NCCL C API（如 <code>ncclAllReduce</code>）。</li>
+<li>出处：<a href="https://pytorch.org/docs/master/notes/ddp.html">https://pytorch.org/docs/master/notes/ddp.html</a></li>
+</ul>
+</li>
+<li><strong>多通信后端支持</strong>：底层可切换不同的通信后端，包括 <code>NCCL</code>、<code>MPI</code> 与 <code>Gloo</code>。</li>
+<li><strong>C++ 调用入口</strong>：NCCL C API 由 <code>Reducer</code> 通过 <code>ProcessGroupNCCL.cpp</code> 发起调用。</li>
 </ul>
 <hr>
-<h2 id="四nccl-c-api-与-communicator-初始化模式slides-814">四、NCCL C API 与 Communicator 初始化模式（Slides 8–14）</h2>
-<h3 id="41-ncclallreduce-c-api-定义slide-8">4.1 <code>ncclAllReduce</code> C API 定义（Slide 8）</h3>
+<h2 id="三nccl-c-api-与-communicator-编程实践">三、NCCL C API 与 Communicator 编程实践</h2>
+<h3 id="slide-08-ncclallreduce-函数签名与语义">Slide 08 · ncclAllReduce 函数签名与语义</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-08.jpg" alt="Slide 08：ncclAllReduce 函数签名与语义" loading="lazy" /><figcaption>Slide 08：ncclAllReduce 函数签名与语义</figcaption></figure>
+<p>本页展示了 NCCL 官方文档中 <code>ncclAllReduce</code> 的 C 语言接口定义与行为说明：</p>
 <pre><code class="hljs language-c">ncclResult_t <span class="hljs-title function_">ncclAllReduce</span><span class="hljs-params">(
-    <span class="hljs-type">const</span> <span class="hljs-type">void</span>*    sendbuff,
-    <span class="hljs-type">void</span>*          recvbuff,
-    <span class="hljs-type">size_t</span>         count,
+    <span class="hljs-type">const</span> <span class="hljs-type">void</span>* sendbuff,
+    <span class="hljs-type">void</span>* recvbuff,
+    <span class="hljs-type">size_t</span> count,
     ncclDataType_t datatype,
-    ncclRedOp_t    op,
-    ncclComm_t     comm,
-    cudaStream_t   stream
+    ncclRedOp_t op,
+    ncclComm_t comm,
+    cudaStream_t stream
 )</span>;
 </code></pre>
 <ul>
-<li><strong>功能语义</strong>：对每个 Rank 上 <code>sendbuff</code> 中长度为 <code>count</code>、类型为 <code>datatype</code> 的数据数组按规约算子 <code>op</code>（如 <code>ncclSum</code>、<code>ncclProd</code>、<code>ncclMin</code>、<code>ncclMax</code>、<code>ncclAvg</code>）执行全局归约，并将完全相同的结果副本写入每个 Rank 的 <code>recvbuff</code>。</li>
-<li><strong>原地操作（In-place）</strong>：当 <code>sendbuff == recvbuff</code> 时，自动执行原地归约。</li>
-<li><strong>异步提交</strong>：操作被异步提交到指定的 CUDA 流 <code>stream</code>，主机线程需通过 <code>cudaStreamSynchronize</code> 或 CUDA Event 等待完成。</li>
+<li><strong>接口语义</strong>：使用归约操作 <code>op</code> 对每个 Rank 上 <code>sendbuff</code> 中长度为 <code>count</code>（元素类型为 <code>datatype</code>）的数据数组执行全局归约，并在每个 Rank 的 <code>recvbuff</code> 中留下完全一致的归约结果副本；该操作异步提交至 CUDA 流 <code>stream</code> 上的通信器 <code>comm</code>。</li>
+<li><strong>原地执行（In-place）</strong>：当 <code>sendbuff == recvbuff</code> 时，操作以原地方式执行。</li>
 </ul>
-<h3 id="42-通信器对象communicator-objects的两种构建模式slide-9">4.2 通信器对象（Communicator Objects）的两种构建模式（Slide 9）</h3>
-<p>在调用集合通信 API 之前，所有参与通信的 GPU 必须先加入同一个 <strong>NCCL Communicator（<code>ncclComm_t</code>）</strong>。根据进程与 GPU 的映射关系，存在两种标准初始化方式：</p>
-<h4>模式一：每 CPU 进程管理 1 张 GPU（1 GPU per CPU process，PyTorch DDP / <code>torchrun</code> 默认范式）</h4>
-<ol>
-<li>Root 进程（通常为 <code>myRank == 0</code>）调用 <code>ncclGetUniqueId(&amp;id)</code> 生成全局唯一的集群握手 ID；</li>
-<li>通过带外通道（例如 MPI 的 <code>MPI_Bcast</code>，或 PyTorch <code>c10d</code> 的 TCPStore/Rendezvous）将该 <code>id</code> 广播给所有进程；</li>
-<li>每个进程使用相同的 <code>id</code> 与自身唯一的 <code>myRank</code> 调用 <code>ncclCommInitRank</code> 初始化本地通信器；</li>
-<li>各进程各自启动 <code>ncclAllReduce</code> 核函数。</li>
-</ol>
-<p>幻灯片（Slide 9）给出的 C/C++ 核心片段：</p>
+<h3 id="slide-09-communicator-对象的两种初始化模式">Slide 09 · Communicator 对象的两种初始化模式</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-09.jpg" alt="Slide 09：Communicator 对象的两种初始化模式" loading="lazy" /><figcaption>Slide 09：Communicator 对象的两种初始化模式</figcaption></figure>
+<p>本页对比了构建 NCCL 通信器对象（<code>ncclComm_t</code>）的两种常见部署范式及对应 C 代码片段：</p>
+<ul>
+<li>
+<p><strong>模式一：每 CPU 进程管理 1 张 GPU（1 GPU per CPU process）</strong></p>
+<ul>
+<li>由 Root 进程（Rank 0）生成全局唯一的 <code>uniqueId</code>；</li>
+<li>将该 <code>id</code> 广播给所有其他进程（例如借助 MPI）；</li>
+<li>所有进程使用相同的 <code>id</code> 与各自唯一的 <code>rank</code> 初始化本地通信器；</li>
+<li>随后每个进程各自启动 <code>AllReduce</code> 内核。</li>
+</ul>
+<p>对应右侧上方代码片段：</p>
 <pre><code class="hljs language-c"><span class="hljs-type">int</span> myRank, nRanks;
 MPI_Comm_rank(MPI_COMM_WORLD, &amp;myRank);
 MPI_Comm_size(MPI_COMM_WORLD, &amp;nRanks);
@@ -412,27 +422,32 @@ MPI_Bcast(&amp;id, <span class="hljs-keyword">sizeof</span>(id), MPI_BYTE, <span
 ncclComm_t comm;
 ncclCommInitRank(&amp;comm, nRanks, id, myRank);
 </code></pre>
-<h4>模式二：单 CPU 进程管理多张 GPU（Multiple GPUs on 1 CPU process）</h4>
-<ol>
-<li>单进程内直接生成 <code>ncclUniqueId</code>（同一地址空间共享，无需跨进程广播）；</li>
-<li>在 <code>ncclGroupStart()</code> 与 <code>ncclGroupEnd()</code> 之间循环遍历每张设备，依次 <code>cudaSetDevice</code> 并调用 <code>ncclCommInitRank</code>（必须使用 Group API，否则单线程同步阻塞在第一张卡的握手环节导致死锁）；</li>
-<li>NCCL 提供便捷封装函数 <code>ncclCommInitAll</code>，内部自动完成上述两步；</li>
-<li>单进程通过 Group API 统一为所有 GPU 启动 <code>ncclAllReduce</code> 核函数。</li>
-</ol>
-<p>幻灯片（Slide 9）给出的 <code>ncclCommInitAll</code> 等价实现：</p>
+</li>
+<li>
+<p><strong>模式二：单 CPU 进程管理多张 GPU（Multiple GPUs on 1 CPU process）</strong></p>
+<ul>
+<li>直接生成 <code>uniqueId</code>（位于同一进程地址空间内，无需广播）；</li>
+<li>通过循环依次初始化每个 Rank 对应的通信器；</li>
+<li>NCCL 提供封装函数 <code>ncclCommInitAll</code>，自动为你完成上述两步；</li>
+<li>由单个 CPU 进程统一启动所有 GPU 上的 <code>AllReduce</code> 内核。</li>
+</ul>
+<p>对应右侧下方代码片段（<code>ncclCommInitAll</code> 的等价实现）：</p>
 <pre><code class="hljs language-c">ncclResult_t <span class="hljs-title function_">ncclCommInitAll</span><span class="hljs-params">(ncclComm_t* comm, <span class="hljs-type">int</span> ndev, <span class="hljs-type">const</span> <span class="hljs-type">int</span>* devlist)</span> {
-    ncclUniqueId Id;
-    ncclGetUniqueId(&amp;Id);
-    ncclGroupStart();
-    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; ndev; i++) {
-        cudaSetDevice(devlist[i]);
-        ncclCommInitRank(comm + i, ndev, Id, i);
-    }
-    ncclGroupEnd();
+  ncclUniqueId Id;
+  ncclGetUniqueId(&amp;Id);
+  ncclGroupStart();
+  <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i=<span class="hljs-number">0</span>; i&lt;ndev; i++) {
+    cudaSetDevice(devlist[i]);
+    ncclCommInitRank(comm+i, ndev, Id, i);
+  }
+  ncclGroupEnd();
 }
 </code></pre>
-<h3 id="43-完整示例一单进程-4-gpu-nccl-allreduceslides-1013">4.3 完整示例一：单进程 4-GPU NCCL AllReduce（Slides 10–13）</h3>
-<p>以下代码完整还原自 Slides 10–13（来源：<a href="https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/examples.html">NVIDIA NCCL User Guide — Examples</a>）：</p>
+</li>
+</ul>
+<h3 id="slide-10-单进程-allreduce-示例一头文件与错误检查宏">Slide 10 · 单进程 AllReduce 示例（一）：头文件与错误检查宏</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-10.jpg" alt="Slide 10：单进程 AllReduce 示例之头文件与错误检查宏" loading="lazy" /><figcaption>Slide 10：单进程 AllReduce 示例之头文件与错误检查宏</figcaption></figure>
+<p>本页起分 4 页展示单进程控制多张 GPU 执行 <code>ncclAllReduce</code> 的完整官方示例。第一部分包含头文件引入以及 CUDA / NCCL 状态码检查宏：</p>
 <pre><code class="hljs language-c"><span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&lt;stdio.h&gt;</span></span>
 <span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&quot;cuda_runtime.h&quot;</span></span>
 <span class="hljs-meta">#<span class="hljs-keyword">include</span> <span class="hljs-string">&quot;nccl.h&quot;</span></span>
@@ -441,7 +456,7 @@ ncclCommInitRank(&amp;comm, nRanks, id, myRank);
   cudaError_t err = cmd;                                \
   <span class="hljs-keyword">if</span> (err != cudaSuccess) {                             \
     printf(<span class="hljs-string">&quot;Failed: Cuda error %s:%d &#x27;%s&#x27;\n&quot;</span>,           \
-        __FILE__, __LINE__, cudaGetErrorString(err));   \
+        __FILE__,__LINE__,cudaGetErrorString(err));     \
     exit(EXIT_FAILURE);                                 \
   }                                                     \
 } while(0)</span>
@@ -450,24 +465,30 @@ ncclCommInitRank(&amp;comm, nRanks, id, myRank);
   ncclResult_t res = cmd;                               \
   <span class="hljs-keyword">if</span> (res != ncclSuccess) {                             \
     printf(<span class="hljs-string">&quot;Failed, NCCL error %s:%d &#x27;%s&#x27;\n&quot;</span>,           \
-        __FILE__, __LINE__, ncclGetErrorString(res));   \
+        __FILE__,__LINE__,ncclGetErrorString(res));     \
     exit(EXIT_FAILURE);                                 \
   }                                                     \
 } while(0)</span>
-
-<span class="hljs-type">int</span> <span class="hljs-title function_">main</span><span class="hljs-params">(<span class="hljs-type">int</span> argc, <span class="hljs-type">char</span>* argv[])</span>
+</code></pre>
+<ul>
+<li><strong>来源</strong>：<a href="https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/examples.html">https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/examples.html</a></li>
+</ul>
+<h3 id="slide-11-单进程-allreduce-示例二多设备缓冲区与流初始化">Slide 11 · 单进程 AllReduce 示例（二）：多设备缓冲区与流初始化</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-11.jpg" alt="Slide 11：单进程 AllReduce 示例之设备缓冲区与流初始化" loading="lazy" /><figcaption>Slide 11：单进程 AllReduce 示例之设备缓冲区与流初始化</figcaption></figure>
+<p>第二部分定义 <code>main</code> 函数入口，配置管理的 4 张 GPU（设备号 <code>0, 1, 2, 3</code>，单卡元素量 <code>32 * 1024 * 1024</code> 个 <code>float</code>），并在主机端分配指针数组后循环为每张卡分配设备端发送/接收缓冲区、清零或赋初值以及创建独立 CUDA Stream：</p>
+<pre><code class="hljs language-c"><span class="hljs-type">int</span> <span class="hljs-title function_">main</span><span class="hljs-params">(<span class="hljs-type">int</span> argc, <span class="hljs-type">char</span>* argv[])</span>
 {
   ncclComm_t comms[<span class="hljs-number">4</span>];
 
-  <span class="hljs-comment">// managing 4 devices</span>
+  <span class="hljs-comment">//managing 4 devices</span>
   <span class="hljs-type">int</span> nDev = <span class="hljs-number">4</span>;
-  <span class="hljs-type">int</span> size = <span class="hljs-number">32</span> * <span class="hljs-number">1024</span> * <span class="hljs-number">1024</span>;
+  <span class="hljs-type">int</span> size = <span class="hljs-number">32</span>*<span class="hljs-number">1024</span>*<span class="hljs-number">1024</span>;
   <span class="hljs-type">int</span> devs[<span class="hljs-number">4</span>] = { <span class="hljs-number">0</span>, <span class="hljs-number">1</span>, <span class="hljs-number">2</span>, <span class="hljs-number">3</span> };
 
-  <span class="hljs-comment">// allocating and initializing device buffers</span>
+  <span class="hljs-comment">//allocating and initializing device buffers</span>
   <span class="hljs-type">float</span>** sendbuff = (<span class="hljs-type">float</span>**)<span class="hljs-built_in">malloc</span>(nDev * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>*));
   <span class="hljs-type">float</span>** recvbuff = (<span class="hljs-type">float</span>**)<span class="hljs-built_in">malloc</span>(nDev * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>*));
-  cudaStream_t* s = (cudaStream_t*)<span class="hljs-built_in">malloc</span>(<span class="hljs-keyword">sizeof</span>(cudaStream_t) * nDev);
+  cudaStream_t* s = (cudaStream_t*)<span class="hljs-built_in">malloc</span>(<span class="hljs-keyword">sizeof</span>(cudaStream_t)*nDev);
 
   <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; nDev; ++i) {
     CUDACHECK(cudaSetDevice(i));
@@ -475,119 +496,158 @@ ncclCommInitRank(&amp;comm, nRanks, id, myRank);
     CUDACHECK(cudaMalloc(recvbuff + i, size * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>)));
     CUDACHECK(cudaMemset(sendbuff[i], <span class="hljs-number">1</span>, size * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>)));
     CUDACHECK(cudaMemset(recvbuff[i], <span class="hljs-number">0</span>, size * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>)));
-    CUDACHECK(cudaStreamCreate(s + i));
+    CUDACHECK(cudaStreamCreate(s+i));
   }
-
-  <span class="hljs-comment">// initializing NCCL</span>
+</code></pre>
+<ul>
+<li><strong>来源</strong>：<a href="https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/examples.html">https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/examples.html</a></li>
+</ul>
+<h3 id="slide-12-单进程-allreduce-示例三nccl-初始化分组调用与流同步">Slide 12 · 单进程 AllReduce 示例（三）：NCCL 初始化、分组调用与流同步</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-12.jpg" alt="Slide 12：单进程 AllReduce 示例之通信调用与流同步" loading="lazy" /><figcaption>Slide 12：单进程 AllReduce 示例之通信调用与流同步</figcaption></figure>
+<p>第三部分通过 <code>ncclCommInitAll</code> 初始化 4 张卡的通信器，使用 <code>ncclGroupStart</code> / <code>ncclGroupEnd</code> 分组下发 4 张卡的 <code>ncclAllReduce</code>（单线程驱动多设备时必须使用 Group API，避免阻塞死锁），最后遍历所有设备的 CUDA Stream 同步等待通信完成：</p>
+<pre><code class="hljs language-c">  <span class="hljs-comment">//initializing NCCL</span>
   NCCLCHECK(ncclCommInitAll(comms, nDev, devs));
 
-  <span class="hljs-comment">// calling NCCL communication API. Group API is required when using</span>
-  <span class="hljs-comment">// multiple devices per thread</span>
+  <span class="hljs-comment">//calling NCCL communication API. Group API is required when using</span>
+  <span class="hljs-comment">//multiple devices per thread</span>
   NCCLCHECK(ncclGroupStart());
   <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; nDev; ++i)
-    NCCLCHECK(ncclAllReduce((<span class="hljs-type">const</span> <span class="hljs-type">void</span>*)sendbuff[i], (<span class="hljs-type">void</span>*)recvbuff[i],
-                            size, ncclFloat, ncclSum, comms[i], s[i]));
+    NCCLCHECK(ncclAllReduce((<span class="hljs-type">const</span> <span class="hljs-type">void</span>*)sendbuff[i], (<span class="hljs-type">void</span>*)recvbuff[i], size, ncclFloat, ncclSum,
+        comms[i], s[i]));
   NCCLCHECK(ncclGroupEnd());
 
-  <span class="hljs-comment">// synchronizing on CUDA streams to wait for completion of NCCL operation</span>
+  <span class="hljs-comment">//synchronizing on CUDA streams to wait for completion of NCCL operation</span>
   <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; nDev; ++i) {
     CUDACHECK(cudaSetDevice(i));
     CUDACHECK(cudaStreamSynchronize(s[i]));
   }
-
-  <span class="hljs-comment">// free device buffers</span>
+</code></pre>
+<ul>
+<li><strong>来源</strong>：<a href="https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/examples.html">https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/examples.html</a></li>
+</ul>
+<h3 id="slide-13-单进程-allreduce-示例四资源释放与主讲人批注">Slide 13 · 单进程 AllReduce 示例（四）：资源释放与主讲人批注</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-13.jpg" alt="Slide 13：单进程 AllReduce 示例之资源释放与批注" loading="lazy" /><figcaption>Slide 13：单进程 AllReduce 示例之资源释放与批注</figcaption></figure>
+<p>第四部分释放各 GPU 上的显存缓冲区并销毁 NCCL 通信器，打印 <code>Success</code> 后退出程序：</p>
+<pre><code class="hljs language-c">  <span class="hljs-comment">//free device buffers</span>
   <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; nDev; ++i) {
     CUDACHECK(cudaSetDevice(i));
     CUDACHECK(cudaFree(sendbuff[i]));
     CUDACHECK(cudaFree(recvbuff[i]));
   }
 
-  <span class="hljs-comment">// finalizing NCCL</span>
-  <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; nDev; ++i)
+  <span class="hljs-comment">//finalizing NCCL</span>
+  <span class="hljs-keyword">for</span>(<span class="hljs-type">int</span> i = <span class="hljs-number">0</span>; i &lt; nDev; ++i)
     ncclCommDestroy(comms[i]);
 
   <span class="hljs-built_in">printf</span>(<span class="hljs-string">&quot;Success \n&quot;</span>);
   <span class="hljs-keyword">return</span> <span class="hljs-number">0</span>;
 }
 </code></pre>
-<blockquote>
-<p><strong>主讲人批注（Slide 13）</strong>：“Note: I think they forget to free the memory on the host.”（官方文档示例只释放了设备端 <code>cudaFree</code>，遗漏了对主机侧 <code>malloc</code> 分配的指针数组 <code>sendbuff</code>、<code>recvbuff</code> 和 <code>s</code> 调用 <code>free()</code>，以及 <code>cudaStreamDestroy</code>。）</p>
-</blockquote>
-<h3 id="44-完整示例二每-cpu-进程-1-张-gpu-的-nccl-allreduceslide-14">4.4 完整示例二：每 CPU 进程 1 张 GPU 的 NCCL AllReduce（Slide 14）</h3>
-<p>在多进程模式下（单线程仅控制单张 GPU），无需使用 <code>ncclGroupStart</code> / <code>ncclGroupEnd</code>：</p>
-<pre><code class="hljs language-c"><span class="hljs-comment">// get NCCL unique ID at rank 0 and broadcast it to all others</span>
+<ul>
+<li><strong>主讲人批注（右下角文字）</strong>：<code>Note: I think they forget to free the memory on the host.</code>（注：我认为官方文档示例忘记释放主机端通过 <code>malloc</code> 分配的内存，即 <code>sendbuff</code>、<code>recvbuff</code> 和 <code>s</code> 指针数组。）</li>
+<li><strong>来源</strong>：<a href="https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/examples.html">https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/examples.html</a></li>
+</ul>
+<h3 id="slide-14-多进程每-cpu-进程-1-张-gpuallreduce-示例">Slide 14 · 多进程（每 CPU 进程 1 张 GPU）AllReduce 示例</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-14.jpg" alt="Slide 14：多进程每卡一进程 AllReduce 示例" loading="lazy" /><figcaption>Slide 14：多进程每卡一进程 AllReduce 示例</figcaption></figure>
+<p>本页展示更贴近多机多卡分布式训练的“每 CPU 进程管理 1 张 GPU”范式核心代码。由于每个进程/线程仅控制单张 GPU，因此直接调用 <code>ncclAllReduce</code> 即可，无需包裹 <code>ncclGroupStart</code> / <code>ncclGroupEnd</code>：</p>
+<pre><code class="hljs language-c"><span class="hljs-comment">//get NCCL unique ID at rank 0 and broadcast it to all others</span>
 <span class="hljs-keyword">if</span> (myRank == <span class="hljs-number">0</span>) ncclGetUniqueId(&amp;id);
 MPICHECK(MPI_Bcast((<span class="hljs-type">void</span> *)&amp;id, <span class="hljs-keyword">sizeof</span>(id), MPI_BYTE, <span class="hljs-number">0</span>, MPI_COMM_WORLD));
 
-<span class="hljs-comment">// picking a GPU based on localRank, allocate device buffers</span>
+<span class="hljs-comment">//picking a GPU based on localRank, allocate device buffers</span>
 CUDACHECK(cudaSetDevice(localRank));
 CUDACHECK(cudaMalloc(&amp;sendbuff, size * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>)));
 CUDACHECK(cudaMalloc(&amp;recvbuff, size * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">float</span>)));
 CUDACHECK(cudaStreamCreate(&amp;s));
 
-<span class="hljs-comment">// initializing NCCL</span>
+<span class="hljs-comment">//initializing NCCL</span>
 NCCLCHECK(ncclCommInitRank(&amp;comm, nRanks, id, myRank));
 
-<span class="hljs-comment">// communicating using NCCL</span>
-NCCLCHECK(ncclAllReduce((<span class="hljs-type">const</span> <span class="hljs-type">void</span>*)sendbuff, (<span class="hljs-type">void</span>*)recvbuff, size,
-                        ncclFloat, ncclSum, comm, s));
+<span class="hljs-comment">//communicating using NCCL</span>
+NCCLCHECK(ncclAllReduce((<span class="hljs-type">const</span> <span class="hljs-type">void</span>*)sendbuff, (<span class="hljs-type">void</span>*)recvbuff, size, ncclFloat, ncclSum,
+    comm, s));
 
-<span class="hljs-comment">// completing NCCL operation by synchronizing on the CUDA stream</span>
+<span class="hljs-comment">//completing NCCL operation by synchronizing on the CUDA stream</span>
 CUDACHECK(cudaStreamSynchronize(s));
 </code></pre>
+<ul>
+<li><strong>来源</strong>：<a href="https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/examples.html">https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/examples.html</a></li>
+</ul>
 <hr>
-<h2 id="五ring-allreduce-算法与-nccl-设备内核源码逐行剖析slides-1529">五、Ring AllReduce 算法与 NCCL 设备内核源码逐行剖析（Slides 15–29）</h2>
-<h3 id="51-两阶段分解reducescatter-allgatherslide-15">5.1 两阶段分解：ReduceScatter + AllGather（Slide 15）</h3>
-<p>NCCL 中最经典的带宽最优算法 <strong>Ring AllReduce</strong> 将一次完整的 AllReduce 分解为两个连续阶段：</p>
+<h2 id="四ring-allreduce-算法原理与设备端内核逐拍推演">四、Ring AllReduce 算法原理与设备端内核逐拍推演</h2>
+<h3 id="slide-15-ring-allreduce-两阶段分解reducescatter-与-allgather">Slide 15 · Ring AllReduce 两阶段分解：ReduceScatter 与 AllGather</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-15.jpg" alt="Slide 15：Ring AllReduce 两阶段分解" loading="lazy" /><figcaption>Slide 15：Ring AllReduce 两阶段分解</figcaption></figure>
+<p>本页从通信原语组合的视角拆解 <strong>Ring AllReduce</strong>：一次完整的 <code>AllReduce</code> 等价于串联执行 <strong>ReduceScatter</strong> 与 <strong>AllGather</strong> 两个阶段。</p>
 <ol>
-<li><strong>阶段一：Reduce-Scatter（归约散播）</strong>：所有 $P$ 张 GPU 按逻辑单向环连接，每张 GPU 的张量按块划分为 $P$ 个分片。经过 $P-1$ 步环形传递与累加，最终每张 GPU 各自持有其中<strong>一个</strong>分片的完全归约结果：<code>outY[i] = sum(inX[Y*count+i])</code>。</li>
-<li><strong>阶段二：AllGather（全收集）</strong>：各 GPU 将自己已经完成归约的那 1 个分片沿环继续传递 $P-1$ 步并直接覆盖写入目标槽位，最终所有 $P$ 张 GPU 都拼齐全部 $P$ 个分片的完整归约结果：<code>out[Y*count+i] = inY[i]</code>。</li>
+<li><strong>上半图 · Reduce-Scatter（归约散播）</strong>：
+<ul>
+<li>操作前：<code>rank 0</code> 至 <code>rank 3</code> 分别持有完整的 4 份分片输入缓冲区 <code>in0</code>（蓝）、<code>in1</code>（红）、<code>in2</code>（绿）、<code>in3</code>（黄）。</li>
+<li>操作后：所有输入按槽位跨 Rank 逐元素归约，且每个 Rank 仅保留归约结果中的对应 1 份子块（<code>rank 0</code> 保留 <code>out0</code>，<code>rank 1</code> 保留 <code>out1</code>，<code>rank 2</code> 保留 <code>out2</code>，<code>rank 3</code> 保留 <code>out3</code>）。</li>
+<li>图中公式与图注：<code>outY[i] = sum(inX[Y*count+i])</code>；<strong>Reduce-Scatter 操作</strong>：输入值跨所有 Rank 归约，每个 Rank 接收最终结果的一个子部分。</li>
+</ul>
+</li>
+<li><strong>下半图 · AllGather（全收集）</strong>：
+<ul>
+<li>操作前：<code>rank 0</code> 至 <code>rank 3</code> 分别持有自己的单份子块 <code>in0</code> 至 <code>in3</code>（正好承接 Reduce-Scatter 的输出）。</li>
+<li>操作后：各 Rank 将自己持有的已完成归约的子块收集并按 Rank 顺序拼装，最终 4 张卡均持有完整的归约结果 <code>out</code>。</li>
+<li>图中公式与图注：<code>out[Y*count+i] = inY[i]</code>；<strong>AllGather 操作</strong>：每个 Rank 按 Rank 顺序接收来自所有 Rank 的数据聚合结果。</li>
+</ul>
+</li>
 </ol>
-<h3 id="52-nccl-runring-设备端内核初始化与外层循环slides-1617">5.2 NCCL <code>runRing</code> 设备端内核初始化与外层循环（Slides 16–17）</h3>
-<p>Slides 16–17 展示了 NCCL 实际设备端 CUDA 内核函数 <code>runRing(ncclWorkElem *args)</code> 的前半部分源码，包括通道划分（<code>nChannels</code>）、分块大小（<code>chunkSize</code>、<code>minChunkSize</code>、<code>realChunkSize</code>）、偏移计算器（<code>calcOffset</code>）以及第 0 步发送逻辑：</p>
+<h3 id="slide-16-runring-内核源码一通道配置分块粒度与-primitives-初始化">Slide 16 · runRing 内核源码（一）：通道配置、分块粒度与 Primitives 初始化</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-16.jpg" alt="Slide 16：runRing 内核初始化源码" loading="lazy" /><figcaption>Slide 16：runRing 内核初始化源码</figcaption></figure>
+<p>本页直接展示 NCCL 设备端 CUDA 内核函数 <code>runRing(ncclWorkElem *args)</code> 的前半段真实源码：</p>
 <pre><code class="hljs language-cpp"><span class="hljs-function"><span class="hljs-keyword">template</span>&lt;<span class="hljs-keyword">typename</span> T, <span class="hljs-keyword">typename</span> RedOp, <span class="hljs-keyword">typename</span> Proto&gt;
 __device__ __forceinline__ <span class="hljs-type">void</span> <span class="hljs-title">runRing</span><span class="hljs-params">(ncclWorkElem *args)</span> </span>{
   <span class="hljs-type">const</span> <span class="hljs-type">int</span> tid = threadIdx.x;
-  <span class="hljs-type">const</span> <span class="hljs-type">int</span> nthreads = args-&gt;nWarps * WARP_SIZE;
+  <span class="hljs-type">const</span> <span class="hljs-type">int</span> nthreads = args-&gt;nWarps*WARP_SIZE;
   <span class="hljs-type">const</span> <span class="hljs-type">int</span> bid = args-&gt;bid;
   <span class="hljs-type">const</span> <span class="hljs-type">int</span> nChannels = args-&gt;nChannels;
   ncclRing *ring = &amp;ncclShmem.channel.ring;
   <span class="hljs-type">int</span> ringIx = ring-&gt;index;
-  <span class="hljs-type">const</span> <span class="hljs-type">ssize_t</span> chunkSize = <span class="hljs-built_in">int</span>(Proto::<span class="hljs-built_in">calcBytePerStep</span>() / <span class="hljs-keyword">sizeof</span>(T) *
-      (Proto::Id == NCCL_PROTO_SIMPLE ? ALLREDUCE_CHUNKSTEPS : <span class="hljs-number">1</span>));
+  <span class="hljs-type">const</span> <span class="hljs-type">ssize_t</span> chunkSize = <span class="hljs-built_in">int</span>(Proto::<span class="hljs-built_in">calcBytePerStep</span>()/<span class="hljs-keyword">sizeof</span>(T) * (Proto::Id == NCCL_PROTO_SIMPLE ? ALLREDUCE_CHUNKSTEPS : <span class="hljs-number">1</span>));
   <span class="hljs-type">const</span> <span class="hljs-type">int</span> nranks = ncclShmem.comm.nRanks;
-  <span class="hljs-type">const</span> <span class="hljs-type">ssize_t</span> loopSize = nChannels * nranks * chunkSize;
+  <span class="hljs-type">const</span> <span class="hljs-type">ssize_t</span> loopSize = nChannels*nranks*chunkSize;
   <span class="hljs-type">const</span> <span class="hljs-type">ssize_t</span> size = args-&gt;count;
 
   <span class="hljs-type">int</span> minChunkSize;
   <span class="hljs-keyword">if</span> (Proto::Id == NCCL_PROTO_LL)
-    minChunkSize = nthreads * (Proto::<span class="hljs-built_in">calcBytePerGrain</span>() / <span class="hljs-keyword">sizeof</span>(T));
+    minChunkSize = nthreads*(Proto::<span class="hljs-built_in">calcBytePerGrain</span>()/<span class="hljs-keyword">sizeof</span>(T));
   <span class="hljs-keyword">if</span> (Proto::Id == NCCL_PROTO_LL128) {
     <span class="hljs-comment">// We should not need the final /2 but it makes performance much, much smoother. Might be a bug somewhere.</span>
-    minChunkSize = nthreads * (Proto::<span class="hljs-built_in">calcBytePerGrain</span>() / <span class="hljs-keyword">sizeof</span>(T)) / <span class="hljs-number">2</span>;
+    minChunkSize = nthreads*(Proto::<span class="hljs-built_in">calcBytePerGrain</span>()/<span class="hljs-keyword">sizeof</span>(T))/<span class="hljs-number">2</span>;
   }
 
   Primitives&lt;T, RedOp, FanSymmetric&lt;<span class="hljs-number">1</span>&gt;, <span class="hljs-number">1</span>, Proto, <span class="hljs-number">0</span>&gt; <span class="hljs-built_in">prims</span>
     (tid, nthreads, &amp;ring-&gt;prev, &amp;ring-&gt;next, args-&gt;sendbuff, args-&gt;recvbuff, args-&gt;redOpArg);
-
-  <span class="hljs-keyword">for</span> (<span class="hljs-type">ssize_t</span> gridOffset = <span class="hljs-number">0</span>; gridOffset &lt; size; gridOffset += loopSize) {
+</code></pre>
+<p><strong>源码关键点解析</strong>：</p>
+<ul>
+<li><strong>多通道并行参数</strong>：<code>bid</code> 为当前 Thread Block 对应的通道编号，<code>nChannels</code> 为并行逻辑环（Channel）总数；<code>ringIx = ring-&gt;index</code> 表示当前 GPU 在环中的逻辑位置，<code>nranks</code> 为通信组总卡数。</li>
+<li><strong>单轮网格覆盖量</strong>：<code>loopSize = nChannels * nranks * chunkSize</code>，表示所有通道协同完成一轮完整 Ring AllReduce 所处理的元素总数。</li>
+<li><strong>协议分块对齐</strong>：针对低延迟协议 <code>NCCL_PROTO_LL</code> 和 <code>NCCL_PROTO_LL128</code>，根据线程数与单粒度字节数计算 <code>minChunkSize</code>（源码注释中特别提到 <code>LL128</code> 末尾的 <code>/2</code> 理论上不需要，但能让性能表现平滑得多，暗示底层可能存在某处隐患）。</li>
+<li><strong>通信原语实例化</strong>：构造对称扇入/扇出为 1 的 <code>Primitives&lt;T, RedOp, FanSymmetric&lt;1&gt;, 1, Proto, 0&gt;</code> 对象 <code>prims</code>，绑定环上前驱 <code>&amp;ring-&gt;prev</code>、后继 <code>&amp;ring-&gt;next</code>、输入输出指针及归约操作附加参数。</li>
+</ul>
+<h3 id="slide-17-runring-内核源码二外层网格循环偏移计算与-step-0-发送">Slide 17 · runRing 内核源码（二）：外层网格循环、偏移计算与 Step 0 发送</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-17.jpg" alt="Slide 17：runRing 外层循环与 Step 0 发送源码" loading="lazy" /><figcaption>Slide 17：runRing 外层循环与 Step 0 发送源码</figcaption></figure>
+<p>本页紧接 Slide 16，展示 <code>runRing</code> 的外层网格切分循环、实际分块尺寸对齐、<code>calcOffset</code> / <code>modRanks</code> 辅助闭包以及 <strong>Step 0（首次发送）</strong> 代码：</p>
+<pre><code class="hljs language-cpp">  <span class="hljs-keyword">for</span> (<span class="hljs-type">ssize_t</span> gridOffset = <span class="hljs-number">0</span>; gridOffset &lt; size; gridOffset += loopSize) {
     <span class="hljs-type">ssize_t</span> realChunkSize;
     <span class="hljs-keyword">if</span> (Proto::Id == NCCL_PROTO_SIMPLE) {
-      realChunkSize = <span class="hljs-built_in">min</span>(chunkSize, <span class="hljs-built_in">divUp</span>(size - gridOffset, nChannels * nranks));
-      realChunkSize = <span class="hljs-built_in">roundUp</span>(realChunkSize, (nthreads - WARP_SIZE) * <span class="hljs-keyword">sizeof</span>(<span class="hljs-type">uint64_t</span>) / <span class="hljs-keyword">sizeof</span>(T));
+      realChunkSize = <span class="hljs-built_in">min</span>(chunkSize, <span class="hljs-built_in">divUp</span>(size-gridOffset, nChannels*nranks));
+      realChunkSize = <span class="hljs-built_in">roundUp</span>(realChunkSize, (nthreads-WARP_SIZE)*<span class="hljs-keyword">sizeof</span>(<span class="hljs-type">uint64_t</span>)/<span class="hljs-keyword">sizeof</span>(T));
     }
-    <span class="hljs-keyword">else</span> {
-      realChunkSize = <span class="hljs-built_in">min</span>(chunkSize, <span class="hljs-built_in">divUp</span>(size - gridOffset, nChannels * nranks * minChunkSize) * minChunkSize);
-    }
+    <span class="hljs-keyword">else</span>
+      realChunkSize = <span class="hljs-built_in">min</span>(chunkSize, <span class="hljs-built_in">divUp</span>(size-gridOffset, nChannels*nranks*minChunkSize)*minChunkSize);
     realChunkSize = <span class="hljs-built_in">int</span>(realChunkSize);
 
-    <span class="hljs-keyword">auto</span> calcOffset = [&amp;]__device__(<span class="hljs-type">int</span> chunk) -&gt; <span class="hljs-type">ssize_t</span> {
+    <span class="hljs-keyword">auto</span> calcOffset = [&amp;]__device__(<span class="hljs-type">int</span> chunk)-&gt;<span class="hljs-type">ssize_t</span> {
       <span class="hljs-keyword">if</span> (Proto::Id == NCCL_PROTO_SIMPLE)
-        <span class="hljs-keyword">return</span> gridOffset + bid * nranks * realChunkSize + chunk * realChunkSize;
+        <span class="hljs-keyword">return</span> gridOffset + bid*nranks*realChunkSize + chunk*realChunkSize;
       <span class="hljs-keyword">else</span>
-        <span class="hljs-keyword">return</span> gridOffset + (chunk * nChannels + bid) * realChunkSize;
+        <span class="hljs-keyword">return</span> gridOffset + (chunk*nChannels + bid)*realChunkSize;
     };
-    <span class="hljs-keyword">auto</span> modRanks = [&amp;]__device__(<span class="hljs-type">int</span> r) -&gt; <span class="hljs-type">int</span> {
+    <span class="hljs-keyword">auto</span> modRanks = [&amp;]__device__(<span class="hljs-type">int</span> r)-&gt;<span class="hljs-type">int</span> {
       <span class="hljs-keyword">return</span> r - (r &gt;= nranks ? nranks : <span class="hljs-number">0</span>);
     };
 
@@ -596,217 +656,381 @@ __device__ __forceinline__ <span class="hljs-type">void</span> <span class="hljs
     <span class="hljs-type">int</span> chunk;
 
     <span class="hljs-comment">// step 0: push data to next GPU</span>
-    chunk = <span class="hljs-built_in">modRanks</span>(ringIx + nranks - <span class="hljs-number">1</span>);
+    chunk = <span class="hljs-built_in">modRanks</span>(ringIx + nranks<span class="hljs-number">-1</span>);
     offset = <span class="hljs-built_in">calcOffset</span>(chunk);
-    nelem = <span class="hljs-built_in">min</span>(realChunkSize, size - offset);
+    nelem = <span class="hljs-built_in">min</span>(realChunkSize, size-offset);
     prims.<span class="hljs-built_in">send</span>(offset, nelem);
 </code></pre>
-<p>关键工程细节说明：</p>
+<p><strong>源码关键点解析</strong>：</p>
 <ul>
-<li><strong>多 Channel 并行</strong>：整个张量按 <code>loopSize = nChannels * nranks * chunkSize</code> 切分为外层大循环，每个 CUDA Thread Block（<code>bid</code>）负责一个独立的 Ring Channel，实现多条并行逻辑环同时打满底层 NVLink / NIC 带宽。</li>
-<li><strong>协议自适应对齐</strong>：<code>NCCL_PROTO_SIMPLE</code> 将 <code>realChunkSize</code> 对齐到工作线程（扣除 1 个控制 Warp：<code>nthreads - WARP_SIZE</code>）每次 64-bit（<code>uint64_t</code>）宽访存粒度的整数倍；<code>LL</code> / <code>LL128</code> 则按 <code>minChunkSize</code>（<code>calcBytePerGrain</code>）对齐。</li>
-<li><strong>环内通信器抽象</strong>：<code>Primitives&lt;T, RedOp, FanSymmetric&lt;1&gt;, 1, Proto, 0&gt;</code> 绑定前驱 <code>&amp;ring-&gt;prev</code> 与后继 <code>&amp;ring-&gt;next</code>，表示每个节点固定 1 个上游接收端口与 1 个下游发送端口（对称扇入/扇出均为 1）。</li>
+<li><strong>动态尾部对齐（<code>realChunkSize</code>）</strong>：当剩余数据量 <code>size - gridOffset</code> 不足一整轮 <code>loopSize</code> 时缩减单块大小；<code>Simple</code> 协议下向上对齐至工作线程（扣除 1 个控制 Warp 后）单次 64-bit（<code>uint64_t</code>）宽访存粒度的整数倍，<code>LL</code> / <code>LL128</code> 协议则按 <code>minChunkSize</code> 倍数对齐。</li>
+<li><strong>地址映射（<code>calcOffset</code>）与无除法取模（<code>modRanks</code>）</strong>：<code>Simple</code> 协议按通道连续排布（<code>bid * nranks + chunk</code>），<code>LL</code>/<code>LL128</code> 按分块交错排布（<code>chunk * nChannels + bid</code>）；<code>modRanks</code> 用一次条件减法替代昂贵的整数取模指令。</li>
+<li><strong>Step 0</strong>：每张 GPU 选定初始分块 <code>modRanks(ringIx + nranks - 1)</code>，调用 <code>prims.send(offset, nelem)</code> 将本地该分块推送给环上的下一张 GPU。</li>
 </ul>
-<h3 id="53-reduce-scatter-阶段代码与-3-gpu-逐拍演进slides-1825">5.3 Reduce-Scatter 阶段代码与 3-GPU 逐拍演进（Slides 18–25）</h3>
-<p>接着 <code>runRing</code> 执行 Reduce-Scatter 的中间 $k-2$ 步（Slide 20）与最终归约步 $k-1$（Slide 23，这里 $k = \text{nranks}$）：</p>
-<pre><code class="hljs language-cpp">    <span class="hljs-comment">// k-2 steps: reduce and copy to next GPU</span>
-    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> j = <span class="hljs-number">2</span>; j &lt; nranks; ++j) {
-      chunk = <span class="hljs-built_in">modRanks</span>(ringIx + nranks - j);
-      offset = <span class="hljs-built_in">calcOffset</span>(chunk);
-      nelem = <span class="hljs-built_in">min</span>(realChunkSize, size - offset);
-      prims.<span class="hljs-built_in">recvReduceSend</span>(offset, nelem);
-    }
-
-    <span class="hljs-comment">// step k-1: reduce this buffer and data, which will produce the final</span>
-    <span class="hljs-comment">// result that we store in this data and push to the next GPU</span>
-    chunk = ringIx + <span class="hljs-number">0</span>;
-    offset = <span class="hljs-built_in">calcOffset</span>(chunk);
-    nelem = <span class="hljs-built_in">min</span>(realChunkSize, size - offset);
-    prims.<span class="hljs-built_in">directRecvReduceCopySend</span>(offset, offset, nelem, <span class="hljs-comment">/*postOp=*/</span><span class="hljs-literal">true</span>);
-</code></pre>
-<p>对应 Slides 18–25 中 3 张 GPU（单向环 $\text{GPU 0} \to \text{GPU 1} \to \text{GPU 2} \to \text{GPU 0}$）的逐拍状态演进（注：图示中每张卡初始发送与自身编号相同的槽位，即 GPU 0 发槽位 0、GPU 1 发槽位 1、GPU 2 发槽位 2，与 <code>runRing</code> 中 <code>modRanks(ringIx + nranks - 1)</code> 仅差循环索引重命名，算法本质完全等价）：</p>
-<ol>
-<li><strong>初始状态（Slide 18）</strong>：
+<h3 id="slide-18-3-gpu-ring-allreduce-推演初始内存布局">Slide 18 · 3-GPU Ring AllReduce 推演：初始内存布局</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-18.jpg" alt="Slide 18：3-GPU Ring AllReduce 初始内存布局" loading="lazy" /><figcaption>Slide 18：3-GPU Ring AllReduce 初始内存布局</figcaption></figure>
+<p>本页开始用 3 张 GPU 组成的单向逻辑环（$\text{GPU 0} \to \text{GPU 1} \to \text{GPU 2} \to \text{GPU 0}$）逐拍演示 Ring AllReduce 的执行过程。初始状态下各 GPU 本地数据分块如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">分块槽位</th>
+<th style="text-align:center">GPU 0</th>
+<th style="text-align:center">GPU 1</th>
+<th style="text-align:center">GPU 2</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center">槽位 0</td>
+<td style="text-align:center">$A$</td>
+<td style="text-align:center">$D$</td>
+<td style="text-align:center">$G$</td>
+</tr>
+<tr>
+<td style="text-align:center">槽位 1</td>
+<td style="text-align:center">$B$</td>
+<td style="text-align:center">$E$</td>
+<td style="text-align:center">$H$</td>
+</tr>
+<tr>
+<td style="text-align:center">槽位 2</td>
+<td style="text-align:center">$C$</td>
+<td style="text-align:center">$F$</td>
+<td style="text-align:center">$I$</td>
+</tr>
+</tbody>
+</table></div>
+<p>（注：图示中每张 GPU 从与自身编号一致的槽位起发，与 <code>runRing</code> 源码中从 <code>ringIx + nranks - 1</code> 起发仅差循环槽位编号旋转，算法通信与归约逻辑完全等价。）</p>
+<h3 id="slide-19-reduce-scatter-第-1-步发送step-0primssend">Slide 19 · Reduce-Scatter 第 1 步发送（Step 0：prims.send）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-19.jpg" alt="Slide 19：Reduce-Scatter 第 1 步发送" loading="lazy" /><figcaption>Slide 19：Reduce-Scatter 第 1 步发送</figcaption></figure>
+<p>本页对应 <code>runRing</code> 中 Step 0 的 <code>prims.send(offset, nelem)</code>，各 GPU 同时沿单向环将各自 1 个分块发送给下游邻居：</p>
 <ul>
-<li>GPU 0：<code>[A, B, C]</code>；GPU 1：<code>[D, E, F]</code>；GPU 2：<code>[G, H, I]</code>。</li>
+<li><strong>GPU 0 → GPU 1</strong>：发送槽位 0 的 $A$（指向 GPU 1 的槽位 0，当前值为 $D$）；</li>
+<li><strong>GPU 1 → GPU 2</strong>：发送槽位 1 的 $E$（指向 GPU 2 的槽位 1，当前值为 $H$）；</li>
+<li><strong>GPU 2 → GPU 0</strong>：发送槽位 2 的 $I$（底部环回箭头指向 GPU 0 的槽位 2，当前值为 $C$）。</li>
 </ul>
-</li>
-<li><strong>Reduce-Scatter 第 1 步发送（Slide 19，对应 Step 0 <code>prims.send</code>）</strong>：
-<ul>
-<li>GPU 0 将 $A$ 发送给 GPU 1；GPU 1 将 $E$ 发送给 GPU 2；GPU 2 将 $I$ 发送给 GPU 0。</li>
-</ul>
-</li>
-<li><strong>第 1 步接收并局部累加后的状态（Slide 21）</strong>：
-<ul>
-<li>GPU 0：<code>[A, B, C+I]</code>；GPU 1：<code>[A+D, E, F]</code>；GPU 2：<code>[G, E+H, I]</code>。</li>
-</ul>
-</li>
-<li><strong>Reduce-Scatter 第 2 步发送（Slide 22，对应 $k=3$ 时的 <code>recvReduceSend</code> / 归约前传）</strong>：
-<ul>
-<li>GPU 0 将 $C+I$ 发送给 GPU 1；GPU 1 将 $A+D$ 发送给 GPU 2；GPU 2 将 $E+H$ 发送给 GPU 0。</li>
-</ul>
-</li>
-<li><strong>Reduce-Scatter 完成状态（Slide 24，对应 Step $k-1$ <code>directRecvReduceCopySend(..., postOp=true)</code> 完成本地写回与后处理操作）</strong>：
-<ul>
-<li>GPU 0：<code>[A, B+E+H, C+I]</code>（持有 <strong>Chunk 1 完整和</strong> $B+E+H$）；</li>
-<li>GPU 1：<code>[A+D, E, C+F+I]</code>（持有 <strong>Chunk 2 完整和</strong> $C+F+I$）；</li>
-<li>GPU 2：<code>[A+D+G, E+H, I]</code>（持有 <strong>Chunk 0 完整和</strong> $A+D+G$）。</li>
-<li>若归约操作为均值或带缩放因子的 <code>PreMulSum</code>，<code>postOp=true</code> 会在此处将最终归约结果写入目标缓冲区前执行一次后处理运算。</li>
-</ul>
-</li>
-</ol>
-<h3 id="54-allgather-阶段代码与-3-gpu-逐拍演进slides-2529">5.4 AllGather 阶段代码与 3-GPU 逐拍演进（Slides 25–29）</h3>
-<p>在 Reduce-Scatter 的最后一步 <code>directRecvReduceCopySend</code> 已经顺带将各卡刚刚算出的完整分片推送给了环上下游（Slide 25），紧接着执行 AllGather 的其余 $k-2$ 步转发与最后 1 步接收（Slide 26）：</p>
-<pre><code class="hljs language-cpp">    <span class="hljs-comment">// k-2 steps: copy to next GPU</span>
-    <span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> j = <span class="hljs-number">1</span>; j &lt; nranks - <span class="hljs-number">1</span>; ++j) {
-      chunk = <span class="hljs-built_in">modRanks</span>(ringIx + nranks - j);
-      offset = <span class="hljs-built_in">calcOffset</span>(chunk);
-      nelem = <span class="hljs-built_in">min</span>(realChunkSize, size - offset);
-      prims.<span class="hljs-built_in">directRecvCopySend</span>(offset, nelem);
-    }
-
-    <span class="hljs-comment">// Make final copy from buffer to dest.</span>
-    chunk = <span class="hljs-built_in">modRanks</span>(ringIx + <span class="hljs-number">1</span>);
-    offset = <span class="hljs-built_in">calcOffset</span>(chunk);
-    nelem = <span class="hljs-built_in">min</span>(realChunkSize, size - offset);
-    prims.<span class="hljs-built_in">directRecv</span>(offset, nelem);
-  }
+<p>三条链路在同一通信拍内并发传输，没有链路空闲。</p>
+<h3 id="slide-20-runring-内核源码三中间-k-2-步归约前传">Slide 20 · runRing 内核源码（三）：中间 k-2 步归约前传</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-20.jpg" alt="Slide 20：runRing 中间 k-2 步归约前传源码" loading="lazy" /><figcaption>Slide 20：runRing 中间 k-2 步归约前传源码</figcaption></figure>
+<p>本页展示 Reduce-Scatter 阶段中紧接 Step 0 之后的中间 $k - 2$ 步循环源码（令 $k = \text{nranks}$）：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-comment">// k-2 steps: reduce and copy to next GPU</span>
+<span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> j=<span class="hljs-number">2</span>; j&lt;nranks; ++j) {
+  chunk = <span class="hljs-built_in">modRanks</span>(ringIx + nranks-j);
+  offset = <span class="hljs-built_in">calcOffset</span>(chunk);
+  nelem = <span class="hljs-built_in">min</span>(realChunkSize, size-offset);
+  prims.<span class="hljs-built_in">recvReduceSend</span>(offset, nelem);
 }
 </code></pre>
-<p>对应 Slides 25–29 的 AllGather 逐拍状态流转：</p>
-<ol>
-<li><strong>AllGather 第 1 步发送（Slide 25）</strong>：
 <ul>
-<li>GPU 0 将完整结果 $B+E+H$ 发送给 GPU 1；</li>
-<li>GPU 1 将完整结果 $C+F+I$ 发送给 GPU 2；</li>
-<li>GPU 2 将完整结果 $A+D+G$ 发送给 GPU 0。</li>
+<li><strong>执行语义</strong>：在每一步中，当前 GPU 调用 <code>prims.recvReduceSend(offset, nelem)</code>，从上游接收分块数据，与本地 <code>sendbuff</code> 对应偏移位置的数据即时归约（例如相加），并直接将部分归约结果发送给下游 GPU，无需先写回本地显存再二次读取。</li>
+<li>当 $k = 3$ 时，循环变量 <code>j</code> 仅执行 <code>j = 2</code> 共 1 次迭代。</li>
 </ul>
-</li>
-<li><strong>第 1 步直接覆盖写入后状态（Slide 27）</strong>：
+<h3 id="slide-21-reduce-scatter-第-1-步接收与局部归约后状态">Slide 21 · Reduce-Scatter 第 1 步接收与局部归约后状态</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-21.jpg" alt="Slide 21：Reduce-Scatter 第 1 步归约后状态" loading="lazy" /><figcaption>Slide 21：Reduce-Scatter 第 1 步归约后状态</figcaption></figure>
+<p>承接 Slide 19 的传输，各 GPU 将收到的上游分块与本地对应槽位相加后，三张卡的内存状态更新如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">分块槽位</th>
+<th style="text-align:center">GPU 0</th>
+<th style="text-align:center">GPU 1</th>
+<th style="text-align:center">GPU 2</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center">槽位 0</td>
+<td style="text-align:center">$A$</td>
+<td style="text-align:center">$A+D$</td>
+<td style="text-align:center">$G$</td>
+</tr>
+<tr>
+<td style="text-align:center">槽位 1</td>
+<td style="text-align:center">$B$</td>
+<td style="text-align:center">$E$</td>
+<td style="text-align:center">$E+H$</td>
+</tr>
+<tr>
+<td style="text-align:center">槽位 2</td>
+<td style="text-align:center">$C+I$</td>
+<td style="text-align:center">$F$</td>
+<td style="text-align:center">$I$</td>
+</tr>
+</tbody>
+</table></div>
+<p>此时每张 GPU 上恰好有 1 个槽位完成了两卡局部归约（<code>GPU 0</code> 槽位 2 为 $C+I$、<code>GPU 1</code> 槽位 0 为 $A+D$、<code>GPU 2</code> 槽位 1 为 $E+H$）。</p>
+<h3 id="slide-22-reduce-scatter-第-2-步发送归约前传">Slide 22 · Reduce-Scatter 第 2 步发送（归约前传）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-22.jpg" alt="Slide 22：Reduce-Scatter 第 2 步发送" loading="lazy" /><figcaption>Slide 22：Reduce-Scatter 第 2 步发送</figcaption></figure>
+<p>本页演示 Reduce-Scatter 的第 2 步发送：每张 GPU 将上一步刚刚完成局部归约的分块继续沿单向环推送给下游邻居：</p>
 <ul>
-<li>GPU 0：<code>[A+D+G, B+E+H, C+I]</code>；</li>
-<li>GPU 1：<code>[A+D, B+E+H, C+F+I]</code>；</li>
-<li>GPU 2：<code>[A+D+G, E+H, C+F+I]</code>。</li>
+<li><strong>GPU 0 → GPU 1</strong>：发送槽位 2 的 $C+I$（指向 GPU 1 的槽位 2，当前值为 $F$）；</li>
+<li><strong>GPU 1 → GPU 2</strong>：发送槽位 0 的 $A+D$（指向 GPU 2 的槽位 0，当前值为 $G$）；</li>
+<li><strong>GPU 2 → GPU 0</strong>：发送槽位 1 的 $E+H$（底部环回箭头指向 GPU 0 的槽位 1，当前值为 $B$）。</li>
 </ul>
-</li>
-<li><strong>AllGather 第 2 步发送（Slide 28，对应 <code>directRecvCopySend</code> 转发与最终 <code>directRecv</code> 落盘）</strong>：
+<h3 id="slide-23-runring-内核源码四第-k-1-步最终归约写回并推送下游">Slide 23 · runRing 内核源码（四）：第 k-1 步最终归约写回并推送下游</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-23.jpg" alt="Slide 23：runRing 第 k-1 步最终归约写回源码" loading="lazy" /><figcaption>Slide 23：runRing 第 k-1 步最终归约写回源码</figcaption></figure>
+<p>本页展示 Reduce-Scatter 阶段的最后一步（第 $k - 1$ 步）设备端源码，该步骤同时无缝衔接到 AllGather 阶段的第 1 次发送：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-comment">// step k-1: reduce this buffer and data, which will produce the final</span>
+<span class="hljs-comment">// result that we store in this data and push to the next GPU</span>
+chunk = ringIx + <span class="hljs-number">0</span>;
+offset = <span class="hljs-built_in">calcOffset</span>(chunk);
+nelem = <span class="hljs-built_in">min</span>(realChunkSize, size-offset);
+prims.<span class="hljs-built_in">directRecvReduceCopySend</span>(offset, offset, nelem, <span class="hljs-comment">/*postOp=*/</span><span class="hljs-literal">true</span>);
+</code></pre>
 <ul>
-<li>GPU 0 将 $A+D+G$ 转发给 GPU 1；</li>
-<li>GPU 1 将 $B+E+H$ 转发给 GPU 2；</li>
-<li>GPU 2 将 $C+F+I$ 转发给 GPU 0。</li>
+<li><strong>执行语义</strong>：<code>prims.directRecvReduceCopySend</code> 在单个融合原语内完成四件事——从上游接收已累加 $k-1$ 份的部分和、与本地第 $k$ 份数据归约生成最终结果（若需要求均值或缩放则执行 <code>postOp=true</code> 后处理）、将最终结果写入本地目标缓冲区 <code>recvbuff</code>（<code>Copy</code>），并立即将这份完整结果推送给下游 GPU（<code>Send</code>）。</li>
 </ul>
-</li>
-<li><strong>最终完成状态（Slide 29）</strong>：
+<h3 id="slide-24-reduce-scatter-完成状态">Slide 24 · Reduce-Scatter 完成状态</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-24.jpg" alt="Slide 24：Reduce-Scatter 完成状态" loading="lazy" /><figcaption>Slide 24：Reduce-Scatter 完成状态</figcaption></figure>
+<p>接收并累加 Slide 22 传来的部分归约分块后，Reduce-Scatter 阶段正式结束，三张 GPU 的状态如下：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">分块槽位</th>
+<th style="text-align:center">GPU 0</th>
+<th style="text-align:center">GPU 1</th>
+<th style="text-align:center">GPU 2</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center">槽位 0</td>
+<td style="text-align:center">$A$</td>
+<td style="text-align:center">$A+D$</td>
+<td style="text-align:center"><strong>$A+D+G$</strong></td>
+</tr>
+<tr>
+<td style="text-align:center">槽位 1</td>
+<td style="text-align:center"><strong>$B+E+H$</strong></td>
+<td style="text-align:center">$E$</td>
+<td style="text-align:center">$E+H$</td>
+</tr>
+<tr>
+<td style="text-align:center">槽位 2</td>
+<td style="text-align:center">$C+I$</td>
+<td style="text-align:center"><strong>$C+F+I$</strong></td>
+<td style="text-align:center">$I$</td>
+</tr>
+</tbody>
+</table></div>
+<p>此时，每张 GPU 各自恰好持有 <strong>1 个分块的完整全局归约结果</strong>：<code>GPU 0</code> 持有槽位 1 的 $B+E+H$，<code>GPU 1</code> 持有槽位 2 的 $C+F+I$，<code>GPU 2</code> 持有槽位 0 的 $A+D+G$。</p>
+<h3 id="slide-25-allgather-第-1-步发送推送完整归约分块">Slide 25 · AllGather 第 1 步发送（推送完整归约分块）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-25.jpg" alt="Slide 25：AllGather 第 1 步发送" loading="lazy" /><figcaption>Slide 25：AllGather 第 1 步发送</figcaption></figure>
+<p>进入 AllGather 阶段（在 <code>runRing</code> 源码中，这一拍发送实际上已融合在 Slide 23 的 <code>directRecvReduceCopySend</code> 中完成）。每张 GPU 将自己刚刚算出的完整归约分块沿单向环发送给下一张 GPU（接收方直接覆盖写入，不再做加法）：</p>
 <ul>
-<li>GPU 0、GPU 1、GPU 2 全部持有完全一致的最终结果：<code>[A+D+G, B+E+H, C+F+I]</code>。</li>
-<li><strong>Slide 29 注记</strong>：<code>Note: ring traversed in one direction.</code>（整条逻辑环沿单一方向遍历；在实际多通道运行中，NCCL 可同时建立正向与反向双环以充分利用双向全双工链路带宽）。</li>
+<li><strong>GPU 0 → GPU 1</strong>：发送槽位 1 的完整和 $B+E+H$（覆盖 GPU 1 槽位 1 原有的 $E$）；</li>
+<li><strong>GPU 1 → GPU 2</strong>：发送槽位 2 的完整和 $C+F+I$（覆盖 GPU 2 槽位 2 原有的 $I$）；</li>
+<li><strong>GPU 2 → GPU 0</strong>：发送槽位 0 的完整和 $A+D+G$（顶部环回箭头指向并覆盖 GPU 0 槽位 0 原有的 $A$）。</li>
 </ul>
-</li>
-</ol>
+<h3 id="slide-26-runring-内核源码五allgather-转发循环与最终接收落盘">Slide 26 · runRing 内核源码（五）：AllGather 转发循环与最终接收落盘</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-26.jpg" alt="Slide 26：runRing AllGather 转发与最终接收源码" loading="lazy" /><figcaption>Slide 26：runRing AllGather 转发与最终接收源码</figcaption></figure>
+<p>本页展示 <code>runRing</code> 内核末尾的 AllGather 阶段代码，包含中间 $k - 2$ 步的接收写入并转发循环，以及最后 1 步纯接收写回：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-comment">// k-2 steps: copy to next GPU</span>
+<span class="hljs-keyword">for</span> (<span class="hljs-type">int</span> j=<span class="hljs-number">1</span>; j&lt;nranks<span class="hljs-number">-1</span>; ++j) {
+  chunk = <span class="hljs-built_in">modRanks</span>(ringIx + nranks-j);
+  offset = <span class="hljs-built_in">calcOffset</span>(chunk);
+  nelem = <span class="hljs-built_in">min</span>(realChunkSize, size-offset);
+  prims.<span class="hljs-built_in">directRecvCopySend</span>(offset, nelem);
+}
+
+<span class="hljs-comment">// Make final copy from buffer to dest.</span>
+chunk = <span class="hljs-built_in">modRanks</span>(ringIx + <span class="hljs-number">1</span>);
+offset = <span class="hljs-built_in">calcOffset</span>(chunk);
+nelem = <span class="hljs-built_in">min</span>(realChunkSize, size-offset);
+prims.<span class="hljs-built_in">directRecv</span>(offset, nelem);
+</code></pre>
+<ul>
+<li><strong>中间 $k - 2$ 步（<code>prims.directRecvCopySend</code>）</strong>：从上游接收完整归约分块，写入本地目标缓冲区 <code>recvbuff</code>，同时继续转发给下游 GPU（当 $k = 3$ 时执行 <code>j = 1</code> 共 1 次）。</li>
+<li><strong>最后 1 步（<code>prims.directRecv</code>）</strong>：接收最后 1 份缺失的完整分块并直接写入本地目标位置，无需再向下游转发，本轮 Ring AllReduce 结束。</li>
+</ul>
+<h3 id="slide-27-allgather-第-1-步覆盖写入后状态">Slide 27 · AllGather 第 1 步覆盖写入后状态</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-27.jpg" alt="Slide 27：AllGather 第 1 步写入后状态" loading="lazy" /><figcaption>Slide 27：AllGather 第 1 步写入后状态</figcaption></figure>
+<p>完成 Slide 25 的覆盖写入后，三张 GPU 各自都已集齐 3 个槽位中的 2 份完整归约结果：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">分块槽位</th>
+<th style="text-align:center">GPU 0</th>
+<th style="text-align:center">GPU 1</th>
+<th style="text-align:center">GPU 2</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center">槽位 0</td>
+<td style="text-align:center"><strong>$A+D+G$</strong></td>
+<td style="text-align:center">$A+D$</td>
+<td style="text-align:center"><strong>$A+D+G$</strong></td>
+</tr>
+<tr>
+<td style="text-align:center">槽位 1</td>
+<td style="text-align:center"><strong>$B+E+H$</strong></td>
+<td style="text-align:center"><strong>$B+E+H$</strong></td>
+<td style="text-align:center">$E+H$</td>
+</tr>
+<tr>
+<td style="text-align:center">槽位 2</td>
+<td style="text-align:center">$C+I$</td>
+<td style="text-align:center"><strong>$C+F+I$</strong></td>
+<td style="text-align:center"><strong>$C+F+I$</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>此时仅剩最后 1 份缺失：GPU 0 缺槽位 2、GPU 1 缺槽位 0、GPU 2 缺槽位 1。</p>
+<h3 id="slide-28-allgather-第-2-步发送环内转发完整结果">Slide 28 · AllGather 第 2 步发送（环内转发完整结果）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-28.jpg" alt="Slide 28：AllGather 第 2 步发送" loading="lazy" /><figcaption>Slide 28：AllGather 第 2 步发送</figcaption></figure>
+<p>本页演示 AllGather 的最后 1 步发送（对应 <code>directRecvCopySend</code> 的发送端与 <code>directRecv</code> 的接收端）：每张 GPU 将上一步刚刚收到的完整归约分块再沿单向环转发 1 跳：</p>
+<ul>
+<li><strong>GPU 0 → GPU 1</strong>：转发槽位 0 的 $A+D+G$（覆盖 GPU 1 槽位 0 原有的 $A+D$）；</li>
+<li><strong>GPU 1 → GPU 2</strong>：转发槽位 1 的 $B+E+H$（覆盖 GPU 2 槽位 1 原有的 $E+H$）；</li>
+<li><strong>GPU 2 → GPU 0</strong>：转发槽位 2 的 $C+F+I$（底部环回箭头指向并覆盖 GPU 0 槽位 2 原有的 $C+I$）。</li>
+</ul>
+<h3 id="slide-29-ring-allreduce-最终完成状态与单向环注记">Slide 29 · Ring AllReduce 最终完成状态与单向环注记</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-29.jpg" alt="Slide 29：Ring AllReduce 最终完成状态" loading="lazy" /><figcaption>Slide 29：Ring AllReduce 最终完成状态</figcaption></figure>
+<p>经过总共 $2(P-1) = 4$ 个通信步（2 步 Reduce-Scatter + 2 步 AllGather），三张 GPU 均获得了完全一致的全局归约结果：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:center">分块槽位</th>
+<th style="text-align:center">GPU 0</th>
+<th style="text-align:center">GPU 1</th>
+<th style="text-align:center">GPU 2</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:center">槽位 0</td>
+<td style="text-align:center">$A+D+G$</td>
+<td style="text-align:center">$A+D+G$</td>
+<td style="text-align:center">$A+D+G$</td>
+</tr>
+<tr>
+<td style="text-align:center">槽位 1</td>
+<td style="text-align:center">$B+E+H$</td>
+<td style="text-align:center">$B+E+H$</td>
+<td style="text-align:center">$B+E+H$</td>
+</tr>
+<tr>
+<td style="text-align:center">槽位 2</td>
+<td style="text-align:center">$C+F+I$</td>
+<td style="text-align:center">$C+F+I$</td>
+<td style="text-align:center">$C+F+I$</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>右下角注记</strong>：<code>Note: ring traversed in one direction.</code>（注：整条逻辑环沿单一方向遍历。总计每张 GPU 发送与接收的数据量均为 $2 \cdot \frac{P-1}{P} \cdot N$，其中 $N$ 为张量总大小，在大消息场景下能够逼近单向链路带宽理论极限。）</li>
+</ul>
 <hr>
-<h2 id="六tree-allreduce-内核源码硬件拓扑与通信协议原语slides-3032">六、Tree AllReduce 内核源码、硬件拓扑与通信协议原语（Slides 30–32）</h2>
-<h3 id="61-扩展主题与硬件网络拓扑slide-30">6.1 扩展主题与硬件网络拓扑（Slide 30）</h3>
-<p>Slide 30 梳理了 Ring AllReduce 之外影响分布式通信性能的关键系统维度：</p>
+<h2 id="五扩展主题tree-allreduce-内核与同步协议原语">五、扩展主题、Tree AllReduce 内核与同步协议原语</h2>
+<h3 id="slide-30-其他核心主题tree-算法其他原语网络拓扑与底层原语">Slide 30 · 其他核心主题：Tree 算法、其他原语、网络拓扑与底层原语</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-30.jpg" alt="Slide 30：其他核心主题与网络拓扑" loading="lazy" /><figcaption>Slide 30：其他核心主题与网络拓扑</figcaption></figure>
+<p>本页列出除 Ring AllReduce 之外，深入理解 NCCL 性能与实现的四大延伸方向：</p>
 <ul>
-<li><strong>其他 AllReduce 算法</strong>：<strong>Tree AllReduce</strong>（显著降低大规模集群下的跳数延迟）。</li>
-<li><strong>其他集合原语</strong>：Broadcast、Reduce、AllGather、ReduceScatter、All-to-All 等。</li>
-<li><strong>底层网络与互联拓扑（Network Topology）</strong>：
+<li><strong>其他 AllReduce 算法（Other AllReduce Algorithms）</strong>
 <ul>
-<li><strong>NVLink / NVSwitch</strong>：机内高速 GPU 间直连与无阻塞全互联交换架构；</li>
-<li><strong>InfiniBand / RoCE（RDMA over Converged Ethernet）</strong>：机间高性能无损/低延迟 RDMA 网络（Slide 30 推荐参考资料：<a href="https://network.nvidia.com/pdf/whitepapers/Intro_to_IB_for_End_Users.pdf">NVIDIA Introduction to InfiniBand for End Users Whitepaper</a>）；</li>
-<li><strong>IP（TCP/IP Socket）</strong>：无 RDMA 硬件时的通用回退通道。</li>
+<li>树形全归约（<code>Tree AllReduce</code>）：将延迟跳数从环形的 $O(P)$ 降至树形的 $O(\log P)$，在大规模集群与中小消息场景下优势显著。</li>
 </ul>
 </li>
-<li><strong>集合通信底层原语层（Collective Operation Primitives）</strong>：封装硬件拷贝、归约计算与跨卡同步协议的统一设备接口。</li>
+<li><strong>其他集合通信原语（Other Collectives）</strong>
+<ul>
+<li>Broadcast、Reduce、AllGather、ReduceScatter、All-to-all 等的专用内核实现。</li>
 </ul>
-<h3 id="62-tree-allreducereduce-broadcast设备端内核源码slide-31">6.2 Tree AllReduce（Reduce + Broadcast）设备端内核源码（Slide 31）</h3>
-<p>与 Ring 的“ReduceScatter + AllGather”不同，<strong>Tree AllReduce</strong> 采用 <strong>上行归约（Reduce） + 下行广播（Broadcast）</strong> 两阶段架构。Slide 31 展示了 NCCL 设备端 Tree AllReduce 的完整核心代码（左右两栏分别为 Reduce 阶段与 Broadcast 阶段）：</p>
-<h4>阶段一：上行 Reduce（从叶节点向根节点汇聚归约）</h4>
+</li>
+<li><strong>网络与互联拓扑（Network Topology）</strong>
+<ul>
+<li><code>NVLink</code>（机内高带宽 GPU 间直连互联）</li>
+<li><code>Infiniband/RoCE</code>（机间高性能 RDMA 网络）
+<ul>
+<li>参考白皮书：<a href="https://network.nvidia.com/pdf/whitepapers/Intro_to_IB_for_End_Users.pdf">https://network.nvidia.com/pdf/whitepapers/Intro_to_IB_for_End_Users.pdf</a></li>
+</ul>
+</li>
+<li><code>IP</code>（标准以太网 TCP/IP 协议栈回退通道）</li>
+</ul>
+</li>
+<li><strong>集合通信底层原语（Collective Operation Primitives）</strong>
+<ul>
+<li>封装跨卡数据传输、归约与同步协议的设备端基础函数族。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-31-tree-allreducereduce-broadcast设备端内核源码">Slide 31 · Tree AllReduce（Reduce + Broadcast）设备端内核源码</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-31.jpg" alt="Slide 31：Tree AllReduce 设备端内核源码" loading="lazy" /><figcaption>Slide 31：Tree AllReduce 设备端内核源码</figcaption></figure>
+<p>与 Ring AllReduce 采用“ReduceScatter + AllGather”不同，<strong>Tree AllReduce</strong> 将整个过程划分为 <strong>上行 Reduce（归约） + 下行 Broadcast（广播）</strong> 两个阶段。幻灯片左右两栏分别给出了 NCCL 设备端两个阶段的完整核心源码：</p>
+<p><strong>左栏 · 阶段一：上行 Reduce（最多接收 3 路子节点，最多发送 1 路父节点：二叉树 + 本地）</strong></p>
 <pre><code class="hljs language-cpp">{ <span class="hljs-comment">// Reduce : max number of recv is 3, max number of send is 1 (binary tree + local)</span>
   Primitives&lt;T, RedOp, FanAsymmetric&lt;NCCL_MAX_TREE_ARITY, <span class="hljs-number">1</span>&gt;, <span class="hljs-comment">/*Direct=*/</span><span class="hljs-number">0</span>, Proto, <span class="hljs-number">0</span>&gt; <span class="hljs-built_in">prims</span>
     (tid, nthreads, tree-&gt;down, &amp;tree-&gt;up, args-&gt;sendbuff, args-&gt;recvbuff, args-&gt;redOpArg);
   <span class="hljs-keyword">if</span> (tree-&gt;up == <span class="hljs-number">-1</span>) {
     <span class="hljs-keyword">for</span> (<span class="hljs-type">ssize_t</span> gridOffset = <span class="hljs-number">0</span>; gridOffset &lt; size; gridOffset += loopSize) {
-      <span class="hljs-type">ssize_t</span> offset = gridOffset + bid * <span class="hljs-built_in">int</span>(chunkSize);
-      <span class="hljs-type">int</span> nelem = <span class="hljs-built_in">min</span>(chunkSize, size - offset);
+      <span class="hljs-type">ssize_t</span> offset = gridOffset + bid*<span class="hljs-built_in">int</span>(chunkSize);
+      <span class="hljs-type">int</span> nelem = <span class="hljs-built_in">min</span>(chunkSize, size-offset);
       prims.<span class="hljs-built_in">recvReduceCopy</span>(offset, offset, nelem, <span class="hljs-comment">/*postOp=*/</span><span class="hljs-literal">true</span>);
     }
   }
   <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (tree-&gt;down[<span class="hljs-number">0</span>] == <span class="hljs-number">-1</span>) {
     <span class="hljs-keyword">for</span> (<span class="hljs-type">ssize_t</span> gridOffset = <span class="hljs-number">0</span>; gridOffset &lt; size; gridOffset += loopSize) {
-      <span class="hljs-type">ssize_t</span> offset = gridOffset + bid * <span class="hljs-built_in">int</span>(chunkSize);
-      <span class="hljs-type">int</span> nelem = <span class="hljs-built_in">min</span>(chunkSize, size - offset);
+      <span class="hljs-type">ssize_t</span> offset = gridOffset + bid*<span class="hljs-built_in">int</span>(chunkSize);
+      <span class="hljs-type">int</span> nelem = <span class="hljs-built_in">min</span>(chunkSize, size-offset);
       prims.<span class="hljs-built_in">send</span>(offset, nelem);
     }
   }
   <span class="hljs-keyword">else</span> {
     <span class="hljs-keyword">for</span> (<span class="hljs-type">ssize_t</span> gridOffset = <span class="hljs-number">0</span>; gridOffset &lt; size; gridOffset += loopSize) {
-      <span class="hljs-type">ssize_t</span> offset = gridOffset + bid * <span class="hljs-built_in">int</span>(chunkSize);
-      <span class="hljs-type">int</span> nelem = <span class="hljs-built_in">min</span>(chunkSize, size - offset);
+      <span class="hljs-type">ssize_t</span> offset = gridOffset + bid*<span class="hljs-built_in">int</span>(chunkSize);
+      <span class="hljs-type">int</span> nelem = <span class="hljs-built_in">min</span>(chunkSize, size-offset);
       prims.<span class="hljs-built_in">recvReduceSend</span>(offset, nelem);
     }
   }
 }
 </code></pre>
-<h4>阶段二：下行 Broadcast（从根节点向所有子节点分发结果）</h4>
+<p><strong>右栏 · 阶段二：下行 Broadcast（最多接收 1 路父节点，最多发送 3 路子节点：二叉树 + 本地）</strong></p>
 <pre><code class="hljs language-cpp">{ <span class="hljs-comment">// Broadcast : max number of recv is 1, max number of send is 3 (binary tree + local)</span>
   Primitives&lt;T, RedOp, FanAsymmetric&lt;<span class="hljs-number">1</span>, NCCL_MAX_TREE_ARITY&gt;, <span class="hljs-comment">/*Direct=*/</span><span class="hljs-number">1</span>, Proto, <span class="hljs-number">0</span>&gt; <span class="hljs-built_in">prims</span>
     (tid, nthreads, &amp;tree-&gt;up, tree-&gt;down, args-&gt;sendbuff, args-&gt;recvbuff, args-&gt;redOpArg);
   <span class="hljs-keyword">if</span> (tree-&gt;up == <span class="hljs-number">-1</span>) {
     <span class="hljs-keyword">for</span> (<span class="hljs-type">ssize_t</span> gridOffset = <span class="hljs-number">0</span>; gridOffset &lt; size; gridOffset += loopSize) {
-      <span class="hljs-type">ssize_t</span> offset = gridOffset + bid * <span class="hljs-built_in">int</span>(chunkSize);
-      <span class="hljs-type">int</span> nelem = <span class="hljs-built_in">min</span>(chunkSize, size - offset);
+      <span class="hljs-type">ssize_t</span> offset = gridOffset + bid*<span class="hljs-built_in">int</span>(chunkSize);
+      <span class="hljs-type">int</span> nelem = <span class="hljs-built_in">min</span>(chunkSize, size-offset);
       prims.<span class="hljs-built_in">directSendFromOutput</span>(offset, nelem);
     }
   }
   <span class="hljs-keyword">else</span> <span class="hljs-keyword">if</span> (tree-&gt;down[<span class="hljs-number">0</span>] == <span class="hljs-number">-1</span>) {
     <span class="hljs-keyword">for</span> (<span class="hljs-type">ssize_t</span> gridOffset = <span class="hljs-number">0</span>; gridOffset &lt; size; gridOffset += loopSize) {
-      <span class="hljs-type">ssize_t</span> offset = gridOffset + bid * <span class="hljs-built_in">int</span>(chunkSize);
-      <span class="hljs-type">int</span> nelem = <span class="hljs-built_in">min</span>(chunkSize, size - offset);
+      <span class="hljs-type">ssize_t</span> offset = gridOffset + bid*<span class="hljs-built_in">int</span>(chunkSize);
+      <span class="hljs-type">int</span> nelem = <span class="hljs-built_in">min</span>(chunkSize, size-offset);
       prims.<span class="hljs-built_in">directRecv</span>(offset, nelem);
     }
   }
   <span class="hljs-keyword">else</span> {
     <span class="hljs-keyword">for</span> (<span class="hljs-type">ssize_t</span> gridOffset = <span class="hljs-number">0</span>; gridOffset &lt; size; gridOffset += loopSize) {
-      <span class="hljs-type">ssize_t</span> offset = gridOffset + bid * <span class="hljs-built_in">int</span>(chunkSize);
-      <span class="hljs-type">int</span> nelem = <span class="hljs-built_in">min</span>(chunkSize, size - offset);
+      <span class="hljs-type">ssize_t</span> offset = gridOffset + bid*<span class="hljs-built_in">int</span>(chunkSize);
+      <span class="hljs-type">int</span> nelem = <span class="hljs-built_in">min</span>(chunkSize, size-offset);
       prims.<span class="hljs-built_in">directRecvCopySend</span>(offset, nelem);
     }
   }
 }
 </code></pre>
+<p><strong>三类树节点角色解析</strong>：</p>
 <ul>
-<li><strong>角色分派清晰</strong>：
+<li><strong>根节点（<code>tree-&gt;up == -1</code>）</strong>：上行 Reduce 阶段调用 <code>prims.recvReduceCopy(..., /*postOp=*/true)</code> 汇聚全部子节点与本地数据并写入输出缓冲区；下行 Broadcast 阶段调用 <code>prims.directSendFromOutput</code> 直接从输出缓冲区向下广播。</li>
+<li><strong>叶节点（<code>tree-&gt;down[0] == -1</code>）</strong>：上行 Reduce 阶段仅调用 <code>prims.send</code> 向父节点发送本地数据；下行 Broadcast 阶段仅调用 <code>prims.directRecv</code> 接收最终结果。</li>
+<li><strong>中间节点（<code>else</code> 分支）</strong>：上行 Reduce 阶段调用 <code>prims.recvReduceSend</code> 接收子节点数据、与本地归约并继续上传；下行 Broadcast 阶段调用 <code>prims.directRecvCopySend</code> 接收父节点结果、写回本地并同时向下游子节点转发。</li>
+<li><strong>右下角参考链接</strong>：<em>NVIDIA Blog about different algorithms</em>（NVIDIA 官方博客关于不同集合通信算法——尤其是 NCCL 2.4 双二叉树 Double Binary Trees 算法的专题介绍）。</li>
+</ul>
+<h3 id="slide-32-集合通信原语prims与-simple-ll-ll128-三种协议">Slide 32 · 集合通信原语（Prims）与 Simple / LL / LL128 三种协议</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-017/slide-32.jpg" alt="Slide 32：集合通信原语与三种同步协议" loading="lazy" /><figcaption>Slide 32：集合通信原语与三种同步协议</figcaption></figure>
+<p>本页揭开了前面 <code>runRing</code> 与 Tree 内核中 <code>prims.*</code> 成员函数背后的底层同步机制：</p>
 <ul>
-<li><strong>根节点（<code>tree-&gt;up == -1</code>）</strong>：Reduce 阶段接收所有子节点数据并与本地输入归约后写入 <code>recvbuff</code>（<code>recvReduceCopy(..., postOp=true)</code>）；Broadcast 阶段直接从输出缓冲区向子节点发送（<code>directSendFromOutput</code>）。</li>
-<li><strong>叶节点（<code>tree-&gt;down[0] == -1</code>）</strong>：Reduce 阶段仅向上发送本地数据（<code>send</code>）；Broadcast 阶段仅接收最终结果（<code>directRecv</code>）。</li>
-<li><strong>中间节点</strong>：Reduce 阶段接收子节点并归约后继续上传（<code>recvReduceSend</code>）；Broadcast 阶段接收父节点结果写入本地并同步向下转发（<code>directRecvCopySend</code>）。</li>
+<li><strong>Prims 原语函数</strong>：诸如 <code>prims.send</code>、<code>prims.recvReduceSend</code> 等函数，是集合通信执行期间数据在 GPU 之间实际收发与归约的核心载体。</li>
+<li><strong>三种同步“协议”（Protocols）实现</strong>：同一套 <code>Prims</code> 接口在底层以三种具备不同同步机制的协议分别实现：
+<ul>
+<li><strong><code>Simple</code></strong>：基于显式内存屏障与独立标志位同步的高带宽协议，传输载荷 100% 为有效数据，大消息下吞吐最高，但同步延迟较高；</li>
+<li><strong><code>LL</code>（Low Latency，低延迟协议）</strong>：利用 8 字节存储操作的原子性，将每 8 字节拆分为 <strong>4 字节数据 + 4 字节标志位（Flag）</strong> 内联传输；接收端直接轮询标志位即可判定数据到达，省去显式栅栏同步开销，延迟极低但有效载荷占比为 50%；</li>
+<li><strong><code>LL128</code>（Low Latency 128-Byte）</strong>：利用现代互联硬件上 128 字节存储的原子性，将每 128 字节划分为 <strong>120 字节数据 + 8 字节标志位（Flag）</strong>，在保持低延迟的同时将有效带宽利用率提升至 $120 / 128 = 93.75\%$。</li>
 </ul>
 </li>
-<li><strong>非对称扇入/扇出模板</strong>：<code>FanAsymmetric&lt;NCCL_MAX_TREE_ARITY, 1&gt;</code> 与 <code>FanAsymmetric&lt;1, NCCL_MAX_TREE_ARITY&gt;</code>（<code>NCCL_MAX_TREE_ARITY = 3</code>，支持二叉树及本地节点组合）。</li>
-<li>幻灯片推荐延伸博客：NVIDIA Developer Blog — <em>Massively Scale Your Deep Learning Training with NCCL 2.4</em>（双二叉树 Double Binary Trees 算法详解）。</li>
-</ul>
-<h3 id="63-集合通信原语prims与三种同步协议slide-32">6.3 集合通信原语（Prims）与三种同步协议（Slide 32）</h3>
-<p>NCCL 将跨 GPU 的数据传输、规约计算与同步握手统一抽象为 <strong>Primitives（<code>prims</code>）</strong> 成员函数（如 <code>prims.send</code>、<code>prims.recvReduceSend</code>、<code>prims.directRecvCopySend</code> 等），并在底层以<strong>三种不同的同步协议（Protocols）</strong>实现：</p>
-<ol>
-<li><strong>Simple（简单高带宽协议）</strong>：
-<ul>
-<li>采用显式内存屏障（Memory Fence）与独立 Head/Tail 标志位同步，传输通道内 100% 承载有效数据载荷，在大数据量传输时可达到最高物理链路带宽，但同步延迟较高。</li>
-</ul>
-</li>
-<li><strong>LL（Low Latency，低延迟协议）</strong>：
-<ul>
-<li>利用硬件对 <strong>8 字节存储的原子性</strong>，将每个 8 字节数据包拆分为 <strong>4 字节有效数据 + 4 字节同步标志位（Flag）</strong> 内联打包发送；接收端仅需轮询 Flag 即可确认数据就绪，无需额外的全局内存栅栏往返，显著降低小消息延迟（代价值为带宽利用率上限为 50%）。</li>
-</ul>
-</li>
-<li><strong>LL128（Low Latency 128-Byte，128 字节低延迟高带宽协议）</strong>：
-<ul>
-<li>利用 NVLink 等现代互联硬件对 <strong>128 字节缓存行存储的原子有序性</strong>，将每 128 字节数据包划分为 <strong>120 字节有效数据 + 8 字节同步标志位（Flag）</strong>；兼具接近 LL 的超低延迟与高达 $120 / 128 = 93.75\%$ 的线缆有效带宽利用率。</li>
-</ul>
-</li>
-</ol>
-<ul>
-<li><strong>算法 × 协议组合空间</strong>：正如 Slide 32 指出，NCCL 中 AllReduce 具备 <strong>3 种算法 × 3 种协议 = 共 9 种执行路径</strong>（在讲义对应的 NCCL 2.x 版本中，3 种核心算法为 Ring、Tree 与 CollNet；现代 Hopper/Blackwell 架构上进一步扩展了 NVSwitch 硬件多播与网内归约算法 NVLS）。NCCL 会在初始化和每次调度时根据消息体积、集群拓扑与带宽延迟代价模型自动择优选取最优的（Algorithm, Protocol）组合。</li>
+<li><strong>执行路径组合空间</strong>：<code>AllReduce</code> 拥有 <strong>3 种算法</strong> 与 <strong>3 种协议</strong>，共计 <strong>$3 \times 3 = 9$ 种</strong> 可选的底层运行方式（NCCL 会在运行时依据消息规模、集群节点拓扑与硬件互联特征自动择优调度）。</li>
 </ul>
 </article>
       
@@ -815,7 +1039,7 @@ __device__ __forceinline__ <span class="hljs-type">void</span> <span class="hljs
         <a class="pager-card next" href="../lecture-025/"><span class="pager-dir">下一讲 (L25) →</span><span class="pager-title">L25 AMD ROCm Composable Kernel</span></a>
       </nav>
     </main>
-    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一课程简介与上游资料说明readmemd">一、课程简介与上游资料说明（README.md）</a></li><li class="toc-h2"><a href="#二nccl-概览与多-gpu-通信原语体系slides-13">二、NCCL 概览与多 GPU 通信原语体系（Slides 1–3）</a></li><li class="toc-h3"><a href="#21-nccl-定位与原语分类slide-2">2.1 NCCL 定位与原语分类（Slide 2）</a></li><li class="toc-h3"><a href="#22-allreduce-操作前后状态slide-3">2.2 AllReduce 操作前后状态（Slide 3）</a></li><li class="toc-h2"><a href="#三为什么需要-ncclpytorch-ddp-原理与实战源码slides-47">三、为什么需要 NCCL？PyTorch DDP 原理与实战源码（Slides 4–7）</a></li><li class="toc-h3"><a href="#31-分布式数据并行ddp的计算与同步流程slides-45">3.1 分布式数据并行（DDP）的计算与同步流程（Slides 4–5）</a></li><li class="toc-h3"><a href="#32-源码实战-1ddpsimplepy完整原始代码">3.2 源码实战 1：ddp_simple.py（完整原始代码）</a></li><li class="toc-h3"><a href="#33-pytorch-如何在真实训练中调度-nccl-与-cuda-streamslide-6">3.3 PyTorch 如何在真实训练中调度 NCCL 与 CUDA Stream（Slide 6）</a></li><li class="toc-h3"><a href="#34-源码实战-2ddpexamplepy完整原始代码">3.4 源码实战 2：ddp_example.py（完整原始代码）</a></li><li class="toc-h3"><a href="#35-pytorch-ddp-底层实现机制slide-7">3.5 PyTorch DDP 底层实现机制（Slide 7）</a></li><li class="toc-h2"><a href="#四nccl-c-api-与-communicator-初始化模式slides-814">四、NCCL C API 与 Communicator 初始化模式（Slides 8–14）</a></li><li class="toc-h3"><a href="#41-ncclallreduce-c-api-定义slide-8">4.1 ncclAllReduce C API 定义（Slide 8）</a></li><li class="toc-h3"><a href="#42-通信器对象communicator-objects的两种构建模式slide-9">4.2 通信器对象（Communicator Objects）的两种构建模式（Slide 9）</a></li><li class="toc-h3"><a href="#43-完整示例一单进程-4-gpu-nccl-allreduceslides-1013">4.3 完整示例一：单进程 4-GPU NCCL AllReduce（Slides 10–13）</a></li><li class="toc-h3"><a href="#44-完整示例二每-cpu-进程-1-张-gpu-的-nccl-allreduceslide-14">4.4 完整示例二：每 CPU 进程 1 张 GPU 的 NCCL AllReduce（Slide 14）</a></li><li class="toc-h2"><a href="#五ring-allreduce-算法与-nccl-设备内核源码逐行剖析slides-1529">五、Ring AllReduce 算法与 NCCL 设备内核源码逐行剖析（Slides 15–29）</a></li><li class="toc-h3"><a href="#51-两阶段分解reducescatter-allgatherslide-15">5.1 两阶段分解：ReduceScatter + AllGather（Slide 15）</a></li><li class="toc-h3"><a href="#52-nccl-runring-设备端内核初始化与外层循环slides-1617">5.2 NCCL runRing 设备端内核初始化与外层循环（Slides 16–17）</a></li><li class="toc-h3"><a href="#53-reduce-scatter-阶段代码与-3-gpu-逐拍演进slides-1825">5.3 Reduce-Scatter 阶段代码与 3-GPU 逐拍演进（Slides 18–25）</a></li><li class="toc-h3"><a href="#54-allgather-阶段代码与-3-gpu-逐拍演进slides-2529">5.4 AllGather 阶段代码与 3-GPU 逐拍演进（Slides 25–29）</a></li><li class="toc-h2"><a href="#六tree-allreduce-内核源码硬件拓扑与通信协议原语slides-3032">六、Tree AllReduce 内核源码、硬件拓扑与通信协议原语（Slides 30–32）</a></li><li class="toc-h3"><a href="#61-扩展主题与硬件网络拓扑slide-30">6.1 扩展主题与硬件网络拓扑（Slide 30）</a></li><li class="toc-h3"><a href="#62-tree-allreducereduce-broadcast设备端内核源码slide-31">6.2 Tree AllReduce（Reduce + Broadcast）设备端内核源码（Slide 31）</a></li><li class="toc-h3"><a href="#63-集合通信原语prims与三种同步协议slide-32">6.3 集合通信原语（Prims）与三种同步协议（Slide 32）</a></li></ul></aside>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一课程主题与-nccl-通信原语概览">一、课程主题与 NCCL 通信原语概览</a></li><li class="toc-h3"><a href="#slide-01-gpu-集合通信与-nccl">Slide 01 · GPU 集合通信与 NCCL</a></li><li class="toc-h3"><a href="#slide-02-nccl-概览与通信原语分类">Slide 02 · NCCL 概览与通信原语分类</a></li><li class="toc-h3"><a href="#slide-03-allreduce-操作前后数据状态">Slide 03 · AllReduce 操作前后数据状态</a></li><li class="toc-h2"><a href="#二为什么需要-ncclpytorch-ddp-与底层调用链路">二、为什么需要 NCCL：PyTorch DDP 与底层调用链路</a></li><li class="toc-h3"><a href="#slide-04-分布式数据并行ddp数据流示意">Slide 04 · 分布式数据并行（DDP）数据流示意</a></li><li class="toc-h3"><a href="#slide-05-极简线性模型-ddp-演示ddpsimplepy">Slide 05 · 极简线性模型 DDP 演示（ddp_simple.py）</a></li><li class="toc-h3"><a href="#slide-06-pytorch-如何调度-nccl-与独立-cuda-stream">Slide 06 · PyTorch 如何调度 NCCL 与独立 CUDA Stream</a></li><li class="toc-h3"><a href="#slide-07-pytorch-ddp-底层机制">Slide 07 · PyTorch DDP 底层机制</a></li><li class="toc-h2"><a href="#三nccl-c-api-与-communicator-编程实践">三、NCCL C API 与 Communicator 编程实践</a></li><li class="toc-h3"><a href="#slide-08-ncclallreduce-函数签名与语义">Slide 08 · ncclAllReduce 函数签名与语义</a></li><li class="toc-h3"><a href="#slide-09-communicator-对象的两种初始化模式">Slide 09 · Communicator 对象的两种初始化模式</a></li><li class="toc-h3"><a href="#slide-10-单进程-allreduce-示例一头文件与错误检查宏">Slide 10 · 单进程 AllReduce 示例（一）：头文件与错误检查宏</a></li><li class="toc-h3"><a href="#slide-11-单进程-allreduce-示例二多设备缓冲区与流初始化">Slide 11 · 单进程 AllReduce 示例（二）：多设备缓冲区与流初始化</a></li><li class="toc-h3"><a href="#slide-12-单进程-allreduce-示例三nccl-初始化分组调用与流同步">Slide 12 · 单进程 AllReduce 示例（三）：NCCL 初始化、分组调用与流同步</a></li><li class="toc-h3"><a href="#slide-13-单进程-allreduce-示例四资源释放与主讲人批注">Slide 13 · 单进程 AllReduce 示例（四）：资源释放与主讲人批注</a></li><li class="toc-h3"><a href="#slide-14-多进程每-cpu-进程-1-张-gpuallreduce-示例">Slide 14 · 多进程（每 CPU 进程 1 张 GPU）AllReduce 示例</a></li><li class="toc-h2"><a href="#四ring-allreduce-算法原理与设备端内核逐拍推演">四、Ring AllReduce 算法原理与设备端内核逐拍推演</a></li><li class="toc-h3"><a href="#slide-15-ring-allreduce-两阶段分解reducescatter-与-allgather">Slide 15 · Ring AllReduce 两阶段分解：ReduceScatter 与 AllGather</a></li><li class="toc-h3"><a href="#slide-16-runring-内核源码一通道配置分块粒度与-primitives-初始化">Slide 16 · runRing 内核源码（一）：通道配置、分块粒度与 Primitives 初始化</a></li><li class="toc-h3"><a href="#slide-17-runring-内核源码二外层网格循环偏移计算与-step-0-发送">Slide 17 · runRing 内核源码（二）：外层网格循环、偏移计算与 Step 0 发送</a></li><li class="toc-h3"><a href="#slide-18-3-gpu-ring-allreduce-推演初始内存布局">Slide 18 · 3-GPU Ring AllReduce 推演：初始内存布局</a></li><li class="toc-h3"><a href="#slide-19-reduce-scatter-第-1-步发送step-0primssend">Slide 19 · Reduce-Scatter 第 1 步发送（Step 0：prims.send）</a></li><li class="toc-h3"><a href="#slide-20-runring-内核源码三中间-k-2-步归约前传">Slide 20 · runRing 内核源码（三）：中间 k-2 步归约前传</a></li><li class="toc-h3"><a href="#slide-21-reduce-scatter-第-1-步接收与局部归约后状态">Slide 21 · Reduce-Scatter 第 1 步接收与局部归约后状态</a></li><li class="toc-h3"><a href="#slide-22-reduce-scatter-第-2-步发送归约前传">Slide 22 · Reduce-Scatter 第 2 步发送（归约前传）</a></li><li class="toc-h3"><a href="#slide-23-runring-内核源码四第-k-1-步最终归约写回并推送下游">Slide 23 · runRing 内核源码（四）：第 k-1 步最终归约写回并推送下游</a></li><li class="toc-h3"><a href="#slide-24-reduce-scatter-完成状态">Slide 24 · Reduce-Scatter 完成状态</a></li><li class="toc-h3"><a href="#slide-25-allgather-第-1-步发送推送完整归约分块">Slide 25 · AllGather 第 1 步发送（推送完整归约分块）</a></li><li class="toc-h3"><a href="#slide-26-runring-内核源码五allgather-转发循环与最终接收落盘">Slide 26 · runRing 内核源码（五）：AllGather 转发循环与最终接收落盘</a></li><li class="toc-h3"><a href="#slide-27-allgather-第-1-步覆盖写入后状态">Slide 27 · AllGather 第 1 步覆盖写入后状态</a></li><li class="toc-h3"><a href="#slide-28-allgather-第-2-步发送环内转发完整结果">Slide 28 · AllGather 第 2 步发送（环内转发完整结果）</a></li><li class="toc-h3"><a href="#slide-29-ring-allreduce-最终完成状态与单向环注记">Slide 29 · Ring AllReduce 最终完成状态与单向环注记</a></li><li class="toc-h2"><a href="#五扩展主题tree-allreduce-内核与同步协议原语">五、扩展主题、Tree AllReduce 内核与同步协议原语</a></li><li class="toc-h3"><a href="#slide-30-其他核心主题tree-算法其他原语网络拓扑与底层原语">Slide 30 · 其他核心主题：Tree 算法、其他原语、网络拓扑与底层原语</a></li><li class="toc-h3"><a href="#slide-31-tree-allreducereduce-broadcast设备端内核源码">Slide 31 · Tree AllReduce（Reduce + Broadcast）设备端内核源码</a></li><li class="toc-h3"><a href="#slide-32-集合通信原语prims与-simple-ll-ll128-三种协议">Slide 32 · 集合通信原语（Prims）与 Simple / LL / LL128 三种协议</a></li></ul></aside>
   </div>
   <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
   <script src="../assets/app.js"></script>

@@ -91,240 +91,460 @@
           <a href="../guide/lecture-037/">切换至交互精学版 →</a>
         </div>
       </header>
-      <article class="prose"><p>本讲由 <strong>Arun Demeure</strong> 于 2024 年 11 月 23 日在 GPU MODE 社区主讲，系统梳理了 NVIDIA GPU 底层机器码 <strong>SASS（Streaming ASSembly）</strong> 与现代 <strong>SM（Streaming Multiprocessor）微架构</strong>的核心脉络。课程从大规模 AI 集群的能效账本出发，完整覆盖 PTX 与 SASS 的编译映射、开源汇编与逆向工具生态、Volta 至 Hopper 的 ISA 演进、SIMT 独立线程调度、128-bit 指令编码与调度控制码、SM 子分区（SMSP）执行管线、Uniform 标量数据通路、指令吞吐与 Little's Law 停顿分析，最后以 <code>llm.c</code> 中的 <code>gelu_forward</code> 和 H100 Split-L2 感知内存拷贝作为端到端调优案例收尾。</p>
+      <article class="prose"><p>主讲人：Arun Demeure（2024 年 11 月 23 日，GPU MODE）。本讲系统介绍 NVIDIA GPU 底层机器码 <strong>SASS</strong>（Streaming ASSembly）与现代 <strong>SM</strong>（Streaming Multiprocessor）微架构，涵盖底层优化的工程权衡与集群能效、编译管线与工具生态、GPU ISA 演进谱系、PTX 与 SASS 映射、SIMT 独立线程调度、128-bit 定长指令编码、Sub-Core 执行管线与 Uniform 标量数据通路、指令吞吐瓶颈、Little's Law 停顿分析，以及基于 <code>gelu_forward</code> 与 L2 侧感知内存拷贝的高级调优案例。</p>
 <hr>
-<h2 id="1-为什么研究-sass-从编译器博弈到集群能效slides-17">1. 为什么研究 SASS？—— 从编译器博弈到集群能效（Slides 1–7）</h2>
-<h3 id="11-无法手写-sass为何仍需理解它">1.1 无法手写 SASS，为何仍需理解它？</h3>
-<p>讲者开篇提出两个直击 GPU 底层生态现状的问题（Slide 2）：</p>
-<ol>
-<li><strong>一款芯片要多成功，才会有人为其编写开源汇编器？</strong> 历史经验显示，似乎需要“营收严格低于 1000 亿美元”——早期几乎所有 GPU 都有社区维护的开源汇编器，但作为当代 AI 算力核心的 Hopper H100 至今没有完备可用的开源 SASS 汇编器。</li>
-<li><strong>既然无法直接修改或手写 SASS，研究 GPU 汇编的意义何在？</strong> 就像理解自身 DNA 的结构并不以“随时手动编辑 DNA”为前提一样，如果不理解底层硬件与机器码行为，性能分析就会陷入“盲人摸象（The Blind Men &amp; The GPU）”式的猜测。</li>
-</ol>
-<h3 id="12-编译器与程序员的关系slides-34">1.2 编译器与程序员的关系（Slides 3–4）</h3>
-<p>引用 OpenAI 的 Philippe Tillet 在 <em>Block-based GPU Programming with Triton</em> 中的论断，讲者给出了对底层编程定位的核心总结：</p>
+<h2 id="一课程动机为什么要研究-sass-与-gpu-微架构">一、课程动机：为什么要研究 SASS 与 GPU 微架构</h2>
+<h3 id="slide-01-封面sass-与-gpu-微架构导论">Slide 01 · 封面：SASS 与 GPU 微架构导论</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-01.jpg" alt="Slide 01：SASS 与 GPU 微架构导论" loading="lazy" /><figcaption>Slide 01：SASS 与 GPU 微架构导论</figcaption></figure>
 <ul>
-<li><strong>优秀的编译器可以击败普通程序员</strong>（Great compilers beat average programmers）；</li>
-<li><strong>但顶尖的程序员能够“驯服”编译器为己所用</strong>（…but great programmers bend compilers to their will）。</li>
+<li><strong>主标题</strong>：SASS 与 GPU 微架构导论（Introduction to SASS &amp; GPU Microarchitecture）</li>
+<li><strong>副标题</strong>：（亦称：当烦人的监管机构不批准你建造“戴森球”为 GPU 集群供电时的高级优化指南）</li>
+<li><strong>主讲人与日期</strong>：Arun Demeure，2024 年 11 月 23 日</li>
 </ul>
-<p>工程实践中，<strong>并不需要直接手写 SASS 汇编</strong>；真正需要掌握的能力是编写能够引导编译器（<code>nvcc</code> / <code>ptxas</code> / Triton / MLIR）生成高效 SASS 的 <strong>CUDA / PTX / CUTLASS / MLIR / Triton</strong> 代码。</p>
-<h3 id="13-迭代时间优先于单纯峰值性能slide-5">1.3 迭代时间优先于单纯峰值性能（Slide 5）</h3>
-<p>讲者强调了一个常被低级优化爱好者忽略的系统工程原则：<strong>Iteration Time &gt; Performance（迭代时间优先于单纯性能）</strong>。</p>
+<hr>
+<h3 id="slide-02-盲人摸象与-gpu开源汇编器现状与学习意义">Slide 02 · 盲人摸象与 GPU：开源汇编器现状与学习意义</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-02.jpg" alt="Slide 02：盲人摸象与 GPU" loading="lazy" /><figcaption>Slide 02：盲人摸象与 GPU</figcaption></figure>
 <ul>
-<li>在科研中，算子性能只是影响研究员实验迭代周期的因素之一；在生产环境中，性能同样只是影响终端用户交互延迟的因素之一。</li>
-<li><strong>对比 <code>modded-nanogpt</code> 与 <code>llm.c</code></strong>：在 <code>llm.c</code> 中验证新模型/训练想法的工程周期明显更长；虽然 <code>modded-nanogpt</code> 在底层仍有优化空间（甚至出现 <code>torch.compile</code> 编译耗时超过训练运行本身的现象，讲者将其列为 H100/H200 Profiling 待办项），但高生产力框架（PyTorch / Triton）之所以持续占据主导地位，正是因为大幅缩短了端到端迭代时间。</li>
-<li><strong>吞吐量如何反向影响迭代延迟</strong>：对于耗时约 2 个月的大规模预训练任务，约 $10\%$ 的吞吐提升即可节省约 <strong>1 周</strong>的迭代周期。</li>
-<li><strong>优化的正确优先级</strong>：
-<ol>
-<li><strong>首先优化算法与渐近复杂度（Big-O）</strong>，典型案例是 FlashAttention；</li>
-<li>掌握那些<strong>实现简单、维护成本低</strong>的底层技巧——很多优化之所以没做，仅仅是因为不知道硬件支持；</li>
-<li>底层微架构知识对编译器工程师尤为关键（能让全体用户的代码自动提速），也能帮助普通开发者读懂 Nsight Compute 对 Triton/PyTorch 算子的剖析报告；</li>
-<li>对于超大规模预训练与超大规模云厂商推理（Hyperscaler Inference），传统的 $O(N)$ 已不再是唯一衡量尺度。</li>
-</ol>
+<li><strong>标题</strong>：盲人摸象与 GPU（The Blind Men &amp; The GPU）</li>
+<li><strong>核心问题与论述</strong>：
+<ul>
+<li>一款芯片究竟需要多成功，才会有人为它开发一款开源汇编器？</li>
+<li>事实证明，营收似乎必须<strong>严格低于</strong> 1000 亿美元才行！历史上绝大多数 GPU 都有开源汇编器，唯独 H100 SASS 至今没有。</li>
+<li><strong>既然无法直接修改 GPU 汇编，研究它的意义何在？</strong></li>
+<li><strong>既然无法直接修改自己的 DNA，理解它的意义又何在？</strong></li>
+</ul>
+</li>
+<li><strong>图示说明</strong>：右侧插图描绘了三名蒙住双眼的工程师手持工具分别探查一块 NVIDIA GPU 的不同局部，借“盲人摸象”典故隐喻：若缺乏对底层 SASS 与硬件微架构的全局认知，性能调优只能停留在片面猜测。</li>
+</ul>
+<hr>
+<h3 id="slide-03-优秀编译器击败普通程序员">Slide 03 · 优秀编译器击败普通程序员</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-03.jpg" alt="Slide 03：优秀编译器击败普通程序员" loading="lazy" /><figcaption>Slide 03：优秀编译器击败普通程序员</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：优秀的编译器能击败普通程序员……（Great compilers beat average programmers…）</li>
+<li><strong>图表说明（性能 vs. 投入时间）</strong>：
+<ul>
+<li>横轴为<strong>投入时间</strong>（Time invested），纵轴为<strong>性能</strong>（Performance），图中对比了三种编程抽象层级的收益曲线：
+<ul>
+<li><strong>Triton（黄色曲线）</strong>：极少的时间投入即可迅速获得较高性能，但在中后期较早进入平台期。</li>
+<li><strong>CUDA（蓝色曲线）</strong>：前期起步慢于 Triton，随投入时间增加稳步攀升，并在较高投入后反超 Triton。</li>
+<li><strong>SASS（绿色曲线）</strong>：在绝大多数时间投入区间内性能极低（工程门槛与开发成本极高），只有在投入极其庞大的时间后才陡然拉升，于最右端略微超过 CUDA。</li>
+</ul>
 </li>
 </ul>
-<h3 id="14-超大规模集群的能耗度量otextnrslide-6">1.4 超大规模集群的能耗度量：$O(\text{NR})$（Slide 6）</h3>
-<p>讲者提出用<strong>小型模块化核反应堆（SMR，Small Modular Reactor，按每座约 $50\,\text{MW}$ 估算）</strong>作为超大规模集群能效优化的直观单位 $O(\text{NR})$（Optimisation per Nuclear Reactor）：</p>
+</li>
+<li><strong>引用来源</strong>：Philippe Tillet（OpenAI），<em>Block-based GPU Programming with Triton</em>，视频链接：<a href="https://www.youtube.com/watch?v=v_q2JTIqE20">https://www.youtube.com/watch?v=v_q2JTIqE20</a></li>
+</ul>
+<hr>
+<h3 id="slide-04-但顶尖程序员能够驯服编译器">Slide 04 · 但顶尖程序员能够驯服编译器</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-04.jpg" alt="Slide 04：但顶尖程序员能够驯服编译器" loading="lazy" /><figcaption>Slide 04：但顶尖程序员能够驯服编译器</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：优秀的编译器能击败普通程序员……但顶尖的程序员能让编译器听命于己（… but great programmers bend compilers to their will.）</li>
+<li><strong>图表说明（在 Slide 03 曲线基础上新增两条分叉）</strong>：
+<ul>
+<li>从蓝色 <strong>CUDA</strong> 曲线分叉出两条截然不同的路径：
+<ul>
+<li><strong>亮绿色上行曲线（针对 SASS 与 GPU 硬件优化的 CUDA + PTX）</strong>：借助对底层硬件和 SASS 的理解，以远低于手写汇编的时间投入迅速超越 Triton，并逼近甚至达到手写 SASS 的性能上限。</li>
+<li><strong>红色下行曲线（不理解 SASS 与 GPU 硬件的 CUDA）</strong>：性能增长很快趋于平缓，最终甚至无法达到 Triton 的水平。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>核心结论</strong>：
+<ul>
+<li>你不需要直接手写汇编！</li>
+<li>你“只需要”写出能够生成高效 SASS 的 CUDA（或 PTX / CUTLASS / MLIR / Triton）代码。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-05-迭代时间优先于单纯性能">Slide 05 · 迭代时间优先于单纯性能</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-05.jpg" alt="Slide 05：迭代时间优先于单纯性能" loading="lazy" /><figcaption>Slide 05：迭代时间优先于单纯性能</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：迭代时间 &gt; 性能（Iteration Time &gt; Performance）</li>
+<li><strong>副标题</strong>：
+<ul>
+<li>在科研中，性能实际上只是影响研究员迭代时间的众多因素之一。</li>
+<li>在生产中，性能实际上也只是影响终端用户迭代时间的众多因素之一。</li>
+</ul>
+</li>
+<li><strong>核心要点</strong>：
+<ul>
+<li><strong><code>modded-nanogpt</code> 对比 <code>llm.c</code></strong>：
+<ul>
+<li>如果在 <code>llm.c</code> 中实验这些新想法，耗时本会更长。</li>
+<li>底层优化方面大概率仍有提升空间！</li>
+<li>颇具讽刺意味的是，<code>torch.compile</code> 的编译耗时甚至超过了训练运行本身（?!）。</li>
+<li>待办事项：在 H100/H200 上对 <code>modded-nanogpt</code> 做性能剖析（profiling）:)</li>
+</ul>
+</li>
+<li><strong>吞吐量之所以重要，正是因为它影响延迟！</strong>
+<ul>
+<li>对于耗时约 2 个月的预训练任务，提升约 10% 性能即可节省约 1 周的迭代时间。</li>
+<li>你当然总是可以多等一会儿让训练跑完（虽然你不会这么选，但理论上可以）。</li>
+<li>PyTorch、Triton 等框架开发效率极高，也因此很可能会继续占据主导地位。</li>
+</ul>
+</li>
+<li><strong>部分底层优化实现简单且维护成本低，你只是需要知道它们是可行的。</strong>
+<ul>
+<li>但依然必须先优化算法与大 $O$ 复杂度（例如 FlashAttention！）。</li>
+<li>这对编译器工程师尤为关键（能让所有人的工作更轻松——除了试图击败 PyTorch 的我之外）。</li>
+<li>理解硬件同样有助于你读懂 Nsight Compute 对 Triton/PyTorch 算子的剖析结果。</li>
+</ul>
+</li>
+<li><strong>超大规模训练任务与超大规模云厂商（hyperscaler）推理，是否存在极致优化的潜力？</strong>
+<ul>
+<li>对如今的超大规模云厂商而言，$O(N)$ 已经不再是正确的衡量指标……</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>右图说明（Scaling up the NanoGPT (124M) speedrun）</strong>：
+<ul>
+<li>横轴为训练 token 数（<code>Training tokens</code>，从 <code>0.0</code> 到 <code>1.0e10</code>），纵轴为 FineWeb 验证集损失（<code>FineWeb val loss</code>，从 <code>2.8</code> 到 <code>4.2</code>）。</li>
+<li>对比了 124M 与 1.5B 两种参数规模下的三条曲线：<code>llm.c baseline</code>、<code>+Speedrun tweaks</code>、<code>+Speedrun tweaks &amp; Muon</code>。结果显示，算法与优化器改进（如 Muon 与 speedrun 调优技巧）在两种规模下均显著加速了验证损失下降，印证了快速实验迭代的巨大价值。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-06-按核反应堆度量的能效优化otextnr">Slide 06 · 按核反应堆度量的能效优化：$O(\text{NR})$</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-06.jpg" alt="Slide 06：按核反应堆度量的能效优化" loading="lazy" /><figcaption>Slide 06：按核反应堆度量的能效优化</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：$O(\text{NR})$ —— 按核反应堆度量的优化（Optimisation per Nuclear Reactor）</li>
+<li><strong>能耗账本与换算</strong>：
+<ul>
+<li>假设每座小型模块化核反应堆（SMR）输出功率约为 50 MW：
+<ul>
+<li>Kairos 每座反应堆约 75 MW（Google 计划在 2035 年前采购 6 至 7 座）。</li>
+<li>Oklo Aurora 为 15 MW 至 50 MW。</li>
+</ul>
+</li>
+<li><strong>10 万卡 H100 集群</strong> = 仅 GPU 功耗即达 70 MW（例如 xAI Colossus 第一期）：
+<ul>
+<li>功耗降低 1% = 0.7 MW $\approx$ <strong>1.4% 座核反应堆</strong>。</li>
+</ul>
+</li>
+<li><strong>10 万颗 GB200</strong>：单台 NVL72 机柜功耗为 132 kW $\rightarrow$ 仅计算部分就高达 183 MW！
+<ul>
+<li>同等功耗下性能提升 +1% $\approx$ <strong>2% 座核反应堆</strong>。</li>
+</ul>
+</li>
+<li>等等，NVIDIA 到底要卖出多少块 GPU 来着？！（“CEO 算数”风格！）
+<ul>
+<li>目前每季度营收约 375 亿美元，假设 Blackwell 整个生命周期营收超过 2000 亿美元。</li>
+<li>每台 NVL72 约 300 万美元 $\rightarrow$ 6.7 万台以上 NVL72 / 相当于 500 万颗以上 GB200。</li>
+</ul>
+</li>
+<li><strong>全球总功耗超过 10 吉瓦（保守估计?!）</strong></li>
+<li><strong>核心公式</strong>：
+\[1\%\ \text{Perf/W} = 2\ \text{座小型核反应堆（Small Nuclear Reactors）}\]</li>
+</ul>
+</li>
+<li><strong>右图与底部注记</strong>：配图将核电站冷却塔与成排 NVIDIA GPU 机柜并置，底部注记写道：“高级优化确实维护成本高昂，但核反应堆的维护成本同样如此。”</li>
+</ul>
+<hr>
+<h3 id="slide-07-更重要的是这很有趣">Slide 07 · 更重要的是……这很有趣！</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-07.jpg" alt="Slide 07：更重要的是这很有趣" loading="lazy" /><figcaption>Slide 07：更重要的是这很有趣</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：但更重要的是……这很有趣！（But more importantly… it’s fun!）</li>
+<li><strong>副标题</strong>：而且能帮你建立底层直觉，希望借此让你在性能剖析器（profiler）里花费<strong>更少</strong>的时间。</li>
+<li><strong>正文要点</strong>：
+<ul>
+<li>高级优化可能带来强烈的多巴胺刺激以及成瘾风险。
+<ul>
+<li>常见症状包括：
+<ul>
+<li>过早优化（Premature optimisation）</li>
+<li>彻底丧失时间观念</li>
+<li><strong>成为一名 GPU 忍者（GPU Ninja）</strong></li>
+</ul>
+</li>
+</ul>
+</li>
+<li>但也可能导致非自愿的“多巴胺戒断”……
+<ul>
+<li>写出高性能代码最快的方法，往往是从一份已经极快的代码开始改 :(</li>
+<li>许多优化尝试会失败，或者耗时远超预期，这都很正常！（希望如此）</li>
+</ul>
+</li>
+<li>本次分享无法面面俱到，但希望能足以带你入门！
+<ul>
+<li>Tensor Core 以及 TMA / DSMEM 等内容各自都是完全独立的庞大专题。</li>
+<li>附录与幻灯片中收录了多篇演讲与论文参考资料。</li>
+<li>但归根结底，真正学会这些知识的唯一方式就是亲自上手实践！</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>右图说明</strong>：右侧配图为一名头部是芯片封装、身披电路铠甲的赛博朋克“GPU 忍者”形象。</li>
+</ul>
+<hr>
+<h2 id="二sass-编译链路工具生态与-isa-演进">二、SASS 编译链路、工具生态与 ISA 演进</h2>
+<h3 id="slide-08-生成-sass逐层拆解黑盒">Slide 08 · 生成 SASS：逐层拆解黑盒</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-08.jpg" alt="Slide 08：生成 SASS 编译链路" loading="lazy" /><figcaption>Slide 08：生成 SASS 编译链路</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：生成 SASS（Generating SASS）</li>
+<li><strong>副标题</strong>：一次拆解一个黑盒（One black box at a time）</li>
+<li><strong>编译与代码生成架构图解析</strong>：
+<ul>
+<li>顶层入口为 <strong>PyTorch</strong>，向下分出三条主路径：
+<ol>
+<li><strong>左侧（Triton 路径）</strong>：<code>PyTorch</code> $\rightarrow$ <code>Triton</code> $\rightarrow$ <code>MLIR</code>（<code>NVVM/NVGPU/etc.</code>，为 LLVM 输出 NVPTX）$\rightarrow$ <code>PTX</code>；同时 <code>Triton</code> 另有一条虚线箭头指向 <code>PTX</code>。</li>
+<li><strong>中间（CUDA C++ 路径）</strong>：<code>PyTorch</code> $\rightarrow$ <code>CUDA C++</code>（绿色圆柱：NVIDIA 官方规范，支持“内联 PTX”），经由两个前端之一生成 <code>PTX</code>：
+<ul>
+<li><code>NVCC</code>（黄色方框：NVIDIA 官方 <code>CUDA -&gt; PTX</code> 编译器）</li>
+<li><code>clang</code>（基于 LLVM 的 <code>CUDA -&gt; PTX</code> 编译器）</li>
+</ul>
+</li>
+<li><strong>右侧（专有数学库路径）</strong>：<code>PyTorch</code> $\rightarrow$ <code>cuBLAS/cuDNN/etc.</code>（黄色方框：NVIDIA 专有库，标注“极不可能是手写 SASS*”），以实线指向 <code>PTX</code>，并附带一条虚线直指底层的 <code>SASS</code>。</li>
+</ol>
+</li>
+<li>中间枢纽为 <strong><code>PTX</code></strong>（绿色圆柱：NVIDIA 中间表示，面向 GPU 但具备前向兼容性）。</li>
+<li>底层由三个分支汇入最终机器码 <strong><code>SASS</code></strong>（绿色圆柱：NVIDIA GPU 汇编，每一代架构都会变化）：
+<ul>
+<li>中间主力：<code>PTX</code> $\rightarrow$ <code>ptxas</code>（黄色方框：NVIDIA <code>PTX -&gt; SASS</code> 优化型“后端编译器”）$\rightarrow$ <code>SASS</code>。</li>
+<li>左侧：<code>NVK</code>（开源 Vulkan 驱动，仅限消费级 GPU）$\rightarrow$ <code>SASS</code>。</li>
+<li>右侧：<code>Open Source Assemblers</code>（开源汇编器，覆盖除 H100 以外几乎所有 GPU，注：“但 CuAssembler 或许可以扩展支持？”）$\rightarrow$ <code>SASS</code>。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-09-汇编器与相关工具清单">Slide 09 · 汇编器与相关工具清单</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-09.jpg" alt="Slide 09：汇编器与相关工具清单" loading="lazy" /><figcaption>Slide 09：汇编器与相关工具清单</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：汇编器与相关工具清单（List of assemblers &amp; related tools）</li>
+<li><strong>副标题</strong>：你大概永远不会真正用到它们中的任何一个，但它们的存在本身就很酷！</li>
+<li><strong>开源汇编器</strong>：
+<ul>
+<li><strong>CuAssembler</strong>：目前最新的一代开源汇编器，支持从 Pascal 到 Ampere 的全部架构；理论上极为灵活，但由于 Hopper 引入了 <code>desc[...]</code> 等新特性且项目已不再活跃维护，无法在 Hopper/H100 上开箱即用。</li>
+<li><strong>maxas（Scott Gray 开发）</strong>：引用最广泛、最完整的开源汇编器（支持 Maxwell / Pascal）。由 Scott Gray 用 Perl 编写，旨在击败 NVIDIA 自家的 SGEMM 内核（其 <em>SGEMM 优化全流程指南</em> 包含大量宝贵知识，但需注意并非全部适用于 Volta 及以后架构）。他后来在加入 OpenAI 之前还推出了高效的 Winograd 卷积内核。其手写内核似乎仅在部分矩阵尺寸上更优，而非全面胜出，这也凸显了直接手写 SASS 的极高难度。</li>
+<li><strong>cudasm / decuda（面向 G80）</strong>：史上首个 SASS 汇编器（同时也是在 NVIDIA 官方发布 <code>cuobjdump</code> 之前的首个反汇编器！）。</li>
+<li><strong>GitHub 上的其他汇编器</strong>：<code>TuringAs</code>、<code>KeplerAs</code>、<code>AsFermi</code> 等……</li>
+</ul>
+</li>
+<li><strong>其他并非汇编器但非常有意思的工具</strong>：
+<ul>
+<li><strong>nv_isa_solver</strong>：一款深入剖析并文档化 H100 / Ada 指令编码的解析器（后文将进一步讨论！）。</li>
+<li><strong>DocumentSASS</strong>：巧妙的“中间人（man in the middle）”工具，通过拦截 <code>nvdisasm</code> 内部字符串提取指令延迟等信息。</li>
+<li><strong>NVBit</strong>：NVIDIA 官方工具，能够拦截 SASS 并允许用 PTX/CUDA 代码进行替换插桩（但不能替换为自定义 SASS！）——非常适用于深度调试，例如捕获完整内存访问轨迹（据悉 NVIDIA 在 Nsight Compute 中对内存 Bank 冲突的剖析正是基于类似原理，而非单纯依赖硬件计数器！）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-10-谁才是真正的-sassciscrisc-与-simt-演进谱系">Slide 10 · 谁才是真正的 SASS？CISC、RISC 与 SIMT 演进谱系</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-10.jpg" alt="Slide 10：GPU ISA 完整演进谱系" loading="lazy" /><figcaption>Slide 10：GPU ISA 完整演进谱系</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：谁才是真正的 SASS，请起立？（Will the real SASS please stand up?）</li>
+<li><strong>副标题</strong>：一段关于 <s>爱</s> <strong>CISC</strong> 与 <strong>RISC</strong> <s>背叛</s> 的故事（以及一路上结交的 <s>朋友</s> <strong>各种 SIMT 变体</strong>）</li>
+<li><strong>架构演进谱系图完整转录</strong>：</li>
+</ul>
+<h4>NVIDIA 三大演进支线</h4>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:left">参考设施 / 集群规模</th>
-<th style="text-align:left">典型功耗规模</th>
-<th style="text-align:left">1% 性能或功耗优化的等效收益</th>
+<th style="text-align:left">架构世代</th>
+<th style="text-align:left">计算能力与代表芯片</th>
+<th style="text-align:left">图中标注核心特性</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td style="text-align:left">Kairos SMR（Google 计划至 2035 年采购 6–7 座）</td>
-<td style="text-align:left">约 $75\,\text{MW}$ / 座</td>
-<td style="text-align:left">—</td>
+<td style="text-align:left"><strong>Tesla</strong>（绿色，第一支线起点）</td>
+<td style="text-align:left">SM1.0（G80，2006）</td>
+<td style="text-align:left">32-wide SIMT 标量 CISC；革命性架构；首次引入 Shared Memory</td>
 </tr>
 <tr>
-<td style="text-align:left">Oklo Aurora SMR</td>
-<td style="text-align:left">$15\,\text{MW} \sim 50\,\text{MW}$ / 座</td>
-<td style="text-align:left">—</td>
+<td style="text-align:left">$\downarrow$ <strong>Tesla+</strong></td>
+<td style="text-align:left">SM1.3（GT200，2008）</td>
+<td style="text-align:left">聚焦 HPC，包括 FP64 / RNE（最近偶数舍入）等</td>
 </tr>
 <tr>
-<td style="text-align:left">10 万卡 H100 集群（如 xAI Colossus Phase 1）</td>
-<td style="text-align:left">仅 GPU 约 $70\,\text{MW}$</td>
-<td style="text-align:left">$1\%$ 功耗降低 $= 0.7\,\text{MW} \approx 1.4\%$ 座 SMR</td>
+<td style="text-align:left"><strong>Fermi</strong>（绿色，第二支线起点）</td>
+<td style="text-align:left">SM2.0（GF100，2010）</td>
+<td style="text-align:left">全新 ISA（整体偏 RISC）；聚焦 HPC</td>
 </tr>
 <tr>
-<td style="text-align:left">10 万颗 GB200（NVL72 单机柜 $132\,\text{kW}$）</td>
-<td style="text-align:left">仅计算约 $183\,\text{MW}$</td>
-<td style="text-align:left">同功耗下 $+1\%$ 性能 $\approx 2\%$ 座 SMR</td>
+<td style="text-align:left">$\downarrow$ <strong>Kepler</strong></td>
+<td style="text-align:left">SM3.0（GK100，2012）</td>
+<td style="text-align:left">基于软件的静态调度*；ISA 编码大改；能效比“没那么差了”</td>
 </tr>
 <tr>
-<td style="text-align:left">全球 Blackwell 生命周期出货估算（按当前约 375 亿美元/季度、Blackwell 周期 2000 亿美元以上、单台 NVL72 约 300 万美元推算）</td>
-<td style="text-align:left">6.7 万台以上 NVL72 / 500 万+ GB200 等效，保守估计 <strong>$>10\,\text{GW}$</strong></td>
-<td style="text-align:left"><strong>$1\%\text{ Perf/W} \approx 2\text{ 座小型核反应堆}$</strong></td>
+<td style="text-align:left">$\downarrow$ <strong>Maxwell</strong></td>
+<td style="text-align:left">SM5.0（GM107，2014）</td>
+<td style="text-align:left">寄存器缓存（<code>.reuse</code>）；惊人的能效表现</td>
+</tr>
+<tr>
+<td style="text-align:left">$\downarrow$ <strong>Pascal</strong>（灰色）</td>
+<td style="text-align:left">SM6.0（GP100，2016）</td>
+<td style="text-align:left">增量演进（FP16 等）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Volta</strong>（绿色，第三支线起点）</td>
+<td style="text-align:left">SM7.0（V100，2017）</td>
+<td style="text-align:left">全新 ISA（整体偏 RISC）与微架构；全新 Volta SIMT 控制流设计；聚焦 AI 与 HPC：引入 Tensor Core 等</td>
+</tr>
+<tr>
+<td style="text-align:left">$\downarrow$ <strong>Turing</strong></td>
+<td style="text-align:left">SM7.5（TU102，2018）</td>
+<td style="text-align:left">Uniform 寄存器与标量数据通路；聚焦图形：光线追踪等</td>
+</tr>
+<tr>
+<td style="text-align:left">$\downarrow$ <strong>Ampere</strong></td>
+<td style="text-align:left">SM8.0（GA100，2020）</td>
+<td style="text-align:left">异步加载、规约指令等；分离式 L2（Split L2）与更快的 Tensor Core（对软件近乎透明）</td>
+</tr>
+<tr>
+<td style="text-align:left">$\swarrow$ <strong>Ada</strong>（灰色）</td>
+<td style="text-align:left">SM8.9（AD102，2022）</td>
+<td style="text-align:left">增量演进（FP8 等）</td>
+</tr>
+<tr>
+<td style="text-align:left">$\searrow$ <strong>Hopper</strong>（黄色）</td>
+<td style="text-align:left">SM9.0（H100，2022）</td>
+<td style="text-align:left">TMA、WGMMA、DSMEM 等；自 Volta 以来最大的范式转变；通过 <code>LDC</code> 加载常量 $\Rightarrow$ 100% RISC ISA？但如今 RISC 还是 CISC 已经是我们最不需要担心的问题了！</td>
 </tr>
 </tbody>
 </table></div>
-<blockquote>
-<p>底层深度优化确实具有很高的维护成本，但建造和维护核反应堆的成本同样高昂。</p>
-</blockquote>
-<h3 id="15-工程心法与课程边界slide-7">1.5 工程心法与课程边界（Slide 7）</h3>
-<ul>
-<li>底层优化能够建立扎实的硬件直觉，从而显著减少盲目在 Profiler 中试错的时间；但也要警惕“过早优化（Premature Optimisation）”带来的时间黑洞。</li>
-<li><strong>最快写出高性能代码的方式，往往是从一份已经极快的参考实现出发</strong>，且必须接受许多底层优化尝试会失败或耗时超出预期。</li>
-<li>本讲聚焦于通用 SASS 与 SM 微架构核心；<strong>Tensor Core（MMA/WGMMA）</strong> 与 <strong>TMA / DSMEM（Distributed Shared Memory）</strong> 属于庞大的独立专题，将在后续资料与专题中另行展开。</li>
-</ul>
-<hr>
-<h2 id="2-sass-工具链生态与-gpu-isa-演进谱系slides-811">2. SASS 工具链生态与 GPU ISA 演进谱系（Slides 8–11）</h2>
-<h3 id="21-从-cuda-到-sass-的编译与检查流程">2.1 从 CUDA 到 SASS 的编译与检查流程</h3>
-<p>NVIDIA CUDA 编译管线分为两个相对独立的阶段：前端将 CUDA C++ 经由 NVVM IR 编译为虚拟指令集 <strong>PTX（Parallel Thread Execution）</strong>；后端汇编优化器 <code>ptxas</code> 再将 PTX 针对具体计算能力（如 <code>sm_80</code>、<code>sm_90a</code>）编译、调度、寄存器分配并打包为真实硬件机器码 <strong>SASS</strong>（存入 CUBIN/ELF 文件）。</p>
-<p>在日常开发中，通常使用官方二进制工具直接查看 SASS 与控制码信息：</p>
-<pre><code class="hljs language-bash"><span class="hljs-comment"># 从可执行文件或 .cubin 提取 PTX 与 SASS 反汇编</span>
-cuobjdump -<span class="hljs-built_in">ptx</span> kernel.cubin
-cuobjdump -sass kernel.cubin
-
-<span class="hljs-comment"># 使用 nvdisasm 反汇编并附带源码行号、控制流图与寄存器活跃度分析</span>
-nvdisasm -c -g -l kernel.cubin          <span class="hljs-comment"># -c 打印控制流注释，-g 关联源码</span>
-nvdisasm -plr kernel.cubin              <span class="hljs-comment"># 打印寄存器读写与生命周期(Liveness)矩阵</span>
-</code></pre>
-<h3 id="22-开源汇编器与-sass-逆向插桩工具全景slide-9">2.2 开源汇编器与 SASS 逆向/插桩工具全景（Slide 9）</h3>
-<p>尽管多数工程师日常不会直接使用第三方汇编器，但理解这些工具的历史与原理对深入微架构大有裨益：</p>
+<h4>AMD 两大演进支线</h4>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:left">工具名称</th>
-<th style="text-align:left">类别</th>
-<th style="text-align:left">支持架构与核心特性</th>
+<th style="text-align:left">架构世代</th>
+<th style="text-align:left">图中标注核心特性</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td style="text-align:left"><strong>CuAssembler</strong></td>
-<td style="text-align:left">开源 SASS 汇编器</td>
-<td style="text-align:left">覆盖 Pascal 至 Ampere 的较新汇编器，理论上高度灵活；但因缺少对 Hopper 新特性（如 <code>desc[...]</code> 描述符操作数）的支持且已不再活跃维护，无法在 H100 上开箱即用。</td>
+<td style="text-align:left"><strong>AMD R600（2007）</strong>（红色）</td>
+<td style="text-align:left">近似 SIMT，但采用带 ALU 子句（ALU Clauses）的 VLIW 架构</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>maxas</strong>（Scott Gray）</td>
-<td style="text-align:left">开源 SASS 汇编器</td>
-<td style="text-align:left">社区引用最广、最完整的 Maxwell/Pascal 汇编器（Perl 编写）。Scott Gray 借此手写出超越 NVIDIA 官方 cuBLAS 的 SGEMM 内核，并引入高效 Winograd 卷积（后加入 OpenAI）。其部分 SGEMM 调优指南极具参考价值（需注意并非全部适用于 Volta+），而其内核仅在特定尺寸占优也印证了手写 SASS 泛化的极高难度。</td>
+<td style="text-align:left">$\downarrow$ <strong>AMD RV770 / RV870 等</strong></td>
+<td style="text-align:left">巨大的增量效率提升</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>cudasm / decuda</strong></td>
-<td style="text-align:left">早期汇编/反汇编器</td>
-<td style="text-align:left">面向 G80（Tesla）的首个 SASS 汇编器与反汇编器，诞生早于 NVIDIA 官方发布 <code>cuobjdump</code>。</td>
+<td style="text-align:left"><strong>AMD GCN（2012）</strong>（红色）</td>
+<td style="text-align:left">近似 SIMT、近似 RISC、64-wide 标量架构；独特的“标量管线（Scalar Pipeline）”指令；在控制流与 uniform 处理上迥异（!）；使用 <code>S_BRANCH</code>、<code>G_FORK</code> 保障前向进度（forward progress）（?）</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>TuringAs / KeplerAs / AsFermi</strong></td>
-<td style="text-align:left">社区汇编器</td>
-<td style="text-align:left">GitHub 上针对特定代际架构构建的开源汇编器。</td>
+<td style="text-align:left">$\swarrow$ <strong>AMD CDNA（2020+）</strong></td>
+<td style="text-align:left">聚焦 HPC 与 AI；新增矩阵指令等；保持 64-wide 并保留 <code>G_FORK</code></td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>nv_isa_solver</strong>（Kuter Dinel）</td>
-<td style="text-align:left">ISA 编码解析器</td>
-<td style="text-align:left">首个针对 <strong>Hopper H100 与 Ada</strong> 指令编码的详尽文档与解析工具（含大量边界情况），开源于 <code>github.com/kuterd/nv_isa_solver</code>。</td>
+<td style="text-align:left">$\searrow$ <strong>AMD RDNA（2019+）</strong>（黄色）</td>
+<td style="text-align:left">聚焦图形；重大的 ISA 与微架构变革；改为 32-wide 但移除了 <code>G_FORK</code></td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>DocumentSASS</strong></td>
-<td style="text-align:left">中间人信息提取器</td>
-<td style="text-align:left">通过拦截 <code>nvdisasm</code> 内部字符串，提取出未公开的指令延迟表与管线属性等元数据。</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>NVBit</strong>（NVIDIA 官方）</td>
-<td style="text-align:left">动态二进制插桩框架</td>
-<td style="text-align:left">允许在运行时拦截 SASS 指令并插入 PTX/CUDA 回调（但不能直接注入自定义 SASS）。极适合深度调试（例如捕获全量访存轨迹）。值得注意的是，<strong>Nsight Compute 对 Shared Memory Bank Conflicts 的分析据悉即基于类似插桩机制，而非纯硬件计数器</strong>。</td>
+<td style="text-align:left">$\downarrow$ <strong>AMD UDNA（未来）</strong></td>
+<td style="text-align:left">由 CDNA 与 RDNA 重新汇合，统一 AI / HPC / 消费级微架构</td>
 </tr>
 </tbody>
 </table></div>
-<h3 id="23-gpu-isa-演进谱系从-cisc-走向-risc-与-simt-分叉slides-1011">2.3 GPU ISA 演进谱系：从 CISC 走向 RISC 与 SIMT 分叉（Slides 10–11）</h3>
-<p>Slide 10 梳理了近二十年来 NVIDIA 与 AMD GPU 指令集架构（ISA）的完整演进树：</p>
-<pre><code class="hljs language-text">[NVIDIA 阵营演进]
-Tesla (SM1.0, G80, 2006)
-  ├─ 32-wide SIMT Scalar CISC，革命性引入 Shared Memory
-  └─ Tesla+ (SM1.3, GT200, 2008): 强化 HPC，引入 FP64/RNE
-
-Fermi (SM2.0, GF100, 2010): 新 ISA（趋向 RISC），面向 HPC
-  └─ Kepler (SM3.0, GK100, 2012): 软件静态调度，ISA 编码大改，能效改善
-       └─ Maxwell (SM5.0, GM107, 2014): 引入 Register Cache (.reuse)，能效跃升
-            └─ Pascal (SM6.0, GP100, 2016): 增量演进（FP16 等）
-
-Volta (SM7.0, V100, 2017)  ◄── 现代 GPU 微架构分水岭
-  ├─ 全新 128-bit ISA 与 SM 4 子分区微架构
-  ├─ 全新 SIMT 控制流（独立线程调度）与 Tensor Core
-  └─ Turing (SM7.5, TU102, 2018): 引入 Uniform 寄存器与标量数据通路、光追
-       └─ Ampere (SM8.0, GA100, 2020): 异步拷贝 (cp.async)、规约指令、Split L2
-            ├─ Ada (SM8.9, AD102, 2022): 增量演进（FP8 等）
-            └─ Hopper (SM9.0, H100, 2022): Volta 后最大范式变革
-                 ├─ TMA、WGMMA、DSMEM
-                 └─ 常量内存改由显式 LDC 指令加载 ──► 趋向 100% RISC ISA
-
-[AMD 阵营对照]
-AMD R600 (2007, ~SIMT 但为 VLIW 指令束) ──► RV770/RV870（显著能效改进）
-AMD GCN (2012, 64-wide ~SIMT ~RISC，独特标量管线与控制流，S_BRANCH_G_FORK 保障前向进展)
-  ├─ AMD CDNA (2020+, HPC/AI，保持 64-wide 与 G_FORK，新增矩阵指令)
-  └─ AMD RDNA (2019+, 图形导向，32-wide，移除 G_FORK，ISA/uArch 大改)
-       └─► AMD UDNA (未来统一 AI/HPC/消费级微架构)
-</code></pre>
-<p>Slide 11 指出：如果聚焦当代大模型基础设施，工程上最核心需要掌握的现代谱系就是 <strong>Volta（SM7.0）→ Turing（SM7.5）→ Ampere（SM8.0）→ Ada（SM8.9）/ Hopper（SM9.0）</strong>（以及未来的 Blackwell）。</p>
 <hr>
-<h2 id="3-ptx-与-sass-实战对照及编译优化控制slides-1215">3. PTX 与 SASS 实战对照及编译优化控制（Slides 12–15）</h2>
-<h3 id="31-检查工具链与-ptx-sass-的简单情形slides-1213">3.1 检查工具链与 <code>PTX ≈ SASS</code> 的简单情形（Slides 12–13）</h3>
-<p>通过 <strong>Compiler Explorer (Godbolt)</strong>、<strong>Nsight Compute</strong> 或命令行 <code>cuobjdump</code> 结合 NVIDIA Binary Utilities 文档，可以直观对比同一段 CUDA 代码在不同代际 GPU（如 V100 与 H100）上生成的 PTX 与 SASS。</p>
-<p>对于极简单的算子（例如逐元素 ReLU、基础整数加法、A100 原生规约指令），PTX 与最终生成的 SASS 几乎是一一对应的；在特定指令没有对应 CUDA C++ 内建函数时，<strong>内联 PTX（Inline PTX）</strong> 是直达硬件指令的有效工具。</p>
-<h3 id="32-为什么-ptx-sassslide-14">3.2 为什么 <code>PTX != SASS</code>？（Slide 14）</h3>
-<p>在复杂核函数中，仅看 PTX 会产生严重误判，不检查真实 SASS 可能导致性能灾难：</p>
+<h3 id="slide-11-聚焦主线volta-至-hopper-的现代-sass-谱系">Slide 11 · 聚焦主线：Volta 至 Hopper 的现代 SASS 谱系</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-11.jpg" alt="Slide 11：Volta 至 Hopper 主线演进" loading="lazy" /><figcaption>Slide 11：Volta 至 Hopper 主线演进</figcaption></figure>
 <ul>
-<li><strong>多操作数整数累加与指令融合</strong>：多个整数相加在 PTX 中表现为多条 <code>add.s32</code>，而 <code>ptxas</code> 在 SASS 层会将其折叠为三输入整数加法 <code>IADD3</code> 或乘加指令 <code>IMAD</code>；反之，如果写法阻碍了折叠，就会白白浪费发射槽位。</li>
-<li><strong>H100 INT4 矩阵乘法案例</strong>：低比特解包（unpacking）、移位、掩码与类型转换在 PTX 层看似简洁，但在 SASS 层可能展开为大量位操作指令或触发非最优的指令序列（如未能利用 <code>LOP3</code>、<code>PRMT</code> 等原生指令）。</li>
-<li><strong>向前兼容性与硬件演进</strong>：PTX 作为虚拟 ISA 承担跨代前向兼容职责，使 NVIDIA 可以在每一代芯片上彻底重构真实 SASS 编码和调度策略而不背负类似 x86 的历史包袱；同时 <code>ptxas</code> 在 PTX→SASS 阶段还会执行大量非显式的底层优化以及针对特定芯片的硬件勘误规避（HW bug workarounds）。</li>
+<li><strong>标题</strong>：谁才是真正的 SASS，请起立？（Will the real SASS please stand up?）</li>
+<li><strong>副标题</strong>：如果你足够“幸运”，你只需要关心 Hopper（以及未来的 Blackwell）。</li>
+<li><strong>精简演进图解析</strong>：从 Slide 10 中仅抽出当前 AI 计算最核心的现代主线：
+<ul>
+<li><strong>Volta SM7.0（V100，2017）</strong>：全新 ISA 与 SM 架构；全新 SIMT 控制流风格；Tensor Core 及更多特性。</li>
+<li>$\downarrow$ <strong>Turing SM7.5（TU102，2018）</strong>：引入 Uniform 寄存器与数据通路。</li>
+<li>$\downarrow$ <strong>Ampere SM8.0（GA100，2020）</strong>：引入异步加载（Asynchronous Loads）与硬件规约（Reductions）。</li>
+<li>$\swarrow$ <strong>Ada SM8.9（AD102，2022）</strong>：增量升级（FP8 等）。</li>
+<li>$\searrow$ <strong>Hopper SM9.0（H100，2022）</strong>：TMA、WGMMA、DSMEM 等；常量统一经由 <code>LDC</code> 加载（不再支持指令内联常量操作数）。</li>
 </ul>
-<h3 id="33-控制长距离编译器优化以做精确分析slide-15">3.3 控制长距离编译器优化以做精确分析（Slide 15）</h3>
-<p>现代 <code>nvcc</code>/<code>ptxas</code> 具备激进的跨基本块指令重排、内联和死代码消除能力，导致微基准测试（Microbenchmark）的 SASS 难以隔离分析。在 Godbolt 或本地实验时，常用以下手段约束编译器行为：</p>
-<ul>
-<li><code>__noinline__</code>：阻止函数内联，保留清晰的函数调用边界以隔离特定片段的指令生成与寄存器开销；</li>
-<li><code>__launch_bounds__(maxThreadsPerBlock, minBlocksPerMultiprocessor)</code>：显式告知 <code>ptxas</code> 目标 Block 尺寸与最小驻留 Block 数，直接约束寄存器分配预算，避免盲目溢出或意外降低占用率；</li>
-<li><code>__nanosleep(ns)</code>：在延迟/调度微基准中人为制造时间间隔或打断指令重排窗口。</li>
+</li>
 </ul>
 <hr>
-<h2 id="4-gpu-的核心simt-与-volta-独立线程调度slide-16">4. GPU 的核心：SIMT 与 Volta 独立线程调度（Slide 16）</h2>
-<h3 id="41-从单-pc-锁步到独立线程调度its">4.1 从单 PC 锁步到独立线程调度（ITS）</h3>
-<p>在 <strong>Pre-Volta（Pascal 及之前）</strong> 架构中，一个 32 线程的 Warp 共享<strong>单个程序计数器（PC）和单个汇聚调用栈（Call Stack）</strong>，Warp 内发散的分支必须严格以栈式锁步（Lockstep）串行执行，因此隐式依赖 Warp 锁步同步的旧代码可以侥幸工作。</p>
-<p>从 <strong>Volta（SM7.0）</strong> 起，NVIDIA 引入了 <strong>独立线程调度（Independent Thread Scheduling, ITS）</strong>：</p>
+<h2 id="三ptx-与-sass-实战对照simt-调度与剖析工具">三、PTX 与 SASS 实战对照、SIMT 调度与剖析工具</h2>
+<h3 id="slide-12-查看-ptx-与-sassgodbolt-nsight-compute-cuobjdump">Slide 12 · 查看 PTX 与 SASS：Godbolt / Nsight Compute / cuobjdump</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-12.jpg" alt="Slide 12：查看 PTX 与 SASS 工具" loading="lazy" /><figcaption>Slide 12：查看 PTX 与 SASS 工具</figcaption></figure>
 <ul>
-<li>Warp 内每个线程均维护各自的 <strong>独立 PC 与调用栈状态（PC, S）</strong>，并配备硬件 <strong>汇聚优化器（Convergence Optimizer）</strong>；</li>
-<li>硬件可以在细粒度上交错调度发散分支中的不同线程子集（支持基于锁的细粒度线程间同步，避免死锁），但也要求跨线程通信必须显式使用 <code>__syncwarp()</code> 或带掩码的 <code>*_sync</code> 原语。</li>
+<li><strong>标题</strong>：查看 PTX 与 SASS（Looking at PTX &amp; SASS）</li>
+<li><strong>副标题</strong>：Godbolt / Nsight Compute / <code>cuobjdump</code></li>
+<li><strong>本节演示大纲</strong>：
+<ul>
+<li><strong>现场演示（Live Demo）</strong></li>
+<li>针对一个简单的 ReLU 内核，对比并讲解其在 H100 与 V100 上的 PTX 与 SASS。</li>
+<li>浏览相关工具的用户界面，以及 NVIDIA 官方二进制工具（CUDA Binary Utilities）参考文档页面。</li>
 </ul>
-<pre><code class="hljs language-text">Pre-Volta (SM &lt;= 6.x):   [ 共享 PC + 同步栈 S ] ──► 32 线程强制锁步
-Volta+    (SM &gt;= 7.0):   [ Convergence Optimizer ] ──► 32 × 独立 (PC, S)
-</code></pre>
-<h3 id="42-控制流与谓词相关-sass-指令">4.2 控制流与谓词相关 SASS 指令</h3>
-<p>在 Volta+ SASS 中，条件分支与发散汇聚通过以下核心指令协作完成（更多背景参见 Olivier Giroux 的 GTC 演讲 <em>Synchronisation is bad, but if you must… (S9329)</em>）：</p>
-<div class="table-wrap"><table>
-<thead>
-<tr>
-<th style="text-align:left">SASS 指令</th>
-<th style="text-align:left">硬件语义与作用</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td style="text-align:left"><strong><code>SETP</code> + 谓词（<code>@P0</code> / <code>@!P0</code>）</strong></td>
-<td style="text-align:left">比较操作数并设置谓词寄存器 <code>P0–P6</code>；短小分支直接通过指令级谓词掩码执行，完全避免分支跳转开销。</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong><code>BSSY B0, target</code></strong></td>
-<td style="text-align:left"><em>Barrier Set Sync</em>：在进入可能发散的分支前，在汇聚屏障寄存器 <code>B0</code> 中登记汇聚点地址与参与线程掩码。</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong><code>BRA target</code></strong></td>
-<td style="text-align:left">条件或无条件跳转指令，引导不满足条件的活跃线程分叉执行。</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong><code>BSYNC B0</code></strong></td>
-<td style="text-align:left"><em>Barrier Sync</em>：到达汇聚点时等待 <code>B0</code> 中登记的所有分支线程重新汇合，恢复满 Warp 并行执行。</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong><code>BREAK</code> / <code>BMOV</code> / <code>B2R</code></strong></td>
-<td style="text-align:left">处理提前跳出循环/多层发散（<code>BREAK</code> 修改汇聚屏障参与掩码）以及屏障寄存器与通用寄存器之间的数据移动（<code>BMOV</code>、<code>B2R</code>）。</td>
-</tr>
-</tbody>
-</table></div>
-<p><strong>对官方交错示意图的重要勘误（Slide 16）</strong>：NVIDIA 白皮书常以如下代码展示 Volta 独立调度下 <code>A</code>、<code>X</code>、<code>B</code>、<code>Y</code> 交错执行的时间轴：</p>
-<pre><code class="hljs language-cpp"><span class="hljs-keyword">if</span> (threadIdx.x &lt; <span class="hljs-number">4</span>) {
+</li>
+</ul>
+<hr>
+<h3 id="slide-13-简单场景下-ptx-近似等价于-sass">Slide 13 · 简单场景下 PTX 近似等价于 SASS</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-13.jpg" alt="Slide 13：简单场景下 PTX 近似等价于 SASS" loading="lazy" /><figcaption>Slide 13：简单场景下 PTX 近似等价于 SASS</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：在简单场景下 $\text{PTX} \approx \text{SASS}$（PTX ~= SASS for trivial cases）</li>
+<li><strong>副标题</strong>：内联 PTX（有时候）是你的好朋友（Inline PTX is (sometimes) your friend）</li>
+<li><strong>本节演示大纲</strong>：
+<ul>
+<li><strong>现场演示</strong>：整数加法（Integer addition）。</li>
+<li><strong>现场演示</strong>：A100 硬件规约指令（A100 reduction instructions）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-14-但-ptx-不等于-sass">Slide 14 · 但 PTX 不等于 SASS</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-14.jpg" alt="Slide 14：但 PTX 不等于 SASS" loading="lazy" /><figcaption>Slide 14：但 PTX 不等于 SASS</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：但 $\text{PTX} \neq \text{SASS}$（But PTX != SASS）</li>
+<li><strong>副标题</strong>：如果不去检查，低效的 SASS 可能会在不知不觉中给你当头一棒！</li>
+<li><strong>演示案例与底层原因</strong>：
+<ul>
+<li><strong>现场演示</strong>：多个整数的连加（Integer addition of multiple numbers）。</li>
+<li><strong>案例分析</strong>：H100 上的 INT4 矩阵乘法（H100 INT4 Matrix Multiplication）。</li>
+<li><strong>为什么 PTX 与 SASS 差异显著</strong>：
+<ul>
+<li>前向兼容（Forward compatibility）极其困难！</li>
+<li>后端编译器内藏大量并不直观的底层优化（以及硬件 Bug 的软件绕过方案？）。</li>
+<li>如果 GPU 必须一直兼容旧的底层汇编指令集，其硬件效率会<strong>大幅</strong>下降！（说的就是你，x86）</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-15-控制远距离编译器优化以简化性能分析">Slide 15 · 控制远距离编译器优化以简化性能分析</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-15.jpg" alt="Slide 15：控制远距离编译器优化" loading="lazy" /><figcaption>Slide 15：控制远距离编译器优化</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：控制远距离编译器优化（Controlling Long-Distance Optimisation）</li>
+<li><strong>副标题</strong>：以实现更简洁（且真正有用）的性能分析</li>
+<li><strong>本节演示大纲</strong>：
+<ul>
+<li><strong>使用 Godbolt 进行现场演示</strong></li>
+<li>关键控制手段：<code>nanosleep</code>、<code>noinline</code>、<code>launch_bounds</code> 等（用于隔离局部代码段、抑制编译器跨区域重排或激进内联，并约束寄存器上限与占用率，从而精准观察目标 SASS 生成情况）。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-16-gpu-的核心simt-与-volta-独立线程调度">Slide 16 · GPU 的核心：SIMT 与 Volta 独立线程调度</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-16.jpg" alt="Slide 16：SIMT 与 Volta 独立线程调度" loading="lazy" /><figcaption>Slide 16：SIMT 与 Volta 独立线程调度</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：GPU 的核心：SIMT（The core of the GPU: SIMT）</li>
+<li><strong>副标题</strong>：Volta 的独立线程调度（Independent Thread Scheduling）——以及为什么你大概率不必在意它？</li>
+<li><strong>正文要点</strong>：
+<ul>
+<li><strong>现场演示</strong>：
+<ul>
+<li><code>SETP</code> 与谓词执行（Predication）</li>
+<li><code>BSSY</code>、<code>BRA</code>、<code>BSYNC</code>（分支同步点压栈、跳转与汇聚同步）</li>
+<li><code>BREAK</code>、<code>BMOV</code>、<code>B2R</code>（跳出同步屏障、屏障寄存器搬移与读回通用寄存器）</li>
+</ul>
+</li>
+<li>如需更多深入背景资料，请参考 Olivier Giroux 的 GTC 演讲：<em>“Synchronisation is bad, but if you must… (S9329)”</em>。</li>
+</ul>
+</li>
+<li><strong>底部双图解析</strong>：
+<ul>
+<li><strong>左图（Pre-Volta vs. Volta Warp 调度状态对比）</strong>：
+<ul>
+<li><strong>Pre-Volta</strong>：整个 32 线程 Warp 共享唯一一个程序计数器与调用栈（<code>Program Counter (PC) and Stack (S)</code>）。</li>
+<li><strong>Volta</strong>：引入硬件<strong>汇聚优化器</strong>（<code>Convergence Optimizer</code>），同时为 32 线程 Warp 中的<strong>每一个线程</strong>独立维护各自的 <code>PC, S</code>（实现独立线程调度）。</li>
+</ul>
+</li>
+<li><strong>右图（分支分叉与交错执行示例）</strong>：<pre><code class="hljs language-cpp"><span class="hljs-keyword">if</span> (threadIdx.x &lt; <span class="hljs-number">4</span>) {
     A;
     B;
 } <span class="hljs-keyword">else</span> {
@@ -334,356 +554,437 @@ Volta+    (SM &gt;= 7.0):   [ Convergence Optimizer ] ──► 32 × 独立 (PC
 Z;
 __syncwarp();
 </code></pre>
-<p>讲者特别提醒：<strong>该图在典型场景下具有误导性</strong>。实际硬件调度器并不会平白无故在 <code>A</code> 与 <code>B</code> 之间频繁切换发散子集——除非 <code>A</code> 与 <code>B</code> 之间发生了原子操作、显式同步、或长延迟停顿，否则单侧分支的 <code>A</code> 与 <code>B</code> 通常仍会连续背靠背执行。因此，在常规高性能计算核函数中，开发者往往无需过度担心独立线程调度带来的异常交错。</p>
-<hr>
-<h2 id="5-nsight-compute-剖析与-128-bit-sass-编码机制slides-1718-26">5. Nsight Compute 剖析与 128-bit SASS 编码机制（Slides 17–18, 26）</h2>
-<h3 id="51-sass-静态文本看不到什么slide-17">5.1 SASS 静态文本看不到什么？（Slide 17）</h3>
-<p>仅靠 <code>cuobjdump -sass</code> 静态阅读汇编，会遗漏两类关键的运行时行为，必须结合 <strong>Nsight Compute</strong>（以及 <code>nvdisasm -plr</code> 活跃度视图）进行定位：</p>
-<ol>
-<li><strong>连续寄存器的隐式向量读写</strong>：例如一条 128-bit 向量加载 <code>LDG.E.128 R4, [R2.64]</code> 在汇编文本中仅列出基址寄存器 <code>R4</code>，但实际会连续写入 <code>R4, R5, R6, R7</code> 四个 32-bit 寄存器；同样，<code>STG.E.128</code> 会隐式读取连续 4 个寄存器。若不借助 Liveness/RW 工具极易误判寄存器依赖与活跃区间。</li>
-<li><strong>长延迟依赖合并（Merged Long-Latency Dependencies）</strong>：多条背靠背发出的 <code>LDG</code> 指令可能共享同一个记分牌屏障，导致硬件停顿周期集中记账在<strong>首次读取结果的某一条指令</strong>上，而非均匀分摊到每一次访存上。</li>
-</ol>
-<h3 id="52-volta-turing-ampere-hopper-128-bit-固定长度指令编码slide-18">5.2 Volta / Turing / Ampere / Hopper 128-bit 固定长度指令编码（Slide 18）</h3>
-<p>自 Volta（SM7.0）起，NVIDIA 放弃了 Maxwell/Pascal 时代“每 3 条 64-bit 指令共用 1 个独立 64-bit 调度控制字”的变相捆绑格式，改为<strong>每条指令独立占用 128-bit 固定长度编码</strong>：</p>
+时间轴示意图展示了线程组在 <code>diverge</code> 处分叉后，按 <code>A;</code> $\rightarrow$ <code>X;</code> $\rightarrow$ <code>B;</code> $\rightarrow$ <code>Y;</code> $\rightarrow$ 两组各自执行 <code>Z;</code> 的交错顺序推进，最后在 <code>__syncwarp()</code>（<code>sync</code>）处重新汇聚。</li>
+</ul>
+</li>
+<li><strong>讲者特别警示（右下角注释）</strong>：
 <ul>
-<li><strong>极低的代码密度（Low Code Density）</strong>：相比 x86/ARM 等 CPU 指令集乃至其他 GPU，128-bit 定长编码导致指令占用空间大、L0/L1 指令缓存有效容量受限，NVIDIA 主要依靠<strong>非常激进的指令预取（Aggressive Prefetching）</strong>加以弥补；</li>
-<li><strong>学术与开源逆向里程碑</strong>：
-<ul>
-<li>Volta ISA 最早由经典微基准论文 <em>Dissecting the NVIDIA Volta GPU Architecture via Microbenchmarking</em>（Jia et al.）系统解剖；</li>
-<li>Turing ISA 编码可视化出自 Da Yan, Wei Wang, Xiaowen Chu 的 PPoPP '20 论文 <em>Optimizing Batched Winograd Convolution on GPUs</em>（Figure 6）；</li>
-<li>Hopper H100 与 Ada 的首个完备文档与求解器为 Kuter Dinel 开发的 <strong><code>nv_isa_solver</code></strong>（覆盖包含修饰符、常量寻址等在内的全量边界情况）。</li>
+<li>第二张图具有潜在误导性，因为它<strong>并非典型情况</strong>。（在常规执行中，单个线程的 <code>A</code> 和 <code>B</code> 通常会连续执行，除非两者之间发生了特殊事件，例如原子操作或同步原语等。）</li>
 </ul>
 </li>
 </ul>
-<p>依据 PPoPP '20 Figure 6 与 <code>nv_isa_solver</code> 对 <code>FFMA R, R, c[IMM][IMM], R</code> 的解析，128-bit 指令划分为<strong>操作码/操作数低 64-bit 字</strong>与<strong>修饰符/调度控制码高 64-bit 字</strong>（表中按逻辑功能列出关键位域）：</p>
+<hr>
+<h3 id="slide-17-使用-nsight-compute-剖析sass-并非全部真相">Slide 17 · 使用 Nsight Compute 剖析：SASS 并非全部真相</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-17.jpg" alt="Slide 17：使用 Nsight Compute 剖析" loading="lazy" /><figcaption>Slide 17：使用 Nsight Compute 剖析</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：使用 Nsight Compute 进行性能剖析（Profiling with Nsight Compute）</li>
+<li><strong>副标题</strong>：单看 SASS 并不能看到全部真相！（SASS doesn’t show everything!）</li>
+<li><strong>本节演示大纲</strong>：
+<ul>
+<li><strong>现场演示（Live Demo）</strong></li>
+<li><strong>示例 1</strong>：连续寄存器的向量读写 $\Rightarrow$ 借助寄存器活跃度与读写分析工具（liveness/rw tool，例如 Nsight Compute Source 视图中的寄存器活跃度矩阵）。</li>
+<li><strong>示例 2</strong>：长延迟指令的依赖会被合并（merged）$\Rightarrow$ 停顿（stalls）仅出现在部分读取指令上。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-18-volta-与-hopper-的-128-bit-定长-isa-编码">Slide 18 · Volta 与 Hopper 的 128-bit 定长 ISA 编码</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-18.jpg" alt="Slide 18：Volta 与 Hopper 128-bit 定长 ISA 编码" loading="lazy" /><figcaption>Slide 18：Volta 与 Hopper 128-bit 定长 ISA 编码</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：Volta 与 Hopper ISA 编码（Volta &amp; Hopper ISA Encoding）</li>
+<li><strong>副标题</strong>：128-bit 定长编码（出奇地简单，且代码密度很低！）</li>
+<li><strong>核心要点</strong>：
+<ul>
+<li><strong>128-bit 定长编码</strong>（与 CPU 乃至其他厂商的 GPU 相比，代码密度非常低，但部分代价由极其激进的指令预取所抵消）。</li>
+<li>Volta ISA 最早由著名论文 <em>“Dissecting the NVIDIA Volta GPU Architecture via Microbenchmarking”</em>（通过微基准测试剖析 NVIDIA Volta GPU 架构）系统分析。</li>
+<li>下方引用的论文 <em>“Optimizing Batched Winograd Convolution on GPUs”</em>（PPoPP '20，Da Yan、Wei Wang、Xiaowen Chu）中给出了一张非常直观的 Volta / Turing ISA 编码可视化图。</li>
+<li>Kuter Dinel 开发的优秀工具 <strong><code>nv_isa_solver</code></strong> 是首份全面详尽记录 H100 ISA（含各类边界情况）的公开文档：<a href="https://github.com/kuterd/nv_isa_solver">https://github.com/kuterd/nv_isa_solver</a></li>
+</ul>
+</li>
+<li><strong>上图解析（PPoPP '20 Figure 6：Volta 与 Turing 128-bit 指令位域布局，白色区域未用并补 0）</strong>：</li>
+</ul>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:left">64-bit 半字</th>
-<th style="text-align:left">位域名称</th>
-<th style="text-align:center">位宽</th>
-<th style="text-align:left">硬件含义</th>
+<th style="text-align:left">位域范围（Bit Range）</th>
+<th style="text-align:left">字段名称</th>
+<th style="text-align:left">位宽</th>
+<th style="text-align:left">作用说明</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td style="text-align:left"><strong>指令编码半字</strong>（主操作字）</td>
-<td style="text-align:left"><strong>Opcode</strong></td>
-<td style="text-align:center">12 bits</td>
-<td style="text-align:left">指令操作码（区分 <code>FFMA</code>、<code>IADD3</code>、<code>LDG</code> 等类别）</td>
+<td style="text-align:left"><code>127..96</code></td>
+<td style="text-align:left"><code>Immediate / Constant / Source register 1 (rs1)</code></td>
+<td style="text-align:left">32 bit</td>
+<td style="text-align:left">立即数、常量地址或源寄存器 1</td>
 </tr>
 <tr>
-<td style="text-align:left"></td>
-<td style="text-align:left"><strong>Pred Mask</strong></td>
-<td style="text-align:center">4 bits</td>
-<td style="text-align:left">3-bit 谓词寄存器编号（<code>P0–P6</code>, <code>PT</code>）+ 1-bit 取反标志（<code>!</code>）</td>
+<td style="text-align:left"><code>95..88</code></td>
+<td style="text-align:left"><code>Source register 0 (rs0)</code></td>
+<td style="text-align:left">8 bit</td>
+<td style="text-align:left">源寄存器 0 索引</td>
 </tr>
 <tr>
-<td style="text-align:left"></td>
-<td style="text-align:left"><strong>Destination (<code>Rd</code>)</strong></td>
-<td style="text-align:center">8 bits</td>
-<td style="text-align:left">目标寄存器索引（<code>R0–R254</code>, <code>RZ=255</code>）</td>
+<td style="text-align:left"><code>87..80</code></td>
+<td style="text-align:left"><code>Destination register (rd)</code></td>
+<td style="text-align:left">8 bit</td>
+<td style="text-align:left">目标寄存器索引</td>
 </tr>
 <tr>
-<td style="text-align:left"></td>
-<td style="text-align:left"><strong>Source 0 (<code>Rs0</code>)</strong></td>
-<td style="text-align:center">8 bits</td>
-<td style="text-align:left">第一源寄存器索引</td>
+<td style="text-align:left"><code>79..76</code></td>
+<td style="text-align:left"><code>Pred mask</code></td>
+<td style="text-align:left">4 bit</td>
+<td style="text-align:left">谓词寄存器与取反掩码</td>
 </tr>
 <tr>
-<td style="text-align:left"></td>
-<td style="text-align:left"><strong>Immediate / Constant / <code>Rs1</code></strong></td>
-<td style="text-align:center">32 bits</td>
-<td style="text-align:left">第二源操作数（寄存器索引、常量内存偏移或 32-bit 立即数）</td>
+<td style="text-align:left"><code>75..64</code></td>
+<td style="text-align:left"><code>Opcode</code></td>
+<td style="text-align:left">12 bit</td>
+<td style="text-align:left">操作码</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>控制与扩展半字</strong>（控制字）</td>
-<td style="text-align:left"><strong>Flags / Source 2 (<code>Rs2</code>)</strong></td>
-<td style="text-align:center">41 bits</td>
-<td style="text-align:left">第三源寄存器（如 <code>FFMA</code> 的累加寄存器 <code>Rc</code>）及舍入模式（<code>RN</code>/<code>RM</code>/<code>RP</code>/<code>RZ</code>）、<code>FTZ</code>、取负/绝对值（<code>NEG</code>/<code>ABS</code>）等修饰符</td>
+<td style="text-align:left"><code>61..58</code></td>
+<td style="text-align:left"><code>Reuse</code></td>
+<td style="text-align:left">4 bit</td>
+<td style="text-align:left">操作数寄存器缓存复用标志（<code>.reuse</code>）</td>
 </tr>
 <tr>
-<td style="text-align:left"></td>
-<td style="text-align:left"><strong>Stall Count</strong></td>
-<td style="text-align:center"><strong>4 bits</strong></td>
-<td style="text-align:left">发射本指令后，Warp 调度器至少等待的周期数（<code>0–15</code>），用于隐藏固定延迟算术管线延迟</td>
+<td style="text-align:left"><code>57..52</code></td>
+<td style="text-align:left"><code>Barrier mask</code></td>
+<td style="text-align:left">6 bit</td>
+<td style="text-align:left">依赖屏障等待掩码（等待对应计分板屏障就绪）</td>
 </tr>
 <tr>
-<td style="text-align:left"></td>
-<td style="text-align:left"><strong>Yield (<code>Y</code>)</strong></td>
-<td style="text-align:center"><strong>1 bit</strong></td>
-<td style="text-align:left">是否提示调度器在停顿期间切换至同一 SMSP 内的其他就绪 Warp</td>
+<td style="text-align:left"><code>51..49</code></td>
+<td style="text-align:left"><code>Read barrier</code></td>
+<td style="text-align:left">3 bit</td>
+<td style="text-align:left">分配的读屏障编号</td>
 </tr>
 <tr>
-<td style="text-align:left"></td>
-<td style="text-align:left"><strong>Write Barrier (<code>WR</code>)</strong></td>
-<td style="text-align:center"><strong>3 bits</strong></td>
-<td style="text-align:left">分配给本条可变延迟指令的写依赖屏障编号（<code>0–5</code>，<code>7</code> 表示不分配），保护后续 RAW/WAW 依赖</td>
+<td style="text-align:left"><code>48..46</code></td>
+<td style="text-align:left"><code>Write barrier</code></td>
+<td style="text-align:left">3 bit</td>
+<td style="text-align:left">分配的写屏障编号</td>
 </tr>
 <tr>
-<td style="text-align:left"></td>
-<td style="text-align:left"><strong>Read Barrier (<code>RD</code>)</strong></td>
-<td style="text-align:center"><strong>3 bits</strong></td>
-<td style="text-align:left">分配给本条指令的读依赖屏障编号（<code>0–5</code>，<code>7</code> 表示不分配），保护源寄存器在读取完成前不被后续写入覆盖（WAR）</td>
+<td style="text-align:left"><code>45</code></td>
+<td style="text-align:left"><code>Y</code></td>
+<td style="text-align:left">1 bit</td>
+<td style="text-align:left">Yield 标志位（提示调度器让出当前 Warp）</td>
 </tr>
 <tr>
-<td style="text-align:left"></td>
-<td style="text-align:left"><strong>Wait Barrier Mask</strong></td>
-<td style="text-align:center"><strong>6 bits</strong></td>
-<td style="text-align:left">6-bit 位掩码（对应屏障 <code>0–5</code>），本指令发射前必须等待掩码中所有置位屏障清零</td>
+<td style="text-align:left"><code>44..41</code></td>
+<td style="text-align:left"><code>Stalls</code></td>
+<td style="text-align:left">4 bit</td>
+<td style="text-align:left">静态停顿计数（0–15 周期）</td>
 </tr>
 <tr>
-<td style="text-align:left"></td>
-<td style="text-align:left"><strong>Reuse Flags (<code>.reuse</code>)</strong></td>
-<td style="text-align:center"><strong>4 bits</strong></td>
-<td style="text-align:left">指示对应源操作数是否写入 <strong>Operand Collector Reuse Cache</strong>，供紧随其后的指令直接复用而不必重读物理寄存器文件</td>
+<td style="text-align:left"><code>26..0</code></td>
+<td style="text-align:left"><code>Flags / Source register 2 (rs2)</code></td>
+<td style="text-align:left">27 bit</td>
+<td style="text-align:left">指令修饰标志位与源寄存器 2</td>
 </tr>
 </tbody>
 </table></div>
-<h3 id="53-barriercuda-生态中被重载最严重的术语slide-26">5.3 “Barrier”：CUDA 生态中被重载最严重的术语（Slide 26）</h3>
-<p>讲者专门用一页幻灯片澄清：在 NVIDIA 文档与论文中，<strong>至少有 4 套完全不同层级的硬件机制都被称作“Barrier”</strong>：</p>
+<ul>
+<li><strong>下图解析（<code>nv_isa_solver</code> 对 <code>FFMA</code> 指令的解码视图）</strong>：
+<ul>
+<li>示例模板：<code>FFMA R, R, c[INT_IMM][INT_IMM], R</code>，槽位注释 <code>WRITE R (1 slots)  READ R (1 slots)  READ R (1 slots)</code>。</li>
+<li>提炼指令：<code>@P0 FFMA R0, R0, c[0x0][0x0], R0;</code>（键名 <code>FFMA_R_R_c[][]_R</code>）。</li>
+<li>逐位映射表完整标注了 <code>predicate</code>、<code>operand 0</code> 至 <code>operand 4</code>、修饰符组（<code>Modifier Group 1</code>：<code>00</code> 默认、<code>01 .RM</code>、<code>10 .RP</code>、<code>11 .RZ</code>）以及调度控制域 <code>stalls</code>、<code>r-bar</code>、<code>w-bar</code>、<code>b-mask</code>、<code>reuse</code>。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h2 id="四深入-sm-微架构管线与指令吞吐">四、深入 SM 微架构、管线与指令吞吐</h2>
+<h3 id="slide-19-不要轻信关于-gpu-的一切二手资料">Slide 19 · 不要轻信关于 GPU 的一切二手资料</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-19.jpg" alt="Slide 19：不要轻信关于 GPU 的一切资料" loading="lazy" /><figcaption>Slide 19：不要轻信关于 GPU 的一切资料</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：不要轻信你读到的所有 GPU 资料（Don’t trust everything you read about GPUs）</li>
+<li><strong>副标题</strong>：（不过 NVIDIA 官方开发者论坛质量相当不错）</li>
+<li><strong>正文要点</strong>：
+<ul>
+<li>关于 NVIDIA GPU 有大量非常优秀的官方及非官方演讲、论文和论坛帖子（<strong>详见附录</strong>）。</li>
+<li>但是……在存在如此多复杂变量的情况下，任何第三方都不可能把所有硬件细节全部还原正确。</li>
+<li>即便是内部硬件规范也只是<strong>尽力</strong>做到完全准确，世上从来没有既全面又完美无瑕的文档 :(</li>
+</ul>
+</li>
+<li><strong>左侧自注与下方 GPC 存储层次图解析</strong>：
+<ul>
+<li>讲者自注：“我自己试着画的 GPC 存储层次图：（同样也是错的！例如 H100 的 TPC 是按行和列排布的）（你大概根本不需要关心这些细节）（3 KiB 的 <code>L0 I$</code> 美就美在它对你写代码毫无关系！）”</li>
+<li>图中并列对比了讲者绘制的 <strong>V100 GPC（左）</strong> 与 <strong>H100 GPC（右）</strong> 结构：
+<ul>
+<li>顶部为 <strong>L2 缓存接口</strong>（仅使用物理地址，128 B 缓存行，32 B Sector）$\rightarrow$ <strong>MMU</strong>（虚拟地址到物理地址映射，每次 MMU 缺失预取 16 个 2 MB 大页，总覆盖约 8192 MB = $256 \times 32\ \text{MB}$）$\rightarrow$ <strong>128 KB 指令与常量 L1.5 缓存</strong>（256 B 缓存行及激进预取）。</li>
+<li>下方为串联的 <code>TPC 0</code>、<code>TPC 1 to X-1</code>、<code>TPC X</code>（图中附注：每个 GPC 包含多“列”TPC，即 $C$ 列 $\times$ $X$ 个 TPC，位于列更深处的 SM/TPC 访问全局 L2 的延迟高出 20+ 周期）。</li>
+<li>每个 TPC 内含 2 个 SM（各自含 4 个 Sub-Core 0–3）：左图 V100 为每 SM 128 KB L1、每 TPC 12 KB 指令 L1、每 Sub-Core 3 KiB <code>L0 I$</code> 与 2 KiB <code>Constant L0</code>；右图 H100 为每 SM 256 KB L1、每 TPC 32 KB 指令 L1、每 Sub-Core 3 KiB <code>L0 I$</code>。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-20-尝试深挖硬件hopper-h100-全芯片架构">Slide 20 · 尝试深挖硬件：Hopper H100 全芯片架构</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-20.jpg" alt="Slide 20：Hopper H100 全芯片架构" loading="lazy" /><figcaption>Slide 20：Hopper H100 全芯片架构</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：让我们尝试往深处挖一挖……（Let’s try to dig deep…）</li>
+<li><strong>出处链接</strong>：<a href="http://hc34.hotchips.org/assets/program/conference/day1/GPU%20HPC/HC2022.NVIDIA.Choquette.vfinal01.pdf">http://hc34.hotchips.org/assets/program/conference/day1/GPU%20HPC/HC2022.NVIDIA.Choquette.vfinal01.pdf</a></li>
+<li><strong>讲者评注</strong>：遗憾的是，随着时间推移，NVIDIA 在 Hot Chips 上的报告越来越偏向系统级架构，而我们需要继续深入到 SM 内部……</li>
+<li><strong>附图内容（HOPPER H100 TENSOR CORE GPU，800 亿晶体管，TSMC 4N 工艺）</strong>：
+<ul>
+<li>芯片俯视框图清晰展示了上下两排 GPC/SM 阵列与中央被横向拆分为左右两半的蓝色 L2 缓存，四周标注了四大核心特性：
+<ul>
+<li><strong>右上</strong>：第 2 代多实例 GPU（MIG）、机密计算（Confidential Computing）、PCIe Gen5。</li>
+<li><strong>右中</strong>：全新存储子系统、全球首款 HBM3 DRAM、更大容量的 50 MB L2 缓存。</li>
+<li><strong>左下</strong>：132 个 SM 且每时钟周期性能翻倍（2x Performance per Clock）、第 4 代 Tensor Core、线程块簇（Thread Block Clusters）。</li>
+<li><strong>右下</strong>：第 4 代 NVLink（总带宽 900 GB/s）、新增 SHARP 支持、NVLink Network。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-21-继续深入hopper-sm-内部结构">Slide 21 · 继续深入：Hopper SM 内部结构</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-21.jpg" alt="Slide 21：Hopper SM 内部结构" loading="lazy" /><figcaption>Slide 21：Hopper SM 内部结构</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：再深入一点……（Deeper…）</li>
+<li><strong>附图解析（NVIDIA Hopper SM 架构框图）</strong>：
+<ul>
+<li><strong>顶层共享</strong>：<code>L1 Instruction Cache</code>（L1 指令缓存）。</li>
+<li><strong>4 个对称的 SM 子分区（SMSP / Sub-Core）</strong>，每个子分区独立包含：
+<ul>
+<li><code>L0 Instruction Cache</code>（L0 指令缓存）</li>
+<li><code>Warp Scheduler (32 thread/clk)</code>（Warp 调度器）</li>
+<li><code>Dispatch Unit (32 thread/clk)</code>（指令分派单元）</li>
+<li><code>Register File (16,384 x 32-bit)</code>（寄存器文件，每子分区 64 KB，整个 SM 合计 256 KB）</li>
+<li>算术与矩阵执行单元：16 个 <code>INT32</code> 单元、32 个 <code>FP32</code> 单元（两列各 16 个）、16 个 <code>FP64</code> 单元、1 个第 4 代 <code>Tensor Core</code>（整个 SM 共 4 个 Tensor Core）</li>
+<li>访存与特殊函数单元：8 个 <code>LD/ST</code>（加载/存储）单元、1 个 <code>SFU</code>（特殊函数单元，对应 <code>MUFU</code>）</li>
+</ul>
+</li>
+<li><strong>底层共享资源</strong>：
+<ul>
+<li><code>Tensor Memory Accelerator</code>（TMA，张量内存加速器）</li>
+<li><code>256 KB L1 Data Cache / Shared Memory</code>（256 KB 统一 L1 数据缓存 / 共享内存）</li>
+<li>4 个 <code>Tex</code>（纹理单元）</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-22-好了也许没必要挖那么深prefixrl-电路设计">Slide 22 · 好了，也许没必要挖那么深（PrefixRL 电路设计）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-22.jpg" alt="Slide 22：PrefixRL 强化学习算术电路设计" loading="lazy" /><figcaption>Slide 22：PrefixRL 强化学习算术电路设计</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：好了，也许没必要挖那么深！（Okay, maybe not that deep!）</li>
+<li><strong>出处链接</strong>：<a href="https://developer.nvidia.com/blog/designing-arithmetic-circuits-with-deep-reinforcement-learning/">https://developer.nvidia.com/blog/designing-arithmetic-circuits-with-deep-reinforcement-learning/</a></li>
+<li><strong>引用博客正文翻译</strong>：
+<ul>
+<li>“如果让 AI 学习设计这些电路会怎样？在 <em>PrefixRL: Optimization of Parallel Prefix Circuits using Deep Reinforcement Learning</em>（利用深度强化学习优化并行前缀电路）一文中，我们证明 AI 不仅能从零学会设计这些电路，而且 AI 设计的电路比最先进的电子设计自动化（EDA）工具设计的电路更小、更快。最新的 NVIDIA Hopper GPU 架构中包含了近 13,000 个由 AI 设计的电路实例。”</li>
+</ul>
+</li>
+<li><strong>图示说明</strong>：
+<ul>
+<li><strong>左图（Figure 1）</strong>：对比 PrefixRL AI（左）与顶尖 EDA 工具（右）设计的 64 位加法器电路版图——在速度相同且功能完全等价的前提下，PrefixRL 设计的电路面积缩小高达 25%。</li>
+<li><strong>右图</strong>：展示了前缀网络拓扑结构以及 AI 设计电路在 Hopper 芯片上的物理分布。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-23-volta-hot-chips-报告sub-core-微架构">Slide 23 · Volta Hot Chips 报告：Sub-Core 微架构</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-23.jpg" alt="Slide 23：Volta Sub-Core 微架构" loading="lazy" /><figcaption>Slide 23：Volta Sub-Core 微架构</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：Volta Hot Chips 报告（Volta Hot Chips Presentation）</li>
+<li><strong>出处链接</strong>：<a href="https://old.hotchips.org/wp-content/uploads/hc_archives/hc29/HC29.21-Monday-Pub/HC29.21.10-GPU-Gaming-Pub/HC29.21.132-Volta-Choquette-NVIDIA-Final3.pdf">https://old.hotchips.org/wp-content/uploads/hc_archives/hc29/HC29.21-Monday-Pub/HC29.21.10-GPU-Gaming-Pub/HC29.21.132-Volta-Choquette-NVIDIA-Final3.pdf</a></li>
+<li><strong>讲者勘误备注</strong>：（我认为 <code>MUFU</code> 实际上是通过独立的 MIO 指令队列访问的，且至少在后续架构设计中 <code>L1 I$</code> 是按 TPC 共享而非按 SM 共享的，但这张图已经足够接近真相！）</li>
+<li><strong>附图解析（Volta <code>SUB-CORE</code> 详细微架构）</strong>：
+<ul>
+<li><strong>前端与调度</strong>：外部 <code>L1 I$</code> 供入子核内的 <code>L0 I$</code>；顶部包含分支单元 <code>BRU</code>（1 Branch/clk）、<code>L0 I$</code> 与常量缓存 <code>Constant $</code>，共同服务于 <code>Warp Scheduler</code>（每周期发射 1 条 Warp 指令）。</li>
+<li><strong>三条分派路径</strong>：
 <ol>
-<li><strong>SASS 依赖屏障（Read / Write Dependency Barriers）</strong>：编码在 128-bit 指令控制字中的 6 个硬件记分牌槽位（<code>0–5</code>），负责追踪长延迟/可变延迟指令的寄存器数据依赖，在默认 <code>cuobjdump</code> 输出中并不显示，与其他同步原语毫无关系；</li>
-<li><strong>线程块同步屏障（<code>BAR</code> 指令）</strong>：即 CUDA 中的 <code>__syncthreads()</code>，负责同一 CTA（Thread Block）内全部线程的控制流与共享内存同步；</li>
-<li><strong>异步拷贝屏障（Async-group &amp; <code>mbarrier</code>）</strong>：Ampere 引入的 <code>cp.async</code> 异步拷贝完成追踪机制；</li>
-<li><strong>Hopper TMA 与 Tensor Core（WGMMA）屏障体系</strong>：支持 CTA 级与 Cluster 级组播（Multicast）的异步事务屏障。</li>
+<li><strong>Tensor Core</strong>：每周期执行 2 个 $4 \times 4 \times 4$ 张量运算，直接与寄存器文件交互。</li>
+<li><strong>Math Dispatch Unit（1 Warp Inst/clk）</strong>：将算术指令分派给 4 条数学管线——<code>FP64</code>（8 DFMA/clk）、<code>INT</code>（16/clk）、<code>FP32</code>（16 FFMA/clk）、<code>MUFU</code>（4/clk）——可同时让 2 条以上数据通路保持忙碌。</li>
+<li><strong>MIO Queue（Load/Store/TEX）</strong>：将访存/纹理指令暂存，交由 <code>MIO Scheduler</code>（每 2 周期发射 1 条 Warp 指令）延后调度，通过 <code>MIO Datapath</code>（64 B/clk）与寄存器文件交换数据。</li>
 </ol>
-<p>Slide 26 同时引用了 PTX 文档中的 <strong>Table 6（异步拷贝方向与完成机制对照表）</strong>：</p>
+</li>
+<li><strong>寄存器文件（Register File）</strong>：$512 \times 32\text{-threads} \times 32\text{-bits}$（即 64 KB）。</li>
+<li><strong>右侧原片要点</strong>：
+<ul>
+<li>Warp 调度器：每周期 1 条 Warp 指令；配套 <code>L0 I$</code> 与分支单元。</li>
+<li>数学分派单元：保持 2 条及以上数据通路忙碌。</li>
+<li>MIO 指令队列：暂存指令以供后续调度。</li>
+<li>两个 $4 \times 4 \times 4$ Tensor Core。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-24-turing-hot-chips-报告并发执行与-sub-core-管线演进">Slide 24 · Turing Hot Chips 报告：并发执行与 Sub-Core 管线演进</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-24.jpg" alt="Slide 24：Turing 并发执行与 Sub-Core 微架构" loading="lazy" /><figcaption>Slide 24：Turing 并发执行与 Sub-Core 微架构</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：Turing Hot Chips 报告（Turing Hot Chips Presentation）</li>
+<li><strong>出处链接</strong>：<a href="https://old.hotchips.org/hc31/HC31_2.12_NVIDIA_final.pdf">https://old.hotchips.org/hc31/HC31_2.12_NVIDIA_final.pdf</a></li>
+<li><strong>讲者关键勘误与进阶提示</strong>：
+<ul>
+<li>准确但容易产生误导的一点：<code>IMAD</code>（32 位整数<strong>乘</strong>加）实际位于“FP”管线，而 FP32 的 <code>min/max</code> 却位于“INT”管线。</li>
+<li>$\Longrightarrow$ 在地址计算密集型内核中，硬件可以将 <code>IADD</code> / <code>CMP</code> 等指令与 32 位 <code>IMAD</code> 并发发射。此外，在 H100 / GA102 中新增了一条“FMALite”管线，后文再展开……</li>
+</ul>
+</li>
+<li><strong>左图解析（CONCURRENT EXECUTION，并发执行统计）</strong>：
+<ul>
+<li>柱状图统计了 7 款游戏（Battlefield 1、Far Cry 5、GTA V、RoTR、SoW、The Division、Witcher）及几何平均（GeoMean）下的 $(\text{INT} + \text{FP Instructions}) / \text{FP Instructions}$ 比值。</li>
+<li>底部亮绿色柱体代表 <code>FP PIPE</code>（基准 1.0），顶部深绿色柱体代表可并发的 <code>INT PIPE</code>。</li>
+<li>图注：“每 100 条 FP 管线指令，平均伴随 36 条 INT 管线指令（即 <code>iadd</code>、<code>select</code>、<code>fp min/max</code>、<code>compare</code> 等）。”</li>
+</ul>
+</li>
+<li><strong>右图解析（Turing <code>Sub-Core</code> 微架构变化）</strong>：
+<ul>
+<li>相比 Volta，顶部新增了 <strong><code>URF</code>（2 kB，Uniform Register File）</strong> 与 <strong><code>UDP</code>（1 Instr/2 clk，Uniform Datapath）</strong>；分支单元变为 <code>BRU (1 branch/4 clk)</code>。</li>
+<li>左侧新增独立 <code>FP16 (32/clk)</code> 管线与 <code>Tensor Core (FP16/INT8/INT4 Tensor/4-8clk)</code>。</li>
+<li>中间 <code>Math Dispatch Unit (1 warp instr/clk)</code> 驱动 <code>FP32 (16/clk)</code>、<code>INT (16/clk)</code>、<code>MUFU (4/clk)</code>。</li>
+<li>右侧 <code>MIO Scheduler</code> 速率标注为 <code>1 warp instr/4 clk</code>，<code>Register File</code> 仍为 $512 \times 32\text{b} \times 32\text{ threads} = 64\text{ kB}$，<code>MIO Datapath</code> 为 <code>64 B/clk</code>。</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-25-turing-uniform-寄存器与标量数据通路">Slide 25 · Turing Uniform 寄存器与标量数据通路</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-25.jpg" alt="Slide 25：Turing Uniform 寄存器与标量数据通路" loading="lazy" /><figcaption>Slide 25：Turing Uniform 寄存器与标量数据通路</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：Turing Uniform 寄存器（Turing Uniform Registers）</li>
+<li><strong>讲者顶部注记</strong>：
+<ul>
+<li>注意 <code>FSETP</code> 指令中的 <code>cx[UR20][0x64]</code>：在 Hopper 之前，NVIDIA 允许在算术指令中直接访问常量内存（例如内核参数）。</li>
+<li>如果该访问在缓存中未命中（cache miss），一条看似普通的“算术”指令可能需要等待 1000+ 个周期才能从 DRAM 返回！这种设计非常 CISC 化。</li>
+<li>到了 Hopper 架构，统一改用专门的 <code>LDC</code> 指令将常量内存加载到寄存器中。</li>
+</ul>
+</li>
+<li><strong>嵌入原片内容（UNIFORM DATAPATH &amp; REGISTER FILE）</strong>：
+<ul>
+<li><strong>设计目标</strong>：在保留独立线程调度（Independent Thread Scheduling）模型的前提下，消除多线程之间的冗余计算与冗余数据。</li>
+<li><strong>当检测到 Warp 内一致（warp-uniform）数据时自动提升</strong>：
+<ul>
+<li>编译器 + 硬件协同辅助</li>
+<li>交由独立的数据通路（UDP）执行</li>
+<li>可视为“逆向向量化（Reverse vectorization）”</li>
+</ul>
+</li>
+<li><strong>实测收益案例</strong>：在 <em>Forza MS7</em> 中配合 URF/UDP 启用 DX12 无绑定常量（bindless constants），实现了 <strong>+12.7%</strong> 的性能提升。</li>
+<li><strong>左下角 SASS 代码片段</strong>：<pre><code class="hljs">UIADD3           UR13, UR9, 0x300001, URZ
+ULDC.64          UR20, [UR6 + 0x18], !UP7
+UIADD3           UR6, UR8, UR10, URZ
+UIADD3           UR8, UR9, 0x300002, URZ
+FSETP.NEU.FTZ.AND P1, PT, R15, cx[UR20][0x64], PT
+ULOP3.LUT        UR12, UR13, 0xffffff, URZ, 0xc0, !UP7
+</code></pre>
+</li>
+<li><strong>右侧架构对比图</strong>：
+<ul>
+<li><strong>TRADITIONAL SIMD/VECTOR（传统 SIMD/向量机）</strong>：标量线程（<code>S</code>）控制并向右驱动 <code>SIMD/Vector lanes</code>（<code>V</code>），通过控制流生成向量执行掩码（Vector execution mask）。</li>
+<li><strong>TURING SIMT</strong>：由具备独立控制流的 SIMT 线程（可含灰色分叉线程）出发，反向将各线程一致的标量操作与数据向左提升至 <code>Uniform op/data</code> 通路执行。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-26-barriercuda-中语义最过载的词汇">Slide 26 · Barrier：CUDA 中语义最过载的词汇？</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-26.jpg" alt="Slide 26：CUDA 中语义最过载的 Barrier" loading="lazy" /><figcaption>Slide 26：CUDA 中语义最过载的 Barrier</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：Barrier：CUDA 中语义最过载的词？（Barrier: the most overloaded word in CUDA?）</li>
+<li><strong>副标题</strong>：也许我们干脆改建一堵墙（wall）算了</li>
+<li><strong>正文要点</strong>：
+<ul>
+<li>长延迟指令的数据依赖是通过<strong>读屏障与写屏障</strong>（read and write &quot;barriers&quot;）管理的（未公开文档化、不会显示在常规 SASS 助记符中，且与下面其他“barrier”毫无关系！——对应上方再次展示的 Figure 6 指令编码中的 <code>Barrier mask</code>、<code>Read barrier</code>、<code>Write barrier</code> 位域）。</li>
+<li><code>__syncthreads()</code> 使用的是 <code>BAR</code>（Barrier Synchronisation）指令（在某些报告和其他 API 中也被统称为“一种 barrier”）。</li>
+<li>TMA、异步拷贝（Asynchronous Copy）以及 Hopper Tensor Core 全都各自拥有一套互不相同的“barrier”与同步体系 :(</li>
+<li>诸如此类，不一而足……</li>
+</ul>
+</li>
+<li><strong>下方表格完整转录（Table 6：异步拷贝支持的源/目标内存空间组合及完成机制；空白单元格表示不支持该组合）</strong>：</li>
+</ul>
 <div class="table-wrap"><table>
 <thead>
 <tr>
 <th style="text-align:left">目标内存空间（Destination）</th>
 <th style="text-align:left">源内存空间（Source）</th>
-<th style="text-align:left">异步拷贝（Asynchronous Copy）</th>
-<th style="text-align:left">批量异步拷贝（Bulk-Async / TMA）</th>
+<th style="text-align:left">异步拷贝（Asynchronous copy）</th>
+<th style="text-align:left">批量异步拷贝（Bulk-asynchronous copy / TMA）</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td style="text-align:left">Global</td>
-<td style="text-align:left">Global</td>
-<td style="text-align:left">不支持</td>
-<td style="text-align:left">不支持</td>
+<td style="text-align:left"><code>Global</code></td>
+<td style="text-align:left"><code>Global</code></td>
+<td style="text-align:left">—</td>
+<td style="text-align:left">—</td>
 </tr>
 <tr>
-<td style="text-align:left">Global</td>
+<td style="text-align:left"><code>Global</code></td>
 <td style="text-align:left"><code>Shared::cta</code></td>
-<td style="text-align:left">不支持</td>
-<td style="text-align:left">Bulk async-group</td>
+<td style="text-align:left">—</td>
+<td style="text-align:left"><code>Bulk async-group</code></td>
 </tr>
 <tr>
 <td style="text-align:left"><code>Shared::cta</code></td>
-<td style="text-align:left">Global</td>
-<td style="text-align:left">Async-group, <code>mbarrier</code></td>
-<td style="text-align:left"><code>mbarrier</code></td>
+<td style="text-align:left"><code>Global</code></td>
+<td style="text-align:left"><code>Async-group</code>, <code>mbarrier</code></td>
+<td style="text-align:left"><code>Mbarrier</code></td>
 </tr>
 <tr>
 <td style="text-align:left"><code>Shared::cluster</code></td>
-<td style="text-align:left">Global</td>
-<td style="text-align:left">不支持</td>
-<td style="text-align:left"><code>mbarrier</code> (multicast)</td>
+<td style="text-align:left"><code>Global</code></td>
+<td style="text-align:left">—</td>
+<td style="text-align:left"><code>Mbarrier (multicast)</code></td>
 </tr>
 <tr>
 <td style="text-align:left"><code>Shared::cta</code></td>
 <td style="text-align:left"><code>Shared::cluster</code></td>
-<td style="text-align:left">不支持</td>
-<td style="text-align:left"><code>mbarrier</code></td>
+<td style="text-align:left">—</td>
+<td style="text-align:left"><code>Mbarrier</code></td>
 </tr>
 <tr>
 <td style="text-align:left"><code>Shared::cta</code></td>
 <td style="text-align:left"><code>Shared::cta</code></td>
-<td style="text-align:left">不支持</td>
-<td style="text-align:left">不支持</td>
+<td style="text-align:left">—</td>
+<td style="text-align:left">—</td>
 </tr>
 </tbody>
 </table></div>
 <hr>
-<h2 id="6-gpu-存储拓扑sm-子分区微架构与-uniform-通路slides-1925">6. GPU 存储拓扑、SM 子分区微架构与 Uniform 通路（Slides 19–25）</h2>
-<h3 id="61-审慎看待非官方微架构资料与-gpc-缓存层次slide-19">6.1 审慎看待非官方微架构资料与 GPC 缓存层次（Slide 19）</h3>
-<p>讲者提醒：尽管社区和论文（见文末附录）以及 NVIDIA 官方开发者论坛提供了极高质量的微架构分析，但由于芯片设计变量极多，任何第三方资料都难以保证 100% 精确，甚至内部硬件规格文档也难以兼顾完备与零误差。</p>
-<p>作为示例，Slide 19 展示了讲者本人绘制的 <strong>V100 GPC 与 H100 GPC 存储与指令缓存层次对比</strong>（同时坦承 H100 实际具有多行多列 TPC，且每 Sub-Core 的 3 KiB L0 指令缓存对大多数调优并无直接影响）：</p>
+<h3 id="slide-27-指令吞吐率每周期每-smsp-仅发射-1-条指令的关键瓶颈">Slide 27 · 指令吞吐率：每周期每 SMSP 仅发射 1 条指令的关键瓶颈</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-27.jpg" alt="Slide 27：原生算术指令吞吐率表" loading="lazy" /><figcaption>Slide 27：原生算术指令吞吐率表</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：指令吞吐率（Instruction Throughput）</li>
+<li><strong>副标题</strong>：
+<ul>
+<li>NVIDIA 在这里透露的细节比平时多，但是……这些吞吐率彼此之间究竟怎么叠加？</li>
+<li><strong>核心瓶颈</strong>：每个 SMSP 每时钟周期只能发射 1 条指令（整个 SM 每周期共 4 条）！</li>
+</ul>
+</li>
+<li><strong>表格完整转录（CUDA C++ Programming Guide 5.4.1 Arithmetic Instructions —— Table 4：各计算能力下每 SM 每时钟周期原生算术指令结果数）</strong>：</li>
+</ul>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:left">层级</th>
-<th style="text-align:left">V100 GPC</th>
-<th style="text-align:left">H100 GPC</th>
-<th style="text-align:left">关键微架构特征</th>
+<th style="text-align:left">原生算术指令类别</th>
+<th style="text-align:center">5.0, 5.2</th>
+<th style="text-align:center">5.3</th>
+<th style="text-align:center">6.0</th>
+<th style="text-align:center">6.1</th>
+<th style="text-align:center">6.2</th>
+<th style="text-align:center">7.x</th>
+<th style="text-align:center">8.0</th>
+<th style="text-align:center">8.6</th>
+<th style="text-align:center">8.9</th>
+<th style="text-align:center">9.0</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td style="text-align:left"><strong>L2 Cache 接口</strong></td>
-<td style="text-align:left">物理地址访问</td>
-<td style="text-align:left">物理地址访问</td>
-<td style="text-align:left">128B 缓存行，32B 扇区（Sector）</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>MMU / TLB</strong></td>
-<td style="text-align:left">每次未命中抓取 $16 \times 2\,\text{MB}$ 页</td>
-<td style="text-align:left">每次未命中抓取 $16 \times 2\,\text{MB}$ 页</td>
-<td style="text-align:left">虚实地址转换（V100 总覆盖约 $8192\,\text{MB} = 256 \times 32\,\text{MiB}$）</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>L1.5 I-Cache / C-Cache</strong></td>
-<td style="text-align:left">$128\,\text{KiB}$ 指令与常量 L1.5</td>
-<td style="text-align:left">$128\,\text{KiB}$（估算）指令与常量 L1.5</td>
-<td style="text-align:left">256B 缓存行，配合激进指令预取</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>每 TPC 指令 L1</strong></td>
-<td style="text-align:left">$12\,\text{KiB}$ Instruction L1（2 SM 共享）</td>
-<td style="text-align:left">$32\,\text{KiB}$ Instruction L1（2 SM 共享）</td>
-<td style="text-align:left">位于 TPC 层级而非每 SM 独立</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>每 SM 数据 L1/SMEM</strong></td>
-<td style="text-align:left">$128\,\text{KiB}$ 统一 L1/SMEM</td>
-<td style="text-align:left">$256\,\text{KiB}$ 统一 L1/SMEM</td>
-<td style="text-align:left">紧耦合于 SM 内部</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>每 Sub-Core L0</strong></td>
-<td style="text-align:left">$3\,\text{KiB}$ L0 I-Cache + $2\,\text{KiB}$ L0 C-Cache</td>
-<td style="text-align:left">$3\,\text{KiB}$ L0 I-Cache</td>
-<td style="text-align:left">服务单个 SMSP Warp 调度器</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>片上拓扑延迟差异</strong></td>
-<td style="text-align:left">距 L2 越深延迟越高（20+++ 周期）</td>
-<td style="text-align:left">多列 TPC，距 L2 越深延迟越高（20+++ 周期）</td>
-<td style="text-align:left">导致不同 SM 访问全局 L2 存在非均匀延迟</td>
-</tr>
-</tbody>
-</table></div>
-<h3 id="62-从-h100-全芯片到-sm-与-sub-coreslides-2024">6.2 从 H100 全芯片到 SM 与 Sub-Core（Slides 20–24）</h3>
-<p>讲者指出，近年来 NVIDIA 在 Hot Chips 上的演讲日益偏重系统级互联（Slide 20 展示 Hopper H100：800 亿晶体管、TSMC 4N、132 个 SM、4th Gen Tensor Core、Thread Block Clusters、<strong>两片分割式 50 MB L2 Cache</strong>、HBM3、PCIe Gen5、900 GB/s 4th Gen NVLink），因此要深入 SM 内部必须回溯 <strong>Volta 与 Turing 时代的 Hot Chips 微架构图</strong>（Slides 23–24）并结合 Hopper SM 框图（Slide 21）交叉理解。</p>
-<h4>Hopper H100 单个 SM 的硬件构成（Slide 21）</h4>
-<p>一个 H100 SM 顶部共享 1 个 L1 指令缓存，底部共享 <strong>Tensor Memory Accelerator（TMA）</strong>、<strong>256 KiB L1 Data Cache / Shared Memory</strong> 和 4 个 Texture 单元；主体均分为 <strong>4 个完全对称的 SM 子分区（SMSP / Sub-Core）</strong>，每个子分区包含：</p>
-<ul>
-<li>1 × L0 指令缓存、1 × Warp 调度器（32 threads/clk）、1 × 指令分派单元（Dispatch Unit，32 threads/clk）；</li>
-<li>1 × 物理寄存器文件：<strong>$16,384 \times 32\text{-bit} = 64\,\text{KiB}$</strong>（即 512 个 32 线程宽向量寄存器，整个 SM 共 $65,536 \times 32\text{-bit} = 256\,\text{KiB}$）；</li>
-<li>执行单元阵列：<strong>16 × INT32</strong>、<strong>32 × FP32</strong>（两列 16 宽，其中一列为全功能 FP32/FMA，另一列为 FMALite/INT32 复用管线）、<strong>16 × FP64</strong>、<strong>1 × 4th Gen Tensor Core</strong>、<strong>8 × LD/ST</strong>、<strong>1 × SFU（特殊函数单元，4 ops/clk）</strong>。</li>
-</ul>
-<h4>Volta vs Turing Sub-Core 微架构与执行管线细节（Slides 23–24）</h4>
-<div class="table-wrap"><table>
-<thead>
-<tr>
-<th style="text-align:left">子分区部件</th>
-<th style="text-align:left">Volta Sub-Core（Hot Chips 29）</th>
-<th style="text-align:left">Turing Sub-Core（Hot Chips 31）</th>
-<th style="text-align:left">关键说明与后续演进</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td style="text-align:left"><strong>Warp Scheduler</strong></td>
-<td style="text-align:left">1 Warp 指令 / 周期</td>
-<td style="text-align:left">1 Warp 指令 / 周期</td>
-<td style="text-align:left"><strong>核心发射瓶颈：每 SMSP 每周期仅发射 1 条 Warp 指令（每 SM 4 条）</strong></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>BRU（分支单元）</strong></td>
-<td style="text-align:left">1 Branch / 周期</td>
-<td style="text-align:left">1 Branch / 4 周期</td>
-<td style="text-align:left">处理分支与汇聚控制流</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>Uniform 通路</strong></td>
-<td style="text-align:left">无</td>
-<td style="text-align:left"><strong>URF（2 KiB）+ UDP（1 instr / 2 clk）</strong></td>
-<td style="text-align:left">Turing 首次引入标量 Uniform 寄存器与数据通路</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>Math Dispatch Unit</strong></td>
-<td style="text-align:left">1 Warp 指令 / 周期（同时驱动 2+ 数据通路）</td>
-<td style="text-align:left">1 Warp 指令 / 周期</td>
-<td style="text-align:left">将指令送往各独立算术管线并发执行</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>FP32 / INT / FP64 / MUFU</strong></td>
-<td style="text-align:left">FP64: 8/clk，INT: 16/clk，FP32: 16/clk，MUFU: 4/clk</td>
-<td style="text-align:left">FP16: 32/clk，FP32: 16/clk，INT: 16/clk，MUFU: 4/clk</td>
-<td style="text-align:left">讲者注：后续架构中 <code>MUFU</code>（SFU）经由独立 MIO 队列分派；GA102/H100 新增 <strong>FMALite</strong> 管线使 FP32 达 32/clk/SMSP</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>Tensor Core</strong></td>
-<td style="text-align:left">两个 $4\times 4\times 4$ Tensor/clk</td>
-<td style="text-align:left">FP16/INT8/INT4 Tensor / 4–8 clk</td>
-<td style="text-align:left">独立于标准标量/向量 Math 管线</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>MIO Queue &amp; Scheduler</strong></td>
-<td style="text-align:left">1 Warp 指令 / 2 周期，MIO 数据通路 64B/clk</td>
-<td style="text-align:left">1 Warp 指令 / 4 周期，MIO 数据通路 64B/clk</td>
-<td style="text-align:left">暂存 Load/Store/TEX/SFU 等长延迟或非固定延迟指令以供后续调度</td>
-</tr>
-</tbody>
-</table></div>
-<h4>关键微架构“反直觉”细节：管线映射与并发执行（Slide 24）</h4>
-<p>Turing Hot Chips 实测表明，在典型图形/计算负载中，每执行 100 条 FP 管线指令，平均可以并发执行 <strong>36 条 INT 管线指令</strong>（涵盖 <code>iadd</code>、select、fp min/max、compare 等）。讲者特别点破一个<strong>极易误解但极其重要的硬件事实</strong>：</p>
-<ul>
-<li><strong>32-bit 整数乘加指令 <code>IMAD</code> 实际执行在“FP 管线”中</strong>，而非 INT 管线；</li>
-<li><strong>FP32 最小/最大值指令（<code>FMNMX</code>）实际执行在“INT 管线”中</strong>。</li>
-</ul>
-<p>这一设计的直接工程红利在于：在地址计算密集型核函数中，编译器可以将 <code>IADD</code> / <code>CMP</code>（走 INT 管线）与 32-bit <code>IMAD</code>（走 FP 管线）交错发射，实现两条算术管线的硬件级并发执行（Concurrent Execution）。而在 Ampere GA102 与 Hopper H100 中，硬件进一步加入了额外的 <strong>FMALite</strong> 管线以翻倍纯 FP32 FMA 吞吐（每 SM 128 FP32/clk），但仍受制于每 SMSP 每周期 1 条指令的发射上限。</p>
-<h3 id="63-寄存器文件-bank-冲突与操作数收集器operand-collector">6.3 寄存器文件 Bank 冲突与操作数收集器（Operand Collector）</h3>
-<p>为了在有限的芯片面积和功耗下提供极高的寄存器读写带宽（单条 3 源操作数指令如 <code>FFMA Rd, Ra, Rb, Rc</code> 需在单个周期为 32 个线程读取 $3 \times 32 \times 4 = 384\,\text{B}$ 并写回 $128\,\text{B}$），SM 物理寄存器文件并不采用昂贵的多端口 SRAM，而是拆分为多个单端口的物理 <strong>Bank</strong>（不同代际通常按寄存器编号模 2 或模 4 映射），并在执行单元前端设置 <strong>操作数收集器（Operand Collector）</strong> 与 <strong>Reuse Cache（<code>.reuse</code>）</strong>：</p>
-<ul>
-<li>当单条指令的多个源操作数落入同一个物理寄存器 Bank 且未命中 Reuse Cache 时，即发生 <strong>Register File Bank Conflict</strong>，操作数收集器必须拆分为多个周期串行读出，引入额外气泡；</li>
-<li>通过编译器的寄存器着色（Register Coloring）分散源操作数的 Bank 编号，并在外积类循环（如 GEMM）中为被连续复用的操作数打上 <strong><code>.reuse</code> 标志</strong>，可直接从收集器本地缓存提供操作数，既消除 Bank 冲突，又大幅降低寄存器文件动态功耗。</li>
-</ul>
-<h3 id="64-turing-uniform-寄存器与标量数据通路演进slide-25">6.4 Turing Uniform 寄存器与标量数据通路演进（Slide 25）</h3>
-<p>从 Turing（SM7.5）起，NVIDIA 引入了 <strong>Uniform Datapath（UDP）与 Uniform Register File（URF，每 SMSP 2 KiB）</strong>，核心理念被称为 <strong>“逆向矢量化（Reverse Vectorization）”</strong>：</p>
-<ul>
-<li><strong>目标</strong>：在保留 Volta 独立线程调度模型的前提下，消除 Warp 内 32 个线程对相同标量数据（如循环计数器、数组基址、核函数参数、统一谓词）的冗余存储与冗余计算；</li>
-<li><strong>实现机制</strong>：由编译器与硬件协同自动将 Warp 统一数据提升至标量寄存器（<code>UR0–UR62</code>, <code>URZ</code>, <code>UP0–UP6</code>），交由独立的标量数据通路（UDP）执行（例如在 Forza MS7 中开启 DX12 bindless constants 配合 URF/UDP 带来 $+12.7\%$ 性能提升）。</li>
-</ul>
-<p>Slide 25 给出的真实 Turing SASS 代码片段清晰展示了 Uniform 指令与传统向量指令的混编：</p>
-<pre><code class="hljs">UIADD3            UR13, UR9, 0x300001, URZ
-ULDC.64           UR20, [UR6 + 0x18], !UP7
-UIADD3            UR6, UR8, UR10, URZ
-UIADD3            UR8, UR9, 0x300002, URZ
-FSETP.NEU.FTZ.AND P1, PT, R15, cx[UR20][0x64], PT
-ULOP3.LUT         UR12, UR13, 0xffffff, URZ, 0xc0, !UP7
-</code></pre>
-<p><strong>从 CISC 走向纯 RISC 的 Hopper 演进（Slide 25 批注）</strong>：注意上述 <code>FSETP</code> 指令中的 <code>cx[UR20][0x64]</code> 操作数。在 Hopper 之前，NVIDIA 允许算术指令直接内联寻址常量内存（Constant Memory，如核函数参数）。这种极具 CISC 色彩的设计存在严重的延迟不确定性——一旦常量缓存未命中，一条看似普通的“算术指令”可能需要等待 <strong>1000+ 周期</strong>从 DRAM 取回数据。到了 <strong>Hopper（SM9.0）</strong>，NVIDIA 移除了算术指令的内联常量内存寻址，统一改由显式的 <strong><code>LDC</code> / <code>ULDC</code></strong> 加载指令先将常量取入寄存器再参与计算，使指令集更趋纯粹的 RISC 风格。</p>
-<hr>
-<h2 id="7-指令吞吐量warp-停顿与-littles-lawslides-2729">7. 指令吞吐量、Warp 停顿与 Little's Law（Slides 27–29）</h2>
-<h3 id="71-原生算术指令吞吐量表与发射上限slide-27">7.1 原生算术指令吞吐量表与发射上限（Slide 27）</h3>
-<p>CUDA C++ Programming Guide 第 5.4.1 节 <em>Arithmetic Instructions</em>（Table 4）是官方文档中少见地直接透露微架构细节的窗口，列出了各计算能力（Compute Capability）下<strong>每个 SM 每个时钟周期可完成的原生算术结果数</strong>：</p>
-<div class="table-wrap"><table>
-<thead>
-<tr>
-<th style="text-align:left">原生算术指令类型</th>
-<th style="text-align:center">CC 5.0 / 5.2</th>
-<th style="text-align:center">CC 5.3</th>
-<th style="text-align:center">CC 6.0</th>
-<th style="text-align:center">CC 6.1</th>
-<th style="text-align:center">CC 6.2</th>
-<th style="text-align:center">CC 7.x</th>
-<th style="text-align:center">CC 8.0</th>
-<th style="text-align:center">CC 8.6</th>
-<th style="text-align:center">CC 8.9</th>
-<th style="text-align:center">CC 9.0 (H100)</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td style="text-align:left"><strong>FP16 加 / 乘 / 乘加（<code>HFMA2</code>）</strong></td>
+<td style="text-align:left">16 位浮点加、乘、乘加（FP16 add, multiply, multiply-add）</td>
 <td style="text-align:center">N/A</td>
 <td style="text-align:center">256</td>
 <td style="text-align:center">128</td>
 <td style="text-align:center">2</td>
 <td style="text-align:center">256</td>
 <td style="text-align:center">128</td>
-<td style="text-align:center">256</td>
-<td style="text-align:center">256</td>
+<td style="text-align:center">$256^3$</td>
+<td style="text-align:center">$256^3$</td>
 <td style="text-align:center">128</td>
 <td style="text-align:center">256</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>FP32 加 / 乘 / 乘加（<code>FFMA</code>）</strong></td>
+<td style="text-align:left">32 位浮点加、乘、乘加（FP32 add, multiply, multiply-add）</td>
 <td style="text-align:center">128</td>
 <td style="text-align:center">128</td>
 <td style="text-align:center">64</td>
@@ -696,20 +997,20 @@ ULOP3.LUT         UR12, UR13, 0xffffff, URZ, 0xc0, !UP7
 <td style="text-align:center">128</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>FP64 加 / 乘 / 乘加（<code>DFMA</code>）</strong></td>
+<td style="text-align:left">64 位浮点加、乘、乘加（FP64 add, multiply, multiply-add）</td>
 <td style="text-align:center">4</td>
 <td style="text-align:center">4</td>
 <td style="text-align:center">32</td>
 <td style="text-align:center">4</td>
 <td style="text-align:center">4</td>
-<td style="text-align:center">32</td>
+<td style="text-align:center">$32^5$</td>
 <td style="text-align:center">32</td>
 <td style="text-align:center">2</td>
 <td style="text-align:center">2</td>
 <td style="text-align:center">64</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>FP32 特殊函数（<code>rcp</code>/<code>rsqrt</code>/<code>__log2f</code>/<code>exp2f</code>/<code>__sinf</code>/<code>__cosf</code>，走 SFU/MUFU）</strong></td>
+<td style="text-align:left">32 位浮点倒数、倒数平方根、以 2 为底对数（<code>__log2f</code>）、以 2 为底指数（<code>exp2f</code>）、正弦（<code>__sinf</code>）、余弦（<code>__cosf</code>）</td>
 <td style="text-align:center">32</td>
 <td style="text-align:center">32</td>
 <td style="text-align:center">16</td>
@@ -723,76 +1024,44 @@ ULOP3.LUT         UR12, UR13, 0xffffff, URZ, 0xc0, !UP7
 </tr>
 </tbody>
 </table></div>
-<p><strong>如何理解表中的吞吐加总？</strong> 讲者点出了最核心的微架构约束：</p>
 <ul>
-<li>每个 SM 有 4 个子分区（SMSP），<strong>每个 SMSP 每周期最多发射 1 条 Warp 指令（每 SM 4 条指令/周期）</strong>；</li>
-<li>一条标准 32 线程宽度的 FP32 指令（如 <code>FFMA</code>）产生 32 个结果，4 个 SMSP 每周期各发射 1 条即对应 $4 \times 32 = 128$ 个 FP32 结果/周期（正是 H100/GA102 的峰值）；</li>
-<li>而每 SM 256 个 FP16 结果/周期是如何实现的？依靠的是 <strong>SIMD 打包指令（<code>HFMA2</code> / <code>2xFP16</code>）</strong>——单条 Warp 指令在每个线程的 32-bit 寄存器中同时处理 2 个 FP16（<code>half2</code>），因此 $4\text{ SMSP} \times 32\text{ threads} \times 2 = 256$ 结果/周期。如果代码没有打包成 <code>half2</code> 而是执行标量 FP16，吞吐会直接腰斩！</li>
+<li><strong>底部出处与评注</strong>：CUDA C++ 编程指南“5.4.1 Arithmetic Instructions”（在一片抽象编程模型文档的海洋中，难得透出一缕硬件微架构的曙光！），链接：<a href="https://docs.nvidia.com/cuda/cuda-c-programming-guide/index.html#arithmetic-instructions">https://docs.nvidia.com/cuda/cuda-c-programming-guide/index.html#arithmetic-instructions</a></li>
 </ul>
-<h3 id="72-典型指令延迟参考与-nsight-compute-warp-stall-诊断slide-28">7.2 典型指令延迟参考与 Nsight Compute Warp Stall 诊断（Slide 28）</h3>
-<p>在理解吞吐的同时，必须区分<strong>固定延迟管线</strong>与<strong>可变延迟管线</strong>的典型延迟量级，以准确解读 Nsight Compute 中的 Warp Stall 统计指标：</p>
-<div class="table-wrap"><table>
-<thead>
-<tr>
-<th style="text-align:left">指令类别</th>
-<th style="text-align:left">代表 SASS 指令</th>
-<th style="text-align:center">典型延迟（周期）</th>
-<th style="text-align:left">依赖追踪方式</th>
-<th style="text-align:left">Nsight Compute 主要停顿指标</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td style="text-align:left">常规 FP32 / INT32 算术</td>
-<td style="text-align:left"><code>FFMA</code>, <code>FADD</code>, <code>IADD3</code>, <code>IMAD</code>, <code>LOP3</code>, <code>HFMA2</code></td>
-<td style="text-align:center">4–6 cycles</td>
-<td style="text-align:left">静态 Stall Count</td>
-<td style="text-align:left"><code>stall_wait</code>（固定延迟依赖）/ <code>stall_math_pipe_throttle</code>（算术管线满）</td>
-</tr>
-<tr>
-<td style="text-align:left">特殊函数单元（SFU）</td>
-<td style="text-align:left"><code>MUFU.RCP</code>, <code>MUFU.EX2</code>, <code>MUFU.TANH</code></td>
-<td style="text-align:center">~15–25 cycles</td>
-<td style="text-align:left">记分牌屏障（MIO）</td>
-<td style="text-align:left"><code>stall_short_scoreboard</code> / <code>stall_mio_throttle</code></td>
-</tr>
-<tr>
-<td style="text-align:left">Shared Memory 访存</td>
-<td style="text-align:left"><code>LDS</code>, <code>STS</code></td>
-<td style="text-align:center">~20–30 cycles（无 Bank 冲突）</td>
-<td style="text-align:left">记分牌屏障（MIO）</td>
-<td style="text-align:left"><code>stall_short_scoreboard</code> / <code>stall_mio_throttle</code></td>
-</tr>
-<tr>
-<td style="text-align:left">全局显存访存（L1 / L2 / HBM）</td>
-<td style="text-align:left"><code>LDG</code>, <code>STG</code></td>
-<td style="text-align:center">L1 ~35 / L2 ~200–250 / HBM ~500–1000 cycles</td>
-<td style="text-align:left">记分牌屏障（TEX/LSU）</td>
-<td style="text-align:left"><code>stall_long_scoreboard</code> / <code>stall_lg_throttle</code>（LSU 请求队列满）</td>
-</tr>
-<tr>
-<td style="text-align:left">同步与排空</td>
-<td style="text-align:left"><code>BAR</code>, <code>BSYNC</code>, <code>EXIT</code></td>
-<td style="text-align:center">取决于最慢线程/访存</td>
-<td style="text-align:left">硬件同步单元</td>
-<td style="text-align:left"><code>stall_barrier</code> / <code>stall_drain</code></td>
-</tr>
-<tr>
-<td style="text-align:left">就绪但未被选中</td>
-<td style="text-align:left">任意就绪指令</td>
-<td style="text-align:center">—</td>
-<td style="text-align:left">调度仲裁</td>
-<td style="text-align:left"><code>stall_not_selected</code>（健康信号：说明可调度 Warp 充裕，算力/发射饱和）</td>
-</tr>
-</tbody>
-</table></div>
-<p>Slide 28 还专门提及一项在编译器调优中极为实用的技巧——<strong><code>2xFP16 or Die Trying</code></strong>（强制将标量 FP16 运算向量化打包为 <code>half2</code> 以触发 <code>HFMA2</code> / <code>HADD2</code>，在单条指令发射槽位内实现双倍有效算术吞吐）。</p>
-<h3 id="73-为什么依然会停顿-littles-law-与-arun-推论slide-29">7.3 为什么依然会停顿？—— Little's Law 与 Arun 推论（Slide 29）</h3>
-<p>隐藏从 L2（约 200 周期）到远端 HBM（约 1000 周期）的访存延迟，本质上遵循排队论中的 <strong>Little's Law（利特尔法则）</strong>：</p>
-<p>\[\text{In-Flight Work (在途请求总量)} = \text{Bandwidth (目标带宽)} \times \text{Latency (往返延迟)}\]</p>
-<p>Slide 29 通过经典的吞吐-延迟管道模型说明：若单步耗时 $2\,\text{s}$（带宽 $0.5/\text{s}$）、管线深度 $20$ 级（总延迟 $40\,\text{s}$），如果全系统只有 1 个请求在途，实测带宽仅 $0.025/\text{s}$；要打满带宽，必须始终保持 $0.5 \times 40 = 20$ 个请求同时在途。在 GPU 上，制造足够多的在途请求必须联合依靠 <strong>TLP（线程级并行 / Occupancy）</strong> 与 <strong>ILP（指令级并行 / 循环展开与向量化）</strong>。</p>
-<p>Slide 29 给出了一个直观的 <code>#pragma unroll 2</code> CUDA 内核实例，展示编译器如何通过提前发射多组独立加载来扩大单线程在途字节数：</p>
-<pre><code class="hljs language-cpp"><span class="hljs-function">__global__
+<hr>
+<h2 id="五warp-调度littles-law-与端到端高级优化案例">五、Warp 调度、Little's Law 与端到端高级优化案例</h2>
+<h3 id="slide-28-warp-调度与依赖理解-nsight-compute-停顿与状态">Slide 28 · Warp 调度与依赖：理解 Nsight Compute 停顿与状态</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-28.jpg" alt="Slide 28：Warp 调度与依赖分析" loading="lazy" /><figcaption>Slide 28：Warp 调度与依赖分析</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：Warp 调度与依赖（Warp Scheduling &amp; Dependencies）</li>
+<li><strong>副标题</strong>：理解 Nsight Compute 中的 Warp 停顿原因与运行状态（Understanding Warp Stalls &amp; States in Nsight Compute）</li>
+<li><strong>本节演示大纲</strong>：
+<ul>
+<li><strong>现场演示（Live Demo）</strong>
+<ul>
+<li>“这些指标到底都什么意思？！”（Nsight Compute 界面逐项解读）</li>
+<li>NVIDIA 官方性能工具文档导览</li>
+<li><em>“2xFP16 or Die Trying”</em>：编译器工程师最痛恨的这一个小技巧（<em>如果时间允许的话</em>）</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<hr>
+<h3 id="slide-29-为什么会停顿littles-law-与在途工作量">Slide 29 · 为什么会停顿？Little's Law 与在途工作量</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-29.jpg" alt="Slide 29：Little's Law 与指令级并行示例" loading="lazy" /><figcaption>Slide 29：Little's Law 与指令级并行示例</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：为什么我们会发生停顿？Little's Law（Why do we stall? Little’s Law）</li>
+<li><strong>副标题</strong>：要隐藏约 200 周期（L2）到约 1000 周期（远端 HBM）的访问延迟，需要海量“在途（in flight）”工作量！（ILP + TLP）</li>
+<li><strong>左图解析（以自动扶梯类比 Little's Law）</strong>：
+<ul>
+<li>扶梯参数：每 2 秒到达一级台阶（<strong>带宽 Bandwidth</strong> = $0.5\ \text{人/秒}$）；扶梯共 20 级台阶高（<strong>延迟 Latency</strong> = $40\ \text{秒}$）。</li>
+<li>如果扶梯上只有 1 个人在途（one person in flight）？实得吞吐带宽仅为 $1 / 40 = 0.025\ \text{人/秒}$。</li>
+<li>要打满带宽：需要每一级台阶到达时都有人站上去，也就是<strong>需要 20 个人同时在途</strong>。</li>
+<li><strong>核心关系（Little's Law）</strong>：
+\[\text{所需在途人数（并发度）} = \text{Bandwidth} \times \text{Latency}\]</li>
+</ul>
+</li>
+<li><strong>右图解析（通过循环展开提升 ILP 与在途字节数）</strong>：<pre><code class="hljs language-cpp"><span class="hljs-function">__global__
 <span class="hljs-type">void</span> <span class="hljs-title">kernel</span><span class="hljs-params">(<span class="hljs-type">const</span> <span class="hljs-type">float</span> * __restrict__ a,
             <span class="hljs-type">const</span> <span class="hljs-type">float</span> * __restrict__ b,
             <span class="hljs-type">float</span> * __restrict__ c)</span>
@@ -807,54 +1076,66 @@ ULOP3.LUT         UR12, UR13, 0xffffff, URZ, 0xc0, !UP7
     }
 }
 </code></pre>
-<p>经过指令调度重排后，该线程的在途访存状态分阶段演变如下：</p>
-<pre><code class="hljs language-text">load a[i1]          ┐
-load b[i1]          │
-load c[i1]          ├─► 5 条 4B 加载同时在途：20 bytes in-flight / thread
-load a[i2]          │
-load b[i2]          ┘
-fma  c[i1], a[i1], b[i1]
-store c[i1]         ┐
-load  c[i2]         ┘─► 8 bytes in-flight / thread
-fma  c[i2], a[i2], b[i2]
-store c[i2]         ──► 4 bytes in-flight / thread
-</code></pre>
-<p><strong>Arun 推论（Arun's Corollary）</strong>：讲者基于统计直觉提出一条颇具工程启发性的经验规律——作为中心极限定理（Central Limit Theorem）的间接后果，即便平均来看活跃 Warp 数量充足，在大规模并发执行过程中，<strong>所有线程在统计上总会不时地“扎堆”同时处于核函数中的“错误区段”</strong>（例如大量 Warp 同时卡在长延迟等待或同步阶段，或者同时集中发起写请求），导致瞬时指令发射或内存管线出现不可避免的波动与停顿。</p>
+展开并重排后的伪指令序列与对应在途访存量如下：
+<ul>
+<li><code>load a[i1]</code>、<code>load b[i1]</code>、<code>load c[i1]</code>、<code>load a[i2]</code>、<code>load b[i2]</code> $\longrightarrow$ <strong>20 bytes in-flight</strong>（5 个 <code>float</code> 同时在途）</li>
+<li><code>fma c[i1], a[i1], b[i1]</code>、<code>store c[i1]</code>、<code>load c[i2]</code> $\longrightarrow$ <strong>8 bytes in-flight</strong></li>
+<li><code>fma c[i2], a[i2], b[i2]</code>、<code>store c[i2]</code> $\longrightarrow$ <strong>4 bytes in-flight</strong></li>
+</ul>
+</li>
+<li><strong>底部推论（Arun's Corollary）</strong>：
+<ul>
+<li><strong>Arun 推论</strong>：作为中心极限定理（Central Limit Theorem）的一个间接推论，所有线程总会在某些时刻凑巧同时执行到内核中“最糟糕的那一段”…… :(</li>
+</ul>
+</li>
+</ul>
 <hr>
-<h2 id="8-进阶实战gelu-前向优化perfw-与-h100-split-l2slides-3033">8. 进阶实战：GELU 前向优化、Perf/W 与 H100 Split-L2（Slides 30–33）</h2>
-<h3 id="81-逐元素算子真的天然受限于-dram-带宽吗slide-30">8.1 逐元素算子真的天然受限于 DRAM 带宽吗？（Slide 30）</h3>
-<p>直观上，像 <code>GELU</code> 这样的逐元素激活算子算术强度极低，理应轻松跑满 100% HBM 带宽。但 Slide 30 以 <code>llm.c</code> 中的 <code>gelu_forward</code> 为解剖对象，展示了从朴素实现逼近硬件物理极限的 5 个递进层次：</p>
+<h3 id="slide-30-高级优化实战geluperfw-与-l2-侧感知内存拷贝">Slide 30 · 高级优化实战：GELU、Perf/W 与 L2 侧感知内存拷贝</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-30.jpg" alt="Slide 30：高级优化实战 GELU 与 Perf/W" loading="lazy" /><figcaption>Slide 30：高级优化实战 GELU 与 Perf/W</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：高级优化：GELU 与 Perf/W（ADVANCED OPTIMISATION: GELU &amp; Perf/W）</li>
+<li><strong>副标题</strong>：我们（大概率）已经落后于原定进度了，所以我现在会默认大家具备更多前置背景知识……</li>
+<li><strong>实战议程</strong>：
+<ul>
+<li><strong>逐元素操作（Element-wise operations）按理说只该受限于 DRAM 带宽……对吧？</strong>
 <ol>
-<li><strong><code>gelu_forward</code> 微基准与 128-bit 向量化（<code>x128</code> / <code>Vec4</code>）</strong>：使用 128-bit 宽加载/存储（如 <code>float4</code> 或 <code>8×bf16</code> 打包结构体 <code>x128</code>），将单条 <code>LDG.E.128</code>/<code>STG.E.128</code> 指令的字节搬运效率提升 4 倍，同时显著降低地址计算指令比例与 LSU 队列压力（减轻 <code>stall_lg_throttle</code>）；</li>
-<li><strong>在 Nsight Compute 中逐条剖析 <code>llm.c</code> 的 GELU SASS</strong>：定位真实瓶颈并不总在 HBM，而可能暴露出过多的指令发射开销、SFU/MUFU 拥塞或不必要的标量变换；</li>
-<li><strong><code>MUFU.TANH</code> 与内联 PTX 的必要性</strong>：标准 CUDA 数学库中的 <code>tanhf(x)</code> 为满足极高 ULP 精度要求，会编译为多条多项式逼近或指数运算指令序列；而现代 NVIDIA GPU（Hopper/Ampere 等）在 SFU 硬件中直接提供单条指令 <strong><code>MUFU.TANH</code></strong>（对应内联 PTX <code>tanh.approx.f32</code>）。对于 GELU 的 tanh 近似公式，使用内联 PTX 直接调用 <code>tanh.approx.f32</code> 可大幅削减指令数并显著提升能效（Perf/W）；</li>
-<li><strong>FMA 指令重排与编译器无法跨越的边界</strong>：由于浮点运算不满足严格结合律（$(a \cdot b) \cdot c \neq a \cdot (b \cdot c)$），在未开启破坏数值确定性的激进编译标志时，<code>nvcc</code>/<code>ptxas</code> 无法擅自重写多项式求值顺序（如 Horner 形式合并或常量预先折叠进系数），必须由开发者在源码层显式重写算式，减少指令依赖链长度并凑齐融合乘加（<code>FFMA</code>）；</li>
-<li><strong>为何仍低于 100% HBM 带宽？—— HBM 读写切换与 Split-L2 架构</strong>：
-<ul>
-<li>即使算术开销近乎归零，HBM 颗粒在读（Read）与写（Write）总线方向切换时存在固有的 <strong>Read-to-Write Turnaround 延迟开销</strong>，同时读写并发会加剧内存控制器仲裁与队列竞争；</li>
-<li><strong>极致优化：“L2 Side Aware Memcpy”（以及 GELU / 逐元素算子）</strong>：如 Slide 20 的 H100 芯片图所示，Ampere/Hopper 均采用 <strong>双分区 Split L2 架构</strong>（芯片左半侧 SM 就近连接左侧 L2 分区，右半侧 SM 就近连接右侧 L2 分区，跨侧访问必须穿越片上跨区互联并承受更高延迟与带宽瓶颈）。通过将线程块（CTA）映射的全局内存地址与运行该 CTA 的 SM 所在物理 L2 侧对齐，可减少跨 L2 流量，从而进一步逼近 HBM 物理带宽上限。</li>
-</ul>
-</li>
+<li><code>gelu_forward</code> 微基准测试与 <code>x128</code> / <code>Vec4</code> 向量化访存。</li>
+<li>在 Nsight Compute 中剖析 <code>llm.c</code>（包含 SASS 级剖析）。</li>
+<li><code>MUFU.TANH</code> 硬件指令与使用内联 PTX 的必要性。</li>
+<li>FMA 指令重排，以及编译器无法自动完成的优化。</li>
+<li>为什么我们的 DRAM 带宽利用率依然低于 100%？！——一段关于 HBM、读操作与写操作的故事……</li>
 </ol>
-<h3 id="82-总结与延伸阅读附录slides-3133">8.2 总结与延伸阅读附录（Slides 31–33）</h3>
-<ul>
-<li><strong>总结（Slide 31）</strong>：软硬件协同优化（HW/SW Co-optimisation）永无止境——直到硬件停止演进。随着 <strong>Blackwell</strong> 架构的到来，新一轮微架构探索与底层算子优化才刚刚开始。</li>
-<li><strong>附录参考索引（Slides 32–33）</strong>：讲者整理并持续维护了一份全面的 NVIDIA GPU 微架构论文、Hot Chips 演讲与逆向研究资料清单，托管于 GitHub：
-<ul>
-<li><code>https://github.com/ademeure/ademeure.github.io/blob/master/NVIDIA-Microarchitecture-Sources.md</code></li>
-<li>课件内重点引用的核心一手文献包括：
-<ul>
-<li>Jack Choquette 等：<em>Volta<em>（Hot Chips 29）、</em>Turing<em>（Hot Chips 31）、</em>Hopper H100</em>（Hot Chips 34）官方微架构演讲；</li>
-<li>Zhe Jia 等：<em>Dissecting the NVIDIA Volta GPU Architecture via Microbenchmarking</em>；</li>
-<li>Da Yan, Wei Wang, Xiaowen Chu：<em>Optimizing Batched Winograd Convolution on GPUs</em>（PPoPP '20）；</li>
-<li>Kuter Dinel：<code>nv_isa_solver</code>（H100 / Ada ISA 编码解析器）；</li>
-<li>Olivier Giroux：<em>Synchronisation is bad, but if you must…</em>（GTC S9329）；</li>
-<li>NVIDIA 官方文档：<em>CUDA C++ Programming Guide §5.4.1 Arithmetic Instructions</em> 与 <em>Binary Utilities (<code>cuobjdump</code> / <code>nvdisasm</code>)</em>；</li>
-<li>NVIDIA Research 博客：<em>Designing Arithmetic Circuits with Deep Reinforcement Learning</em>（Slide 22，PrefixRL 算术电路设计）。</li>
+</li>
+<li><strong>全力以赴（Going all in）</strong>：“L2 侧感知内存拷贝（L2 Side Aware Memcpy）”（以及面向 GELU / 逐元素算子的应用）。</li>
 </ul>
 </li>
 </ul>
+<hr>
+<h3 id="slide-31-总结软硬件协同优化永无止境">Slide 31 · 总结：软硬件协同优化永无止境</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-31.jpg" alt="Slide 31：总结与展望 Blackwell" loading="lazy" /><figcaption>Slide 31：总结与展望 Blackwell</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：总结（Conclusion）</li>
+<li><strong>核心结语</strong>：
+<ul>
+<li>软硬件协同优化永无止境……直到硬件本身终结！（HW/SW co-optimisation never ends… until the HW does!）</li>
+<li>期待探索下一代 Blackwell 架构 :)（Looking forward to exploring Blackwell :)）</li>
+</ul>
 </li>
+<li><strong>右图说明</strong>：一名手提油灯的探索者踏上石阶，走近一座嵌有发光 GPU 芯片的神秘神殿大门，象征面向新一代架构的持续底层探索。</li>
+</ul>
+<hr>
+<h3 id="slide-32-附录">Slide 32 · 附录</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-32.jpg" alt="Slide 32：附录分节页" loading="lazy" /><figcaption>Slide 32：附录分节页</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：附录（Appendix）</li>
+</ul>
+<hr>
+<h3 id="slide-33-gpu-微架构参考论文与演讲资料">Slide 33 · GPU 微架构参考论文与演讲资料</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-037/slide-33.jpg" alt="Slide 33：GPU 微架构参考论文与演讲资料" loading="lazy" /><figcaption>Slide 33：GPU 微架构参考论文与演讲资料</figcaption></figure>
+<ul>
+<li><strong>标题</strong>：GPU 微架构论文与演讲资料（GPU uArch Papers &amp; Presentations）</li>
+<li><strong>副标题</strong>：计划未来继续在这个页面补充更多参考链接 :)</li>
+<li><strong>资料汇总仓库链接</strong>：<a href="https://github.com/ademeure/ademeure.github.io/blob/master/NVIDIA-Microarchitecture-Sources.md">https://github.com/ademeure/ademeure.github.io/blob/master/NVIDIA-Microarchitecture-Sources.md</a></li>
 </ul>
 </article>
       
@@ -863,7 +1144,7 @@ store c[i2]         ──► 4 bytes in-flight / thread
         <a class="pager-card next" href="../lecture-057/"><span class="pager-dir">下一讲 (L57) →</span><span class="pager-title">L57 CuTe 核心概念与张量抽象</span></a>
       </nav>
     </main>
-    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-为什么研究-sass-从编译器博弈到集群能效slides-17">1. 为什么研究 SASS？—— 从编译器博弈到集群能效（Slides 1–7）</a></li><li class="toc-h3"><a href="#11-无法手写-sass为何仍需理解它">1.1 无法手写 SASS，为何仍需理解它？</a></li><li class="toc-h3"><a href="#12-编译器与程序员的关系slides-34">1.2 编译器与程序员的关系（Slides 3–4）</a></li><li class="toc-h3"><a href="#13-迭代时间优先于单纯峰值性能slide-5">1.3 迭代时间优先于单纯峰值性能（Slide 5）</a></li><li class="toc-h3"><a href="#14-超大规模集群的能耗度量otextnrslide-6">1.4 超大规模集群的能耗度量：$O(\text{NR})$（Slide 6）</a></li><li class="toc-h3"><a href="#15-工程心法与课程边界slide-7">1.5 工程心法与课程边界（Slide 7）</a></li><li class="toc-h2"><a href="#2-sass-工具链生态与-gpu-isa-演进谱系slides-811">2. SASS 工具链生态与 GPU ISA 演进谱系（Slides 8–11）</a></li><li class="toc-h3"><a href="#21-从-cuda-到-sass-的编译与检查流程">2.1 从 CUDA 到 SASS 的编译与检查流程</a></li><li class="toc-h3"><a href="#22-开源汇编器与-sass-逆向插桩工具全景slide-9">2.2 开源汇编器与 SASS 逆向/插桩工具全景（Slide 9）</a></li><li class="toc-h3"><a href="#23-gpu-isa-演进谱系从-cisc-走向-risc-与-simt-分叉slides-1011">2.3 GPU ISA 演进谱系：从 CISC 走向 RISC 与 SIMT 分叉（Slides 10–11）</a></li><li class="toc-h2"><a href="#3-ptx-与-sass-实战对照及编译优化控制slides-1215">3. PTX 与 SASS 实战对照及编译优化控制（Slides 12–15）</a></li><li class="toc-h3"><a href="#31-检查工具链与-ptx-sass-的简单情形slides-1213">3.1 检查工具链与 PTX ≈ SASS 的简单情形（Slides 12–13）</a></li><li class="toc-h3"><a href="#32-为什么-ptx-sassslide-14">3.2 为什么 PTX != SASS？（Slide 14）</a></li><li class="toc-h3"><a href="#33-控制长距离编译器优化以做精确分析slide-15">3.3 控制长距离编译器优化以做精确分析（Slide 15）</a></li><li class="toc-h2"><a href="#4-gpu-的核心simt-与-volta-独立线程调度slide-16">4. GPU 的核心：SIMT 与 Volta 独立线程调度（Slide 16）</a></li><li class="toc-h3"><a href="#41-从单-pc-锁步到独立线程调度its">4.1 从单 PC 锁步到独立线程调度（ITS）</a></li><li class="toc-h3"><a href="#42-控制流与谓词相关-sass-指令">4.2 控制流与谓词相关 SASS 指令</a></li><li class="toc-h2"><a href="#5-nsight-compute-剖析与-128-bit-sass-编码机制slides-1718-26">5. Nsight Compute 剖析与 128-bit SASS 编码机制（Slides 17–18, 26）</a></li><li class="toc-h3"><a href="#51-sass-静态文本看不到什么slide-17">5.1 SASS 静态文本看不到什么？（Slide 17）</a></li><li class="toc-h3"><a href="#52-volta-turing-ampere-hopper-128-bit-固定长度指令编码slide-18">5.2 Volta / Turing / Ampere / Hopper 128-bit 固定长度指令编码（Slide 18）</a></li><li class="toc-h3"><a href="#53-barriercuda-生态中被重载最严重的术语slide-26">5.3 “Barrier”：CUDA 生态中被重载最严重的术语（Slide 26）</a></li><li class="toc-h2"><a href="#6-gpu-存储拓扑sm-子分区微架构与-uniform-通路slides-1925">6. GPU 存储拓扑、SM 子分区微架构与 Uniform 通路（Slides 19–25）</a></li><li class="toc-h3"><a href="#61-审慎看待非官方微架构资料与-gpc-缓存层次slide-19">6.1 审慎看待非官方微架构资料与 GPC 缓存层次（Slide 19）</a></li><li class="toc-h3"><a href="#62-从-h100-全芯片到-sm-与-sub-coreslides-2024">6.2 从 H100 全芯片到 SM 与 Sub-Core（Slides 20–24）</a></li><li class="toc-h3"><a href="#63-寄存器文件-bank-冲突与操作数收集器operand-collector">6.3 寄存器文件 Bank 冲突与操作数收集器（Operand Collector）</a></li><li class="toc-h3"><a href="#64-turing-uniform-寄存器与标量数据通路演进slide-25">6.4 Turing Uniform 寄存器与标量数据通路演进（Slide 25）</a></li><li class="toc-h2"><a href="#7-指令吞吐量warp-停顿与-littles-lawslides-2729">7. 指令吞吐量、Warp 停顿与 Little's Law（Slides 27–29）</a></li><li class="toc-h3"><a href="#71-原生算术指令吞吐量表与发射上限slide-27">7.1 原生算术指令吞吐量表与发射上限（Slide 27）</a></li><li class="toc-h3"><a href="#72-典型指令延迟参考与-nsight-compute-warp-stall-诊断slide-28">7.2 典型指令延迟参考与 Nsight Compute Warp Stall 诊断（Slide 28）</a></li><li class="toc-h3"><a href="#73-为什么依然会停顿-littles-law-与-arun-推论slide-29">7.3 为什么依然会停顿？—— Little's Law 与 Arun 推论（Slide 29）</a></li><li class="toc-h2"><a href="#8-进阶实战gelu-前向优化perfw-与-h100-split-l2slides-3033">8. 进阶实战：GELU 前向优化、Perf/W 与 H100 Split-L2（Slides 30–33）</a></li><li class="toc-h3"><a href="#81-逐元素算子真的天然受限于-dram-带宽吗slide-30">8.1 逐元素算子真的天然受限于 DRAM 带宽吗？（Slide 30）</a></li><li class="toc-h3"><a href="#82-总结与延伸阅读附录slides-3133">8.2 总结与延伸阅读附录（Slides 31–33）</a></li></ul></aside>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一课程动机为什么要研究-sass-与-gpu-微架构">一、课程动机：为什么要研究 SASS 与 GPU 微架构</a></li><li class="toc-h3"><a href="#slide-01-封面sass-与-gpu-微架构导论">Slide 01 · 封面：SASS 与 GPU 微架构导论</a></li><li class="toc-h3"><a href="#slide-02-盲人摸象与-gpu开源汇编器现状与学习意义">Slide 02 · 盲人摸象与 GPU：开源汇编器现状与学习意义</a></li><li class="toc-h3"><a href="#slide-03-优秀编译器击败普通程序员">Slide 03 · 优秀编译器击败普通程序员</a></li><li class="toc-h3"><a href="#slide-04-但顶尖程序员能够驯服编译器">Slide 04 · 但顶尖程序员能够驯服编译器</a></li><li class="toc-h3"><a href="#slide-05-迭代时间优先于单纯性能">Slide 05 · 迭代时间优先于单纯性能</a></li><li class="toc-h3"><a href="#slide-06-按核反应堆度量的能效优化otextnr">Slide 06 · 按核反应堆度量的能效优化：$O(\text{NR})$</a></li><li class="toc-h3"><a href="#slide-07-更重要的是这很有趣">Slide 07 · 更重要的是……这很有趣！</a></li><li class="toc-h2"><a href="#二sass-编译链路工具生态与-isa-演进">二、SASS 编译链路、工具生态与 ISA 演进</a></li><li class="toc-h3"><a href="#slide-08-生成-sass逐层拆解黑盒">Slide 08 · 生成 SASS：逐层拆解黑盒</a></li><li class="toc-h3"><a href="#slide-09-汇编器与相关工具清单">Slide 09 · 汇编器与相关工具清单</a></li><li class="toc-h3"><a href="#slide-10-谁才是真正的-sassciscrisc-与-simt-演进谱系">Slide 10 · 谁才是真正的 SASS？CISC、RISC 与 SIMT 演进谱系</a></li><li class="toc-h3"><a href="#slide-11-聚焦主线volta-至-hopper-的现代-sass-谱系">Slide 11 · 聚焦主线：Volta 至 Hopper 的现代 SASS 谱系</a></li><li class="toc-h2"><a href="#三ptx-与-sass-实战对照simt-调度与剖析工具">三、PTX 与 SASS 实战对照、SIMT 调度与剖析工具</a></li><li class="toc-h3"><a href="#slide-12-查看-ptx-与-sassgodbolt-nsight-compute-cuobjdump">Slide 12 · 查看 PTX 与 SASS：Godbolt / Nsight Compute / cuobjdump</a></li><li class="toc-h3"><a href="#slide-13-简单场景下-ptx-近似等价于-sass">Slide 13 · 简单场景下 PTX 近似等价于 SASS</a></li><li class="toc-h3"><a href="#slide-14-但-ptx-不等于-sass">Slide 14 · 但 PTX 不等于 SASS</a></li><li class="toc-h3"><a href="#slide-15-控制远距离编译器优化以简化性能分析">Slide 15 · 控制远距离编译器优化以简化性能分析</a></li><li class="toc-h3"><a href="#slide-16-gpu-的核心simt-与-volta-独立线程调度">Slide 16 · GPU 的核心：SIMT 与 Volta 独立线程调度</a></li><li class="toc-h3"><a href="#slide-17-使用-nsight-compute-剖析sass-并非全部真相">Slide 17 · 使用 Nsight Compute 剖析：SASS 并非全部真相</a></li><li class="toc-h3"><a href="#slide-18-volta-与-hopper-的-128-bit-定长-isa-编码">Slide 18 · Volta 与 Hopper 的 128-bit 定长 ISA 编码</a></li><li class="toc-h2"><a href="#四深入-sm-微架构管线与指令吞吐">四、深入 SM 微架构、管线与指令吞吐</a></li><li class="toc-h3"><a href="#slide-19-不要轻信关于-gpu-的一切二手资料">Slide 19 · 不要轻信关于 GPU 的一切二手资料</a></li><li class="toc-h3"><a href="#slide-20-尝试深挖硬件hopper-h100-全芯片架构">Slide 20 · 尝试深挖硬件：Hopper H100 全芯片架构</a></li><li class="toc-h3"><a href="#slide-21-继续深入hopper-sm-内部结构">Slide 21 · 继续深入：Hopper SM 内部结构</a></li><li class="toc-h3"><a href="#slide-22-好了也许没必要挖那么深prefixrl-电路设计">Slide 22 · 好了，也许没必要挖那么深（PrefixRL 电路设计）</a></li><li class="toc-h3"><a href="#slide-23-volta-hot-chips-报告sub-core-微架构">Slide 23 · Volta Hot Chips 报告：Sub-Core 微架构</a></li><li class="toc-h3"><a href="#slide-24-turing-hot-chips-报告并发执行与-sub-core-管线演进">Slide 24 · Turing Hot Chips 报告：并发执行与 Sub-Core 管线演进</a></li><li class="toc-h3"><a href="#slide-25-turing-uniform-寄存器与标量数据通路">Slide 25 · Turing Uniform 寄存器与标量数据通路</a></li><li class="toc-h3"><a href="#slide-26-barriercuda-中语义最过载的词汇">Slide 26 · Barrier：CUDA 中语义最过载的词汇？</a></li><li class="toc-h3"><a href="#slide-27-指令吞吐率每周期每-smsp-仅发射-1-条指令的关键瓶颈">Slide 27 · 指令吞吐率：每周期每 SMSP 仅发射 1 条指令的关键瓶颈</a></li><li class="toc-h2"><a href="#五warp-调度littles-law-与端到端高级优化案例">五、Warp 调度、Little's Law 与端到端高级优化案例</a></li><li class="toc-h3"><a href="#slide-28-warp-调度与依赖理解-nsight-compute-停顿与状态">Slide 28 · Warp 调度与依赖：理解 Nsight Compute 停顿与状态</a></li><li class="toc-h3"><a href="#slide-29-为什么会停顿littles-law-与在途工作量">Slide 29 · 为什么会停顿？Little's Law 与在途工作量</a></li><li class="toc-h3"><a href="#slide-30-高级优化实战geluperfw-与-l2-侧感知内存拷贝">Slide 30 · 高级优化实战：GELU、Perf/W 与 L2 侧感知内存拷贝</a></li><li class="toc-h3"><a href="#slide-31-总结软硬件协同优化永无止境">Slide 31 · 总结：软硬件协同优化永无止境</a></li><li class="toc-h3"><a href="#slide-32-附录">Slide 32 · 附录</a></li><li class="toc-h3"><a href="#slide-33-gpu-微架构参考论文与演讲资料">Slide 33 · GPU 微架构参考论文与演讲资料</a></li></ul></aside>
   </div>
   <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
   <script src="../assets/app.js"></script>

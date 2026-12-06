@@ -91,389 +91,350 @@
           <a href="../guide/lecture-038/">切换至交互精学版 →</a>
         </div>
       </header>
-      <article class="prose"><p>本讲由 PyTorch / TorchAO 团队的 <strong>Scott Roy</strong> 主讲，系统剖析面向 <strong>ARM CPU</strong>（覆盖移动端 Snapdragon SoC、Apple Silicon 笔记本与云端 Graviton 处理器）的 <strong>1–8 bit 低比特量化核函数（Low-Bit Kernels）</strong> 设计与工程实现。课程围绕 TorchAO 统一微核框架展开，从仿射量化与整数域点积展开出发，深入解析多线程顶层算子与单线程向量化微核的解耦机制、1–8 bit 通用位打包（Bitpacking）与值打包（Valpacking）内存布局优化、PyTorch 与 ExecuTorch 之间的跨运行时代码复用架构，以及在 Apple M1 Pro 上运行 Llama 3.1 8B 模型的全位宽 Decode 吞吐实测数据。</p>
+      <article class="prose"><p>本讲由 PyTorch / TorchAO 团队的 <strong>Scott Roy</strong> 主讲，系统阐述面向 ARM CPU 的 1–8 bit 低比特量化核函数设计与工程架构。内容涵盖仿射量化与整数域点积展开、多线程顶层算子与单线程向量化微核的解耦机制、通用 1–8 bit ARM GEMV 微核、3-bit 位打包布局优化、Apple M1 Pro 运行 Llama 3.1 8B 的全位宽性能实测、PyTorch 与 ExecuTorch 跨运行时代码共享，以及值打包内存重排技术。</p>
 <hr>
-<h2 id="1-导论端侧-arm-cpu-低比特算子全景">1. 导论：端侧 ARM CPU 低比特算子全景</h2>
-<p>在大语言模型（LLM）向手机、笔记本和边缘终端部署的过程中，ARM 架构 CPU（如 Apple Silicon、Qualcomm Snapdragon 及服务器级 ARM Graviton）是最普遍的计算载体。端侧推理面临两大核心硬件约束：<strong>片外内存容量受限</strong>（移动设备通常仅有 8–16 GB RAM，且需与操作系统及应用共享）与 <strong>内存带宽受限</strong>（Decode 阶段单步自回归生成本质上是访存受限的矩阵-向量乘法 GEMV）。将模型权重压缩至 1–8 bit 并直接在量化域执行计算，是突破端侧内存容量与带宽瓶颈的根本手段。</p>
-<p>基于此背景，PyTorch / TorchAO 团队针对 ARM CPU 开发了一套完整的 <strong>1–8 bit 低比特量化算子族</strong>：</p>
+<h2 id="一背景与量化数学基础">一、背景与量化数学基础</h2>
+<h3 id="slide-01-课程标题低比特核函数">Slide 01 · 课程标题：低比特核函数</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-038/slide-01.jpg" alt="Slide 01：低比特核函数标题页" loading="lazy" /><figcaption>Slide 01：低比特核函数标题页</figcaption></figure>
+<p><strong>低比特核函数</strong>（Lowbit kernels）</p>
+<p>本页为讲座封面页，主题聚焦于 PyTorch / TorchAO 中面向 ARM CPU（涵盖移动端芯片、Apple Silicon 及云端 ARM 服务器）的 1–8 bit 低比特量化算子与底层微核（microkernel）工程实现。</p>
+<h3 id="slide-02-引言arm-cpu-低比特算子族与全栈支持">Slide 02 · 引言：ARM CPU 低比特算子族与全栈支持</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-038/slide-02.jpg" alt="Slide 02：引言与支持范围" loading="lazy" /><figcaption>Slide 02：引言与支持范围</figcaption></figure>
+<p><strong>引言</strong>（Introduction）</p>
 <ul>
-<li><strong>低比特线性算子（Linear Operators）</strong>：采用 <strong>8-bit 动态量化激活（Dynamic 8-bit Quantized Activations）+ 1–8 bit 低比特量化权重</strong>（如 <code>Int8DynamicActivationInt4Weight</code> / <code>DA8W4</code> / <code>A8W4</code> 及其泛化至 1–8 bit 的 <code>DA8Wx</code> 组合；同时也支撑 <code>Int4WeightOnly</code> 等低比特权重存储范式）。</li>
-<li><strong>低比特嵌入算子（Embedding Operators）</strong>：采用 <strong>1–8 bit 低比特量化权重</strong>，显著压缩大词表模型（如 Llama 3 128K 词表）的 Embedding 表内存占用。</li>
+<li>我们为 ARM CPU 开发了低比特（1–8 bit）算子：
+<ul>
+<li><strong>线性算子</strong>（Linear operators）：采用 8-bit 动态量化激活与低比特权重（1–8 bit）。</li>
+<li><strong>嵌入算子</strong>（Embedding operators）：采用低比特权重（1–8 bit）。</li>
 </ul>
-<p>这套算子在工程设计上全面打通了 PyTorch 生态的所有执行表面（Surfaces）：</p>
-<ul>
-<li><strong>PyTorch Eager 模式</strong>：即插即用的动态图执行与调试；</li>
-<li><strong><code>torch.compile</code></strong>：通过 TorchInductor 图编译与算子融合降低 Python 调度开销；</li>
-<li><strong>AOTI（AOTInductor）</strong>：提前编译为无 Python 依赖的本地共享库；</li>
-<li><strong>ExecuTorch</strong>：面向移动端与嵌入式设备的超轻量级端侧推理运行时。</li>
+</li>
+<li>这些算子可跨所有 PyTorch 执行界面运行，包括 Eager 模式、<code>torch.compile</code>、AOTI（AOTInductor）和 ExecuTorch，并已在 <code>torchchat</code> 与 <code>ExecuTorch</code> 中开放使用。</li>
 </ul>
-<p>目前上述低比特算子均已集成并在 <strong><code>torchchat</code></strong> 与 <strong><code>ExecuTorch</code></strong> 中开箱可用。</p>
-<hr>
-<h2 id="2-仿射量化与量化域点积推导">2. 仿射量化与量化域点积推导</h2>
-<h3 id="21-分组仿射量化groupwise-affine-quantization">2.1 分组仿射量化（Groupwise Affine Quantization）</h3>
-<p>在仿射量化中，我们将一组（Group）FP32 浮点数权重 $w_1, \dots, w_n$ 压缩表示为：</p>
+<p>在端侧大语言模型部署场景下，低比特线性算子直接缓解自回归解码（Decode）阶段的内存容量与带宽瓶颈，而低比特嵌入算子可大幅压缩大词表模型（如 Llama 3 的 128K 词表）的 Embedding 表静态内存占用。</p>
+<h3 id="slide-03-仿射量化原理与数值示例">Slide 03 · 仿射量化原理与数值示例</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-038/slide-03.jpg" alt="Slide 03：仿射量化原理与数值示例" loading="lazy" /><figcaption>Slide 03：仿射量化原理与数值示例</figcaption></figure>
+<p><strong>量化</strong>（Quantization）</p>
 <ul>
-<li>$x$-bit 量化整数 $q_1, \dots, q_n$（$x \in \{1, 2, \dots, 8\}$）；</li>
-<li>一个 FP32 缩放因子（Scale）$s$；</li>
-<li>一个可选的 $x$-bit 整数零点（Zero-point）$z$。</li>
+<li>在仿射量化（affine quantization）中，我们用 $x$-bit 整数 $q_1, \dots, q_n$、一个 FP32 缩放因子 $s$ 以及一个可选的 $x$-bit 零点 $z$ 来表示一组 FP32 权重 $w_1, \dots, w_n$：
+<ul>
+<li>带零点（非对称量化，with zero）：</li>
 </ul>
-<p>反量化还原公式分为两种模式：</p>
-<ul>
-<li><strong>非对称量化（带零点，with zero）</strong>：</li>
+</li>
 </ul>
 <p>\[w_i = s \cdot (q_i - z)\]</p>
 <ul>
-<li><strong>对称量化（无零点，without zero）</strong>：</li>
+<li>无零点（对称量化，without zero）：</li>
 </ul>
 <p>\[w_i = s \cdot q_i\]</p>
-<p><strong>原课件数值示例（Slide 3）</strong>：将 4 个 FP32 权重组成的向量 $[-6.6,\; -2.2,\; 1.1,\; -1.1]^T$ 量化为缩放因子 $s = 1.1$、零点 $z = 2$ 及低比特整数向量 $[-4,\; 0,\; 3,\; 1]^T$：</p>
+<p><strong>图中数值示例与标注框解析</strong></p>
+<p>页面下方以长度为 4 的 FP32 权重向量为例，直观展示了带零点仿射量化的还原关系（缩放因子 $s = 1.1$，零点 $z = 2$，低比特整数向量 $q = [-4, 0, 3, 1]^T$）：</p>
 <p>\[\begin{bmatrix} -6.6 \\ -2.2 \\ 1.1 \\ -1.1 \end{bmatrix} = 1.1 \times \left( \begin{bmatrix} -4 \\ 0 \\ 3 \\ 1 \end{bmatrix} - 2 \right)\]</p>
-<p>逐项验证可得：</p>
+<p>逐项核验如下：</p>
 <ul>
 <li>$1.1 \times (-4 - 2) = -6.6$</li>
 <li>$1.1 \times (0 - 2) = -2.2$</li>
 <li>$1.1 \times (3 - 2) = 1.1$</li>
 <li>$1.1 \times (1 - 2) = -1.1$</li>
 </ul>
-<p><strong>核心动机</strong>：低比特算子直接在量化域（Quantized Domain）内存储和搬运权重，仅在寄存器计算边界进行轻量解包与整数运算，从而大幅削减内存占用与 DRAM 流量。</p>
-<h3 id="22-量化域点积的代数展开quantized-dot-product">2.2 量化域点积的代数展开（Quantized Dot Product）</h3>
-<p>FP32 域中激活向量 $v^a \in \mathbb{R}^k$ 与权重向量 $v^w \in \mathbb{R}^k$ 之间的内积，可以完全等价地转化为整数域（<code>intx</code> / <code>int8</code>）上的整数点积与零点修正项组合。</p>
-<p>设激活向量按整行（per-token / per-row）动态量化为 8-bit 整数 $q_i^a$，共享缩放因子 $s^a$ 与零点 $z^a$，即 $v_i^a = s^a (q_i^a - z^a)$；权重向量沿内积维 $k$ 划分为 $G$ 个分组（映射函数 $g(i) \in \{1, \dots, G\}$ 指示第 $i$ 个元素所属的组），第 $g$ 组共享权重缩放因子 $s_g^w$ 与权重零点 $z_g^w$，即 $v_i^w = s_g^w (q_i^w - z_g^w)$。则点积展开为（Slide 4 完整推导）：</p>
-<p>\[v^a \cdot v^w = \sum_{i=1}^{k} v_i^a v_i^w\]</p>
-<p>\[= \sum_{g=1}^{G} \sum_{i : g(i) = g} v_i^a v_i^w\]</p>
-<p>\[= \sum_{g=1}^{G} s^a s_g^w \sum_{i : g(i) = g} \left[ q_i^a q_i^w - q_i^a z_g^w - z^a q_i^w + z^a z_g^w \right]\]</p>
-<p>\[= \sum_{g=1}^{G} s^a s_g^w \left[ \left( \sum_{i : g(i) = g} q_i^a q_i^w \right) - z_g^w \left( \sum_{i : g(i) = g} q_i^a \right) - z^a \left( \sum_{i : g(i) = g} q_i^w \right) + g_{\text{size}}\, z^a z_g^w \right]\]</p>
+<p>右侧标注框箭头指向量化后的整数表达，点明核心工程动机：<strong>低比特算子直接在量化域中运行，以减少内存占用</strong>（Low-bit operators work in quantized domain to use less memory）。</p>
+<h3 id="slide-04-量化域点积的代数推导">Slide 04 · 量化域点积的代数推导</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-038/slide-04.jpg" alt="Slide 04：量化域点积代数推导" loading="lazy" /><figcaption>Slide 04：量化域点积代数推导</figcaption></figure>
+<p><strong>量化点积</strong>（Quantized dot product）</p>
+<ul>
+<li>权重与激活在 FP32 域中的点积，可以通过 <code>intx</code> 域中的点积（整数算术）来计算。</li>
+</ul>
+<p>设激活向量为 $v^a \in \mathbb{R}^k$（整行共享激活缩放因子 $s^a$ 与零点 $z^a$，即 $v_i^a = s^a(q_i^a - z^a)$），权重向量为 $v^w \in \mathbb{R}^k$（沿内积维划分为若干分组，映射 $g(i)$ 给出第 $i$ 个元素所属的组号，第 $g$ 组共享权重缩放因子 $s_g^w$ 与零点 $z_g^w$，即 $v_i^w = s_g^w(q_i^w - z_g^w)$）。课件完整展开如下：</p>
+<p>\[
+\begin{aligned}
+v^a \cdot v^w &= \sum_{i=1}^{k} v_i^a v_i^w \\
+&= \sum_{g=1}^{G} \sum_{i:g(i)=g} v_i^a v_i^w \\
+&= \sum_{g=1}^{G} s^a s_g^w \sum_{i:g(i)=g} \left[ q_i^a q_i^w - q_i^a z_g^w - z^a q_i^w + z^a z_g^w \right] \\
+&= \sum_{g=1}^{G} s^a s_g^w \left[ \left(\sum_{i:g(i)=g} q_i^a q_i^w\right) - z_g^w \left(\sum_{i:g(i)=g} q_i^a\right) - z^a \left(\sum_{i:g(i)=g} q_i^w\right) + G z^a z_g^w \right]
+\end{aligned}
+\]</p>
 <blockquote>
-<p><strong>记号说明</strong>：原课件 Slide 4 最后一项写作 $+ G z^a z_g^w$，此处为避免与外层求和上限（分组数量 $G$）混淆，写作 $g_{\text{size}} = |\{i : g(i) = g\}| = k / G$（即每个量化分组包含的元素个数，常见取值为 32、64、128 或 256）。</p>
+<p><strong>记号说明</strong>：原式末尾常数项写作 $+ G z^a z_g^w$，此处项内系数 $G$ 表示单个量化分组内的元素个数（group size，即 $|\{i : g(i) = g\}|$，常见取值为 32、64、128 或 256），与外层求和上限（分组总数）复用同一字母。</p>
 </blockquote>
-<p>这一展开在微核硬件实现中具有决定性意义：</p>
+<p>这一展开式直接指导了高性能微核的计算分工：</p>
 <ol>
-<li><strong>核心整数点积项</strong> $\sum_{i:g(i)=g} q_i^a q_i^w$：完全在整数域执行，可直接映射到 ARM NEON 的 <code>SDOT</code> / <code>UDOT</code> 或 <code>I8MM</code> <code>SMMLA</code> 硬件指令，并在 INT32 累加器中安全累加，无需在最内层循环做浮点反量化乘法；</li>
-<li><strong>激活分组和项</strong> $\sum_{i:g(i)=g} q_i^a$：仅依赖激活，在动态量化激活阶段（<code>prepare_activation_data</code>）即可顺带统计并复用至所有 $N$ 个输出通道；</li>
-<li><strong>权重分组和项</strong> $\sum_{i:g(i)=g} q_i^w$ 与 <strong>常数偏置项</strong> $g_{\text{size}} z^a z_g^w$：$\sum q_i^w$ 仅依赖静态权重，可在离线权重打包阶段（<code>prepare_weight_data</code>）预计算完毕；若采用对称权重（$z_g^w = 0$），则第二项与第四项直接归零，进一步削减外层修正开销。</li>
+<li><strong>核心整数点积项</strong> $\sum_{i:g(i)=g} q_i^a q_i^w$：完全在整数算术域执行，可直接映射到 ARM NEON <code>SDOT</code> / <code>UDOT</code> 或 <code>I8MM</code> 指令并在 INT32 累加器中累计，避免内层循环浮点反量化。</li>
+<li><strong>激活分组和项</strong> $\sum_{i:g(i)=g} q_i^a$：仅与输入激活相关，在动态量化激活准备阶段计算一次即可被全部输出通道复用。</li>
+<li><strong>权重分组和项</strong> $\sum_{i:g(i)=g} q_i^w$：仅与静态权重相关，可在离线权重打包阶段预计算完成；当权重采用无零点对称量化（$z_g^w = 0$）时，含 $z_g^w$ 的两项直接消去。</li>
 </ol>
 <hr>
-<h2 id="3-分层算子设计与-ukernelconfig-接口">3. 分层算子设计与 <code>ukernel_config</code> 接口</h2>
-<p>为了在保持顶层框架统一的同时充分释放不同 ARM 芯片与第三方硬件库的极限性能，TorchAO 采用了<strong>两级解耦的算子架构</strong>（Slide 5）：</p>
+<h2 id="二分层算子框架与通用低比特微核">二、分层算子框架与通用低比特微核</h2>
+<h3 id="slide-05-分层算子设计与-ukernelconfig-接口">Slide 05 · 分层算子设计与 <code>ukernel_config</code> 接口</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-038/slide-05.jpg" alt="Slide 05：分层算子设计与两级分块架构" loading="lazy" /><figcaption>Slide 05：分层算子设计与两级分块架构</figcaption></figure>
+<p><strong>算子设计</strong>（Operator design）</p>
 <ul>
-<li><strong>顶层（Top-level）：多线程线性算子</strong>
+<li>顶层（top-level）多线程线性算子对底层（bottom-level）单线程微核保持无感知，从而允许 <strong>第三方厂商直接替换接入</strong> 自研微核。</li>
+<li>算子与微核之间的接口由 <strong><code>ukernel_config</code></strong> 定义，该配置指定了三类核函数指针：准备激活数据（preparing activation data）、准备权重数据（preparing weight data）以及执行计算微核（running the kernel）。</li>
+</ul>
+<p><strong>右侧两级分块架构图解析</strong></p>
+<p>页面右侧通过两级矩阵分块图展示了多线程调度与单线程寄存器微核的边界划分：</p>
 <ul>
-<li>负责将全局矩阵乘法 $(M \times K) \times (K \times N) \to (M \times N)$ 划分为宏观分块（Macro-tiles）：激活按 $m_c \times K$ 切分，权重按 $K \times n_c$ 切分，每个线程独立负责一块 $m_c \times n_c$ 输出子矩阵的计算。</li>
-<li>顶层算子对底层单线程微核的具体 ISA 实现完全无感知（agnostic），从而允许<strong>第三方硬件厂商（如 ARM KleidiAI 等）无缝替换自己的底层微核</strong>。</li>
+<li><strong>顶层：多线程算子</strong>（Top-level: multithreaded operator）
+<ul>
+<li>输入激活矩阵 $M \times K$ 沿 $M$ 维按行切分为若干 $m_c \times K$ 宏观条带（图中高亮中间一条）。</li>
+<li>权重矩阵 $K \times N$ 沿 $N$ 维按列切分为若干 $K \times n_c$ 宏观条带（图中高亮第 3 列）。</li>
+<li>两者相乘产出输出矩阵 $M \times N$ 中对应的一个 $m_c \times n_c$ 宏观分块（macro-tile）。顶层多线程调度器将这些互不重叠的 $m_c \times n_c$ 输出块并行分配给不同 CPU 线程。</li>
 </ul>
 </li>
-<li><strong>底层（Bottom-level）：单线程向量化微核</strong>
+<li><strong>底层：单线程向量化微核</strong>（Bottom-level: single-threaded vectorized kernel）
 <ul>
-<li>在单个线程分配到的 $(m_c \times K) \times (K \times n_c)$ 块内，进一步按寄存器容量划分为微条带（Micro-panels）：$m_r \times K$ 与 $K \times n_r$，每次迭代在向量寄存器内完整累加一个 $m_r \times n_r$ 的输出微块（Micro-tile），兼顾 L1/L2 缓存局部性与寄存器数据复用。</li>
+<li>图中斜向黑色箭头将单个 $m_c \times n_c$ 宏观分块进一步展开为单个线程内部的微核分块视图。</li>
+<li>激活子块 $m_c \times K$ 细分为 $m_r \times K$ 微条带，权重子块 $K \times n_c$ 细分为 $K \times n_r$ 微条带，在单线程向量寄存器中累加得到输出微块 $m_r \times n_r$（micro-tile），兼顾缓存局部性与向量寄存器复用。</li>
 </ul>
 </li>
 </ul>
-<pre><code class="hljs language-text">Top-level (多线程算子 · L2 缓存与多核任务切分)
-  Activations [M x K]          Weights [K x N]              Output [M x N]
-  +-------------------+        +---+---+---+---+            +---+---+---+---+
-  |                   |        |   |   | K |   |            |   |   |   |   |
-  +-------------------+        |   |   | x |   |            +---+---+---+---+
-  |     mc x K        |   X    |   |   |nc |   |     =      |   |   |mcx|   |
-  +-------------------+        |   |   |   |   |            |   |   |nc |   |
-  |                   |        |   |   |   |   |            +---+---+---+---+
-  +-------------------+        +---+---+---+---+                      |
-                                                                      v
-Bottom-level (单线程向量化微核 · L1 缓存与 NEON 寄存器分块)
-  Activations [mc x K]         Weights [K x nc]             Output [mc x nc]
-  +-------------------+        +---+---+---+---+            +---+---+---+---+
-  |     mr x K        |   X    |   |K x|   |   |     =      |   |mrx|   |   |
-  +-------------------+        |   |nr |   |   |            |   |nr |   |   |
-  |                   |        +---+---+---+---+            +---+---+---+---+
-  +-------------------+
-</code></pre>
-<h3 id="ukernelconfig-接口契约"><code>ukernel_config</code> 接口契约</h3>
-<p>顶层算子与底层微核之间的唯一边界由结构体 <code>ukernel_config</code> 定义，它显式暴露了三类核心函数指针（以及对应的分块参数如 $m_r, n_r$、对齐要求等）：</p>
-<pre><code class="hljs language-cpp"><span class="hljs-comment">// TorchAO 低比特线性算子 ukernel_config 核心接口抽象示意</span>
-<span class="hljs-keyword">struct</span> <span class="hljs-title class_">ukernel_config</span> {
-  <span class="hljs-comment">// 1. 准备激活数据：动态量化 FP32/BF16 -&gt; INT8，按微核布局打包并预计算激活分组和</span>
+<p><code>ukernel_config</code> 接口抽象示意如下：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-keyword">struct</span> <span class="hljs-title class_">ukernel_config</span> {
+  <span class="hljs-comment">// 1. 激活数据准备：动态量化为 int8、按微核布局打包并统计激活分组和</span>
   prepare_activation_data_fn prepare_activation_data;
 
-  <span class="hljs-comment">// 2. 准备权重数据：离线/加载期执行位打包（Bitpacking）、值打包（Valpacking）</span>
-  <span class="hljs-comment">//    并预计算权重分组和 sum(q_w) 与折叠参数</span>
+  <span class="hljs-comment">// 2. 权重数据准备：执行位打包、值打包并预计算权重分组和等静态元数据</span>
   prepare_weight_data_fn prepare_weight_data;
 
-  <span class="hljs-comment">// 3. 执行单线程向量化计算微核：消费打包后的激活与权重，输出 mr x nr 结果块</span>
+  <span class="hljs-comment">// 3. 单线程向量化微核：消费打包后的激活与权重，计算输出微块</span>
   kernel_fn kernel;
-
-  <span class="hljs-comment">// 微核分块尺寸与对齐元信息</span>
-  <span class="hljs-type">int</span> mr;
-  <span class="hljs-type">int</span> nr;
-  <span class="hljs-type">int</span> kr;
 };
 </code></pre>
-<p>通过这一抽象，无论是自研通用低比特微核，还是外部高度汇编优化的厂商库（如 ARM KleidiAI），只需实现上述三个函数指针并注册对应的 <code>ukernel_config</code>，即可直接获得多线程调度、PyTorch Eager / <code>torch.compile</code> / AOTI 与 ExecuTorch 全链路支持。</p>
-<hr>
-<h2 id="4-通用-18-bit-arm-gemv-微核架构">4. 通用 1–8 bit ARM GEMV 微核架构</h2>
-<p>作为该算子框架的首个落地范例，团队为 ARM CPU 实现了一套<strong>通用 1–8 bit GEMV 微核</strong>（Slide 6），专门针对 LLM 自回归解码（Decode，$M = 1$）场景，支持任意 1 至 8 bit 的权重量化位宽。</p>
-<p>该通用架构的关键设计原则是<strong>将“位解包（Bit-unpacking）”与“整数矩阵乘（INT8 Matmul）”正交解耦</strong>：</p>
-<pre><code class="hljs language-text">                      +-----------------------------------------------+
-                      |  可插拔替换不同的矩阵乘微核                     |
-                      | （目前已实现 24 个 ARM GEMV 微核变体：          |
-                      |   按 tile 尺寸 mr/nr、是否含权重零点等维度特化） |
-                      +-----------------------+-----------------------+
-                                              | (Swap in)
-                                              v
-  [ int8 activations ] -------------------&gt; +-------------------+
-                                            | int8 matmul kernel| ---&gt; [ FP32 output ]
-  [ int3 weights ] -&gt; +------------------+  | (NEON SDOT / UDOT |
-                      | int3 -&gt; int8     |-&gt;|  / I8MM 等)       |
-                      | unpack (寄存器内) |  +-------------------+
-                      +------------------+
-                               ^
-                               | (Swap in)
-                      +--------+--------------------------------------+
-                      |  可插拔替换不同的位打包/解包例程                |
-                      | （目前已实现覆盖 1-8 bit 的 ARM NEON 向量化例程）|
-                      +-----------------------------------------------+
+<h3 id="slide-06-通用-18-bit-arm-gemv-微核架构">Slide 06 · 通用 1–8 bit ARM GEMV 微核架构</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-038/slide-06.jpg" alt="Slide 06：通用 1–8 bit ARM GEMV 微核架构" loading="lazy" /><figcaption>Slide 06：通用 1–8 bit ARM GEMV 微核架构</figcaption></figure>
+<p><strong>通用微核设计</strong>（Universal kernel design）</p>
+<p>作为使用上述算子框架的底层微核示例，团队为 ARM CPU 实现了一套 <strong>通用低比特 GEMV 微核</strong>，支持 <strong>1–8 bit</strong> 全部位宽。</p>
+<p><strong>数据流与可插拔架构图解析</strong></p>
+<p>页面中央流程图展示了以 3-bit 权重为例的寄存器级解包与计算流水线：</p>
+<pre><code class="hljs language-text">                       [ 可插拔替换不同的矩阵乘微核 ]
+             （当前已有 24 个 ARM GEMV 微核，按分块尺寸、是否含权重零点等区分）
+                                      |
+                                      v
+  int8 activations ----------------------------------&gt; +-------------------+
+                                                       | int8 matmul       |
+  int3 weights ---&gt; +-------------------+              | kernel            |
+                    | int3 -&gt; int8      | -&gt; int8      +-------------------+
+                    | unpack            |    weights -&gt;^
+                    +-------------------+
+                              ^
+                              |
+                [ 可插拔替换不同的位打包/解包例程 ]
+               （当前已实现覆盖 1-8 bit 的 ARM 向量化例程）
 </code></pre>
-<p>这一正交组合（Cartesian Product）避免了“位宽 $\times$ 微核配置”的代码爆炸问题：</p>
-<ol>
-<li><strong>位解包层（Bitpacking / Unpacking Routines）</strong>：团队已实现全部 <strong>1–8 bit</strong> 的 ARM NEON 向量化位打包与寄存器内解包例程。低比特权重（例如 <code>int3</code> 或 <code>int4</code>）以紧凑字节流从 DRAM 加载到向量寄存器后，在寄存器内直接被解包还原为 <code>int8</code> 向量，<strong>绝不将解包后的 <code>int8</code> 权重写回主存</strong>。</li>
-<li><strong>整数点积计算层（INT8 Matmul Kernels）</strong>：目前已实现 <strong>24 个 ARM GEMV 微核变体</strong>，按以下维度组合特化：
 <ul>
-<li>微核分块尺寸（Tile Size，如不同的 $n_r$ 列数以适配不同寄存器压力与通道维度）；</li>
-<li>是否包含权重零点（With weight zeros vs Without weight zeros，无零点时跳过激活分组和的乘减修正）；</li>
-<li>底层 ARM SIMD 指令集特性（如 ARMv8.2 <code>SDOT</code> / <code>UDOT</code> 点积扩展，及面向更高吞吐的 <code>I8MM</code> / <code>SMMLA</code>）。</li>
+<li><strong>数据路径</strong>：<code>int3</code> 低比特权重经 <code>int3 → int8 unpack</code> 模块在向量寄存器内实时解包为 <code>int8</code> 权重，随后与动态量化的 <code>int8</code> 激活一同送入 <code>int8 matmul kernel</code> 完成点积累加，解包中间结果不落盘回写主存。</li>
+<li><strong>下方可插拔扩展点</strong>：支持替换不同的 <strong>位打包/解包例程</strong>（bitpacking routines），目前已有面向 ARM CPU 的 1–8 bit 全位宽向量化实现。</li>
+<li><strong>上方可插拔扩展点</strong>：支持替换不同的 <strong>整数矩阵乘微核</strong>（matmul kernels），目前已实现 24 个 ARM GEMV 微核变体，按分块尺寸（tile size）、是否带权重零点（w/ or w/o weight zeros）等特性组合特化。</li>
+</ul>
+<p>通过将位解包例程与 <code>int8</code> 矩阵乘微核正交解耦，任意位宽（1–8 bit）均可与任意 GEMV 计算微核自由组合，避免了位宽与微核配置笛卡尔积带来的代码爆炸。</p>
+<h3 id="slide-07-位打包设计思考3-bit-打包格式对比">Slide 07 · 位打包设计思考：3-bit 打包格式对比</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-038/slide-07.jpg" alt="Slide 07：3-bit 位打包格式对比与加速效果" loading="lazy" /><figcaption>Slide 07：3-bit 位打包格式对比与加速效果</figcaption></figure>
+<p><strong>关于位打包的思考</strong>（Thinking about bitpacking）</p>
+<p>以 <strong>将 8 个 3-bit 数值打包进 3 个字节</strong>（$8 \times 3 = 24\text{ bits} = 3\text{ bytes}$）为例，对比两种不同的位级布局方案。</p>
+<p><strong>Format 1 与 Format 2 逐比特配色布局解析</strong></p>
+<p>图中用 8 种颜色依次标识 8 个 3-bit 权重值：$v_0$（红）、$v_1$（橙）、$v_2$（黄）、$v_3$（绿）、$v_4$（青）、$v_5$（浅蓝）、$v_6$（深蓝）、$v_7$（紫）。每一行对应 1 个字节（8 bit 格子），3 行共 3 个字节：</p>
+<ul>
+<li><strong>Format 1</strong>（1-bit + 2-bit 全拆分布局）：
+<ul>
+<li>Byte 0：<code>[红(1) | 橙(1) | 黄(1) | 绿(1) | 青(1) | 浅蓝(1) | 深蓝(1) | 紫(1)]</code> —— 全部 8 个值各取 1 bit 排满第 1 字节。</li>
+<li>Byte 1：<code>[红(2) | 橙(2) | 黄(2) | 绿(2)]</code> —— 前 4 个值 $v_0 \dots v_3$ 各取剩余 2 bit。</li>
+<li>Byte 2：<code>[青(2) | 浅蓝(2) | 深蓝(2) | 紫(2)]</code> —— 后 4 个值 $v_4 \dots v_7$ 各取剩余 2 bit。</li>
+<li>缺陷：全部 8 个 3-bit 值均被拆跨两个字节，每个值解包时都必须分别移位、掩码并做 <code>OR</code> 拼接。</li>
 </ul>
 </li>
-</ol>
-<hr>
-<h2 id="5-位打包bitpacking设计3-bit-案例与-160-解包加速">5. 位打包（Bitpacking）设计：3-bit 案例与 1.60× 解包加速</h2>
-<p>对于 2-bit、4-bit 或 8-bit 等 2 的幂次位宽，每个字节恰好容纳整数个权重（4 个 2-bit 或 2 个 4-bit），只需简单的掩码（<code>AND</code>）与移位（<code>SHIFT</code>）即可完成无分支向量化解包。但对于 <strong>3-bit、5-bit、6-bit、7-bit</strong> 等非 2 次幂位宽，数据会跨越字节边界，<strong>位打包格式的设计直接决定了 SIMD 解包所需的位运算指令数与流水线吞吐</strong>。</p>
-<p>Slide 7 以 <strong>将 8 个 3-bit 权重（$v_0, v_1, v_2, v_3, v_4, v_5, v_6, v_7$，共 24 bit）打包进 3 个字节</strong> 为例，对比了两种完全不同的位布局方案：</p>
-<h3 id="format-1-vs-format-2-逐比特布局对比">Format 1 vs Format 2 逐比特布局对比</h3>
-<p>记 8 个 3-bit 值为 $v_0, v_1, v_2, v_3, v_4, v_5, v_6, v_7$（每个值有 3 个比特）。</p>
-<p><strong>Format 1（按 1-bit + 2-bit 平面拆分）</strong>：
-将所有 8 个值统一拆为 1-bit 部分（集中塞入 Byte 0）和 2-bit 部分（每字节放 4 个值的 2-bit，占 Byte 1 和 Byte 2）：</p>
-<pre><code class="hljs language-text">Format 1 (3 Bytes = 24 bits)
-Bit位置:   7    6    5    4    3    2    1    0
-Byte 0 : [ v0 | v1 | v2 | v3 | v4 | v5 | v6 | v7 ]  &lt;-- 8个值各出 1 bit
-Byte 1 : [   v0   |   v1   |   v2   |   v3   ]      &lt;-- v0..v3 各出 2 bit
-Byte 2 : [   v4   |   v5   |   v6   |   v7   ]      &lt;-- v4..v7 各出 2 bit
-</code></pre>
-<p>由于<strong>全部 8 个值</strong>都被拆散在两个不同的字节中，解包时每一个值都必须经过移位、掩码提取两段碎片后再执行 <code>OR</code> 拼接，导致高达 <strong>8 次 <code>OR</code>、15 次 <code>AND</code> 和 13 次 <code>SHIFT</code></strong>。</p>
-<p><strong>Format 2（尽可能保留完整 3-bit 值，仅拆分余数项）</strong>：
-利用“每个 8-bit 字节可以完整容纳 2 个 3-bit 值（占 6 bit）并剩余 2 bit 空隙”的算术特性，将 $v_0, v_1, v_2, v_3, v_4, v_5$ <strong>完整连续地</strong>放入 3 个字节的低 6 位，仅将最后 2 个值 $v_6, v_7$ 拆散并填充到 3 个字节剩余的高 2 位空隙中：</p>
-<pre><code class="hljs language-text">Format 2 (3 Bytes = 24 bits)
-Bit位置:   7    6    5    4    3    2    1    0
-Byte 0 : [ v6[2:1] |    v0[2:0]    |    v1[2:0]    ]  &lt;-- v0, v1 完整连续; v6 高2位
-Byte 1 : [ v7[2:1] |    v2[2:0]    |    v3[2:0]    ]  &lt;-- v2, v3 完整连续; v7 高2位
-Byte 2 : [v6[0]|v7[0]|   v4[2:0]   |    v5[2:0]    ]  &lt;-- v4, v5 完整连续; v6, v7 低1位
-</code></pre>
-<p>在 Format 2 中，前 6 个值（$v_0 \dots v_5$）<strong>完全不跨字节边界</strong>，解包它们只需简单的掩码与右移，零 <code>OR</code> 拼接；只有 $v_6$ 和 $v_7$ 需要各执行 1 次 <code>OR</code> 合并。</p>
-<h3 id="指令数与实测性能对比slide-7-原始数据">指令数与实测性能对比（Slide 7 原始数据）</h3>
+<li><strong>Format 2</strong>（尽可能保留完整 3-bit 值，仅拆分余数项）：
+<ul>
+<li>Byte 0：<code>[深蓝(2) | 红(3) | 橙(3)]</code> —— $v_0$（红）与 $v_1$（橙）各自 3 bit 完整连续存放，高 2 位存放 $v_6$（深蓝）的 2 bit。</li>
+<li>Byte 1：<code>[紫(2) | 黄(3) | 绿(3)]</code> —— $v_2$（黄）与 $v_3$（绿）各自 3 bit 完整连续存放，高 2 位存放 $v_7$（紫）的 2 bit。</li>
+<li>Byte 2：<code>[深蓝(1) | 紫(1) | 青(3) | 浅蓝(3)]</code> —— $v_4$（青）与 $v_5$（浅蓝）各自 3 bit 完整连续存放，高 2 位分别存放 $v_6$（深蓝）与 $v_7$（紫）余下的 1 bit。</li>
+<li>优势：前 6 个值完全不跨字节边界，仅需掩码和移位即可提取，零 <code>OR</code> 合并；仅最后 2 个值（$v_6, v_7$）需要各执行 1 次 <code>OR</code> 拼接。</li>
+</ul>
+</li>
+</ul>
+<p><strong>位运算指令数与实测收益对比</strong></p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th>指标</th>
-<th style="text-align:right">Format 1（全拆分）</th>
-<th style="text-align:right">Format 2（局部完整 + 碎片填缝）</th>
-<th style="text-align:right">降幅 / 加速比</th>
+<th style="text-align:left">指标</th>
+<th style="text-align:right">Format 1</th>
+<th style="text-align:right">Format 2</th>
+<th style="text-align:right">变化</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><code>SHIFT</code> 指令数</td>
+<td style="text-align:left"><code>SHIFTs</code>（移位指令数）</td>
 <td style="text-align:right">13</td>
-<td style="text-align:right"><strong>7</strong></td>
+<td style="text-align:right">7</td>
 <td style="text-align:right">-46.2%</td>
 </tr>
 <tr>
-<td><code>AND</code> 指令数</td>
+<td style="text-align:left"><code>ANDs</code>（按位与指令数）</td>
 <td style="text-align:right">15</td>
-<td style="text-align:right"><strong>10</strong></td>
+<td style="text-align:right">10</td>
 <td style="text-align:right">-33.3%</td>
 </tr>
 <tr>
-<td><code>OR</code> 指令数</td>
+<td style="text-align:left"><code>ORs</code>（按位或指令数）</td>
 <td style="text-align:right">8</td>
-<td style="text-align:right"><strong>2</strong></td>
-<td style="text-align:right"><strong>-75.0%</strong></td>
+<td style="text-align:right">2</td>
+<td style="text-align:right">-75.0%</td>
 </tr>
 <tr>
-<td>总位运算指令数</td>
+<td style="text-align:left">总位运算指令数</td>
 <td style="text-align:right">36</td>
-<td style="text-align:right"><strong>19</strong></td>
-<td style="text-align:right"><strong>-47.2%</strong></td>
-</tr>
-<tr>
-<td>解包微基准速度</td>
-<td style="text-align:right">1.00×</td>
-<td style="text-align:right"><strong>1.60×</strong></td>
-<td style="text-align:right"><strong>+60% 解包提速</strong></td>
-</tr>
-<tr>
-<td>端到端 LLM Decode 吞吐</td>
-<td style="text-align:right">1.00×</td>
-<td style="text-align:right"><strong>1.23×</strong></td>
-<td style="text-align:right"><strong>+23% 端到端提速</strong></td>
+<td style="text-align:right">19</td>
+<td style="text-align:right">-47.2%</td>
 </tr>
 </tbody>
 </table></div>
-<p>这一实验结果有力地说明：即便在普遍被认为是“纯访存受限”的 LLM Decode 阶段，当权重量化至 3-bit 以下、访存字节数大幅压缩后，低效的位解包指令流仍会严重挤占 CPU 发射槽并拖慢端到端解码速度；通过贴合 SIMD 字节对齐的打包设计，即可带来 <strong>1.23× 的端到端真实收益</strong>。</p>
-<hr>
-<h2 id="6-值打包valpacking面向-simd-消费顺序的内存重排">6. 值打包（Valpacking）：面向 SIMD 消费顺序的内存重排</h2>
-<p>除了单个权重在比特级如何打包（Bitpacking），权重矩阵在内存中的宏观元素排列顺序——即 <strong>值打包（Valpacking）</strong>——同样决定了缓存利用率与向量加载效率（Slide 11）。</p>
-<p>传统的行主序（Row-major）或列主序（Column-major）存储与 ARM NEON 点积微核的访存模式并不匹配：若权重按行主序存储，同时计算 $n_r$ 列输出时每次沿 $K$ 维前进一步都会产生大跨步（Stride = $N$）访存，破坏空间局部性；若按纯列主序存储，同时读取 $n_r$ 列又会分散在 $n_r$ 条不连续的缓存行流中。</p>
-<p>Slide 11 给出了 <strong>Valpacking</strong> 的核心工作机制（以每次处理 2 列权重 $n_r = 2$、每组点积长度为 4 个元素匹配 ARM <code>SDOT</code> 通道宽度为例）：</p>
-<pre><code class="hljs language-text">Activations (1 x 8)              Weights (8 x 4，逻辑视图)               Out (1 x 4)
-+---+---+---+---+---+---+---+---+   Col0  Col1  Col2  Col3             +----+----+----+----+
-| B | B | B | B | O | O | O | O |   +-----+-----+-----+-----+          | c0 | c1 | c2 | c3 |
-+---+---+---+---+---+---+---+---+   |  B  |  B  |     |     |  k=0     +----+----+----+----+
-  k=0..3 (蓝)     k=4..7 (橙)       |  B  |  B  |     |     |  k=1       ^    ^
-                                    |  B  |  B  |     |     |  k=2       |    |
-                                    |  B  |  B  |     |     |  k=3     由蓝色点积 + 橙色点积
-                                    +-----+-----+-----+-----+          共同累加得到 Col0, Col1
-                                    |  O  |  O  |     |     |  k=4
-                                    |  O  |  O  |     |     |  k=5
-                                    |  O  |  O  |     |     |  k=6
-                                    |  O  |  O  |     |     |  k=7
-                                    +-----+-----+-----+-----+
-
-物理内存连续布局（既非行主序，也非列主序）：
-[ 8 个蓝色权重 (Col0[0..3], Col1[0..3]) 连续存放 ] -&gt; [ 8 个橙色权重 (Col0[4..7], Col1[4..7]) 连续存放 ] -&gt; [ 下一对列 Col2, Col3 ... ]
-</code></pre>
-<p>针对每 2 列权重，微核内循环按以下 4 步顺序执行：</p>
-<ol>
-<li><strong>加载 4 个蓝色激活与 8 个蓝色权重</strong>（8 个蓝色权重在物理内存中完全连续存放，单次顺序向量加载即可读入，且 4 个蓝色激活被复用于这 2 列的计算）；</li>
-<li><strong>计算 2 个蓝色点积</strong>（分别贡献给 <code>Col0</code> 和 <code>Col1</code> 的累加器）；</li>
-<li><strong>加载 4 个橙色激活与 8 个橙色权重</strong>（紧邻蓝色权重之后的连续内存块，完美触发 CPU 硬件顺序预取器）；</li>
-<li><strong>计算 2 个橙色点积</strong>（继续累加至 <code>Col0</code> 和 <code>Col1</code> 的同一对输出累加器中）。</li>
-</ol>
-<p>Valpacking 在模型初始化/权重准备阶段（<code>prepare_weight_data</code>）离线完成，使得推理热路径中的权重读取完全退化为<strong>单流、零跨步、高预取命中率的顺序流式访存</strong>，同时让每份从缓存载入的激活数据在寄存器内复用于 $n_r$ 个输出通道。</p>
-<hr>
-<h2 id="7-性能基准apple-m1-pro-上的-llama-31-8b-端侧-decode">7. 性能基准：Apple M1 Pro 上的 Llama 3.1 8B 端侧 Decode</h2>
-<p>Slide 8 给出了在真实消费级 ARM 平台上的全位宽端到端 LLM 推理性能实测数据：</p>
+<p>页面底部实测结论：</p>
 <ul>
-<li><strong>测试模型</strong>：Llama 3.1 8B（自回归 Decode 阶段）</li>
-<li><strong>测试工具</strong>：<code>torchchat</code></li>
-<li><strong>硬件配置</strong>：Apple M1 Mac Pro（8 个性能核 P-cores + 2 个能效核 E-cores，32 GB 统一内存）</li>
-<li><strong>线程配置</strong>：<strong>6 线程</strong>（主动避开 2 个低速能效核并保留系统冗余，防止异构核负载不均造成的屏障拖尾）</li>
+<li>解包 <strong>Format 2</strong> 的速度比 <strong>Format 1</strong> 快 <strong>1.60 倍</strong>（Unpacking format 2 is 1.60x faster than format 1）。</li>
+<li>采用 <strong>Format 2</strong> 可将端到端 LLM Decode 性能提升 <strong>1.23 倍</strong>（Using format 2 improves end-to-end LLM decode performance by 1.23x）。</li>
 </ul>
-<h3 id="1-bit-至-7-bit-完整实测数据表slide-8">1-bit 至 7-bit 完整实测数据表（Slide 8）</h3>
+<p>即便在常被视为访存受限的 LLM Decode 阶段，当低比特量化将访存字节数显著压低后，糟糕的位解包指令开销依然会直接拖慢端到端解码速率；贴合字节边界的位布局设计能带来立竿见影的端到端加速。</p>
+<hr>
+<h2 id="三实测性能跨框架代码共享与演进路线">三、实测性能、跨框架代码共享与演进路线</h2>
+<h3 id="slide-08-端侧性能基准apple-m1-pro-运行-llama-31-8b">Slide 08 · 端侧性能基准：Apple M1 Pro 运行 Llama 3.1 8B</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-038/slide-08.jpg" alt="Slide 08：Llama 3.1 8B 在 Apple M1 Pro 上的全位宽性能实测" loading="lazy" /><figcaption>Slide 08：Llama 3.1 8B 在 Apple M1 Pro 上的全位宽性能实测</figcaption></figure>
+<p><strong>性能测试</strong>（Performance）</p>
+<p>测试环境说明（页面底部脚注）：所有数据均使用 <strong><code>torchchat</code></strong> 在配备 <strong>8 个性能核（performance cores）、2 个能效核（efficiency cores）和 32GB 内存的 M1 Mac Pro</strong> 上，以 <strong>6 线程</strong> 运行测得。</p>
+<p><strong>左侧完整实测数据表</strong>（Llama 3.1 8B Decode）</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:right">权重位宽 $x$ (bits)</th>
-<th style="text-align:right"><code>torch.compile</code> Decode 速度 (tokens/sec)</th>
-<th style="text-align:right"><code>ExecuTorch</code> Decode 速度 (tokens/sec)</th>
-<th style="text-align:right">ExecuTorch <code>.pte</code> 模型体积 (GiB)</th>
-<th style="text-align:right">推算有效权重读取带宽 (<code>torch.compile</code>, GiB/s)</th>
+<th style="text-align:right">位宽 $x$（Bitwidth x）</th>
+<th style="text-align:right"><code>torch.compile</code>（Decode tokens/sec）</th>
+<th style="text-align:right"><code>ExecuTorch</code>（Decode tokens/sec）</th>
+<th style="text-align:right">ExecuTorch PTE 模型体积（GiB）</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td style="text-align:right"><strong>1</strong></td>
+<td style="text-align:right">1</td>
 <td style="text-align:right">24.18</td>
 <td style="text-align:right">17.86</td>
 <td style="text-align:right">1.46</td>
-<td style="text-align:right">35.3</td>
 </tr>
 <tr>
-<td style="text-align:right"><strong>2</strong></td>
-<td style="text-align:right"><strong>27.02</strong></td>
+<td style="text-align:right">2</td>
+<td style="text-align:right">27.02</td>
 <td style="text-align:right">19.65</td>
 <td style="text-align:right">2.46</td>
-<td style="text-align:right">66.5</td>
 </tr>
 <tr>
-<td style="text-align:right"><strong>3</strong></td>
+<td style="text-align:right">3</td>
 <td style="text-align:right">21.01</td>
-<td style="text-align:right"><strong>22.25</strong></td>
+<td style="text-align:right">22.25</td>
 <td style="text-align:right">3.46</td>
-<td style="text-align:right">72.7</td>
 </tr>
 <tr>
-<td style="text-align:right"><strong>4</strong></td>
+<td style="text-align:right">4</td>
 <td style="text-align:right">19.51</td>
 <td style="text-align:right">19.47</td>
 <td style="text-align:right">4.47</td>
-<td style="text-align:right"><strong>87.2</strong></td>
 </tr>
 <tr>
-<td style="text-align:right"><strong>5</strong></td>
+<td style="text-align:right">5</td>
 <td style="text-align:right">14.78</td>
 <td style="text-align:right">16.34</td>
 <td style="text-align:right">5.47</td>
-<td style="text-align:right">80.8</td>
 </tr>
 <tr>
-<td style="text-align:right"><strong>6</strong></td>
+<td style="text-align:right">6</td>
 <td style="text-align:right">12.80</td>
 <td style="text-align:right">13.61</td>
 <td style="text-align:right">6.47</td>
-<td style="text-align:right">82.8</td>
 </tr>
 <tr>
-<td style="text-align:right"><strong>7</strong></td>
+<td style="text-align:right">7</td>
 <td style="text-align:right">8.16</td>
 <td style="text-align:right">11.73</td>
 <td style="text-align:right">7.48</td>
-<td style="text-align:right">61.0</td>
 </tr>
 </tbody>
 </table></div>
-<h3 id="关键实验现象解析">关键实验现象解析</h3>
+<p><strong>右侧分组柱状图（Llama3.1 8B decode, tokens/sec）与趋势分析</strong></p>
+<p>右侧柱状图以浅蓝色柱表示 <code>torch.compile</code>、深藏青色柱表示 <code>ExecuTorch</code>，横轴为 <code>1 Bit</code> 至 <code>7 Bit</code>，纵轴刻度为 0–30 tokens/sec，直观呈现以下四项关键现象：</p>
 <ol>
-<li><strong>模型体积随位宽线性缩放</strong>：权重位宽每增加 1 bit，Llama 3.1 8B 的 ExecuTorch <code>.pte</code> 文件体积精确增加约 <strong>1.00 GiB</strong>（从 1.46 GiB 线性增至 7.48 GiB；约 0.46 GiB 为非量化或较高精度保留层、量化元数据及运行时结构开销）。</li>
-<li><strong>3-bit 至 7-bit 的带宽主导规律</strong>：在 3–6 bit 区间内，系统呈现典型的访存带宽受限特征，4-bit 下 <code>torch.compile</code>（19.51 tok/s）与 <code>ExecuTorch</code>（19.47 tok/s）吞吐几乎完全一致，6 个 CPU 线程实现了约 <strong>87.2 GiB/s（约 93.6 GB/s）</strong> 的端到端有效权重吞吐。</li>
-<li><strong>极低位宽（1-bit / 2-bit）的拐点现象</strong>：
-<ul>
-<li>在 <code>torch.compile</code> 中，<strong>2-bit（27.02 tok/s）反超 1-bit（24.18 tok/s）</strong>；</li>
-<li>在 <code>ExecuTorch</code> 中，<strong>3-bit（22.25 tok/s）反超 2-bit（19.65 tok/s）与 1-bit（17.86 tok/s）</strong>。</li>
-<li>原因在于当权重带宽压力降至极低水平后，非量化算子开销（注意力 KV Cache 访存、RoPE、RMSNorm、动态激活量化）、位解包指令吞吐及运行时框架调度延迟取代权重 DRAM 带宽成为新的主导瓶颈。</li>
-</ul>
-</li>
-<li><strong>ExecuTorch 与 <code>torch.compile</code> 的互补表现</strong>：在 3–7 bit 区间，轻量级 C++ 运行时 <code>ExecuTorch</code> 的解码速度普遍持平甚至优于 <code>torch.compile</code>（例如 7-bit 下 11.73 vs 8.16 tok/s），验证了底层共享微核在纯端侧部署中的高效率。</li>
+<li><strong>模型体积线性增长</strong>：位宽每增加 1 bit，ExecuTorch <code>.pte</code> 文件体积精确增长约 <strong>1.00 GiB</strong>（由 1.46 GiB 线性升至 7.48 GiB；约 0.46 GiB 基底来自未量化层、缩放/零点元数据与运行时开销）。</li>
+<li><strong>中位宽区间（3–7 bit）带宽主导</strong>：随位宽增加，权重访存量上升，解码吞吐单调下降；在 4-bit 下 <code>torch.compile</code>（19.51 tok/s）与 <code>ExecuTorch</code>（19.47 tok/s）几乎完全持平。</li>
+<li><strong>极低位宽拐点现象</strong>：<code>torch.compile</code> 在 <strong>2-bit</strong> 达到峰值（27.02 tok/s，高于 1-bit 的 24.18 tok/s），而 <code>ExecuTorch</code> 在 <strong>3-bit</strong> 达到峰值（22.25 tok/s，高于 2-bit 的 19.65 与 1-bit 的 17.86）。当权重带宽降至极低水平后，非线性层开销、位解包指令吞吐及运行时调度开销取代权重 DRAM 带宽成为主要瓶颈。</li>
+<li><strong>ExecuTorch 端侧优势</strong>：在 3-bit、5-bit、6-bit 和 7-bit 上，<code>ExecuTorch</code> 的解码吞吐均高于 <code>torch.compile</code>（7-bit 下为 11.73 vs 8.16 tok/s）。</li>
 </ol>
-<hr>
-<h2 id="8-跨-pytorch-与-executorch-的代码共享工程架构">8. 跨 PyTorch 与 ExecuTorch 的代码共享工程架构</h2>
-<p>在实际工程落地中，团队希望在 <strong>PyTorch（桌面/服务端）</strong> 与 <strong>ExecuTorch（移动端/嵌入式）</strong> 之间复用同一套低比特核心代码，避免双份维护带来的性能漂移与 Bug。然而，两大框架在基础设施层面存在三项根本差异（Slide 9）：</p>
-<ol>
-<li><strong>算子注册机制不同</strong>（<code>TORCH_LIBRARY</code> vs ExecuTorch 静态/便携算子注册）；</li>
-<li><strong>张量数据结构不同</strong>（<code>at::Tensor</code> vs <code>executorch::aten::Tensor</code>）；</li>
-<li><strong>多线程并行运行时不同</strong>（ATen OpenMP / pthread 线程池 vs ExecuTorch 轻量线程池）。</li>
-</ol>
-<p>团队采用了一套极其简洁的三层解耦方案彻底解决该问题：</p>
+<h3 id="slide-09-pytorch-与-executorch-之间的跨运行时代码共享">Slide 09 · PyTorch 与 ExecuTorch 之间的跨运行时代码共享</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-038/slide-09.jpg" alt="Slide 09：PyTorch 与 ExecuTorch 之间的跨运行时代码共享" loading="lazy" /><figcaption>Slide 09：PyTorch 与 ExecuTorch 之间的跨运行时代码共享</figcaption></figure>
+<p><strong>在 PyTorch 与 ExecuTorch 之间共享代码</strong>（Shared code between PyTorch and ExecuTorch）</p>
 <ul>
-<li><strong>裸指针微核（Raw-pointer Kernels）</strong>：所有底层位解包与矩阵计算微核全部使用 C/C++ <strong>原始裸指针</strong>（<code>const uint8_t*</code>, <code>const int8_t*</code>, <code>float*</code> 等）和纯标量尺寸参数实现，完全不引入任何 PyTorch 或 ExecuTorch 张量头文件。</li>
-<li><strong>纯头文件共享顶层算子（Header-only Linear Operator）</strong>：将包含 <code>ukernel_config</code> 调度与多核分块的顶层线性算子逻辑写入共享头文件，再由各自独立的 PyTorch 算子注册代码与 ExecuTorch 算子注册代码分别 <code>#include</code> 并完成张量元信息提取与裸指针透传。</li>
-<li><strong>编译期多态并行原语（<code>torchao::parallel_1d</code>）</strong>：为屏蔽多线程运行时差异，引入了统一的 1D 并行抽象 <code>torchao::parallel_1d</code>，依据<strong>编译期标志（Compile-time flags）</strong>零开销静态编译为：
+<li>我们希望在 PyTorch 和 ExecuTorch 之间共享核心代码，但 PyTorch 与 ExecuTorch 并不共享 <strong>算子注册机制</strong>（operator registration）、<strong>张量类型</strong>（tensors）或 <strong>并行计算基础设施</strong>（parallel compute）。</li>
+<li>为实现代码共享，团队采取了三项解耦措施：
 <ul>
-<li>PyTorch 构建目标下的 <code>at::parallel_for</code>；</li>
-<li>ExecuTorch 构建目标下的 <strong>ExecuTorch Threadpool</strong> 调度调用。</li>
+<li>底层微核全部基于 <strong>原始裸指针</strong>（raw pointers）实现，而不依赖 PyTorch 张量对象。</li>
+<li>将顶层线性算子实现在 <strong>共享头文件</strong>（header）中，由各自独立的 PyTorch 算子注册代码与 ExecuTorch 算子注册代码分别包含调用。</li>
+<li>针对多线程并行计算，引入 <strong><code>torchao::parallel_1d</code></strong> 原语，依据编译期标志（compile-time flags）静态编译为 <strong><code>at::parallel_for</code></strong> 或 <strong>ExecuTorch 线程池</strong>（ExecuTorch's threadpool）。</li>
 </ul>
 </li>
 </ul>
-<pre><code class="hljs language-cpp"><span class="hljs-comment">// 概念示意：编译期切换多线程后端的 torchao::parallel_1d</span>
-<span class="hljs-keyword">namespace</span> torchao {
-<span class="hljs-keyword">template</span> &lt;<span class="hljs-keyword">typename</span> Func&gt;
-<span class="hljs-function"><span class="hljs-keyword">inline</span> <span class="hljs-type">void</span> <span class="hljs-title">parallel_1d</span><span class="hljs-params">(<span class="hljs-type">int64_t</span> begin, <span class="hljs-type">int64_t</span> end, <span class="hljs-type">const</span> Func&amp; f)</span> </span>{
+<p>编译期切换多线程后端的机制示意如下：</p>
+<pre><code class="hljs language-cpp"><span class="hljs-keyword">namespace</span> torchao {
+<span class="hljs-keyword">template</span> &lt;<span class="hljs-keyword">typename</span> Fn&gt;
+<span class="hljs-function"><span class="hljs-keyword">inline</span> <span class="hljs-type">void</span> <span class="hljs-title">parallel_1d</span><span class="hljs-params">(<span class="hljs-type">int64_t</span> begin, <span class="hljs-type">int64_t</span> end, <span class="hljs-type">const</span> Fn&amp; fn)</span> </span>{
 <span class="hljs-meta">#<span class="hljs-keyword">if</span> defined(TORCHAO_USE_ATEN_PARALLEL)</span>
-  at::<span class="hljs-built_in">parallel_for</span>(begin, end, <span class="hljs-comment">/*grain_size=*/</span><span class="hljs-number">1</span>, f);
+  at::<span class="hljs-built_in">parallel_for</span>(begin, end, <span class="hljs-comment">/*grain_size=*/</span><span class="hljs-number">1</span>, fn);
 <span class="hljs-meta">#<span class="hljs-keyword">elif</span> defined(TORCHAO_USE_EXECUTORCH_THREADPOOL)</span>
-  <span class="hljs-built_in">executorch_threadpool_parallel_1d</span>(begin, end, f);
+  <span class="hljs-built_in">executorch_threadpool_parallel_1d</span>(begin, end, fn);
 <span class="hljs-meta">#<span class="hljs-keyword">else</span></span>
-  <span class="hljs-built_in">f</span>(begin, end); <span class="hljs-comment">// 单线程回退</span>
+  <span class="hljs-built_in">fn</span>(begin, end);
 <span class="hljs-meta">#<span class="hljs-keyword">endif</span></span>
 }
 } <span class="hljs-comment">// namespace torchao</span>
 </code></pre>
+<h3 id="slide-10-后续演进方向">Slide 10 · 后续演进方向</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-038/slide-10.jpg" alt="Slide 10：后续演进路线图" loading="lazy" /><figcaption>Slide 10：后续演进路线图</figcaption></figure>
+<p><strong>潜在后续工作</strong>（Potential Next steps）</p>
+<ul>
+<li>为其他 CPU 指令集架构（如 <strong>x86</strong>）以及加速器（如 <strong>Apple Metal</strong>）添加低比特微核。</li>
+<li>为 ARM CPU 新增 <strong>通用低比特 GEMM 微核</strong>，直接复用现有通用 GEMV 微核中的同一套位打包例程（服务于 Prefill 与多并发 Batch 推理）。</li>
+<li>为基于 <strong>查找表</strong>（look-up table，LUT）的量化方案添加专用微核。</li>
+<li>将 <strong>KleidiAI</strong> 等第三方高性能微核库集成到本算子框架中。</li>
+<li>改进 <strong><code>ukernel_config</code></strong> 的运行时选择策略，综合依据底层指令集架构（ISA）、权重打包格式以及输入激活张量形状自动调度最优微核。</li>
+</ul>
 <hr>
-<h2 id="9-后续演进方向与生态路线图">9. 后续演进方向与生态路线图</h2>
-<p>在课程最后（Slide 10），Scott Roy 勾勒了 TorchAO 低比特算子库的五大演进方向：</p>
+<h2 id="四附录值打包内存布局">四、附录：值打包内存布局</h2>
+<h3 id="slide-11-值打包与-simd-访存重排">Slide 11 · 值打包与 SIMD 访存重排</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-038/slide-11.jpg" alt="Slide 11：值打包内存布局与访存步骤" loading="lazy" /><figcaption>Slide 11：值打包内存布局与访存步骤</figcaption></figure>
+<p><strong>值打包</strong>（Valpacking）</p>
+<p>页面展示了一种面向 SIMD 点积微核消费顺序的权重矩阵内存重排布局（以每次处理 2 列权重、每组 4 元素点积为例）。</p>
+<p><strong>微核执行步骤</strong>（对每 2 列权重重复执行，Repeat for each 2 weight columns）</p>
 <ol>
-<li><strong>扩展至更多 CPU ISA 与端侧加速器</strong>：将当前 ARM CPU 架构拓展至 <strong>x86 CPU</strong>（利用 AVX2 / AVX-512 VNNI 等指令）以及 <strong>Apple Metal</strong> GPU 加速器。</li>
-<li><strong>ARM CPU 通用低比特 GEMM 内核</strong>：直接复用现有通用 GEMV 内核的 1–8 bit 向量化位打包例程，构建面向大 $M$ 维度（LLM Prefill 阶段、多并发 Batch 推理）的通用低比特 <strong>GEMM</strong> 微核（结合 ARM <code>I8MM</code> <code>SMMLA</code> 与未来 <code>SVE</code> / <code>SME</code> 矩阵扩展指令）。</li>
-<li><strong>基于查找表（LUT）的量化方案内核</strong>：支持非均匀量化与码本（Codebook）量化方案（如 NF4、向量量化等），利用 ARM NEON <code>vqtbl1q_s8</code> 等寄存器查表指令实现无分支高速反量化。</li>
-<li><strong>集成第三方高性能微核库（如 ARM KleidiAI）</strong>：借助既有的 <code>ukernel_config</code> 抽象边界，将 ARM 官方深度调优的 <strong>KleidiAI</strong> 微核库无缝接入 TorchAO 算子框架，实现社区通用内核与硬件原厂极致内核的协同。</li>
-<li><strong>更智能的运行时 <code>ukernel_config</code> 自动调度</strong>：在运行时根据目标设备的 <strong>CPU ISA 能力探测</strong>（如是否支持 <code>DotProd</code>、<code>I8MM</code>、<code>SME</code>）、<strong>权重打包格式</strong> 以及 <strong>输入激活张量形状</strong>（如 $M=1$ 选 GEMV，$M>1$ 选 GEMM 对应最优 $m_r \times n_r$），自动选择延迟最低的微核配置。</li>
+<li>加载 <strong>4 个蓝色激活</strong> 与 <strong>8 个蓝色权重</strong>（Load 4 blue activations and 8 blue weights）。</li>
+<li>计算 <strong>2 个蓝色点积</strong>（Compute 2 blue dot products）。</li>
+<li>加载 <strong>4 个橙色激活</strong> 与 <strong>8 个橙色权重</strong>（Load 4 orange activations and 8 orange weights）。</li>
+<li>计算 <strong>2 个橙色点积</strong>（Compute 2 orange dot products）。</li>
 </ol>
+<p><strong>图解与右侧标注说明</strong></p>
+<ul>
+<li><strong>左侧 <code>Activations</code></strong>：$1 \times 8$ 行向量，前 4 个元素着色为蓝色，后 4 个元素着色为橙色。</li>
+<li><strong>中间 <code>Weights</code></strong>：$8 \times 4$ 权重矩阵，前 2 列的前 4 行为 8 个蓝色权重单元（$4 \times 2$ 块），后 4 行为 8 个橙色权重单元（$4 \times 2$ 块），后 2 列留白待下一轮外循环处理。</li>
+<li><strong>右侧 <code>Out</code></strong>：$1 \times 4$ 输出向量，前 2 格分别以蓝、橙着色表示当前 2 列权重正在累加计算的输出位置，后 2 格留白。</li>
+<li><strong>右上角标注框</strong>（箭头指向 $4 \times 2$ 蓝色权重块）：<strong>这 8 个蓝色权重在内存中连续存放——权重矩阵既不按行主序（row-major）存储，也不按列主序（column-major）存储</strong>。</li>
+</ul>
+<p>逻辑视图与物理内存排布的对应关系如下：</p>
+<pre><code class="hljs language-text">逻辑矩阵视图：
+  Activations (1 x 8)        Weights (8 x 4)          Out (1 x 4)
+  [ B B B B | O O O O ]  x   [ B  B | .  . ]   =      [ out0 | out1 | . | . ]
+                             [ B  B | .  . ]
+                             [ B  B | .  . ]
+                             [ B  B | .  . ]
+                             [ O  O | .  . ]
+                             [ O  O | .  . ]
+                             [ O  O | .  . ]
+                             [ O  O | .  . ]
+
+Valpacking 物理连续内存布局：
+  [ 8 个蓝色权重 (前2列, k=0..3) ] -&gt; [ 8 个橙色权重 (前2列, k=4..7) ] -&gt; [ 后2列蓝色块 ] -&gt; ...
+</code></pre>
+<p>通过离线阶段完成值打包重排，微核在热路径中读取权重完全退化为单流顺序访存，最大限度触发 CPU 硬件预取器，同时让每次载入的 4 个激活元素在寄存器中直接复用于相邻 2 列权重的点积计算。</p>
 </article>
       
       <nav class="chapter-pager" aria-label="章节导航">
@@ -481,7 +442,7 @@ Byte 2 : [v6[0]|v7[0]|   v4[2:0]   |    v5[2:0]    ]  &lt;-- v4, v5 完整连续
         <a class="pager-card next" href="../lecture-042/"><span class="pager-dir">下一讲 (L42) →</span><span class="pager-title">L42 Turing INT8 矩阵乘</span></a>
       </nav>
     </main>
-    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-导论端侧-arm-cpu-低比特算子全景">1. 导论：端侧 ARM CPU 低比特算子全景</a></li><li class="toc-h2"><a href="#2-仿射量化与量化域点积推导">2. 仿射量化与量化域点积推导</a></li><li class="toc-h3"><a href="#21-分组仿射量化groupwise-affine-quantization">2.1 分组仿射量化（Groupwise Affine Quantization）</a></li><li class="toc-h3"><a href="#22-量化域点积的代数展开quantized-dot-product">2.2 量化域点积的代数展开（Quantized Dot Product）</a></li><li class="toc-h2"><a href="#3-分层算子设计与-ukernelconfig-接口">3. 分层算子设计与 ukernel_config 接口</a></li><li class="toc-h3"><a href="#ukernelconfig-接口契约">ukernel_config 接口契约</a></li><li class="toc-h2"><a href="#4-通用-18-bit-arm-gemv-微核架构">4. 通用 1–8 bit ARM GEMV 微核架构</a></li><li class="toc-h2"><a href="#5-位打包bitpacking设计3-bit-案例与-160-解包加速">5. 位打包（Bitpacking）设计：3-bit 案例与 1.60× 解包加速</a></li><li class="toc-h3"><a href="#format-1-vs-format-2-逐比特布局对比">Format 1 vs Format 2 逐比特布局对比</a></li><li class="toc-h3"><a href="#指令数与实测性能对比slide-7-原始数据">指令数与实测性能对比（Slide 7 原始数据）</a></li><li class="toc-h2"><a href="#6-值打包valpacking面向-simd-消费顺序的内存重排">6. 值打包（Valpacking）：面向 SIMD 消费顺序的内存重排</a></li><li class="toc-h2"><a href="#7-性能基准apple-m1-pro-上的-llama-31-8b-端侧-decode">7. 性能基准：Apple M1 Pro 上的 Llama 3.1 8B 端侧 Decode</a></li><li class="toc-h3"><a href="#1-bit-至-7-bit-完整实测数据表slide-8">1-bit 至 7-bit 完整实测数据表（Slide 8）</a></li><li class="toc-h3"><a href="#关键实验现象解析">关键实验现象解析</a></li><li class="toc-h2"><a href="#8-跨-pytorch-与-executorch-的代码共享工程架构">8. 跨 PyTorch 与 ExecuTorch 的代码共享工程架构</a></li><li class="toc-h2"><a href="#9-后续演进方向与生态路线图">9. 后续演进方向与生态路线图</a></li></ul></aside>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#一背景与量化数学基础">一、背景与量化数学基础</a></li><li class="toc-h3"><a href="#slide-01-课程标题低比特核函数">Slide 01 · 课程标题：低比特核函数</a></li><li class="toc-h3"><a href="#slide-02-引言arm-cpu-低比特算子族与全栈支持">Slide 02 · 引言：ARM CPU 低比特算子族与全栈支持</a></li><li class="toc-h3"><a href="#slide-03-仿射量化原理与数值示例">Slide 03 · 仿射量化原理与数值示例</a></li><li class="toc-h3"><a href="#slide-04-量化域点积的代数推导">Slide 04 · 量化域点积的代数推导</a></li><li class="toc-h2"><a href="#二分层算子框架与通用低比特微核">二、分层算子框架与通用低比特微核</a></li><li class="toc-h3"><a href="#slide-05-分层算子设计与-ukernelconfig-接口">Slide 05 · 分层算子设计与 ukernel_config 接口</a></li><li class="toc-h3"><a href="#slide-06-通用-18-bit-arm-gemv-微核架构">Slide 06 · 通用 1–8 bit ARM GEMV 微核架构</a></li><li class="toc-h3"><a href="#slide-07-位打包设计思考3-bit-打包格式对比">Slide 07 · 位打包设计思考：3-bit 打包格式对比</a></li><li class="toc-h2"><a href="#三实测性能跨框架代码共享与演进路线">三、实测性能、跨框架代码共享与演进路线</a></li><li class="toc-h3"><a href="#slide-08-端侧性能基准apple-m1-pro-运行-llama-31-8b">Slide 08 · 端侧性能基准：Apple M1 Pro 运行 Llama 3.1 8B</a></li><li class="toc-h3"><a href="#slide-09-pytorch-与-executorch-之间的跨运行时代码共享">Slide 09 · PyTorch 与 ExecuTorch 之间的跨运行时代码共享</a></li><li class="toc-h3"><a href="#slide-10-后续演进方向">Slide 10 · 后续演进方向</a></li><li class="toc-h2"><a href="#四附录值打包内存布局">四、附录：值打包内存布局</a></li><li class="toc-h3"><a href="#slide-11-值打包与-simd-访存重排">Slide 11 · 值打包与 SIMD 访存重排</a></li></ul></aside>
   </div>
   <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
   <script src="../assets/app.js"></script>

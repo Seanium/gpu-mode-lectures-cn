@@ -1,287 +1,539 @@
-本讲由 **Guangxuan Xiao（肖光轩，MIT Han Lab）** 在 **GPU MODE Lecture 72（ScaleML 系列）** 主讲，主题为 **StreamingLLM 与高效长上下文大模型建模（Efficient Streaming Language Models with Attention Sinks）**，原始工作由 MIT（Guangxuan Xiao、Song Han）、Meta AI（Yuandong Tian、Mike Lewis）与 CMU（Beidi Chen）合作完成（ICLR 2024）。课程完整剖析了大语言模型在流式部署与超长上下文推理中的核心瓶颈——解码阶段 KV Cache 的显存膨胀与长度外推失效，揭示了朴素滑动窗口注意力（Window Attention）在驱逐初始 token 时发生灾难性崩溃的根因——**注意力汇聚**（Attention Sink）现象，并系统阐述了 **StreamingLLM** 滚动 KV Cache 架构、缓存内相对位置编码重映射（RoPE / ALiBi）、专用可学习 `<sink>` 预训练 token（及其在 OpenAI GPT-OSS 中的工程落地），以及针对“流式推理 $\neq$ 无限上下文”这一本质局限提出的 **DuoAttention**（Retrieval Heads 与 Streaming Heads 分离架构）。
+本讲由 **Guangxuan Xiao**（肖光轩，MIT Han Lab）主讲，围绕论文 *Efficient Streaming Language Models with Attention Sinks*（MIT、Meta AI 与 CMU 合作完成）展开，系统剖析大语言模型在流式部署中的 KV Cache 显存膨胀与长度外推崩溃问题，揭示窗口注意力失效背后的**注意力汇聚**（Attention Sink）机理，介绍无需额外训练即可支持 400 万 token 流式推理的 **StreamingLLM** 架构与缓存内位置重映射方案，并探讨专用汇聚 token 预训练（含 OpenAI GPT-OSS 落地实现）、编码器模型（ViT / BERT）中的同类现象以及 StreamingLLM 的上下文边界。
 
 ---
 
-## 一、课程背景、工业界演进与流式部署挑战（Slides 1–6）
+## 一、引言与流式部署挑战
 
-### 1.1 论文脉络与工业界落地：GPT-OSS 中的 Attention Sinks（Slides 1–2）
+### Slide 01 · 标题页：基于注意力汇聚的高效流式语言模型
 
-本讲核心内容基于论文 *Efficient Streaming Language Models with Attention Sinks*（Guangxuan Xiao, Yuandong Tian, Beidi Chen, Song Han, Mike Lewis）。在开篇中，讲者特别展示了 Attention Sink 机制在最新开源前沿大模型中的直接架构级采纳——**OpenAI GPT-OSS**（引自 *GPT-OSS Model Card, OpenAI*）：
+![Slide 01：Efficient Streaming Language Models with Attention Sinks](/assets/slides/lecture-072/slide-01.jpg)
 
-- **每头一个可学习注意力汇聚点（One Learnable Attention Sink per Attention Head）**：GPT-OSS 在架构设计上为每一个注意力头显式引入了一个可学习的 attention sink 参数，使模型在当前 query 与历史上下文均无强语义关联时，能够合法地“对所有历史 token 均不分配注意力（pay no attention to any tokens）”。
-- **训练收敛与量化收益**：在预训练阶段引入专用 attention sink 不仅消除了对序列起始真实 token 的隐式劫持，还能显著**稳定模型训练收敛过程**，同时抑制早期 token 激活值与键向量中出现的极端离群值（outliers），从而**使模型更易于低比特量化（easier to quantize）**。
+- **报告标题**：*Efficient Streaming Language Models with Attention Sinks*（基于注意力汇聚的高效流式语言模型）
+- **作者**：Guangxuan Xiao¹、Yuandong Tian²、Beidi Chen³、Song Han¹、Mike Lewis²
+- **所属机构**：
+  - ¹ Massachusetts Institute of Technology（麻省理工学院，MIT；左上角附 MIT 徽标）
+  - ² Meta AI
+  - ³ Carnegie Mellon University（卡内基梅隆大学，CMU）
 
-### 1.2 流式应用场景与两大核心瓶颈（Slides 3–6）
+### Slide 02 · GPT-OSS 中的注意力汇聚机制
 
-在生产环境中，大语言模型面临大量**流式长周期交互**（Streaming Applications）需求，例如多轮持续对话系统、常驻型代码/终端智能体（Agent）、实时日志与文档流解析以及长会话助手（Slide 3–4；社区代表性复现库如 `https://github.com/tomaarsen/attention_sinks`）。此类场景要求模型在几乎无界（potentially infinite）的 token 流上保持低延迟与稳定的生成质量，但直接部署现有主流 LLM 会立即遭遇两大系统与算法瓶颈（Slides 4–6）：
+![Slide 02：GPT-OSS 中的注意力汇聚机制](/assets/slides/lecture-072/slide-02.jpg)
 
-1. **解码阶段的巨额显存消耗（Extensive Memory Consumption during Decoding）**：自回归解码需在 GPU 显存中持续缓存所有历史 token 的 Key/Value 状态（KV Cache），显存占用随序列长度线性增长，迅速耗尽单卡 HBM 容量并将解码彻底锁死在显存带宽瓶颈。
-2. **无法泛化至超过预训练窗口的更长序列（Inability to Generalize to Longer Text Sequences）**：主流 LLM 均在有限长度上下文（如 Llama-2 的 4K token）上预训练；一旦输入序列超过预训练窗口，位置编码外推失真叠加注意力分布熵增，导致困惑度（Perplexity, PPL）瞬间飙升、输出退化为乱码。
+本页开篇展示了 Attention Sink 机制在 OpenAI 开源模型 **GPT-OSS** 中的直接架构级落地（出处标注：*GPT-OSS Model Card, OpenAI*）：
 
----
+- **每头一个可学习汇聚点**：GPT-OSS 为每个注意力头新增了一个可学习的注意力汇聚参数（learnable attention sink），使模型在需要时能够“对任何 token 都不分配注意力”（pay no attention to any tokens）。
+- **收敛与量化收益**：专用的注意力汇聚点可以稳定模型训练收敛，并让模型更易于量化。
 
-## 二、长上下文推理的核心瓶颈：KV Cache 显存膨胀定量测算（Slides 7–10）
-
-### 2.1 GPT 风格自回归解码与 KV Cache 机制（Slides 7–9）
-
-在 GPT 风格的仅解码器（Decoder-only）Transformer 推理中，生成第 $t$ 个 token 时，注意力模块仅需计算当前查询向量 $q_t$ 与历史所有位置键、值向量 $(K_{1:t}, V_{1:t})$ 的交互：
-
-$$\mathrm{Attention}(q_t, K_{1:t}, V_{1:t}) = \mathrm{Softmax}\!\left(\frac{q_t K_{1:t}^\top}{\sqrt{d_k}}\right) V_{1:t}$$
-
-为避免每生成一个新 token 都重新计算历史 $t-1$ 个 token 的 $K, V$ 投影矩阵，推理引擎将所有历史层的 $K$ 与 $V$ 张量常驻保存在显存中，即 **KV Cache**（Slides 7–9 图示分别引自 AWS Neuron 文档 `transformers-neuronx/generative-llm-inference-with-neuron.html` 与 João Lages 博客 `medium.com/@joaolages/kv-caching-explained-276520203249`）。在解码阶段，每次前向传播只需处理当前 1 个 query token，但必须从 HBM 中读取全部历史 KV Cache。
-
-### 2.2 Llama-2-7B 的 KV Cache 显存公式与实测对比（Slide 10）
-
-以采用标准多头注意力（MHA）的 **Llama-2-7B**（32 层、32 个 KV 头、每头维度 $d_{\text{head}} = 128$、FP16 半精度占 2 bytes）为例，其 KV Cache 总显存占用为：
-
-$$\text{KV Cache Size} = \underbrace{\mathrm{BS}}_{\text{batch size}} \times \underbrace{32}_{\text{layers}} \times \underbrace{32}_{\text{kv-heads}} \times \underbrace{128}_{d_{\text{head}}} \times \underbrace{N}_{\text{length}} \times \underbrace{2}_{K \& V} \times \underbrace{2\text{ bytes}}_{\text{FP16}} = 0.5\text{ MB} \times \mathrm{BS} \times N$$
-
-当批大小 $\mathrm{BS} = 4$ 时，KV Cache 显存随序列长度 $N$ 的增长如下表所示（Llama-2-7B FP16 模型权重本身约为 **14 GB**）：
-
-| 序列长度 $N$ | 单样本 KV Cache（$\mathrm{BS}=1$） | $\mathrm{BS}=4$ 时 KV Cache 总显存 | 相对于 FP16 模型权重（~14 GB） |
-| :---: | :---: | :---: | :---: |
-| **1K**（1,024） | 0.5 GB | **2 GB** | $0.14\times$ |
-| **2K**（2,048） | 1.0 GB | **4 GB** | $0.29\times$ |
-| **4K**（4,096） | 2.0 GB | **8 GB** | $0.57\times$ |
-| **8K**（8,192） | 4.0 GB | **16 GB** | **$1.14\times$（已超过模型权重）** |
-| **16K**（16,384） | 8.0 GB | **32 GB** | $2.29\times$ |
-| **32K**（32,768） | 16.0 GB | **64 GB** | **$4.57\times$（接近单张 A100/H100 80GB 显存上限）** |
-
-在 $N = 32\text{K}, \mathrm{BS} = 4$ 条件下，精确计算为：
-
-$$4 \times 32 \times 32 \times 128 \times 32768 \times 2 \times 2\text{ bytes} = 64\text{ GB}$$
-
-可见在长上下文并发推理中，**KV Cache 显存占用极快地超越模型参数本身**，成为限制最大上下文长度与服务吞吐量的绝对瓶颈。
-
----
-
-## 三、朴素滑动窗口注意力的失效与其他基线方法的困境（Slides 11–12）
-
-### 3.1 窗口注意力（Window Attention）的灾难性崩溃（Slide 11）
-
-面对无界增长的 KV Cache，最直接的工程思路是**窗口注意力（Window Attention）**：仅在缓存中保留最近 $L$ 个 token 的 Key-Value 状态，并将更早的 $T - L$ 个历史 token 逐一驱逐（evict）。
-
-- **时间与显存优势**：总计算复杂度降至 $O(TL)$，显存占用恒定为 $O(L)$。
-- **致命缺陷**：一旦输入文本长度超过缓存容量 $L$——**精确地说，就在最开始的初始 token 被驱逐出缓存的那一刻**——模型语言建模能力立刻彻底崩溃，困惑度从正常的 $\sim 5.4$ 飙升至 **`PPL: 5158`**。
-
-### 3.2 三种常规长序列注意力基线对比（Slide 12）
-
-Slide 12 系统对比了 StreamingLLM 之前处理长文本流的三类基线方法（设总序列长度为 $T$，滑动窗口大小为 $L$）：
-
-| 方法 | 缓存与计算策略 | 计算复杂度 | 长文本困惑度（PPL） | 核心缺陷 |
-| :--- | :--- | :---: | :---: | :--- |
-| **Dense Attention（稠密全注意力）** | 缓存全部 $T$ 个历史 token，不做驱逐 | $O(T^2)$ | **5641** | 显存与算力随 $T$ 失控增长；一旦超过预训练窗口长度，位置编码外推失效导致性能崩溃 |
-| **Window Attention（朴素窗口注意力）** | 仅缓存最近 $L$ 个 token，直接驱逐最早的 $T - L$ 个 token | $O(TL)$ | **5158** | 初始 token 一旦被驱逐，模型立即崩溃 |
-| **Sliding Window w/ Re-computation（带重计算的滑动窗口）** | 截断更早历史，但**每来一个新 token，都从头重新计算最近 $L$ 个 token 的完整 KV Cache** | $O(TL^2)$ | **5.43** | 困惑度稳定可用（因每次重算都将当前窗口起点置于位置 0），但每步解码均需 $O(L^2)$ 重计算，延迟极高、完全无法用于实时推理 |
-
-这组对比揭示了一个关键线索：为什么“带重计算的滑动窗口”能保持 `PPL = 5.43`，而“复用缓存的窗口注意力”却在相同窗口大小下崩溃到 `PPL = 5158`？二者在信息内容上几乎一致，唯一的核心差异在于**初始位置 token 的 KV 状态是否被保留或重构**。
-
----
-
-## 四、“注意力汇聚（Attention Sink）”现象的发现与根因剖析（Slides 13–14）
-
-### 4.1 现象观察：初始 Token 的异常高注意力权重（Slide 13）
-
-通过可视化 Llama-2 等自回归 Transformer 各个层与各个注意力头的注意力分数矩阵（Attention Map），作者发现了一个极为普遍且反直觉的现象（Slide 13）：
-
-- **第 0–1 层（最底层）**：注意力主要呈现典型的局部对角线结构（局部上下文依赖）。
-- **第 2 层及所有更深层**：无论当前生成到序列中的哪一个位置，绝大多数注意力头都会将**极高比例的注意力权重持续集中在序列最开头的 1–4 个初始 token 上**，即便这些初始 token 在语义上毫无重要性（如起始符 `<s>`、标点、冠词或无关前文）。
-- **定义**：作者将这种**无论与当前查询语义是否相关，都成比例地吸纳大量注意力权重的 token** 命名为 **注意力汇聚点（Attention Sink）**。
-
-而朴素 Window Attention 在序列长度超过 $L$ 时，最先驱逐出 KV Cache 的恰好就是位于序列起点的 Attention Sink token，从而瞬间破坏了深层所有注意力头的数值平衡。
-
-### 4.2 根因机制与“位置 vs 语义”控制变量实验（Slide 14）
-
-Attention Sink 的产生并非偶然，而是由自回归 Transformer 的两个底层数学与架构机制共同决定的：
-
-1. **SoftMax 归一化约束（Normalization Constraint）**：标准注意力使用 SoftMax 计算权重：
-   $$\mathrm{SoftMax}(x)_i = \frac{e^{x_i}}{\sum_{j=1}^{t} e^{x_j}}, \quad \sum_{j=1}^{t} \alpha_{t,j} = 1$$
-   该约束强制要求当前 token 对所有可见上下文 token 的注意力权重之和**必须严格等于 1**。当某个注意力头在当前步骤不需要从上下文中聚合任何强语义特征（即逻辑上需要执行“空操作 / no-op”）时，多余的注意力概率质量无处可去，必须被“倾倒（dump）”到某些固定 token 上。
-2. **自回归因果掩码下的绝对可见性优势（Autoregressive Visibility Advantage）**：在因果语言模型（Autoregressive LM）的训练过程中，序列最开头的初始 token 是**唯一对后续所有位置 token 均保持可见**的位置（位置 0 对 $100\%$ 的后续 token 可见，而位置 $j$ 仅对 $(T-j)/T$ 的后续 token 可见）。因此，梯度下降在亿级训练样本上自发收敛出一个全局共识：将初始 token 训练为所有注意力头共享的“注意力垃圾桶 / 零输出汇聚点”。
-
-为验证初始 token 的关键作用究竟源于其**绝对位置（Position）**还是**文本语义（Semantics）**，作者设计了简洁的消融实验（Slide 14）：
-
-- **控制变量实验**：在输入文本的最前面人为拼接四个完全没有语义的换行符 token（`"\n"`, `"\n"`, `"\n"`, `"\n"`），并在滚动解码时始终保留这四个换行符的 KV 状态。
-- **实验结果**：模型在长文本上的困惑度被完全恢复，与保留真实句首 token 效果一致！
-- **核心结论**：Attention Sink 的形成机制**完全取决于位置（Position）而非语义（Semantics）**。
-
----
-
-## 五、StreamingLLM：基于 Attention Sink 的无限流式推理架构（Slides 15–16）
-
-### 5.1 滚动 KV Cache 架构设计（Slide 15）
-
-**StreamingLLM** 的设计目标是：**使原本在有限窗口长度上预训练的 LLM，无需任何微调或重训练（training-free），即可在恒定显存与 $O(TL)$ 复杂度下稳定处理无限长度文本流**。
-
-其核心数据结构极其简洁——将固定容量的 KV Cache 划分为两个逻辑区间：
-
-$$\text{StreamingLLM KV Cache} = \underbrace{\big[\,\text{Attention Sinks}\ (S\text{ tokens})\,\big]}_{\text{常驻初始位置 } 0 \dots S-1} \;\oplus\; \underbrace{\big[\,\text{Rolling Sliding Window}\ (W\text{ tokens})\,\big]}_{\text{最近 } W \text{ 个 token 的滚动窗口}}$$
-
-总缓存大小固定为 $L = S + W$（通常取 $S = 4$）。当有新 token 到来且缓存已满时，**保留前 $S$ 个 Attention Sink 的 KV 状态永不驱逐，仅从滑动窗口最左端驱逐最旧的中间 token**。以缓存大小 $L = 8$（$S = 4$ 个 Sink + $W = 4$ 个窗口 token）为例（Slide 15）：
-
-- **生成 Token 7**：缓存内容为 `[0, 1, 2, 3]`（Sinks） + `[4, 5, 6, 7]`（Recent Window）；
-- **生成 Token 8**：驱逐 Token `4`，缓存更新为 `[0, 1, 2, 3]` + `[5, 6, 7, 8]`；
-- **生成 Token 9**：驱逐 Token `4, 5`，缓存更新为 `[0, 1, 2, 3]` + `[6, 7, 8, 9]`。
-
-在相同长文本评测中，StreamingLLM 以 $O(TL)$ 复杂度实现了 **`PPL: 5.40`**，不仅彻底消除了 Window Attention（`5158`）与 Dense Attention（`5641`）的崩溃，甚至略优于代价高昂的带重计算滑动窗口基线（`5.43`）。
-
-### 5.2 缓存内相对位置编码重分配（Positional Encoding Assignment，Slide 16）
-
-仅仅保留 Sink token 的 KV 还不够。如果继续使用 token 在**原始文本中的绝对位置索引**来计算位置编码，当生成到第 9 个 token（乃至第 $100{,}000$ 个 token）时，Sink token（位置 0–3）与新生成 token（位置 9 或 $100{,}000$）之间会出现巨大的位置空洞，最终突破预训练窗口导致 RoPE / ALiBi 位置编码外推失效。
-
-StreamingLLM 的第二条核心设计原则是（Slide 16）：
-
-> **使用 token 在 KV Cache 中的当前槽位索引（Cache Positions），而非其在原始文本中的绝对位置（Original Text Positions），来赋予位置编码。**
-
-以上述生成 Token 9 时的缓存状态为例：
-
-| 缓存槽位分类 | Attention Sinks（4 个） | 已驱逐历史（不在缓存中） | Rolling KV Cache 滑动窗口（4 个） |
-| :--- | :---: | :---: | :---: |
-| **原始文本位置（Original）** | `0, 1, 2, 3` | ~~`4, 5`~~ | `6, 7, 8, 9` |
-| **分配的缓存位置（Assigned）** | **`0, 1, 2, 3`** | — | **`4, 5, 6, 7`** |
-
-工程实现要点：
-- **RoPE 模型（Llama-2、Falcon、Pythia 等）**：在 KV Cache 中保存**未施加 RoPE 旋转之前的原始 Key（pre-RoPE Keys）**，在每步注意力计算时按当前缓存位置 `[0, 1, ..., L-1]` 动态施加旋转编码；或者在驱逐 $\Delta$ 个 token 时，利用旋转矩阵的群同态性质对保留的窗口 Key 执行一次 $-\Delta$ 偏移的增量旋转（Sink 的位置固定为 `0..3` 无需旋转）。
-- **ALiBi 模型（MPT 等）**：直接基于缓存槽位索引计算线性距离偏置 $-m \cdot (c_q - c_k)$，无需修改 Key 张量本身。
-
-下面给出与官方代码库 `mit-han-lab/streaming-llm` 一致的核心滚动 KV Cache 驱逐与切片逻辑（Python / PyTorch 参考实现）：
+**左侧上方代码（GPT-OSS `sdpa` 核心实现）**：
 
 ```python
-import torch
-
-def slice2d(x: torch.Tensor, start: int, end: int) -> torch.Tensor:
-    return x[:, :, start:end, ...]
-
-class StartRecentKVCache:
-    """StreamingLLM 滚动 KV Cache 管理器（[Start Sinks] + [Recent Window]）"""
-    def __init__(self, start_size: int = 4, recent_size: int = 512, k_seq_dim: int = 2, v_seq_dim: int = 2):
-        self.start_size = start_size
-        self.recent_size = recent_size
-        self.cache_size = start_size + recent_size
-        self.k_seq_dim = k_seq_dim
-        self.v_seq_dim = v_seq_dim
-
-    def __call__(self, past_key_values):
-        if past_key_values is None:
-            return None
-        seq_len = past_key_values[0][0].size(self.k_seq_dim)
-        if seq_len <= self.cache_size:
-            return past_key_values
-        # 仅保留前 start_size 个 Attention Sink 与末尾 recent_size 个最新 token
-        return [
-            [
-                torch.cat(
-                    [
-                        slice2d(k, 0, self.start_size),
-                        slice2d(k, seq_len - self.recent_size, seq_len),
-                    ],
-                    dim=self.k_seq_dim,
-                ),
-                torch.cat(
-                    [
-                        slice2d(v, 0, self.start_size),
-                        slice2d(v, seq_len - self.recent_size, seq_len),
-                    ],
-                    dim=self.v_seq_dim,
-                ),
-            ]
-            for k, v in past_key_values
-        ]
+def sdpa(Q, K, V, S, sm_scale, sliding_window=0):
+    # sliding_window == 0 means no sliding window
+    n_tokens, n_heads, q_mult, d_head = Q.shape
+    assert K.shape == (n_tokens, n_heads, d_head)
+    assert V.shape == (n_tokens, n_heads, d_head)
+    K = K[:, :, None, :].expand(-1, -1, q_mult, -1)
+    V = V[:, :, None, :].expand(-1, -1, q_mult, -1)
+    S = S.reshape(n_heads, q_mult, 1, 1).expand(-1, -1, n_tokens, -1)
+    mask = torch.triu(Q.new_full((n_tokens, n_tokens), -float("inf")), diagonal=1)
+    if sliding_window > 0:
+        mask += torch.tril(
+            mask.new_full((n_tokens, n_tokens), -float("inf")), diagonal=-sliding_window
+        )
+    QK = torch.einsum("qhmd,khmd->hmqk", Q, K)
+    QK *= sm_scale
+    QK += mask[None, None, :, :]
+    QK = torch.cat([QK, S], dim=-1)
+    W = torch.softmax(QK, dim=-1)
+    W = W[..., :-1]
+    attn = torch.einsum("hmqk,khmd->qhmd", W, V)
+    return attn.reshape(n_tokens, -1)
 ```
 
-> **工程细节说明**：在上述 `StartRecentKVCache` 配合 RoPE 位置移位使用时，HuggingFace Llama 实现需将 `apply_rotary_pos_emb` 拆分——Query 使用当前缓存末尾位置 `c_q = seq_len - 1` 旋转，而 Key 在写入缓存前保持未旋转状态（或于驱逐时对 `recent` 段 Key 施加 $R_{\Theta, -\Delta}$ 旋转），确保任意时刻缓存内所有 Key 的有效位置严格连续分布在 `[0, 1, ..., cache_size - 1]`。
+代码逻辑清晰呈现了“虚拟零值汇聚点”的极简工程写法：将每个查询头对应的标量参数 `S` 广播拼接到 `QK` logits 矩阵的最后一维，参与 `torch.softmax(QK, dim=-1)` 分母归一化后再通过 `W = W[..., :-1]` 丢弃末尾一列，使其等价于存在一个值向量恒为零的汇聚节点，从而解除其余有效 token 权重之和必须等于 1 的刚性约束。
+
+**左侧下方引用（GPT-OSS Model Card 原文完整译文）**：
+
+> **注意力机制**：沿用 GPT-3 的设计，注意力模块在带宽为 128 个 token 的带状窗口模式（banded window）与全稠密模式（fully dense）之间交替排布 [10][11]。每一层包含 64 个维度为 64 的查询头，并采用含 8 个键值头的分组查询注意力（Grouped Query Attention, GQA [12][13]）。模型使用旋转位置编码（RoPE [14]），并借助 YaRN [15] 将稠密层的上下文长度扩展至 131,072 个 token。每个注意力头在 softmax 分母中都配有一个可学习的偏置项，类似于 off-by-one attention 与 **attention sinks** [16][17]（原文高亮），使注意力机制能够对任意 token 都不分配注意力。
+
+**右侧图示与公式**：
+
+- 矩阵示意图展示带状窗口 logits 矩阵 $[q k^\top + m;\; s]$：绿色对角带为局部窗口内的有效注意力分数，最右侧橙红色列 $s$ 标注为 `s: sink`；经 `softmax` 变换后得到注意力概率矩阵 $A$，右侧淡橙色虚线列（汇聚点吸收的概率质量）不参与后续与 $V$ 的加权求和。
+- 底部公式：
+
+$$\mathrm{attention\_probs} = \mathrm{softmax}\!\left([\mathrm{sink}, a_1, a_2, \dots, a_t]\right)$$
+
+### Slide 03 · 研究动机：典型流式应用场景
+
+![Slide 03：研究动机与典型流式应用场景](/assets/slides/lecture-072/slide-03.jpg)
+
+本页以四组典型现实场景说明大语言模型流式部署的迫切需求（标题：*Motivation: Use cases*）：
+
+1. **对话式 AI 助手（左上，OpenAI ChatGPT）**：用户与聊天机器人进行长时间连续问答与任务协作。
+2. **多轮角色扮演聊天（右上，Character.ai 界面截图）**：图中展示角色 Hermione（赫敏）与用户的持续多轮对话（赫敏自称是霍格沃茨赫奇帕奇五年级学生，用户质疑其原著中应属格兰芬多，角色随即展开大段连续回应），此类交互动辄延续成百上千轮。
+3. **常驻智能语音设备（左下，Amazon Alexa）**：图中配文气泡为 `"Alexa, open Showcase Cinemas."`（“Alexa，打开 Showcase Cinemas”），代表全天候在线、持续接收并响应指令的智能终端。
+4. **全天候人机伴随交互（右下，列车车厢内人与机器人对话插图）**：面向长期不间断交互的具身智能与个人 AI 伴侣，要求底层语言模型具备近乎无界的流式运行能力。
+
+### Slide 04 · 在流式应用中部署大语言模型的挑战
+
+![Slide 04：流式应用中部署 LLM 的挑战](/assets/slides/lecture-072/slide-04.jpg)
+
+**左侧要点与配图**：
+
+- 在多轮对话等需要长时间持续交互的流式应用场景中，部署大语言模型的需求十分迫切（配 OpenAI ChatGPT 与 Amazon Alexa 图示）。
+
+**右侧要点**：
+
+- **核心挑战**：
+  - **解码阶段显存消耗巨大**（Extensive memory consumption during the decoding stage）。
+  - **主流大语言模型无法泛化至更长的文本序列**（Inability of popular LLMs to generalize to longer text sequences）。
+
+**右下角双纵轴实测曲线解读**（标题：*Log perplexity & VRAM usage of Llama 2 7B as a function of input lengths*；出处：`https://github.com/tomaarsen/attention_sinks`）：
+
+- **坐标轴**：横轴为输入序列长度（Input Sequence Length，0 至 10,000 token）；左纵轴为对数困惑度（Perplexity (log)，越低越好，范围约 1.7–4.0）；右纵轴为 CUDA 显存占用（CUDA VRAM Usage (GB)，越低越好，范围约 12.8–15.8 GB）。
+- **三类实现对比**：
+  - **`transformers`（橙色）**：标准全上下文推理。显存占用（橙色虚线）随输入长度单调线性飙升，从约 12.8 GB 涨至超 15.8 GB；困惑度（橙色实线）在 4,096 预训练长度内维持在约 1.8，但跨过 4,096 后急速冲高至图表上限之外。
+  - **`windowed`（绿色）**：朴素滑动窗口。显存（绿色虚线）在窗口填满后锁定在约 13.1 GB；但困惑度（绿色实线）在输入刚超过缓存大小（约 1,000 token）时立刻垂直发散。
+  - **`attention_sinks`（蓝色）**：启用注意力汇聚。显存（蓝色虚线）在窗口填满后恒定于约 13.1 GB，且困惑度（蓝色实线）在 0 至 10,000 token 全程平稳保持在约 1.8。
+
+### Slide 05 · 实机对比演示：关闭与开启 StreamingLLM
+
+![Slide 05：流式部署终端实测演示对比](/assets/slides/lecture-072/slide-05.jpg)
+
+本页标题同为 *Challenges of Deploying LLMs in Streaming Applications*，展示了一组左右分屏的实机终端对比演示（均为 `lmsys/vicuna-13b-v1.3` 模型加载过程）：
+
+- **左屏（`w/o StreamingLLM`，红色标题）**：在 0 号 GPU 上运行未启用流式优化的脚本：
+
+```bash
+CUDA_VISIBLE_DEVICES=0 python examples/run_streaming_llama.py
+```
+
+- **右屏（`w/ StreamingLLM`，绿色标题）**：在 1 号 GPU 上运行开启 `--enable_streaming` 参数的脚本：
+
+```bash
+CUDA_VISIBLE_DEVICES=1 python examples/run_streaming_llama.py --enable_streaming
+```
+
+两侧终端日志均显示 `Loading model from lmsys/vicuna-13b-v1.3 ...` 及 `Loading checkpoint shards: 67% | 2/3`（耗时约 4.9 s/it），用于在完全相同的模型与多轮对话流下直观呈现关闭与开启 StreamingLLM 的运行差异。
+
+### Slide 06 · 无 StreamingLLM 时的两类失效：性能崩溃与显存溢出
+
+![Slide 06：未启用 StreamingLLM 时的两类典型故障](/assets/slides/lecture-072/slide-06.jpg)
+
+承接上一页的实机演示，本页给出未启用 StreamingLLM（`w/o StreamingLLM`）在长对话流中遭遇的两类直接故障截图：
+
+- **左图：模型性能崩溃（Model Performance Breaks）**
+  - 当累积序列超过模型预训练上下文长度后，助手输出彻底退化为成片重复的 `=`、`"` 与 `0` 字符串（如 `""""000000000000000000"0"0"0"0000"0"0"0""...`、`0-t0 0""`、`000000-t-t-t-t"`）。
+  - 即便用户继续输入正常的编程与逻辑请求，模型也完全丧失语言能力：
+    - 用户请求用递归编写 C++ 斐波那契数列程序 → 助手回复 `00000000000000000000"000000000000000000`。
+    - 用户定义前三项为 `0, -1, -1`、每项为前三项之和的数列并要求求第 $n$ 项 → 助手回复 `0-a-a-a-eah000000000000`。
+    - 用户继续请求编写点击按钮随机展示 4 条笑话的 HTML 页面时，模型依旧持续崩溃。
+- **右图：显存溢出（Out of Memory）**
+  - 随着历史 KV Cache 持续无界增长，前向传播最终在 `transformers/models/llama/modeling_llama.py` 第 337 行拼接历史 Key 张量处触发致命错误：
+
+```python
+key_states = torch.cat([past_key_value[0], key_states], dim=2)
+```
+
+  - PyTorch 抛出 `torch.cuda.OutOfMemoryError: CUDA out of memory. Tried to allocate 90.00 MiB (GPU 0; 47.54 GiB total capacity; 44.53 GiB already allocated; 81.06 MiB free; 46.47 GiB reserved in total by PyTorch)`，在 48 GB 显存 GPU 上进程被迫中断。
 
 ---
 
-## 六、实验评测：400 万 Token 流式稳定性、加速比与消融研究（Slides 17–20）
+## 二、长上下文瓶颈：KV Cache 膨胀与基线方法困境
 
-### 6.1 流式语言建模性能对比（Slide 17）
+### Slide 07 · 长上下文问题：自回归解码中的 KV Cache
 
-在长文本流式语言建模基准上，对四种方法进行系统横向评测：
+![Slide 07：长上下文瓶颈与自回归解码中的 KV Cache](/assets/slides/lecture-072/slide-07.jpg)
 
-- **Dense Attention**：在输入长度不超过预训练窗口（如 4K）时表现正常，但一旦超过预训练窗口长度，困惑度急剧发散崩溃。
-- **Window Attention**：在输入长度超过缓存大小 $L$（即初始 token 被驱逐的瞬间），困惑度立即垂直飙升至数千量级。
-- **Sliding Window w/ Re-computation**：困惑度全程保持平稳低值，作为质量参考上界（oracle baseline）。
-- **StreamingLLM**：困惑度曲线全程平稳，与代价高昂的“带重计算滑动窗口”高度重合，无任何性能退化。
+**主标题**：The Problem of Long Context: Large KV Cache（长上下文的瓶颈：庞大的 KV Cache）
+**副标题**：长上下文下 KV Cache 可能会非常庞大（The KV cache could be large with long context）
 
-### 6.2 400 万+ Token 超长流式语言建模（Slide 18）
+- 在 GPT 风格的 Transformer 解码过程中，我们需要存储**所有历史 token** 的 **Key** 与 **Value** 向量，以便执行注意力计算，这就是 **KV Cache**。
+- 每次解码**只需要当前**这一个 query token。
 
-作者进一步在极具挑战性的 **400 万（4M）token** 超长文本流上测试了涵盖不同位置编码与架构家族的四大开源模型：
+**图解说明**（图片来源：`https://awsdocs-neuron.readthedocs-hosted.com/en/latest/general/appnotes/transformers-neuronx/generative-llm-inference-with-neuron.html`）：
 
-| 模型家族 | 位置编码机制 | 预训练窗口长度 | StreamingLLM 4M Token 评测表现 |
-| :--- | :---: | :---: | :--- |
-| **Llama-2**（7B / 13B / 70B） | RoPE | 4K | 在 4M token 全程保持低且平稳的困惑度，零崩溃 |
-| **MPT**（7B / 30B） | ALiBi | 2K / 8K | 无需重训练，缓存内 ALiBi 位置分配即可稳定运行至 4M token |
-| **Falcon**（7B / 40B） | RoPE（MQA/GQA） | 2K | 跨百万级 token 持续稳定生成 |
-| **Pythia**（2.8B / 6.9B / 12B） | RoPE（Parallel Attn） | 2K | 在 4M token 上保持稳定流式建模能力 |
+- 图中展示长度为 3 的输入序列 `<input_seq>`：`"I"`、`"love"`、`"Trainium"`，各位置对应嵌入向量 `x[0]`、`x[1]`、`x[2]`，以及投影得到的 `Query`（`q[0..2]`）、`Key`（`k[0..2]`）与 `Value`（`v[0..2]`），单个特征维度记作 `<n_embd>`。
+- 灰色斜线阴影框圈出了处理当前 token `"Trainium"` 时的活跃张量：历史位置 `"I"` 与 `"love"` 仅需从缓存中读取 `k[0], v[0]` 和 `k[1], v[1]`，当前位置计算 `x[2] -> q[2], k[2], v[2]`，进而求得注意力分数 `q[2] * k[0] = 0.3`、`q[2] * k[1] = 0.1`、`q[2] * k[2] = 0.6`。
+- 底部注意力权重与输出公式：
 
-这证明了 Attention Sink 与缓存内位置重分配机制具有**跨架构、跨位置编码（RoPE 与 ALiBi 均适用）的普适性**。
+$$a_{ij} = \frac{\exp\!\left(q_i^\top k_j / \sqrt{d}\right)}{\sum_{t=1}^{i} \exp\!\left(q_i^\top k_t / \sqrt{d}\right)}, \quad o_i = \sum_{j=1}^{i} a_{ij} v_j$$
 
-### 6.3 解码延迟与吞吐效率：高达 $22.2\times$ 加速（Slide 19）
+### Slide 08 · 注意力矩阵运算示意：无缓存模式
 
-以唯一能维持正常困惑度的基线方法——**带重计算的滑动窗口**（Sliding Window w/ Re-computation）为参照：
-- 该基线由于每个解码步都必须对窗口内 $L$ 个 token 重新执行二次复杂度的前向传播（$O(L^2)$ 每步，总计 $O(TL^2)$），延迟随窗口大小 $L$ 急剧恶化。
-- **StreamingLLM** 复用滚动 KV Cache，每步仅执行单 token $O(L)$ 解码注意力，在长窗口配置下实现了相对于重计算基线最高达 **$22.2\times$ 的端到端解码加速比**，使 LLM 在实时流式交互系统中的低延迟部署成为现实。
+![Slide 08：无缓存模式的注意力矩阵运算（Step 1）](/assets/slides/lecture-072/slide-08.jpg)
 
-### 6.4 消融实验：需要多少个 Attention Sink？（Slide 20）
+本页沿用长上下文 KV Cache 标题与核心说明（GPT 风格解码需保存所有历史 token 的 Key 和 Value，单步解码仅需当前 query token），通过矩阵乘法视角对比**无缓存模式（Without cache）**（图片来源：`https://medium.com/@joaolages/kv-caching-explained-276520203249`）：
 
-Slide 20 探究了需要保留的初始 Attention Sink 数量 $S \in \{0, 1, 2, 4, 8\}$ 对模型困惑度的恢复效果：
-- $S = 0$（退化为朴素 Window Attention）：模型彻底崩溃；
-- $S = 1$：仅保留 1 个初始 token 即可大幅拉回困惑度，但与理想基线仍有微小差距（因现成预训练模型往往将剩余注意力分散在开头的多个 token 上）；
-- **$S = 4$**：跨模型家族的消融曲线一致表明，**保留 4 个初始 Attention Sink 通常已完全足够**，困惑度完全收敛至最优水平，继续增加 Sink 数量几乎不再带来额外增益。
+- **Step 1 运算维度**：
+  - $Q$（`Query Token 1`，形状 `(1, emb_size)`）$\times\; K^\top$（`Key Token 1`，形状 `(emb_size, 1)`）$=\; QK^\top$（标量 $Q_1 K_1$，形状 `(1, 1)`）；
+  - 再与 $V$（`Value Token 1`，形状 `(1, emb_size)`）相乘，得到 `Attention` 输出（`Token 1`，形状 `(1, emb_size)`）。
+- 该页对应原始演示中“无缓存逐步解码”动画的起始帧：若不保留 KV Cache，后续每生成第 $t$ 个 token 时，矩阵 $Q$、$K^\top$、$V$ 的序列维都会扩张至 $t$，系统不得不重复计算此前所有 token 的投影与注意力分数。
+
+### Slide 09 · 注意力矩阵运算示意：启用 KV Cache 模式
+
+![Slide 09：启用 KV Cache 模式的注意力矩阵运算](/assets/slides/lecture-072/slide-09.jpg)
+
+本页展示对应的**启用缓存模式**（With cache）矩阵视图（图片来源：`https://medium.com/@joaolages/kv-caching-explained-276520203249`）：
+
+- 顶部文字重申核心机制：在 GPT 风格解码中缓存所有历史 token 的 Key 和 Value，每步仅需当前 query token 参与计算。
+- 矩阵运算从 Step 1 的 `Query Token 1`（`(1, emb_size)`）、`Key Token 1`（`(emb_size, 1)`）、`Value Token 1`（`(1, emb_size)`）起步，并在图底明确标注两类颜色图例：
+  - 灰色方块：`Values that will be masked`（因果掩码下将被屏蔽的未来位置元素）；
+  - 紫色方块：`Values that will be taken from cache`（后续解码步中直接从 KV Cache 读取复用的历史 Key 与 Value）。
+- 借助 KV Cache，解码第 $t$ 步仅需单行 Query `(1, emb_size)` 与缓存拼接后的历史 $K^\top, V$ 相乘，以空间换时间消除了历史重算，但也将显存开销与序列长度强绑定。
+
+### Slide 10 · Llama-2-7B 的 KV Cache 显存定量测算
+
+![Slide 10：Llama-2-7B 的 KV Cache 显存定量测算](/assets/slides/lecture-072/slide-10.jpg)
+
+**副标题**：长上下文下 KV Cache 可能会非常庞大
+
+- 我们可以精确计算存储 KV Cache 所需的显存大小。
+- 以 **Llama-2-7B**（标准多头注意力 MHA，32 层、32 个 KV 头、每头维度 128、FP16 占 2 字节）为例：
+
+$$\underbrace{BS}_{\text{batchsize}} \times \underbrace{32}_{\text{layers}} \times \underbrace{32}_{\text{kv-heads}} \times \underbrace{128}_{n_{\text{embd}}} \times \underbrace{N}_{\text{length}} \times \underbrace{2}_{K \& V} \times \underbrace{2\text{ bytes}}_{\text{FP16}} = 0.5\text{ MB} \times BS \times N$$
+
+- 当批大小 $BS = 4$ 时，在不同序列长度下的 KV Cache 容量变化如下：
+  - **很快就会超过模型权重本身**（Quickly larger than model weights）。
+
+**折线图数据还原**（横轴：序列长度 `1K` 至 `32K`；纵轴：KV Cache 显存，单位 GB，刻度 `2, 18, 34, 50, 66`；蓝线 `MHA` vs. 红虚线 `Model Size` 约 14 GB）：
+
+| 序列长度 $N$ | `1K` | `2K` | `4K` | `8K` | `16K` | `32K` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **KV Cache 显存（$BS=4$，MHA）** | `2 GB` | `4 GB` | `8 GB` | `16 GB` | `32 GB` | **`64 GB`** |
+
+图表右上角明确写出 32K 处的核算公式：`4 * 32 * 32 * 128 * 32K * 2 * 2 = 64 GB`。在 $N = 8\text{K}$ 时 KV Cache（16 GB）即已超越 Llama-2-7B 自身约 14 GB 的 FP16 权重，到 32K 时高达 64 GB（模型权重的 4.5 倍以上）。
+
+### Slide 11 · 窗口注意力的局限性
+
+![Slide 11：窗口注意力的局限性](/assets/slides/lecture-072/slide-11.jpg)
+
+- **直观思路**：**窗口注意力**（Window Attention）——仅在缓存中保留最近一段时间的 Key-Value 状态。
+- **致命缺陷**：当输入文本长度超过缓存大小、初始 token 被驱逐出缓存的那一刻，模型即发生崩溃。
+
+**左侧示意图（Window Attention）**：
+
+- 8×8 注意力掩码矩阵仅保留主对角线左侧固定宽度的蓝色带状区域（右下角红色为当前 token）。
+- 底部序列条标明左侧灰色虚线部分为 `T-L evicted tokens`（被驱逐的 $T-L$ 个历史 token），右侧蓝色与红色部分为 `L cached tokens`（当前缓存的 $L$ 个 token）。
+- 量化指标：计算复杂度 $O(TL)$（绿色 ✓），但困惑度高达 **`PPL: 5158`**（红色），下方注记：`Breaks when initial tokens are evicted.`（初始 token 被驱逐时即崩溃）。
+
+**右侧曲线图（Llama-2-7B，`log PPL` 随 `Input Length` 0K–20K 变化）**：
+
+- 图例包含四条曲线：`Dense Attention`（蓝）、`Window Attention`（橙）、`Sliding Window w/ Re-computation`（绿）、`StreamingLLM`（红）。
+- 两条垂直虚线分别标出 `KV Cache Size`（紫色，约 2K）与 `Pre-training Length`（红色，4K）。
+- 黑色粗箭头直指橙色 `Window Attention` 曲线在跨越 `KV Cache Size` 瞬间从 $\log\text{PPL} \approx 1.7$ 暴涨至 $>8$ 的拐点，标注 **`Initial tokens are evicted!`**（初始 token 被驱逐了！）。与此同时，蓝色 `Dense Attention` 在跨越 4K 预训练长度后飙升至 8–12；红色 `StreamingLLM` 与绿色 `Sliding Window w/ Re-computation` 重合，全程平稳贴近 1.7。
+
+### Slide 12 · 其他长文本处理方法的困境对比
+
+![Slide 12：其他长文本处理方法的困境对比](/assets/slides/lecture-072/slide-12.jpg)
+
+本页并列对比了三种常规长文本处理方案的注意力模式、复杂度、困惑度与核心短板（标题：*Difficulties of Other Methods*）：
+
+| 方法 | 注意力与缓存示意图要点 | 计算复杂度 | 困惑度（PPL） | 核心困境（原文评语） |
+| :--- | :--- | :---: | :---: | :--- |
+| **Dense Attention**（稠密全注意力） | 完整下三角蓝色矩阵；当前红色 token（`Current Token`）对全部 `T cached tokens` 计算注意力 | $O(T^2)$ ✗ | `5641` ✗ | 在长文本上效率与性能双双表现糟糕（Has poor efficiency and performance on long text.） |
+| **Window Attention**（窗口注意力） | 固定宽度对角带状矩阵；丢弃 `T-L evicted tokens`，仅留 `L cached tokens` | $O(TL)$ ✓ | `5158` ✗ | 初始 token 被驱逐时即发生崩溃（Breaks when initial tokens are evicted.） |
+| **Sliding Window w/ Re-computation**（带重计算的滑动窗口） | 更早历史全部截断（`previous tokens are truncated`），每步仅对最近 `L re-computed tokens` 重构局部下三角注意力 | $O(TL^2)$ ✗ | `5.43` ✓ | 每来一个新 token 都必须重新计算整个窗口的缓存（Has to re-compute cache for each incoming token.） |
+
+这组对照直接抛出了核心科学问题：为什么“窗口注意力”和“带重计算的滑动窗口”看到的近期文本窗口完全相同，前者却在 `PPL: 5158` 彻底崩溃，而后者维持在 `PPL: 5.43`？
 
 ---
 
-## 七、专用可学习 Sink 预训练与跨架构普适性（Slides 21–22）
+## 三、注意力汇聚现象与根因剖析
 
-### 7.1 带专用 `<sink>` Token 的从头预训练（Slide 21）
+### Slide 13 · 注意力汇聚现象的实验观测
 
-针对消融实验中的问题——*“为什么现成预训练 LLM 需要 4 个 attention sinks？我们能否在预训练阶段就让模型只需要 1 个 attention sink？”*——作者给出了肯定回答：
+![Slide 13：注意力汇聚现象的实验观测](/assets/slides/lecture-072/slide-13.jpg)
 
-- **方法**：在预训练阶段，为每一个训练样本序列的最前端插入一个**额外的可学习专用占位 token（Dedicated Learnable `<sink>` Token）**。由于该 token 出现在 $100\%$ 训练样本的起始位置且不携带样本语义，模型在优化过程中会自动将所有冗余注意力质量精确汇聚到这唯一一个 token 上。
-- **效果**：使用专用 `<sink>` token 预训练得到的模型，在流式推理部署时**仅需保留这 1 个 sink token**（而非普通预训练模型所需的 4 个），即可完全维持流式困惑度稳定，同时如 Slide 2 所述（GPT-OSS），单头专用 Sink 还能显著改善训练收敛与低比特量化友好度。
+- **实验观察（Observation）**：序列开头的初始 token 拥有极高的注意力分数，即使它们在语义上并不重要。
+- **注意力汇聚点（Attention Sink）**：无论与当前查询的语义相关性如何，都会不成比例地吸纳大量注意力的 token。
 
-### 7.2 编码器架构中的 Attention Sinks：ViT 与 BERT（Slide 22）
+**图 2 可视化与原文图注完整译文**：
 
-Attention Sink 并非因果解码器 LLM 所独有，而是所有基于 SoftMax 的 Transformer 架构的共性现象（Slide 22）：
+- 热力图展示了 Llama-2-7B 中 `Layer 0 Head 0`、`Layer 1 Head 0`、`Layer 2 Head 0` 以及 `Layer 9 / 16 / 23 / 31 Head 0` 的注意力分布。
+- **图 2（Figure 2）**：Llama-2-7B 在 256 个长度均为 16 的句子上的**平均注意力 logits**（average attention logits）可视化。关键观察包括：(1) 最底两层（第 0 层与第 1 层）的注意力图呈现“局部（local）”模式，近期 token 获得更高的注意力（亮红对角线）；(2) 在最底两层之上（从第 2 层直到第 31 层），模型在所有层和所有注意力头上都会高度集中地关注初始 token（最左列呈现一条贯穿始终的深红竖带）。
 
-- **ViT（Vision Transformer）——《Vision Transformers Need Registers》**：在视觉 Transformer 中，注意力汇聚现象表现为模型自发劫持图像中**低语义信息的背景像素 patch**（background pixels）作为全局信息暂存区与冗余注意力倾倒点，导致特征图出现高范数伪影（artifacts）；通过在输入序列中显式添加无位置语义的 **Register Tokens**，可以彻底消除背景伪影并提升下游密集预测性能。
-- **BERT（双向编码器语言模型）**：在 BERT 中，由于每个输入样本末尾都固定存在分隔符 **`[SEP]`** token，绝大多数深层注意力头会将大量无关注意力集中倾倒在句尾的 `[SEP]` token 上（与因果模型选择句首 token 的对称机制一致，都是选择全局必现的固定位置锚点）。
+**底部 SoftMax 公式与红框标注**：
+
+$$\mathrm{SoftMax}(x)_i = \frac{e^{x_i}}{\boxed{e^{x_1}} + \sum_{j=2}^{N} e^{x_j}}, \quad x_1 \gg x_j,\; j \in 2, \dots, N$$
+
+红框特别圈出分母中的 $e^{x_1}$ 并以红字标注：`What window attention evicts`（窗口注意力所驱逐的正是这一项）。当 $x_1$ 远大于其余 $x_j$ 时，$e^{x_1}$ 主导了整个 SoftMax 分母；窗口注意力将其驱逐后，分母骤降导致剩余所有 token 的注意力权重被剧烈放大扭曲，直接引发模型输出崩溃。
+
+### Slide 14 · 剖析成因：注意力汇聚为何存在
+
+![Slide 14：剖析成因——注意力汇聚为何存在](/assets/slides/lecture-072/slide-14.jpg)
+
+**副标题**：注意力汇聚背后的机理（The Rationale Behind Attention Sinks）
+
+**左侧：两大底层成因**
+
+1. **SoftMax 运算在催生注意力汇聚中的作用**：注意力分数对所有上下文 token 的总和必须严格等于 1。
+   $$\mathrm{SoftMax}(x)_i = \frac{e^{x_i}}{e^{x_1} + \sum_{j=2}^{N} e^{x_j}}, \quad x_1 \gg x_j,\; j \in 2, \dots, N$$
+   当某个注意力头在当前步无需从上下文提取显著信息时，多余的概率质量无处安放，只能集中倾倒到特定汇聚点上。
+2. **初始 token 成为汇聚点的天然优势**：根植于自回归语言建模特性，初始 token 对后续所有 token 始终保持可见。
+   - 下方示意图以句子 `S = Where are we going` 为例：前文 `Where are we` 标为 `Previous words (Context)`（前序上下文词），`going` 标为 `Word being predicted`（当前待预测词），联合概率分解为：
+     $$P(S) = P(\text{Where}) \times P(\text{are} \mid \text{Where}) \times P(\text{we} \mid \text{Where are}) \times P(\text{going} \mid \text{Where are we})$$
+   - 位于句首的 `Where` 几乎出现在后续每一步的条件上下文中，因此在训练过程中自然演化为全局共享的注意力汇聚锚点。
+
+**右侧：位置 vs. 语义的控制变量实验**
+
+- **核心问题**：初始 token 的重要性究竟源于其**位置**（position）还是其**语义**（semantics）？
+  - 实验发现，在输入文本最前面人为拼接四个换行符 `"\n"`，同样可以恢复困惑度。
+  - **结论**：决定性因素是**位置**！
+
+**右下角 Llama-2-13B 实测对照表**：
+
+| Llama-2-13B 缓存配置 | $\mathrm{PPL}\ (\downarrow)$ |
+| :--- | :---: |
+| `0 + 1024 (Window)` | `5158.07` |
+| `4 + 1020` | `5.40` |
+| `4"\n" + 1020` | `5.60` |
+
+即使初始 4 个位置填充的是毫无语义信息的换行符 `"\n"`，困惑度依然从崩溃的 `5158.07` 恢复至 `5.60`，几乎追平保留真实前 4 个文本 token 的 `5.40`。
 
 ---
 
-## 八、StreamingLLM 的本质边界与演进方向：DuoAttention（Slide 23–24）
+## 四、StreamingLLM：基于注意力汇聚的无限流式推理
 
-### 8.1 本质局限：持续对话 $\neq$ 无限上下文（Slide 23）
+### Slide 15 · StreamingLLM：利用注意力汇聚实现无限文本流推理
 
-在 Slide 23 中，讲者坦诚且精准地界定了 StreamingLLM 的能力边界：
+![Slide 15：StreamingLLM——利用注意力汇聚处理无限文本流](/assets/slides/lecture-072/slide-15.jpg)
 
-> **Non-stop chatting $\neq$ Infinite context（不间断持续对话 $\neq$ 真正的无限上下文记忆）。**
-> 一旦历史 token 被驱逐出滚动 KV Cache，模型将**彻底无法再对其执行注意力检索**。
+- **目标（Objective）**：使在有限注意力窗口上训练得到的大语言模型，无需额外训练（without additional training），即可处理无限长度的文本。
+- **核心思想（Key Idea）**：**保留注意力汇聚 token 的 KV 状态**（原文深红加粗强调），并与滑动窗口的 KV 缓存相结合，以稳定模型行为。
 
-因此，StreamingLLM 擅长**局部依赖主导的无限流式生成**（如长周期闲聊、实时流式摘要、局部上下文续写），但在需要精确回忆数万乃至数百万 token 之前细节的任务——例如**大海捞针（Needle-in-a-Haystack / Passkey Retrieval）**、超长代码库跨文件精确引用、长文档多跳问答——中，单纯丢弃中间 KV 会导致长程记忆丢失。
+**左侧方法示意图（StreamingLLM (ours)）**：
 
-### 8.2 架构破局：DuoAttention（Retrieval Heads vs. Streaming Heads）
+- 8×8 注意力掩码矩阵在保留蓝色近期对角滑动窗口的同时，始终在最左端固定保留黄色列（`Attention Sink`），当前红色 token 同时关注汇聚区与近期窗口。
+- 底部序列条示出缓存结构为“黄色 Attention Sink + 中间被丢弃的 `evicted tokens` + 右端 `L cached tokens`”。
+- 量化指标：计算复杂度 $O(TL)$（绿色 ✓），困惑度 **`PPL: 5.40`**（绿色 ✓），注记：`Can perform efficient and stable language modeling on long texts.`（能够在长文本上执行高效且稳定的语言建模）。
 
-针对 Slide 23 提出的核心问题——*“How to solve this issue?”*——Guangxuan Xiao 及其 MIT Han Lab 团队进一步提出了 **DuoAttention**（ICLR 2025），在保留 StreamingLLM 极致推理效率的同时，恢复了真正的长上下文全局精确检索能力：
+**右侧三步滚动 KV Cache 演进示意**（4 个黄色 Attention Sinks + 4 个滚动窗口槽位）：
 
-1. **核心机制发现（注意力头的高度功能分化）**：在经过长上下文训练的大模型中，并非所有注意力头都承担长程检索任务。绝大多数注意力头实际上只需关注初始 Attention Sink 与局部近期窗口，只有一小部分关键注意力头负责跨超长距离提取精确信息：
-   - **检索头（Retrieval Heads）**：比例通常仅占总头数的 **$25\%\text{–}50\%$**（在部分模型如 Llama-3 上甚至低至 $25\%$），必须保留**完整历史 KV Cache**（Full KV）以支撑长程依赖与大海捞针检索。
-   - **流式头（Streaming Heads）**：占其余 **$50\%\text{–}75\%$** 的大多数头，仅需采用 **StreamingLLM 的恒定大小 KV Cache（`[Attention Sinks] + [Recent Window]`）**，即可无损维持模型输出分布。
-2. **基于优化的自动化头识别算法（Optimization-based Head Identification）**：
-   - 相比启发式扫描注意力分数，DuoAttention 为每个层 $l$ 的每个 KV 头 $h$ 引入一个可微门控标量 $\alpha_{l,h} \in [0, 1]$，在推理计算中线性插值全注意力输出与流式注意力输出：
-     $$\mathrm{Attn}_{l,h}^{\text{duo}} = \alpha_{l,h} \cdot \mathrm{FullAttn}_{l,h} + (1 - \alpha_{l,h}) \cdot \mathrm{StreamingAttn}_{l,h}$$
-   - **冻结全部模型权重**，仅在合成的**长上下文密钥检索**（Synthetic Passkey Retrieval）数据上优化门控参数 $\alpha_{l,h}$，目标函数由“与原始 Full Attention 隐藏状态的 $L_2$ 蒸馏损失”和“促使尽可能多头变为 Streaming Head 的 $L_1$ 稀疏正则项”组成：
-     $$\mathcal{L}(\boldsymbol{\alpha}) = \mathcal{L}_{\text{distill}}(\boldsymbol{\alpha}) + \lambda \sum_{l,h} |\alpha_{l,h}|$$
-   - 训练仅需极少算力（单节点短时间即可完成），最终按阈值将 $\alpha_{l,h}$ 二值化，高分头划为 Retrieval Heads，低分头划为 Streaming Heads。
-3. **系统级收益（显存、解码带宽与预填充）**：
-   - **KV Cache 显存与解码带宽锐减**：对于占比 $75\%$ 的 Streaming Heads，其 KV 显存占用恒定为 $O(1)$；随着序列长度增长，总体 KV Cache 显存占用与解码阶段的 HBM 读取流量直接缩减至接近 Retrieval Head 比例 $r$（例如 $r \approx 25\%$ 时实现约 **$3\text{–}4\times$ 的显存压缩与解码加速**，结合 8-bit 权重与 4-bit KV 量化甚至可在单张 A100 80GB 上无损推理高达 **3.3M token** 的超长上下文）。
-   - **分块预填充（Chunked Prefill）**：Streaming Heads 在预填充阶段无需保留全部中间块 KV，大幅降低了超长 Prompt 预填充期的峰值激活与 KV 显存占用。
-   - **精度几乎无损**：在 RULER、LongBench 与 Needle-in-a-Haystack 等长程检索基准上，DuoAttention 的表现几乎与 Full Attention 持平，彻底打通了“高吞吐低显存”与“长程精确记忆”的工程权衡。
+- **生成 Token 7（Generating Token 7）**：缓存完整保存 `[0, 1, 2, 3]`（Attention Sinks）与 `[4, 5, 6, 7]`（Rolling KV Cache），当前 token `7` 关注全部 8 个位置。
+- **生成 Token 8（Generating Token 8）**：驱逐中间最旧的 token `4`（灰色虚线框），缓存滚动更新为 `[0, 1, 2, 3]` + `[5, 6, 7, 8]`。
+- **生成 Token 9（Generating Token 9）**：继续驱逐 `4, 5`（`Evicted Tokens`），缓存保持恒定大小，包含 `[0, 1, 2, 3]`（`Attention Sinks`）与 `[6, 7, 8, 9]`（`Rolling KV Cache`），当前红色 token `9` 仅向缓存中保留的 8 个位置连出注意力弧线。
 
-### 8.3 课程官方资源汇总（Slide 24）
+### Slide 16 · 位置编码重分配策略
 
-- **原始论文**：[Efficient Streaming Language Models with Attention Sinks (arXiv:2309.17453)](https://arxiv.org/abs/2309.17453)
-- **开源代码仓库**：`https://github.com/mit-han-lab/streaming-llm`（以及后续 DuoAttention 仓库 `https://github.com/mit-han-lab/duo-attention`）
-- **实时流式演示视频**：`https://youtu.be/UgDcZ3rvRPg`
-- **MIT Han Lab 官方技术博客**：`https://hanlab.mit.edu/blog/streamingllm`
+![Slide 16：缓存内位置编码重分配](/assets/slides/lecture-072/slide-16.jpg)
+
+- **核心规则**：**使用 token 在缓存中的位置（*in the cache*），而非其在原始文本中的位置（*in the original text*）** 来分配位置编码。
+
+**双行位置映射示意图解读**（以生成 Token 9 为例）：
+
+| 行标签 | Attention Sinks（黄色） | Evicted Tokens（灰色虚线） | Rolling KV Cache（蓝色 + 红色当前 token） |
+| :--- | :---: | :---: | :---: |
+| **生成 Token 9（原始文本位置）** | `0, 1, 2, 3` | ~~`4, 5`~~ | `6, 7, 8, 9` |
+| **分配位置（Assigned Positions）** | **`0, 1, 2, 3`** | —（已驱逐不占位） | **`4, 5, 6, 7`** |
+
+通过按缓存内连续槽位索引 `[0, 1, ..., L-1]` 计算相对位置（无论是 RoPE 旋转编码还是 ALiBi 线性偏置），缓存内任意两个 token 的相对距离始终严格落于预训练窗口内，彻底消除原始文本序号无限增长导致的位置编码外推崩坏。
+
+---
+
+## 五、流式性能、效率评测与消融研究
+
+### Slide 17 · 流式语言建模性能对比
+
+![Slide 17：跨模型家族的流式语言建模性能对比](/assets/slides/lecture-072/slide-17.jpg)
+
+- **评测设置**：对比稠密注意力（Dense Attention）、窗口注意力（Window Attention）、带重计算的滑动窗口（Sliding Window w/ Re-computation）以及 StreamingLLM。
+
+**四模型横向曲线解读**（横轴 `Input Length` 0K–20K，纵轴 `log PPL`；蓝线 Dense、橙线 Window、绿线 Re-computation、红线 StreamingLLM；紫虚线标出 `KV Cache Size`，红虚线标出 `Pre-training Length`）：
+
+- **Llama-2-7B**：Window Attention 在跨越缓存容量（约 2K）后 $\log\text{PPL}$ 暴涨至 8–9；Dense Attention 在跨越 4K 预训练长度后飙升至 9–12；StreamingLLM 与重计算基线全程重合、稳定于约 1.7。
+- **Pythia-12B**：Window Attention 超过缓存大小后抬升至 2.5–3.2；Dense Attention 超过 2K 预训练长度后攀升至 6–8，且在约 11K 处因显存不足中断；StreamingLLM 与重计算基线全程平稳维持在约 2.0。
+- **Falcon-7B**：Dense Attention 超过 2K 后持续攀升至 >7；Window Attention 超过缓存后偏高至 2.5–3.0；StreamingLLM 与重计算基线平稳贴合于约 2.0。
+- **MPT-7B**：Dense Attention 与 Window Attention 均出现剧烈失控波动（$\log\text{PPL}$ 冲高至 5–13）；StreamingLLM 与重计算基线保持平滑稳定的约 2.0。
+
+**页面核心结论**：
+
+- 稠密注意力在输入超出预训练注意力窗口大小后失效。
+- 窗口注意力在输入超出缓存大小（初始 token 被驱逐）后失效。
+- StreamingLLM 表现出高度稳定的建模性能，其困惑度紧贴“带重计算的滑动窗口”基线。
+
+### Slide 18 · 超长文本流式建模：扩展至 400 万 Token
+
+![Slide 18：400 万 Token 超长文本流式语言建模](/assets/slides/lecture-072/slide-18.jpg)
+
+**副标题**：超长文本语言建模（Super Long Language Modeling）
+
+- 借助 StreamingLLM，包括 **Llama-2**、**MPT**、**Falcon** 与 **Pythia** 在内的主流开源模型家族，均可在长达 **400 万（4M）个 token** 的超长序列上保持有效建模。
+
+**四组模型家族 0M–4M 曲线解读**（横轴 `Input Length` 0M 至 4M，纵轴 `log PPL` 从 0.5 起步）：
+
+- **Llama-2 (StreamingLLM)**：测试 `Llama-2-7B`（蓝）、`Llama-2-13B`（橙）、`Llama-2-70B`（绿）；三条曲线在 400 万 token 全程零发散，且严格遵循参数规模越大困惑度越低的规律（70B 稳定在 $\log\text{PPL} \approx 1.3\text{–}1.5$）。
+- **Pythia (StreamingLLM)**：测试 `Pythia-2.8B`（蓝）、`Pythia-6.9B`（橙）、`Pythia-12B`（绿）；三档规模全程平稳。
+- **Falcon (StreamingLLM)**：测试 `Falcon-7B`（蓝）与 `Falcon-40B`（橙）；40B 持续低于 7B，跨 4M token 稳定运行。
+- **MPT (StreamingLLM)**：测试 `MPT-7B`（蓝）与 `MPT-30B`（橙，采用 ALiBi 位置编码）；30B 持续优于 7B，验证了方法对不同位置编码机制的普适性。
+
+### Slide 19 · 推理效率：最高 22.2 倍加速与显存开销
+
+![Slide 19：推理延迟与显存效率评测](/assets/slides/lecture-072/slide-19.jpg)
+
+- **对比基线（Comparison baseline）**：带重计算的滑动窗口方法（Sliding Window with Re-computation）；由于需要在每个解码步对整个窗口执行二次复杂度的注意力计算，其算力消耗极为沉重。
+- **加速收益**：StreamingLLM 相比该基线实现最高 **22.2 倍** 的解码加速比（up to 22.2x speedup），使大语言模型在实时流式应用中的低延迟部署成为可行方案。
+
+**柱状图精确数值对照**（灰色柱：`Sliding Window with Re-computation`；暗红色柱：`StreamingLLM`；横轴为缓存大小 `256, 512, 1024, 2048, 4096`）：
+
+**Llama-2-7B**：
+
+| 缓存大小 | 重计算延迟 (ms) | StreamingLLM 延迟 (ms) | 延迟加速比 | 重计算显存 (GB) | StreamingLLM 显存 (GB) |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| `256` | `63` | `31` | $2.0\times$ | `13` | `13` |
+| `512` | `103` | `31` | $3.3\times$ | `13` | `13` |
+| `1024` | `223` | `35` | $6.4\times$ | `14` | `14` |
+| `2048` | `523` | `45` | $11.6\times$ | `16` | `16` |
+| `4096` | `1411` | `65` | $21.7\times$ | `21` | `19` |
+
+**Llama-2-13B**：
+
+| 缓存大小 | 重计算延迟 (ms) | StreamingLLM 延迟 (ms) | 延迟加速比 | 重计算显存 (GB) | StreamingLLM 显存 (GB) |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| `256` | `99` | `48` | $2.1\times$ | `25` | `25` |
+| `512` | `169` | `52` | $3.3\times$ | `25` | `26` |
+| `1024` | `361` | `60` | $6.0\times$ | `26` | `27` |
+| `2048` | `860` | `75` | $11.5\times$ | `29` | `29` |
+| `4096` | `2355` | `106` | **$22.2\times$** | `36` | `34` |
+
+在缓存窗口为 4096 时，StreamingLLM 不仅将 Llama-2-13B 的单 token 延迟从 `2355 ms` 压缩至 `106 ms`（实现 22.2 倍加速），还因免除了整窗重算的临时激活显存，将峰值显存由 `36 GB` 降至 `34 GB`（Llama-2-7B 由 `21 GB` 降至 `19 GB`）。
+
+### Slide 20 · 消融实验：需要多少个注意力汇聚点
+
+![Slide 20：消融实验——注意力汇聚点数量选择](/assets/slides/lecture-072/slide-20.jpg)
+
+- 探究恢复模型困惑度需要保留多少个注意力汇聚点。
+- **实验结论**：通常保留 **4 个注意力汇聚点** 即已足够（4 attention sinks are generally enough）。
+
+**消融实验完整数据表**（缓存配置格式为 `Sink 数量 + 近期窗口大小`；原图以红框高亮第 4 列）：
+
+| 模型 / 缓存配置（总容量 2048） | `0+2048` | `1+2047` | `2+2046` | **`4+2044`** | `8+2040` |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Falcon-7B** | `17.90` | `12.12` | `12.12` | **`12.12`** | `12.12` |
+| **MPT-7B** | `460.29` | `14.99` | `15.00` | **`14.99`** | `14.98` |
+| **Pythia-12B** | `21.62` | `11.95` | `12.09` | **`12.09`** | `12.02` |
+
+| 模型 / 缓存配置（总容量 4096） | `0+4096` | `1+4095` | `2+4094` | **`4+4092`** | `8+4088` |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Llama-2-7B** | `3359.95` | `11.88` | `10.51` | **`9.59`** | `9.54` |
+
+数据表明，Falcon-7B、MPT-7B 与 Pythia-12B 在引入 1 个汇聚点后即已基本恢复困惑度；Llama-2-7B 则在 1 个（`11.88`）和 2 个（`10.51`）时仍有改善空间，至 4 个汇聚点（`9.59`）时趋于收敛，增至 8 个（`9.54`）增益微乎其微。因此 `S = 4` 是跨模型通用的稳健选择。
+
+---
+
+## 六、专用汇聚 Token 预训练、跨架构共性与能力边界
+
+### Slide 21 · 使用专用注意力汇聚 Token 进行预训练
+
+![Slide 21：使用专用注意力汇聚 Token 进行预训练](/assets/slides/lecture-072/slide-21.jpg)
+
+- **问题思路（Idea）**：**为什么需要 4 个注意力汇聚点？** 我们能否预训练出一个只需要单个注意力汇聚点的大语言模型？**可以（Yes!）**
+- **方法（Method）**：在所有训练样本的最开头引入一个额外的可学习 token（extra learnable token），充当专用的注意力汇聚点。
+- **结果（Result）**：经此预训练的模型在流式场景中**仅需这 1 个汇聚 token** 即可保持完整性能，而普通预训练模型（vanilla models）则需要保留多个初始 token。
+
+**左下图（Figure 6）**：
+
+- 图注译文：图 6——带与不带汇聚 token 模型的预训练损失曲线（Training Loss 从 2.8 下降至约 2.51，横轴 0 至 140k Steps，蓝线为 `Vanilla`，橙线为 `+ Sink Token`）。两个模型呈现出几乎一致的收敛趋势，证明加入专用汇聚 token 不损害预训练效果。
+
+**右上表（7 项下游零样本基准评测，原图红框标注 `+Sink Token`）**：
+
+| 方法 | ARC-c | ARC-e | HS | LBD | OBQA | PIQA | WG |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Vanilla | `18.6` | `45.2` | `29.4` | `39.6` | `16.0` | `62.2` | `50.1` |
+| **`+Sink Token`** | **`19.6`** | **`45.6`** | **`29.8`** | **`39.9`** | **`16.6`** | **`62.6`** | **`50.8`** |
+
+在全部 7 项基准上，`+Sink Token` 的得分均小幅领先于 `Vanilla`。
+
+**右下表（流式困惑度对比：Vanilla vs. Zero Sink vs. Learnable Sink）**：
+
+| 缓存配置 | `0+1024` | `1+1023` | `2+1022` | `4+1020` |
+| :--- | :---: | :---: | :---: | :---: |
+| **Vanilla** | `27.87` | `18.49` | `18.05` | `18.05` |
+| **Zero Sink** | `29214` | `19.90` | `18.27` | `18.01` |
+| **Learnable Sink** | `1235` | **`18.01`** | `18.01` | `18.02` |
+
+原图红框直观对比了 `Vanilla`（需保留 2–4 个初始 token 才从 `18.49` 降至 `18.05`）与 `Learnable Sink`（仅凭 `1+1023` 单个汇聚点即直接达到最优 `18.01`）；同时也反向印证了专用汇聚点的强吸纳效应——若在 `0+1024` 中丢弃该汇聚点，`Zero Sink` 与 `Learnable Sink` 的困惑度会瞬间飙升至 `29214` 与 `1235`。
+
+### Slide 22 · 其他 Transformer 中的注意力汇聚：ViT 与 BERT
+
+![Slide 22：其他 Transformer 架构中的注意力汇聚——ViT 与 BERT](/assets/slides/lecture-072/slide-22.jpg)
+
+**副标题**：编码器模型——ViT 与 BERT（Encoder Models: ViT and BERT）
+
+Attention Sink 并非因果解码器 LLM 独有，而是广泛存在于各类基于 SoftMax 的 Transformer 编码器中：
+
+- **左图（ViT，页脚引用 *Vision Transformers Need Registers*）**：
+  - 展示三幅输入图像（花蕊上的昆虫、山间缆车、枝头翠鸟）在 **DeiT-III**、**CLIP** 与 **DINOv2** 视觉 Transformer 中的特征/注意力分布图，可见在天空、虚化背景等无显著物体的区域出现了稀疏而耀眼的高激活异常点。
+  - 原文注记：**ViT 中，注意力汇聚出现在低语义的背景像素中**（ViT: attention sinks emerge in low semantic background pixels.）。
+- **右图（BERT）**：
+  - 展示 BERT `Layer 3 Head 0` 至 `Layer 11 Head 0` 共 9 张注意力热力图（输入句分词序列为 `[CLS] streaming ##ll ##m can work on infinite length texts without com ##promising efficiency and performance [SEP]`）。几乎所有深层注意力头的最右侧列均出现醒目的深红色垂直条带。
+  - 原文注记：**BERT 中，注意力汇聚是位于所有句子末尾的 `[SEP]` token**（BERT: attention sinks are [SEP] tokens at the end of all sentences）。
+
+### Slide 23 · StreamingLLM 能否带来无限上下文
+
+![Slide 23：StreamingLLM 能否提供无限上下文](/assets/slides/lecture-072/slide-23.jpg)
+
+**标题**：StreamingLLM 能否为我们带来无限**上下文**？（Can StreamingLLM give us infinite *context*?）
+
+- **核心界定**：**不间断聊天 $\neq$ 无限上下文**（Non-stop chatting $\neq$ Infinite context）。
+- **根本限制**：**一旦 token 被驱逐出缓存，模型就无法再对其施加注意力**（Tokens that are evicted from cache cannot be attended.）。
+
+**左侧任务示例（长距离键值行检索）**：
+
+```text
+Input Content:
+Below is a record of lines I want you to remember.
+The REGISTER_CONTENT in line 0 is <8806>
+[omitting 9 lines...]
+The REGISTER_CONTENT in line 10 is <24879>
+[omitting 8 lines...]
+The REGISTER_CONTENT in line 20 is <45603>
+Query: The REGISTER_CONTENT in line 0 is
+The REGISTER_CONTENT in line 21 is <29189>
+[omitting 8 lines...]
+The REGISTER_CONTENT in line 30 is <1668>
+Query: The REGISTER_CONTENT in line 10 is
+The REGISTER_CONTENT in line 31 is <42569>
+[omitting 8 lines...]
+The REGISTER_CONTENT in line 40 is <34579>
+Query: The REGISTER_CONTENT in line 20 is
+[omitting remaining 5467 lines...]
+
+Desired Output:
+["<8806>", "<24879>", "<45603>", ...]
+```
+
+图中回指箭头标出每条 `Query` 都需要精确检索早先特定行中记录的 `<REGISTER_CONTENT>` 数值。
+
+**右侧实测准确率表（Llama-2-7B-32K-Instruct）**：
+
+| 行距离（Line Distances） | Token 距离（Token Distances） | `4+2044` | `4+4092` | `4+8188` | `4+16380` |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| `20` | `460` | `85.80` | `84.60` | `81.15` | `77.65` |
+| `40` | `920` | `80.35` | `83.80` | `81.25` | `77.50` |
+| `60` | `1380` | `79.15` | `82.80` | `81.50` | `78.50` |
+| `80` | `1840` | `75.30` | `77.15` | `76.40` | `73.80` |
+| **`100`** | **`2300`** | **`0.00`** | `61.60` | `50.10` | `40.50` |
+| `150` | `3450` | `0.00` | `68.20` | `58.30` | `38.45` |
+| `200` | `4600` | `0.00` | `0.00` | `62.75` | `46.90` |
+| `400` | `9200` | `0.00` | `0.00` | `0.00` | `45.70` |
+| `600` | `13800` | `0.00` | `0.00` | `0.00` | `28.50` |
+| `800` | `18400` | `0.00` | `0.00` | `0.00` | `0.00` |
+| `1000` | `23000` | `0.00` | `0.00` | `0.00` | `0.00` |
+
+图中红框与指示箭头精准标出了截断效应：在 `4+2044` 缓存配置下，当检索目标的 Token 距离从 `1840` 增大至 `2300`（超过窗口容量 `2044`，标注 `exceed`）时，准确率由 `75.30` 直接跌落归零（标注 `drop to zero`）。`4+4092`、`4+8188`、`4+16380` 各自在红线下方（距离超过缓存容量后）呈现完全一致的归零边界。
+
+- **页面底部开放问题**：**如何解决这一问题？**（How to solve this issue?）——这也直接引出了讲者团队面向真正长上下文精确检索的后续研究方向（如区分检索头与流式头的 DuoAttention 架构）。
+
+### Slide 24 · 总结与开源资源
+
+![Slide 24：致谢与开源资源](/assets/slides/lecture-072/slide-24.jpg)
+
+**标题**：感谢聆听！（Thanks for Listening!）
+
+- 我们提出了 **StreamingLLM**，使大语言模型的流式部署成为可能。
+- **论文（Paper）**：https://arxiv.org/abs/2309.17453
+- **代码（Code）**：https://github.com/mit-han-lab/streaming-llm
+- **演示视频（Demo）**：https://youtu.be/UgDcZ3rvRPg
+- **技术博客（Blog）**：https://hanlab.mit.edu/blog/streamingllm
+- 右下角附 Slide 05 中的 `w/o StreamingLLM` 与 `w/ StreamingLLM` 实机终端对比演示缩略图。

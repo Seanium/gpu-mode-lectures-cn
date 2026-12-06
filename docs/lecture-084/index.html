@@ -91,471 +91,1298 @@
           <a href="../guide/lecture-084/">切换至交互精学版 →</a>
         </div>
       </header>
-      <article class="prose"><p>本讲由 NVIDIA 杰出架构师、混合精度训练（Mixed Precision Training）、FP8 与 NVFP4 格式核心设计者 <strong>Paulius Micikevicius</strong> 主讲，录播于 GPU MODE（2025 年 11 月 15 日，对应上游课件 <a href="https://github.com/gpu-mode/lectures/blob/main/lecture_084/numerics-and-ai.pdf"><code>upstream/lecture_084/numerics-and-ai.pdf</code></a>，共 59 页幻灯片）。本讲系统性地梳理了人工智能计算底层的数值学基石：从实数轴的有限采样、整数与定点/浮点编码原理，到从 <strong>FP32 → FP16/BF16 → FP8（E4M3/E5M2）→ OCP MXFP8/MXFP4 与 NVIDIA NVFP4</strong> 的完整演进史，再深入至非结合律、淹没效应（Swamping）与 FMA 等浮点硬件“怪癖”，并在附录中给出真实大语言模型（<code>DeepSeek-R1-Distill-Llama-8B</code>）的分块权重动态范围实证分析。</p>
-<blockquote>
-<p><strong>课件来源与范围说明</strong>：Paulius 在 Slide 2 明确指出，本讲大量核心图表与实证结论源自其在 NVIDIA 期间主导的公开技术报告与学术论文（包括 ICLR 2018 混合精度训练、OCP FP8/MX 规范、GTC25 Session S72458、MXFP8 训练论文 <code>arXiv:2506.08027</code> 及 NVFP4 预训练论文 <code>arXiv:2509.25149</code>）。下文按原始 59 页幻灯片的逻辑顺序零信息丢失地完整呈现全部概念、数值算例、工程结论与文献索引。</p>
-</blockquote>
-<hr>
-<h2 id="1-数表示基础有限采样精密度与准确度slides-111">1. 数表示基础：有限采样、精密度与准确度（Slides 1–11）</h2>
-<h3 id="11-实数轴与计算机数值的本质slides-34">1.1 实数轴与计算机数值的本质（Slides 3–4）</h3>
-<p>数学上的实数轴（Real Number Line，如包含 $-1, 0, 1, 2, \pi$ 等点）具有两重无穷性：</p>
-<ol>
-<li><strong>无限范围（Infinite Range）</strong>：幅值可以任意大，也可以任意接近零。</li>
-<li><strong>无限精度（Infinite Precision）</strong>：任意两个不同实数之间仍存在无穷多个实数。</li>
-</ol>
-<p>然而，物理计算硬件无法表示无穷：</p>
+      <article class="prose"><p>本讲由 Paulius Micikevicius 于 2025 年 11 月 15 日在 GPU MODE 主讲，系统梳理 AI 计算中的数值表示基础、从 FP32 到 FP16/BF16、FP8、MXFP8 与 FP4/NVFP4 的演进历程、浮点运算硬件特性（非结合律、淹没效应与 FMA），以及真实大语言模型权重张量的分块动态范围实证分析。</p>
+<h2 id="1-导论与数表示基础">1. 导论与数表示基础</h2>
+<h3 id="slide-01-数值学与人工智能">Slide 01 · 数值学与人工智能</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-01.jpg" alt="Slide 01：数值学与人工智能" loading="lazy" /><figcaption>Slide 01：数值学与人工智能</figcaption></figure>
 <ul>
-<li><strong>有限内存容量与带宽（Finite Memory）</strong>限制了每个数值可占用的比特数；</li>
-<li><strong>有限芯片面积与计算延迟（Finite Silicon Area / Time）</strong>限制了乘加器（MAC/FMA）与规约单元的电路复杂度。</li>
+<li><strong>标题</strong>：数值学与人工智能（Numerics and AI）</li>
+<li><strong>主讲人</strong>：Paulius Micikevicius</li>
+<li><strong>场次与日期</strong>：GPU Mode，2025 年 11 月 15 日</li>
 </ul>
-<p>因此，一切计算机数值表示的本质都是<strong>设计一套解码规则，用有限的 $N$ 个比特模式（最多 $2^N$ 个编码）在实数轴上布设离散采样点（Samples）</strong>。由定义可知，必然存在大量实数无法被精确表示，必须通过舍入（Rounding）映射到最近的合法采样点上。</p>
-<h3 id="12-术语辨析precision精密度vs-accuracy准确度slide-5">1.2 术语辨析：Precision（精密度）vs Accuracy（准确度）（Slide 5）</h3>
-<p>工程与论文中常混淆 <em>Precision</em> 与 <em>Accuracy</em>，Paulius 在课程开篇作出严格界定：</p>
+<h3 id="slide-02-课程大纲与素材说明">Slide 02 · 课程大纲与素材说明</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-02.jpg" alt="Slide 02：课程大纲与素材说明" loading="lazy" /><figcaption>Slide 02：课程大纲与素材说明</figcaption></figure>
 <ul>
-<li><strong>精密度（Precision）</strong>：指<strong>采样点的间距（Sample Spacing）</strong>。采样点越密集（比特数越多、尾数越长），精密度越高。但高精密度并不自动等价于准确——一个数完全可以“高度精密但不准确（Precise but Inaccurate）”。</li>
-<li><strong>准确度（Accuracy）</strong>：指<strong>采样值与真实值（Actual Value）之间的接近程度</strong>。</li>
-</ul>
-<p>以圆周率 $\pi \approx 3.14159265\dots$ 为例：</p>
+<li><strong>课程大纲（Outline）</strong>：
 <ul>
-<li><code>3.141543</code> 相比 <code>3.14</code>：<strong>既更精密（小数位更多），也更准确</strong>（绝对误差约 $5.0 \times 10^{-5} < 1.6 \times 10^{-3}$）；</li>
-<li><code>3.143738</code> 相比 <code>3.14</code>：<strong>更精密，但准确度更低</strong>（绝对误差约 $2.1 \times 10^{-3} > 1.6 \times 10^{-3}$）。</li>
+<li>数值表示基础（Basics of number representation）</li>
+<li>AI 数值格式简史（Brief history of AI numerics）</li>
+<li>若干浮点运算特性与“怪癖”（Some FP Quirks）</li>
 </ul>
-<h3 id="13-两大主流二进制表示体系slides-67">1.3 两大主流二进制表示体系（Slides 6–7）</h3>
-<p>排除十进制编码（BCD 等）后，现代 AI 硬件只使用二进制表示。核心问题归结为：<strong>如何解释 $N$ 比特模式，将约 $2^N$ 个采样点分布到实数轴上？</strong> 主流方案分为两大类：</p>
-<ol>
-<li><strong>整数变体（Integer Variants）</strong>：仅表示整数，以<strong>等间距（1 单位步长）</strong>均匀采样实数轴（如 $-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6$）。</li>
-<li><strong>浮点数（Floating Point）</strong>：同时表示整数与小数，采用<strong>变间距采样</strong>——在每一段相邻 2 的幂次区间（如 $[0.25, 0.5)$、$[0.5, 1)$、$[1, 2)$、$[2, 4)$）内部等距均匀采样，但跨区间时步长随指数成倍放大或缩小。</li>
-</ol>
-<h3 id="14-整数编码及其在-gpu-编译器中的性能陷阱slide-8">1.4 整数编码及其在 GPU 编译器中的性能陷阱（Slide 8）</h3>
-<p>Slide 8 系统对比了三种二进制整数编码：</p>
+</li>
+<li><strong>说明（Note）</strong>：
+<ul>
+<li>本讲大量素材借用自 NVIDIA 的公开技术演讲，主讲人的大部分数值学研究工作均在 NVIDIA 完成。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-03-实数轴">Slide 03 · 实数轴</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-03.jpg" alt="Slide 03：实数轴" loading="lazy" /><figcaption>Slide 03：实数轴</figcaption></figure>
+<ul>
+<li><strong>无穷多个数值（Infinite number of values）</strong>：
+<ul>
+<li>整体尺度上：幅值可以任意大，也可以任意小，对应<strong>无限范围</strong>（infinite range）。</li>
+<li>局部尺度上：任意两个数值之间仍存在无穷多个数值，对应<strong>无限精度</strong>（infinite precision）。</li>
+</ul>
+</li>
+<li><strong>图示说明</strong>：页面下方绘制了一条向右延伸的连续实数轴，标出离散参考点 $-1$、$0$、$1$、$2$ 以及无理数 $\pi$，用以直观对比连续实数轴与计算机离散采样的差异。</li>
+</ul>
+<h3 id="slide-04-计算机数值表示">Slide 04 · 计算机数值表示</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-04.jpg" alt="Slide 04：计算机数值表示" loading="lazy" /><figcaption>Slide 04：计算机数值表示</figcaption></figure>
+<ul>
+<li><strong>硬件无法处理无穷（Cannot do infinite）</strong>：
+<ul>
+<li>存储容量有限（Finite memory）。</li>
+<li>芯片硅片面积有限，或完成单次运算的时间有限（Finite silicon area / time to complete an operation）。</li>
+</ul>
+</li>
+<li><strong>离散采样的本质</strong>：
+<ul>
+<li>必须采用某种数值表示法，对实数轴进行有限采样（samples the real number line）。</li>
+<li>由定义可知，必然存在无法被精确表示的数值。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-05-术语辨析精密度与准确度">Slide 05 · 术语辨析：精密度与准确度</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-05.jpg" alt="Slide 05：术语辨析：精密度与准确度" loading="lazy" /><figcaption>Slide 05：术语辨析：精密度与准确度</figcaption></figure>
+<ul>
+<li><strong>精密度（Precision）</strong>：
+<ul>
+<li>指采样点之间的间距——采样越精细，精密度越高（finer sampling $\rightarrow$ higher precision）。</li>
+<li>注意：某个数值完全可以“高度精密但不准确”（precise but inaccurate）。</li>
+</ul>
+</li>
+<li><strong>准确度（Accuracy）</strong>：
+<ul>
+<li>指采样值与真实值之间的接近程度（how close a sample is to the actual value）。</li>
+</ul>
+</li>
+<li><strong>以圆周率 $\pi$ 为例</strong>：
+<ul>
+<li><code>3.141543</code> 相比 <code>3.14</code>：<strong>既更精密，也更准确</strong>。</li>
+<li><code>3.143738</code> 相比 <code>3.14</code>：<strong>更精密，但准确度更低</strong>。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-06-两类主流二进制格式">Slide 06 · 两类主流二进制格式</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-06.jpg" alt="Slide 06：两类主流二进制格式" loading="lazy" /><figcaption>Slide 06：两类主流二进制格式</figcaption></figure>
+<ul>
+<li><strong>仅讨论二进制表示</strong>：
+<ul>
+<li>诸如二进制编码十进制（binary-coded decimals，BCD）等格式不在本讲讨论范围内。</li>
+<li>核心问题是：<strong>如何解码 $N$ 比特位模式</strong>，也就是如何在实数轴上分布约 $2^N$ 个采样点。</li>
+</ul>
+</li>
+<li><strong>整数变体（Integer variants）</strong>：
+<ul>
+<li>仅表示整数。</li>
+<li>以等间距（步长为 1 个单位）均匀采样实数轴。</li>
+</ul>
+</li>
+<li><strong>浮点数（Floating point）</strong>：
+<ul>
+<li>同时表示整数与小数。</li>
+<li>以可变间距采样实数轴：在每一段相邻的 2 的幂次区间内均匀采样（uniformly for each power of 2 interval）。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-07-整数采样与浮点采样对比">Slide 07 · 整数采样与浮点采样对比</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-07.jpg" alt="Slide 07：整数采样与浮点采样对比" loading="lazy" /><figcaption>Slide 07：整数采样与浮点采样对比</figcaption></figure>
+<ul>
+<li><strong>图示说明</strong>：页面上下并列展示两条覆盖 $[-5, 6]$ 的实数轴采样对比图：
+<ul>
+<li><strong>上方数轴（整数采样）</strong>：仅在整数位置 $-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6$ 放置等距刻度，相邻样本间距恒为 $1$。</li>
+<li><strong>下方数轴（浮点采样）</strong>：在零点附近刻度极为密集（图中标出 $0.25$ 与 $\pm 0.5$ 等小数刻度），随着幅值增大，每经过一个 2 的幂次区间（如 $[0.25, 0.5)$、$[0.5, 1)$、$[1, 2)$、$[2, 4)$、$[4, 8)$），区间内的采样点数量保持相同，但相邻样本的绝对间距成倍拉宽；当幅值处于 $[4, 6]$ 区间时，刻度间距放宽至 $1$（仅落在 $4, 5, 6$）。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-08-整数表示法">Slide 08 · 整数表示法</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-08.jpg" alt="Slide 08：整数表示法" loading="lazy" /><figcaption>Slide 08：整数表示法</figcaption></figure>
+<ul>
+<li><strong>无符号整数（Unsigned）</strong>：
+<ul>
+<li>给定 $N$ 比特，可表示 $2^N$ 个唯一采样点（原文写作 $N$ unique samples，即 $0, 1, \dots, 2^N - 1$）。</li>
+<li>在 C 语言中，“溢出”遵循回绕（wrap around）语义：
+<ul>
+<li>例如 8 位无符号整数下：$255 + 1 \rightarrow 0$。</li>
+<li>正因为标准要求严格回绕，有时无符号整数代码的执行速度反而慢于有符号整数（编译器受限，难以做激进代数化简）。</li>
+<li>实例：在一个每线程处理 128 个元素的 LayerNorm GPU 核函数中，使用不同符号整数导致寄存器占用为 <strong>143 个对比 168 个寄存器</strong>（143 vs 168 registers）。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>符号-幅值（Sign-magnitude）</strong>：
+<ul>
+<li>1 比特用于符号，其余 $(N - 1)$ 比特用于幅值。</li>
+<li>关于 0 对称采样（正数与负数个数完全相同）。</li>
+<li>意味着同时存在正零（$+0$）和负零（$-0$）：
+<ul>
+<li>一方面看似浪费了一个采样编码，另一方面可用于 “Lamport” 风格的同步信号传递。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>二进制补码（Two's-complement）</strong>：
+<ul>
+<li>仅存在唯一一种零表示。</li>
+<li>关于 0 <strong>非对称</strong>（asymmetric）：负数比正数多一个采样点（例如 8 位补码范围为 $-128, \dots, 0, \dots, 127$）。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-09-整数在-ai-中的采用">Slide 09 · 整数在 AI 中的采用</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-09.jpg" alt="Slide 09：整数在 AI 中的采用" loading="lazy" /><figcaption>Slide 09：整数在 AI 中的采用</figcaption></figure>
+<ul>
+<li><strong>主要应用场景</strong>：
+<ul>
+<li>主要用于<strong>推理</strong>（inference）。</li>
+<li>少量场景用于<strong>训练</strong>（training），例如 Google Cloud Blog 介绍的 TPU v5e 准确量化训练方案（Accurate Quantized Training，AQT）。</li>
+</ul>
+</li>
+<li><strong>优势（Pros）</strong>：
+<ul>
+<li>在早期是突破 32 位或 16 位位宽下限的唯一手段。</li>
+<li>显著节省显存占用（memory footprint）与显存带宽（bandwidth），并换取更高的算术吞吐率（higher math rate）。</li>
+</ul>
+</li>
+<li><strong>劣势（Cons）</strong>：维持模型精度并不容易：
+<ul>
+<li>神经网络默认在浮点空间训练，数值天然带有小数部分。</li>
+<li>必须引入<strong>缩放因子</strong>（scaling factors），才能让整数表达小数数值。</li>
+<li>需要依赖校准（calibration）、量化感知训练（QAT）等额外流程。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-10-线性运算可低成本处理缩放因子">Slide 10 · 线性运算可低成本处理缩放因子</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-10.jpg" alt="Slide 10：线性运算可低成本处理缩放因子" loading="lazy" /><figcaption>Slide 10：线性运算可低成本处理缩放因子</figcaption></figure>
+<p>（注：原幻灯片标题拼作 “Liner Operations”，意为线性运算 Linear Operations。）</p>
+<ul>
+<li>设 $x = (x_i \mid 1 \le i \le k)$ 为一个实数向量。</li>
+<li>设 $x^q$ 为向量 $x$ 的整数量化版本（integer-quantized version）。</li>
+<li>设 $x' = (x_i^q \cdot \text{dscale}_x \mid 1 \le i \le k)$ 为反量化（dequantization）后对 $x$ 的近似。</li>
+<li>同理定义向量 $y$ 及其反量化近似 $y'$。</li>
+<li>于是，两者内积（线性运算）可写为：</li>
+</ul>
+<p>\[z' = \sum_i x'_i \cdot y'_i = \text{dscale}_x \cdot \text{dscale}_y \sum_i x_i^q \cdot y_i^q\]</p>
+<p>该式表明：反量化缩放因子 $\text{dscale}_x$ 与 $\text{dscale}_y$ 可以从求和内部直接提取到外部，核心的乘累加循环完全在低位宽整数域 $\sum_i x_i^q \cdot y_i^q$ 内高速完成，只需在结果处乘以一次标量缩放因子即可。</p>
+<h3 id="slide-11-整数校准实证示例">Slide 11 · 整数校准实证示例</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-11.jpg" alt="Slide 11：整数校准实证示例" loading="lazy" /><figcaption>Slide 11：整数校准实证示例</figcaption></figure>
+<ul>
+<li><strong>数据来源</strong>：Wu 等人论文 <a href="https://arxiv.org/abs/2004.09602">arXiv:2004.09602</a>（<em>Integer Quantization for Deep Learning Inference: Principles and Empirical Evaluation</em>）。</li>
+<li><strong>Figure 2（右上图）</strong>：ResNet50 第 3 层输入激活值的对数频次直方图与不同校准策略确定的截断范围（即将哪些阈值映射至最大整数 <code>max int</code>）：
+<ul>
+<li>横轴激活值分布在 $0.0$ 至 $2.5$，纵轴频次为对数刻度（$10^0$ 至 $10^6$）。</li>
+<li>图中三条竖直虚线分别标出：<code>99.99%</code> 百分位截断约在 <code>1.1</code>、<code>entropy</code>（熵/KL 散度校准）约在 <code>1.4</code>、<code>max</code>（最大值校准）约在 <code>2.1</code>。</li>
+</ul>
+</li>
+<li><strong>Table 5（右下图）核心观察</strong>：
+<ul>
+<li>最佳校准方式因网络结构而异（Best calibration varies by network）。</li>
+<li>对比 <strong>BERT-L</strong>（BERT Large）与 <strong>EfficientNet b0</strong>：
+<ul>
+<li><strong>99.99%+ 百分位校准</strong>：对 BERT-L 效果最佳，对 EfficientNet b0 表现极差。</li>
+<li><strong>熵校准（Entropy）与 99.9% 百分位校准</strong>：对 BERT-L 是灾难性的（Catastrophic），对 EfficientNet b0 却效果最佳。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>Table 5 完整实证数据</strong>（训练后量化精度；权重采用 per-channel 或 per-column 最大值校准，激活采用表头所列校准方式；每行加粗为该模型最佳量化精度）：</li>
+</ul>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:left">整数表示法</th>
-<th style="text-align:left">编码与采样集合（以 $N$ 比特为例）</th>
-<th style="text-align:left">零点数量与对称性</th>
-<th style="text-align:left">关键工程特性</th>
+<th style="text-align:left">模型</th>
+<th style="text-align:center">fp32</th>
+<th style="text-align:center">Max</th>
+<th style="text-align:center">Entropy</th>
+<th style="text-align:center">99.9%</th>
+<th style="text-align:center">99.99%</th>
+<th style="text-align:center">99.999%</th>
+<th style="text-align:center">99.9999%</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td style="text-align:left"><strong>无符号整数（Unsigned）</strong></td>
-<td style="text-align:left">$2^N$ 个非负样本：$0, 1, \dots, 2^N - 1$</td>
-<td style="text-align:left">单零（非负）</td>
-<td style="text-align:left">C/C++ 标准定义溢出行为为<strong>模 $2^N$ 回绕（Wrap-around）</strong>，如 8-bit 下 <code>255 + 1 -&gt; 0</code></td>
+<td style="text-align:left">MobileNet v1</td>
+<td style="text-align:center">71.88</td>
+<td style="text-align:center">69.51</td>
+<td style="text-align:center">70.19</td>
+<td style="text-align:center"><strong>70.39</strong></td>
+<td style="text-align:center">70.29</td>
+<td style="text-align:center">69.97</td>
+<td style="text-align:center">69.57</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>符号-幅值（Sign-Magnitude）</strong></td>
-<td style="text-align:left">1 位符号 + $(N-1)$ 位幅值</td>
-<td style="text-align:left">存在 $+0$ 与 $-0$；关于 0 <strong>完全对称</strong></td>
-<td style="text-align:left">虽看似浪费 1 个码位，但在 <strong>Lamport 风格无锁信号同步</strong>等场景中有独特用途</td>
+<td style="text-align:left">MobileNet v2</td>
+<td style="text-align:center">71.88</td>
+<td style="text-align:center">69.41</td>
+<td style="text-align:center">70.28</td>
+<td style="text-align:center">70.68</td>
+<td style="text-align:center"><strong>71.14</strong></td>
+<td style="text-align:center">70.72</td>
+<td style="text-align:center">70.23</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>二进制补码（Two's-Complement）</strong></td>
-<td style="text-align:left">$-2^{N-1}, \dots, 0, \dots, 2^{N-1}-1$（8-bit 为 $-128 \dots 127$）</td>
-<td style="text-align:left">仅 1 个零；关于 0 <strong>不对称</strong>（负数多 1 个）</td>
-<td style="text-align:left">现代 CPU/GPU 整数 ALU 标准表示</td>
+<td style="text-align:left">ResNet50 v1.5</td>
+<td style="text-align:center">76.16</td>
+<td style="text-align:center">75.82</td>
+<td style="text-align:center"><strong>76.05</strong></td>
+<td style="text-align:center">75.68</td>
+<td style="text-align:center">75.98</td>
+<td style="text-align:center">75.97</td>
+<td style="text-align:center">76.00</td>
+</tr>
+<tr>
+<td style="text-align:left">ResNet152 v1.5</td>
+<td style="text-align:center">78.32</td>
+<td style="text-align:center">77.93</td>
+<td style="text-align:center"><strong>78.21</strong></td>
+<td style="text-align:center">77.62</td>
+<td style="text-align:center">78.17</td>
+<td style="text-align:center">78.17</td>
+<td style="text-align:center">78.19</td>
+</tr>
+<tr>
+<td style="text-align:left">Inception v3</td>
+<td style="text-align:center">77.34</td>
+<td style="text-align:center">72.53</td>
+<td style="text-align:center"><strong>77.54</strong></td>
+<td style="text-align:center">76.21</td>
+<td style="text-align:center">77.52</td>
+<td style="text-align:center">77.43</td>
+<td style="text-align:center">77.37</td>
+</tr>
+<tr>
+<td style="text-align:left">Inception v4</td>
+<td style="text-align:center">79.71</td>
+<td style="text-align:center">0.12</td>
+<td style="text-align:center">79.60</td>
+<td style="text-align:center">78.16</td>
+<td style="text-align:center"><strong>79.63</strong></td>
+<td style="text-align:center">79.12</td>
+<td style="text-align:center">71.19</td>
+</tr>
+<tr>
+<td style="text-align:left">ResNeXt50</td>
+<td style="text-align:center">77.61</td>
+<td style="text-align:center">77.31</td>
+<td style="text-align:center"><strong>77.46</strong></td>
+<td style="text-align:center">77.04</td>
+<td style="text-align:center">77.39</td>
+<td style="text-align:center">77.45</td>
+<td style="text-align:center">77.39</td>
+</tr>
+<tr>
+<td style="text-align:left">ResNeXt101</td>
+<td style="text-align:center">79.30</td>
+<td style="text-align:center">78.74</td>
+<td style="text-align:center">79.09</td>
+<td style="text-align:center">78.77</td>
+<td style="text-align:center">79.15</td>
+<td style="text-align:center"><strong>79.17</strong></td>
+<td style="text-align:center">79.05</td>
+</tr>
+<tr>
+<td style="text-align:left">EfficientNet b0</td>
+<td style="text-align:center">76.85</td>
+<td style="text-align:center">22.3</td>
+<td style="text-align:center"><strong>72.06</strong></td>
+<td style="text-align:center">70.87</td>
+<td style="text-align:center">68.33</td>
+<td style="text-align:center">51.88</td>
+<td style="text-align:center">42.49</td>
+</tr>
+<tr>
+<td style="text-align:left">EfficientNet b3</td>
+<td style="text-align:center">81.61</td>
+<td style="text-align:center">54.27</td>
+<td style="text-align:center">76.96</td>
+<td style="text-align:center">77.80</td>
+<td style="text-align:center"><strong>80.28</strong></td>
+<td style="text-align:center">80.06</td>
+<td style="text-align:center">77.13</td>
+</tr>
+<tr>
+<td style="text-align:left">Faster R-CNN</td>
+<td style="text-align:center">36.95</td>
+<td style="text-align:center">36.38</td>
+<td style="text-align:center"><strong>36.82</strong></td>
+<td style="text-align:center">35.22</td>
+<td style="text-align:center">36.69</td>
+<td style="text-align:center">36.76</td>
+<td style="text-align:center">36.78</td>
+</tr>
+<tr>
+<td style="text-align:left">Mask R-CNN</td>
+<td style="text-align:center">37.89</td>
+<td style="text-align:center">37.51</td>
+<td style="text-align:center">37.75</td>
+<td style="text-align:center">36.17</td>
+<td style="text-align:center">37.55</td>
+<td style="text-align:center">37.72</td>
+<td style="text-align:center"><strong>37.80</strong></td>
+</tr>
+<tr>
+<td style="text-align:left">Retinanet</td>
+<td style="text-align:center">39.30</td>
+<td style="text-align:center">38.90</td>
+<td style="text-align:center">38.97</td>
+<td style="text-align:center">35.34</td>
+<td style="text-align:center">38.55</td>
+<td style="text-align:center"><strong>39.19</strong></td>
+<td style="text-align:center"><strong>39.19</strong></td>
+</tr>
+<tr>
+<td style="text-align:left">FCN</td>
+<td style="text-align:center">63.70</td>
+<td style="text-align:center">63.40</td>
+<td style="text-align:center">64.00</td>
+<td style="text-align:center">62.20</td>
+<td style="text-align:center">64.00</td>
+<td style="text-align:center"><strong>63.90</strong></td>
+<td style="text-align:center">63.60</td>
+</tr>
+<tr>
+<td style="text-align:left">DeepLabV3</td>
+<td style="text-align:center">67.40</td>
+<td style="text-align:center">67.20</td>
+<td style="text-align:center">67.40</td>
+<td style="text-align:center">66.40</td>
+<td style="text-align:center">67.40</td>
+<td style="text-align:center"><strong>67.50</strong></td>
+<td style="text-align:center">67.40</td>
+</tr>
+<tr>
+<td style="text-align:left">GNMT</td>
+<td style="text-align:center">24.27</td>
+<td style="text-align:center">24.31</td>
+<td style="text-align:center"><strong>24.53</strong></td>
+<td style="text-align:center">24.34</td>
+<td style="text-align:center">24.36</td>
+<td style="text-align:center">24.38</td>
+<td style="text-align:center">24.33</td>
+</tr>
+<tr>
+<td style="text-align:left">Transformer</td>
+<td style="text-align:center">28.27</td>
+<td style="text-align:center">21.23</td>
+<td style="text-align:center">21.88</td>
+<td style="text-align:center">24.49</td>
+<td style="text-align:center"><strong>27.71</strong></td>
+<td style="text-align:center">20.22</td>
+<td style="text-align:center">20.44</td>
+</tr>
+<tr>
+<td style="text-align:left">Jasper</td>
+<td style="text-align:center">96.09</td>
+<td style="text-align:center">95.99</td>
+<td style="text-align:center"><strong>96.11</strong></td>
+<td style="text-align:center">95.77</td>
+<td style="text-align:center">96.09</td>
+<td style="text-align:center">96.09</td>
+<td style="text-align:center">96.03</td>
+</tr>
+<tr>
+<td style="text-align:left">BERT Large</td>
+<td style="text-align:center">91.01</td>
+<td style="text-align:center">85.92</td>
+<td style="text-align:center">37.40</td>
+<td style="text-align:center">26.18</td>
+<td style="text-align:center">89.59</td>
+<td style="text-align:center"><strong>90.20</strong></td>
+<td style="text-align:center">90.10</td>
 </tr>
 </tbody>
 </table></div>
-<blockquote>
-<p><strong>关键 GPU 编译性能观察（Slide 8）</strong>：正因为 C/C++ 规范要求无符号整数溢出必须严格回绕（Well-Defined Wrap-around），而有符号整数溢出属于未定义行为（Undefined Behavior），编译器在面对无符号循环索引或偏移计算时往往无法进行某些激进的代数化简与地址折叠，从而生成更慢、寄存器占用更高的机器码。Paulius 给出了一个真实 GPU 核函数案例：在<strong>每线程处理 128 个元素的 LayerNorm 内核</strong>中，仅因整数符号类型差异，寄存器消耗就从 <strong>143 个暴涨至 168 个（143 vs 168 registers）</strong>，直接拖累 SM 占用率（Occupancy）。</p>
-</blockquote>
-<h3 id="15-整数在-ai-中的应用线性缩放与校准脆弱性slides-911">1.5 整数在 AI 中的应用、线性缩放与校准脆弱性（Slides 9–11）</h3>
-<p><strong>AI 中的整数落地（Slide 9）</strong>：</p>
+<h2 id="2-浮点数编码机制与范围-精度谱系">2. 浮点数编码机制与范围-精度谱系</h2>
+<h3 id="slide-12-浮点数">Slide 12 · 浮点数</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-12.jpg" alt="Slide 12：浮点数" loading="lazy" /><figcaption>Slide 12：浮点数</figcaption></figure>
 <ul>
-<li>主要用于<strong>推理（Inference）</strong>，少数场景也用于<strong>训练（Training）</strong>（例如 Google Cloud Blog 公布的 TPU v5e <strong>Accurate Quantized Training, AQT</strong>）。</li>
-<li><strong>优势</strong>：早期是突破 32-bit 与 16-bit 下限的唯一路径；显著降低显存占用（Footprint）与显存带宽压力，并提供更高的整数乘加算力吞吐（Math Rate）。</li>
-<li><strong>劣势</strong>：维持模型精度非常困难。神经网络默认在浮点空间训练，权重与激活天然包含非均匀的小数分布；要让整数表达小数，必须额外引入<strong>缩放因子（Scaling Factors）</strong>，并依赖复杂的后训练校准（Calibration）或量化感知训练（QAT）。</li>
+<li><strong>章节标题页</strong>：浮点数（Floating Point），由此进入浮点编码、次正规数以及各类浮点格式的范围-精度图谱分析。</li>
 </ul>
-<p><strong>线性算子可低成本结合缩放因子（Slide 10）</strong>：
-矩阵乘法与卷积等线性算子满足双线性性质。对于量化后的张量 $A \approx s_A \cdot Q_A$ 与 $B \approx s_B \cdot Q_B$，矩阵乘可写为：</p>
-<p>\[A \cdot B \approx (s_A s_B) \cdot (Q_A \cdot Q_B)\]</p>
-<p>缩放因子 $s_A s_B$ 可提取到高吞吐低精度矩阵乘核心外部完成，几乎不增加主计算循环的指令开销。</p>
-<p><strong>不同网络对整数校准策略的极端敏感性（Slide 11）</strong>：
-Paulius 引用了 NVIDIA 经典整数定量研究论文 <em>Integer Quantization for Deep Learning Inference: Principles and Empirical Evaluation</em>（Wu et al., <a href="https://arxiv.org/abs/2004.09602"><code>arXiv:2004.09602</code></a>）中的 Figure 2 与 Table 5，展示不同校准方法（将何种阈值映射到最大整数 <code>max_int</code>）对网络精度的剧烈影响：</p>
+<h3 id="slide-13-ieee-浮点编码结构">Slide 13 · IEEE 浮点编码结构</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-13.jpg" alt="Slide 13：IEEE 浮点编码结构" loading="lazy" /><figcaption>Slide 13：IEEE 浮点编码结构</figcaption></figure>
 <ul>
-<li><strong>对比 BERT-Large 与 EfficientNet-b0</strong>：
+<li><strong>位域划分（<code>ExMy</code>）</strong>：
 <ul>
-<li><strong>99.99%+ 百分位裁剪（Percentile）</strong>：对 <strong>BERT-L 效果最佳</strong>，但对 <strong>EfficientNet-b0 表现极差</strong>；</li>
-<li><strong>熵校准（Entropy / KL 散度）与 99.9 百分位</strong>：对 <strong>EfficientNet-b0 效果最佳</strong>，但对 <strong>BERT-L 却是灾难性的（Catastrophic）</strong>。</li>
+<li><strong>符号位（Sign）</strong>：1 比特（<code>0</code> 表示正数，<code>1</code> 表示负数）。</li>
+<li><strong>指数位（Exponent）</strong>：$E$ 比特：
+<ul>
+<li>表示 2 的幂次指数。</li>
+<li>采用偏置整数（biased integer）编码，偏置量为：
+\[\text{bias} = 2^{E-1} - 1\]</li>
+</ul>
+</li>
+<li><strong>尾数位（Mantissa）</strong>：$M$ 比特：
+<ul>
+<li>小数位依次对应权重 $2^{-1}, 2^{-2}, \dots$。</li>
+<li>二进制小数点前存在一个隐含的 <code>1</code>（implied 1 bit），<strong>除非</strong>当前处理的是次正规数（subnormals）。</li>
 </ul>
 </li>
 </ul>
-<p>这一反差揭示了纯均匀整数格式在面对不同层、不同架构张量分布时的脆弱性，也直接推动了低比特浮点格式（FP8 / FP4）的兴起。</p>
-<hr>
-<h2 id="2-浮点数编码机制与范围-精度谱系slides-1222">2. 浮点数编码机制与范围-精度谱系（Slides 12–22）</h2>
-<h3 id="21-ieee-754-浮点编码结构slide-13">2.1 IEEE-754 浮点编码结构（Slide 13）</h3>
-<p>任意二进制浮点格式记作 <strong><code>ExMy</code></strong>（1 位符号、$E$ 位指数、$M$ 位尾数），其三个位域定义如下：</p>
+</li>
+<li><strong>FP16 编码示例</strong>：
 <ul>
-<li><strong>符号位（Sign, $S$）</strong>：1 bit，<code>0</code> 表示正，<code>1</code> 表示负。</li>
-<li><strong>指数位（Exponent, $E$ bits）</strong>：表示 2 的幂次，采用<strong>偏置无符号整数（Biased Integer）</strong>存储，标准偏置量为：</li>
-</ul>
-<p>\[\text{bias} = 2^{E-1} - 1\]</p>
-<ul>
-<li><strong>尾数位（Mantissa / Fraction, $M$ bits）</strong>：表示二进制小数点后的权重位 $2^{-1}, 2^{-2}, \dots, 2^{-M}$。对于正规数（Normals），二进制小数点左侧存在一个<strong>隐含的前导 <code>1</code>（Implied Leading 1）</strong>，即有效数为 $(1 + \sum_{i=1}^M m_i 2^{-i})$。</li>
-</ul>
-<p><strong>FP16（<code>E5M10</code>）编码算例（Slide 13）</strong>：</p>
-<ul>
-<li>位分配：1 位符号、5 位指数、10 位尾数；指数偏置 $\text{bias} = 2^{5-1} - 1 = 15$。</li>
-<li>二进制位串 <code>0.10001.1010000000_2</code> 的解码过程：
-<ul>
-<li>符号位 $S = 0$（正）；</li>
-<li>偏置指数 $e = 10001_2 = 17$，去偏置指数 $e - 15 = 2$；</li>
-<li>尾数含隐含前导 1：$1.101_2 = 1 + 2^{-1} + 2^{-3} = 1.625$；</li>
-<li>最终数值：</li>
+<li><code>E5M10</code>：1 位符号、5 位指数、10 位尾数。</li>
+<li>指数偏置：$\text{bias} = 2^{5-1} - 1 = 15$。</li>
+<li>位串 <code>0.10001.1010000000</code>（二进制）解码为十进制 $6.5_{10}$：
+\[2^{17 - 15} \times 1.101_2 = 2^2 \times (1 + 2^{-1} + 2^{-3})_{10} = 4 \times 1.625_{10} = 6.5_{10}\]</li>
 </ul>
 </li>
 </ul>
-<p>\[2^{17 - 15} \times 1.101_2 = 2^2 \times (1 + 2^{-1} + 2^{-3}) = 4 \times 1.625 = 6.5_{10}\]</p>
-<h3 id="22-浮点采样规律与-exm2-实数轴示意slides-1415">2.2 浮点采样规律与 <code>ExM2</code> 实数轴示意（Slides 14–15）</h3>
-<p>浮点格式的两大核心指标分别由指数位和尾数位主导：</p>
+<h3 id="slide-14-浮点采样规律">Slide 14 · 浮点采样规律</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-14.jpg" alt="Slide 14：浮点采样规律" loading="lazy" /><figcaption>Slide 14：浮点采样规律</figcaption></figure>
+<ul>
+<li><strong>指数位决定覆盖哪些 2 的幂次区间</strong>：
+<ul>
+<li>以 FP16（<code>E5M10</code>）为例：指数域可采样 $2^{-15}$ 至 $2^{15}$（准确计入次正规数后实际可下探至 $2^{-25}$ 至 $2^{15}$，后文详述；注：标准 IEEE FP16 最小正规数为 $2^{-14}$，最小次正规数为 $2^{-24}$）。</li>
+<li>指数位在很大程度上决定了格式的<strong>动态范围</strong>（dynamic range）。</li>
+</ul>
+</li>
+<li><strong>尾数位决定相邻两个 2 的幂次之间的采样点数</strong>：
+<ul>
+<li><code>E5M10</code> 在每一个 2 的幂次区间内包含 $2^{10} = 1024$ 个采样点。</li>
+<li>尾数位决定了格式的<strong>精密度</strong>（precision）。</li>
+</ul>
+</li>
+<li><strong>核心观察</strong>：
+<ul>
+<li>浮点数在每一对相邻 2 的幂次区间之间布置<strong>相同数量</strong>的采样点。</li>
+<li>例如：<code>E5M10</code> 在 $[0.25, 0.5)$ 之间有 1024 个采样点，在 $[128, 256)$ 之间同样有 1024 个采样点。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-15-exm2-在实数轴上的采样分布">Slide 15 · ExM2 在实数轴上的采样分布</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-15.jpg" alt="Slide 15：ExM2 在实数轴上的采样分布" loading="lazy" /><figcaption>Slide 15：ExM2 在实数轴上的采样分布</figcaption></figure>
+<ul>
+<li><strong>图示说明</strong>：以拥有 2 位尾数的浮点格式 <code>ExM2</code> 为例，在 $[-5, 6]$ 实数轴上绘制所有采样刻度：
+<ul>
+<li>每对相邻 2 的幂次区间内均精确分布 $2^2 = 4$ 个等距样本：
+<ul>
+<li>在 $[0.5, 1)$ 区间：步长 $0.125$（$0.5, 0.625, 0.75, 0.875$）；</li>
+<li>在 $[1, 2)$ 区间：步长 $0.25$（$1, 1.25, 1.5, 1.75$）；</li>
+<li>在 $[2, 4)$ 区间：步长 $0.5$（$2, 2.5, 3, 3.5$）；</li>
+<li>在 $[4, 8)$ 区间：步长 $1$（$4, 5, 6, 7$）。</li>
+</ul>
+</li>
+<li>零点附近（$0.25$ 与 $\pm 0.5$ 以内）刻度不断加密，而向绝对值较大方向则成倍稀疏。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-16-浮点编码的特殊值细节">Slide 16 · 浮点编码的特殊值细节</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-16.jpg" alt="Slide 16：浮点编码的特殊值细节" loading="lazy" /><figcaption>Slide 16：浮点编码的特殊值细节</figcaption></figure>
+<ul>
+<li>浮点格式包含若干<strong>特殊值</strong>（special values），通常通过保留特定的指数位模式（全 <code>0</code> 或全 <code>1</code>）进行编码：
+<ul>
+<li><strong>零值（正零与负零）</strong>：指数位和尾数位全部置为 <code>0</code>。</li>
+<li><strong>次正规数（Subnormals）</strong>：指数位全为 <code>0</code>，尾数位不全为 <code>0</code>（下一页详述）。</li>
+<li><strong>无穷大（Infinities，共 2 种编码）</strong>：正无穷（$+\infty$）与负无穷（$-\infty$），指数位全为 <code>1</code>，尾数位全为 <code>0</code>。</li>
+<li><strong>非数（NaNs，IEEE 标准中共 $2^{M+1} - 2$ 种编码，课件记作 $2^{M+1}$ 级编码空间）</strong>：
+<ul>
+<li>指数位全为 <code>1</code>，尾数位至少包含一个 <code>1</code>。</li>
+<li>由诸如 $\sqrt{-1}$、$(+\infty) + (-\infty)$ 等无定义运算产生。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-17-浮点次正规数">Slide 17 · 浮点次正规数</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-17.jpg" alt="Slide 17：浮点次正规数" loading="lazy" /><figcaption>Slide 17：浮点次正规数</figcaption></figure>
+<ul>
+<li><strong>指数位的特殊解释</strong>：
+<ul>
+<li>当指数域全为 <code>0</code> 时，将其解释为最小去偏置正规指数值（例如 FP16 中为 $-14$）。</li>
+</ul>
+</li>
+<li><strong>二进制小数点前没有隐含的 <code>1</code>（No implied 1 bit）</strong>：
+<ul>
+<li>以 FP16 次正规数 <code>0.00000.1010000000</code>（二进制）为例：
+\[0.00000.1010000000_2 = 2^{-14} \times 0.101_2 = 2^{-15} \times (1 + 2^{-2})_{10} = \dots\]</li>
+</ul>
+</li>
+<li><strong>设计目的（Purpose）</strong>：
+<ul>
+<li>充分利用指数位全 <code>0</code> 时剩余的尾数位编码空间。</li>
+<li>向下扩展动态范围，但代价是精密度逐步递减（decreasing precision）：
+<ul>
+<li>额外覆盖 $M$ 个 2 的幂次区间。</li>
+<li>尾数前导 <code>0</code> 越多，对应的 2 的幂次越低。</li>
+<li>同时意味着这些更小量级区间内的采样点数更少（可用剩余尾数位更少）：
+<ul>
+<li><code>0.00000.1xxxx...</code>：处于 $2^{-15}$ 量级，保留 9 位精密度；</li>
+<li><code>0.00000.001xx...</code>：处于 $2^{-17}$ 量级，保留 7 位精密度。（注：原课件示例中指数域误多写了一位 <code>0</code>。）</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-18-范围-精度图fp32">Slide 18 · 范围-精度图（FP32）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-18.jpg" alt="Slide 18：范围-精度图（FP32）" loading="lazy" /><figcaption>Slide 18：范围-精度图（FP32）</figcaption></figure>
+<ul>
+<li><strong>坐标轴定义</strong>：
+<ul>
+<li><strong>横轴（X-axis）</strong>：去偏置指数值（Debiased exponent values），可理解为任意幅值 $x$ 的 $\log_2(x)$。</li>
+<li><strong>纵轴（Y-axis）</strong>：该 2 的幂次区间内的采样点数（以比特计，Precision in bits），即<strong>精密度</strong>（precision）。</li>
+</ul>
+</li>
+<li><strong>FP32（<code>e8m23</code>）曲线解读</strong>：
+<ul>
+<li>曲线左端从次正规区起点（指数 $-149$，精度 0 bit）呈阶梯状线性爬升，每增加 1 个指数步长精度提升 1 bit，直至指数 $-126$ 达到正规数满精度 <strong>23 bits</strong>；</li>
+<li>此后从指数 $-126$ 到 $+127$ 保持 <strong>23 bits</strong> 水平平台。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-19-16-位浮点格式对比fp16-与-bf16">Slide 19 · 16 位浮点格式对比（FP16 与 BF16）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-19.jpg" alt="Slide 19：16 位浮点格式对比（FP16 与 BF16）" loading="lazy" /><figcaption>Slide 19：16 位浮点格式对比（FP16 与 BF16）</figcaption></figure>
+<ul>
+<li><strong>图示解读</strong>：在同一张范围-精度坐标系（横轴 Exponent 为 $-144$ 至 $+128$，纵轴 Precision 为 $0$ 至 $10$ bits）中对比两种 16 位浮点格式：
+<ul>
+<li><strong>FP16（<code>e5m10</code>，亮红色曲线）</strong>：动态范围窄（次正规区从指数 $-24$ 爬升至 $-14$，正规区仅覆盖 $-14$ 至 $+15$），但在覆盖区间内精度高达 <strong>10 bits</strong>。</li>
+<li><strong>BF16（<code>e8m7</code>，深红棕色曲线）</strong>：沿用与 FP32 相同的 8 位指数，动态范围极宽（次正规区从 $-133$ 爬升至 $-126$，正规区覆盖 $-126$ 至 $+127$），但全区间精度平台为 <strong>7 bits</strong>。</li>
+</ul>
+</li>
+<li>两者呈现经典的<strong>范围与精密度权衡</strong>：BF16 牺牲 3 位尾数换取了与 FP32 一致的超大动态范围。</li>
+</ul>
+<h3 id="slide-20-走向更低位宽fp8-格式">Slide 20 · 走向更低位宽：FP8 格式</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-20.jpg" alt="Slide 20：走向更低位宽：FP8 格式" loading="lazy" /><figcaption>Slide 20：走向更低位宽：FP8 格式</figcaption></figure>
+<ul>
+<li><strong>E4M3 突破了传统 IEEE 风格编码的动态范围限制</strong>：
+<ul>
+<li>不编码无穷大（Doesn't encode infinities）。</li>
+<li>仅保留 1 种 NaN 编码（正负各一，课件中示例标注为 <code>0.1111.110</code>；注：OCP E4M3 规范实际将全 <code>1</code> 编码 <code>S.1111.111</code> 作为 NaN，最大有限幅值为 <code>S.1111.110</code> 即 448）。</li>
+<li>借此机制，E4M3 额外获得了指数为 $8$ 的区间（$2^8$ 量级），但该区间只有 7 个有效采样点，第 8 个编码留给 NaN。</li>
+</ul>
+</li>
+<li><strong>右图曲线解读</strong>（横轴 Exponent 为 $-16$ 至 $+16$，纵轴 Precision 为 $0$ 至 $3$ bits）：
+<ul>
+<li><strong>E4M3（蓝色曲线）</strong>：次正规区自 $-9$ 阶梯爬升至 $-6$，正规区在 $[-6, 7]$ 维持 <strong>3 bits</strong> 精度，并在最右端指数 $[7, 8]$ 处出现一个微小下台阶（7 个样本，精度为 $\log_2 7 \approx 2.81$ bits）。</li>
+<li><strong>E5M2（黄绿色曲线）</strong>：遵循标准 IEEE 特殊值布局，次正规区自 $-16$ 爬升至 $-14$，正规区在 $[-14, 15]$ 维持 <strong>2 bits</strong> 精度，动态范围显著宽于 E4M3。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-21-全部浮点格式同图对比">Slide 21 · 全部浮点格式同图对比</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-21.jpg" alt="Slide 21：全部浮点格式同图对比" loading="lazy" /><figcaption>Slide 21：全部浮点格式同图对比</figcaption></figure>
+<ul>
+<li><strong>图示解读</strong>：将六种主流 AI 浮点格式绘制在同一张范围-精度图上（横轴 Exponent 为 $-160$ 至 $+128$，纵轴 Precision 为 $0$ 至 $24$ bits）：
+<ul>
+<li><strong>FP32（<code>e8m23</code>，黑色）</strong>：高耸宽广的基准平台（23 bits，指数 $-149 \sim 127$）。</li>
+<li><strong>BF16（<code>e8m7</code>，深棕红）</strong>：宽度几乎与 FP32 重合（指数 $-133 \sim 127$），高度降为 7 bits。</li>
+<li><strong>FP16（<code>e5m10</code>，亮红）</strong>：宽度明显收缩至 $[-24, 15]$，高度为 10 bits。</li>
+<li><strong>FP8-E5M2（黄绿）</strong>：高度 2 bits，宽度 $[-16, 15]$。</li>
+<li><strong>FP8-E4M3（深蓝）</strong>：高度 3 bits，宽度 $[-9, 8]$。</li>
+<li><strong>FP4-E2M1（青色）</strong>：缩居零点附近的极小区间（高度 1 bit，指数覆盖仅 $-1$ 至 $+2$），直观揭示为何 4 位及 8 位格式必须配合细粒度缩放因子才能覆盖神经网络的真实分布。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-22-8-位浮点格式与-8-位-posites2对比">Slide 22 · 8 位浮点格式与 8 位 Posit（es=2）对比</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-22.jpg" alt="Slide 22：8 位浮点格式与 8 位 Posit（es=2）对比" loading="lazy" /><figcaption>Slide 22：8 位浮点格式与 8 位 Posit（es=2）对比</figcaption></figure>
+<ul>
+<li><strong>图示解读</strong>：横轴 Exponent 为 $-26$ 至 $+26$，纵轴 Precision 为 $0$ 至 $3$ bits，对比 <code>e4m3</code>（蓝）、<code>e5m2</code>（黄绿）与 <code>posit8, es=2</code>（深绿）：
+<ul>
+<li><strong>Posit8（<code>es=2</code>）呈现出关于指数 $0$（即幅值 $1$）对称的“阶梯金字塔”型渐进精度分布（tapered precision）</strong>：
+<ul>
+<li>在 $[-4, 4)$ 区间提供最高的 <strong>3 bits</strong> 精度（与 E4M3 持平）；</li>
+<li>在 $[-8, -4)$ 与 $[4, 8)$ 降至 <strong>2 bits</strong> 精度；</li>
+<li>在 $[-12, -8)$ 与 $[8, 12)$ 降至 <strong>1 bit</strong> 精度；</li>
+<li>在 $[-24, -12)$ 与 $[12, 24]$ 仅剩 <strong>0 bit</strong> 精度（每个 binade 仅 1 个或更稀疏采样），动态范围最宽但两端精度急剧退化。</li>
+</ul>
+</li>
+<li>相比之下，E4M3 和 E5M2 在正规数全区间内维持恒定尾数精度，硬件解码电路也更规整统一。</li>
+</ul>
+</li>
+</ul>
+<h2 id="3-ai-数值演进历程从-fp32fp16bf16-到-fp8-与-fp4">3. AI 数值演进历程：从 FP32、FP16/BF16 到 FP8 与 FP4</h2>
+<h3 id="slide-23-ai-数值演进之旅">Slide 23 · AI 数值演进之旅</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-23.jpg" alt="Slide 23：AI 数值演进之旅" loading="lazy" /><figcaption>Slide 23：AI 数值演进之旅</figcaption></figure>
+<ul>
+<li><strong>章节标题页</strong>：AI 数值演进之旅（AI Numerics Journey），由此进入深度学习训练与推理数值格式的历史演进与实证分析。</li>
+</ul>
+<h3 id="slide-24-ai-需要怎样的数值采样">Slide 24 · AI 需要怎样的数值采样</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-24.jpg" alt="Slide 24：AI 需要怎样的数值采样" loading="lazy" /><figcaption>Slide 24：AI 需要怎样的数值采样</figcaption></figure>
+<ul>
+<li><strong>核心问题</strong>：AI 究竟需要怎样的数值采样？
+<ul>
+<li>坦率地说：<strong>我们并不知道理论最优解</strong>（We don't know）。</li>
+</ul>
+</li>
+<li><strong>降低单值位宽的强大驱动力</strong>：
+<ul>
+<li>减少显存占用（memory footprint）。</li>
+<li>降低显存带宽压力（memory bandwidth pressure）。</li>
+<li>允许在相同硅片面积内堆叠更多算术计算单元（pack more math units into the same silicon area）。</li>
+</ul>
+</li>
+<li><strong>经验驱动的演进路径</strong>：
+<ul>
+<li>大量实证研究持续指导并推动混合精度配方（mixed-precision recipes）的迭代。</li>
+<li>历史演进轨迹：<strong>FP32 $\rightarrow$ FP16/BF16 $\rightarrow$ FP8 $\rightarrow$ FP4（以及 FP6）</strong>。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-25-cnn-训练数值直方图">Slide 25 · CNN 训练数值直方图</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-25.jpg" alt="Slide 25：CNN 训练数值直方图" loading="lazy" /><figcaption>Slide 25：CNN 训练数值直方图</figcaption></figure>
+<ul>
+<li><strong>左图解读</strong>：某 CNN 训练过程中四类张量数值的指数直方图（横轴以 C 十六进制浮点记法标出指数，从 <code>-inf</code>、<code>0</code>、<code>0x1p-90</code> 直至 <code>0x1p15</code>、<code>inf</code>；纵轴为归一化比例 $0.0 \sim 0.9$）：
+<ul>
+<li><code>ag</code>（绿色）：激活梯度（Activation gradients），包含大量精确零值（在 <code>0</code> 柱处高达约 $0.67$），非零主体集中在 $2^{-32} \sim 2^{-20}$ 之间。</li>
+<li><code>wg</code>（黑色）：权重梯度（Weight gradients），主体分布在 $2^{-18} \sim 2^{-6}$ 之间。</li>
+<li><code>wd</code>（蓝色）：权重（Weights），主体集中在 $2^{-13} \sim 2^{-4}$ 之间，峰值位于 $2^{-7} \sim 2^{-6}$。</li>
+<li><code>ad</code>（红色）：激活值（Activations），受 ReLU 等操作影响约半数为 <code>0</code>，非零部分幅值最大，分布在 $2^{-4} \sim 2^{10}$ 之间。</li>
+</ul>
+</li>
+<li><strong>右图文字（幅值递增顺序 / Order of increasing value magnitudes）</strong>：
 <ol>
-<li><strong>指数位 $E$ 主导动态范围（Dynamic Range）</strong>：决定哪些 2 的幂次区间被覆盖。以 FP16（<code>E5M10</code>）为例，正规数指数覆盖 $2^{-14}$ 到 $2^{15}$（课件中示意约 $2^{-15}$ 至 $2^{15}$，纳入次正规数后进一步向下延伸至 $2^{-24}$）。</li>
-<li><strong>尾数位 $M$ 主导精密度（Precision）</strong>：决定每一对相邻 2 的幂次之间均匀放置多少个采样点。<code>E5M10</code> 在每个 2 的幂次区间内都有 $2^{10} = 1024$ 个等距样本——例如 $[0.25, 0.5)$ 内有 1024 个样本，$[128, 256)$ 内同样有 1024 个样本。</li>
-<li><strong>Slide 15（<code>ExM2</code> 采样示意）</strong>：当 $M=2$ 时，每个 2 的幂次区间（如 $[0.25, 0.5)$、$[0.5, 1)$、$[1, 2)$、$[2, 4)$、$[4, 8)$）均精确包含 $2^2 = 4$ 个等距采样点，直观呈现“越靠近 0 采样越密、越远离 0 步长成倍扩大”的相对精度恒定特性。</li>
-</ol>
-<h3 id="23-特殊值编码与次正规数subnormalsslides-1617">2.3 特殊值编码与次正规数（Subnormals）（Slides 16–17）</h3>
-<p>IEEE-754 保留了指数全 <code>0</code> 和全 <code>1</code> 两种特殊位模式用于表达边界与异常状态（Slide 16）：</p>
-<ul>
-<li><strong>零（Zeros, $+0$ 与 $-0$）</strong>：指数全 <code>0</code>，尾数全 <code>0</code>。</li>
-<li><strong>次正规数（Subnormals / Denormals）</strong>：指数全 <code>0</code>，尾数<strong>非全 <code>0</code></strong>。</li>
-<li><strong>无穷大（Infinities, $+\infty$ 与 $-\infty$）</strong>：共 2 个编码，指数全 <code>1</code>，尾数全 <code>0</code>。</li>
-<li><strong>非数（NaNs）</strong>：指数全 <code>1</code>，尾数至少包含一个 <code>1</code>（IEEE 规范中共 $2^{M+1} - 2$ 个编码，课件记作约 $2^{M+1}$ 量级），由 <code>sqrt(-1)</code>、$(+\infty) + (-\infty)$ 等非法运算产生。</li>
-</ul>
-<p><strong>次正规数（Subnormals）的深层机制（Slide 17）</strong>：
-当指数域全为 <code>0</code> 且尾数非零时，硬件切换至特殊解码规则：</p>
-<ol>
-<li>指数固定取<strong>最小正规去偏置指数</strong>（即 $1 - \text{bias}$，例如 FP16 中为 $-14$，而非 $0 - 15 = -15$）；</li>
-<li><strong>取消二进制小数点前的隐含前导 <code>1</code></strong>，有效数变为 $0.\text{mantissa}_2$。</li>
-</ol>
-<p><strong>FP16 次正规数算例（Slide 17）</strong>：</p>
-<p>\[\texttt{0.00000.1010000000}_2 = 2^{-14} \times 0.101_2 = 2^{-15} \times (1 + 2^{-2}) = 1.25 \times 2^{-15}\]</p>
-<p><strong>次正规数的工程意义与精度退化规律</strong>：</p>
-<ul>
-<li>充分利用了全 <code>0</code> 指数下的 $2^M - 1$ 个尾数编码；</li>
-<li>将动态范围向下平滑延伸额外 <strong>$M$ 个 2 的幂次区间（渐进下溢 / Gradual Underflow）</strong>，避免从最小正规数直接断崖式跌落到 0；</li>
-<li><strong>代价是精度逐级递减</strong>：尾数高位的前导 <code>0</code> 越多，代表的 2 的幂次越低，但剩余可用于表达精细刻度的有效尾数位越少：
-<ul>
-<li><code>0.00000.1xxxx...</code>：位于 $2^{-15}$ 区间，仅剩 <strong>9 位精度</strong>（$512$ 个样本）；</li>
-<li><code>0.00000.001xx...</code>：位于 $2^{-17}$ 区间，仅剩 <strong>7 位精度</strong>（$128$ 个样本）。</li>
-</ul>
-</li>
-</ul>
-<h3 id="24-范围-精度曲线range-precision-graph跨格式全景对比slides-1822">2.4 范围-精度曲线（Range-Precision Graph）跨格式全景对比（Slides 18–22）</h3>
-<p>Paulius 引入了一种极具洞察力的可视化工具——<strong>范围-精度图（Range-Precision Graph）</strong>（Slide 18）：</p>
-<ul>
-<li><strong>横轴（X-axis）</strong>：去偏置后的指数值（即量级 $\log_2 |x|$，单位称为 <strong>binade</strong>，代表一个 2 的幂次区间）；</li>
-<li><strong>纵轴（Y-axis）</strong>：该 2 的幂次区间内的采样点数量（即精度 $2^M$，或以有效尾数位数度量）。</li>
-</ul>
-<p>在范围-精度图上，每种浮点格式都呈现为一个经典的<strong>“左斜坡（次正规数精度线性衰减）+ 水平平台（正规数恒定 $2^M$ 精度）”</strong>梯形轮廓：</p>
-<ol>
-<li><strong>FP32（Slide 18）</strong>：极宽的平台（指数 $-126$ 至 $+127$），极高的纵轴（$M=23$），左侧附带 23 个次正规区间斜坡（下探至 $-149$）。</li>
-<li><strong>16-bit 浮点双雄：FP16 vs BF16（Slide 19）</strong>：
-<ul>
-<li><strong>FP16（<code>E5M10</code>）</strong>：平台窄（$-14 \dots +15$，加次正规共 40 binades），但纵轴高（$M=10$，每区间 1024 样本）；</li>
-<li><strong>BF16（<code>E8M7</code>）</strong>：直接截断 FP32 的低 16 位尾数，因此横轴平台与 FP32 <strong>完全等宽</strong>（$-126 \dots +127$），代价是纵轴高度降至 $M=7$（每区间 128 样本）。</li>
-</ul>
-</li>
-<li><strong>迈向 8-bit：FP8 <code>E5M2</code> 与 <code>E4M3</code>（Slide 20）</strong>：
-<ul>
-<li><strong><code>E5M2</code></strong>：沿用 IEEE 风格保留全 1 指数给 $\pm\infty$ 和 NaN，横轴宽度与 FP16 正规区一致（$-14 \dots +15$），平台高度 $M=2$；</li>
-<li><strong><code>E4M3</code> 的非 IEEE 突破性设计</strong>：由于 8-bit 下仅有 256 个编码，为了在保留 3 位尾数的同时尽可能扩大动态范围，OCP <code>E4M3</code> <strong>放弃编码无穷大（无 $\pm\infty$）</strong>，并且每个符号仅保留 <strong>1 个 NaN 编码</strong>（OCP 标准为 <code>S.1111.111</code>，注：Slide 20 文本笔误写为 <code>0.1111.110</code>，该位串实为最大有限值 $2^8 \times 1.75 = 448$）。藉此，指数全 1 档位（去偏置指数 $15 - 7 = +8$）被成功解放出来，<strong>额外增加了 1 个完整 2 的幂次档位（指数 $+8$），包含 7 个有限采样点（第 8 个编码保留给 NaN）</strong>。</li>
-</ul>
-</li>
-<li><strong>全格式叠合对比（Slide 21, Altogether Now）</strong>：将 FP32、BF16、FP16、FP8 E5M2 与 FP8 E4M3 置于同一坐标系下，可以清晰看到 AI 数值演进的本质是在“横轴动态范围”与“纵轴尾数精度”之间做帕累托权衡。</li>
-<li><strong>FP8 vs 8-bit Posit（<code>es=2</code>）（Slide 22）</strong>：将 8-bit FP 格式与 8-bit Posit（<code>es=2</code>）对比可见，Posit 采用变长 Regime 编码，在范围-精度图上形成一个<strong>以 $2^0=1$ 为峰值的尖塔/锥形曲线</strong>——在数值靠近 1 处拥有比 FP8 更高的局部精度，但随着量级远离 1（无论变大还是变小）精度急剧塌缩；而神经网络张量在配合缩放因子后，更需要区间内平坦稳定的相对精度。</li>
-</ol>
-<hr>
-<h2 id="3-ai-数值学演进简史从-fp32-到-fp16bf16fp8-与-nvfp4slides-2347">3. AI 数值学演进简史：从 FP32 到 FP16/BF16、FP8 与 NVFP4（Slides 23–47）</h2>
-<h3 id="31-ai-究竟需要怎样的采样分布slide-24">3.1 AI 究竟需要怎样的采样分布？（Slide 24）</h3>
-<p>Paulius 给出了一个坦诚而深刻的回答：<strong>“其实我们并不知道（We don't know）。”</strong> 没有先验数学定理能够直接给出神经网络所需的最小比特分配。整个领域的进步源自两大驱动力的结合：</p>
-<ul>
-<li><strong>硬件驱动力</strong>：降低每数值比特数可直接带来三重红利——<strong>缩减显存容量占用</strong>、<strong>缓解显存带宽瓶颈</strong>，以及<strong>在相同硅片面积内堆叠更多乘加计算单元</strong>；</li>
-<li><strong>实证迭代</strong>：通过大规模端到端训练实验不断演进混合精度配方（Mixed-Precision Recipes）：</li>
-</ul>
-<p>\[\text{FP32} \longrightarrow \text{FP16 / BF16} \longrightarrow \text{FP8} \longrightarrow \text{FP4 (FP6)}\]</p>
-<h3 id="32-混合精度训练mixed-precision-training的诞生slides-2533">3.2 混合精度训练（Mixed Precision Training）的诞生（Slides 25–33）</h3>
-<p>Slides 25–32 重现了 Paulius 等人在 ICLR 2018 奠基性论文 <em>Mixed Precision Training</em> 中的经典实证分析：</p>
-<ol>
-<li><strong>CNN 训练的 FP32 梯度直方图（Slides 25–26）</strong>：统计全网所有张量在整个训练周期内的激活梯度分布（横轴为 $\log_2 |\nabla|$）。大量有效梯度集中在 $2^{-25}$ 甚至 $2^{-35}$ 以下。</li>
-<li><strong>FP16 的致命不匹配（Slides 27–28）</strong>：
-<ul>
-<li>将 FP16 可表示范围（蓝色区域，下界约 $2^{-24}$）覆盖到梯度直方图上，发现<strong>大片位于左侧的非零梯度彻底下溢归零（Underflow to 0）</strong>，导致网络无法收敛；</li>
-<li>与此同时，FP16 高端的大片动态范围（橙色区域，例如 $2^0$ 至 $2^{15}$）在梯度分布中<strong>几乎完全闲置浪费</strong>。</li>
-</ul>
-</li>
-<li><strong>损失缩放（Loss Scaling）解决方案（Slide 29）</strong>：
-<ul>
-<li>在反向传播前，将标量损失值乘以缩放因子 $S$：$L' = S \cdot L$；</li>
-<li>由微积分<strong>链式法则（Chain Rule）</strong>，反向传播产生的所有中间激活梯度与权重梯度都会自动等比例放大 $S$ 倍，相当于把整条梯度直方图整体向右平移 $\log_2 S$ 个 binades，恰好落入 FP16 的高利用有效区间（填满原本闲置的橙色区域）；</li>
-<li>在优化器执行权重更新之前，将梯度除以 $S$ 还原（Unscale）。</li>
-</ul>
-</li>
-<li><strong>FP32 主权重（Master Weights）与更新跳过（Update Skipping）（Slides 30–32）</strong>：
-<ul>
-<li>混合精度训练架构在<strong>前向与反向 GEMM 计算中使用 FP16 输入</strong>，在 Tensor Core 内部使用 <strong>FP32 累加</strong>，并在优化器中维护一份 <strong>FP32 主权重副本（Master Weights）</strong>；</li>
-<li>若直接用 FP16 存储并更新权重，由于学习率与梯度的乘积 $\eta \cdot g$ 往往比权重幅值 $|w|$ 小 $2^{11}$ 倍以上，执行 <code>w_fp16 - lr * g_fp16</code> 时会发生严重的浮点淹没（Swamping），导致大量微小权重更新被完全吞噬——即 <strong>Update Skipping（更新跳过）</strong>。引入 FP32 主权重（$M=23$）彻底消除了该问题。</li>
-</ul>
-</li>
-<li><strong>16-bit 训练的现代格局（Slide 33）</strong>：
-<ul>
-<li>16-bit 混合精度早已全面取代纯 FP32 训练；</li>
-<li><strong>BF16 取代了 FP16 成为主流</strong>：BF16 与 FP32 共享 8 位指数，具备同等巨大的动态范围，<strong>彻底免去了 Loss Scaling 及其动态溢出回退机制</strong>，工程实现大幅简化；</li>
-<li><strong>保留的细微例外</strong>：在某些特定场景下，<strong>FP16 更大的尾数（10 bits vs BF16 的 7 bits）</strong>仍能带来收益——例如现有研究在<strong>超长序列与 Attention Softmax 数值保真</strong>中观察到了 FP16 尾数精度的优势。</li>
-</ul>
-</li>
-</ol>
-<h3 id="33-fp8-生态与缩放因子粒度演进slides-3436">3.3 FP8 生态与缩放因子粒度演进（Slides 34–36）</h3>
-<p><strong>FP8 双格式与多方标准（Slide 34）</strong>：</p>
-<ul>
-<li>深度学习采用双格式组合：<strong><code>E4M3</code></strong>（较高尾数精度，用于前向权重与激活）与 <strong><code>E5M2</code></strong>（较大动态范围，用于传统 FP8 的反向梯度）；</li>
-<li>业界存在 OCP（Open Compute Project）、Graphcore、Tesla、IEEE 工作组等多个微调变体，分歧集中在是否保留 $\pm 0$（或用 $-0$ 编码 NaN）以及指数偏置值的微调上。Paulius 评价：<strong>这些差异在 AI 负载中更多属于哲学分歧，对实际模型质量并无实质影响</strong>。</li>
-</ul>
-<p><strong>FP8 动态范围瓶颈与缩放粒度层次（Slide 35）</strong>：</p>
-<ul>
-<li>FP8 本身动态范围极窄：<strong><code>E5M2</code> 仅约 32 binades，<code>E4M3</code> 仅约 18 binades</strong>；</li>
-<li>单一全局缩放因子（像 FP16 的 Loss Scaling 那样）远远不够，必须向更细粒度的张量内缩放演进：
-<ol>
-<li><strong>逐张量（Per-tensor）</strong>：适用于部分网络（如早期 Hopper Delayed Scaling）；</li>
-<li><strong>逐子张量（Per-subtensor）</strong>：部分敏感层或激活张量所必需；</li>
-<li><strong>逐行/逐通道（Per-row）</strong>：在计算上成本较低，可直接与矩阵乘外层维度结合；</li>
-<li><strong>逐块（Per-block）</strong>：在缺乏硬件原生 MXFP 支持的 <strong>Blackwell / MI300 之前世代 GPU</strong> 上，随着块尺寸缩小，在 GEMM 内循环中软件反量化会变得极其昂贵。</li>
-</ol>
-</li>
-</ul>
-<p><strong>缩放因子粒度的质量-速度二维权衡（Slide 36）</strong>：</p>
-<ul>
-<li><strong>数值质量（Result Quality）偏好更小的块（Smaller Blocks）</strong>：
-<ul>
-<li>局部块内所需的动态范围更窄；</li>
-<li>极端大值离群点（Outliers）的<strong>“爆炸半径（Blast Radius）”更小</strong>——不会迫使同一块内大量正常小数值被缩放因子压榨并下溢冲刷为零（Flush to 0）。</li>
-</ul>
-</li>
-<li><strong>计算吞吐（Compute Speed）的双面性</strong>：
-<ul>
-<li><strong>矩阵乘法（GEMM）偏好更大的块</strong>：减少沿归约维 $K$ 加载与乘以缩放因子的元数据开销；</li>
-<li><strong>量化编码（Encoding）反而受益于更小的块</strong>：寻找小块内的绝对最大值 <code>amax</code> 可以在单个 Warp 甚至单线程寄存器内局部完成，避免跨 CTA 全局规约。</li>
-</ul>
-</li>
-</ul>
-<h3 id="34-ocp-mx-微缩放格式与-mxfp8-训练突破slides-3739">3.4 OCP MX 微缩放格式与 MXFP8 训练突破（Slides 37–39）</h3>
-<p><strong>OCP MX（Microscaling）块格式规范（Slide 37）</strong>：</p>
-<ul>
-<li><strong>数据块</strong>：固定 <strong>32 元素一维块（32-element blocks）</strong>；</li>
-<li><strong>元素编码</strong>：支持 OCP <strong>FP8</strong>、<strong>FP6</strong>、<strong>FP4</strong>；</li>
-<li><strong>元数据（Metadata）</strong>：每 32 个元素共享 1 个 <strong><code>E8M0</code> 缩放因子</strong>（纯 8 位无符号指数，即 $2^k$ 幂次缩放）；</li>
-<li><strong>原生硬件支持</strong>：<strong>NVIDIA Blackwell</strong> 与 <strong>AMD MI300</strong> 系列已将块缩放乘加融合进矩阵核心流水线，实现<strong>零 GEMM 降速（No slowdowns for GEMMs）</strong>。</li>
-</ul>
-<p><strong>MXFP8 推理与训练实证（Slides 38–39）</strong>：</p>
-<ul>
-<li><strong>MXFP8 推理（Slide 38）</strong>：引用 NVIDIA GTC25 专题 <a href="https://www.nvidia.com/en-us/on-demand/session/gtc25-s72458/"><code>S72458</code></a>，展示 MXFP8 在大模型推理上几乎无损匹配 BF16 精度；</li>
-<li><strong>MXFP8 训练的范式转变（Slide 39）</strong>：引用 NVIDIA 2025 论文 <a href="https://arxiv.org/abs/2506.08027"><code>arXiv:2506.08027</code></a>：
-<ul>
-<li>得益于 32 元素块缩放所提供的局部动态范围，<strong>MXFP8 训练全流程只需使用 <code>E4M3</code> 一种格式——连激活梯度（Activation Gradients）也不再需要 <code>E5M2</code>！</strong></li>
-<li>此前“原生（Vanilla）”逐张量 FP8 之所以被迫在反向使用 <code>E5M2</code>，纯粹是因为粗粒度缩放需要额外的指数范围；</li>
-<li>全面转向 <code>E4M3</code> 后，原本因尾数不足而不敢量化的敏感网络层如今也可以安全量化。</li>
-</ul>
-</li>
-</ul>
-<h3 id="35-fp4-时代ocp-mxfp4-vs-nvidia-nvfp4-与缩放因子精度算例slides-4045">3.5 FP4 时代：OCP MXFP4 vs NVIDIA NVFP4 与缩放因子精度算例（Slides 40–45）</h3>
-<p><strong>FP4 (<code>E2M1</code>) 编码解剖（Slide 40）</strong>：
-OCP MXFP 规范定义了 4-bit 浮点元素格式 <strong><code>E2M1</code></strong>（1 符号位、2 指数位、1 尾数位）：</p>
-<ul>
-<li>全部 8 个非负可表示幅值为精确离散集合：</li>
-</ul>
-<p>\[\{0,\; 0.5,\; 1,\; 1.5,\; 2,\; 3,\; 4,\; 6\}\]</p>
-<ul>
-<li><strong>彻底移除无穷大（No Infinities）与非数（No NaNs）</strong>：异常状态交由块级缩放因子（Block Exponent/Scale）统一传递；</li>
-<li>在仅有 16 个位模式的极端约束下，省去 Inf/NaN 换取了宝贵的额外实数轴采样点（如最大值 <code>6</code>）。</li>
-</ul>
-<p><strong>NVFP4 推理与训练演进（Slides 41–43）</strong>：</p>
-<ul>
-<li><strong>NVFP4 PTQ 推理与超越 PTQ（Slides 41–42）</strong>：引用 GTC25 <a href="https://www.nvidia.com/en-us/on-demand/session/gtc25-s72458/"><code>S72458</code></a>，展示 NVFP4 在训练后量化（PTQ）及配合校准/QAT 等高级配方后在主流 LLM 基准上逼近全精度表现；</li>
-<li><strong>FP4 端到端预训练对比（Slide 43）</strong>：引用 NVIDIA 2025 论文 <a href="https://arxiv.org/abs/2509.25149"><code>arXiv:2509.25149</code></a>（<em>Pretraining Large Language Models with NVFP4</em>），对比两种 FP4 块格式的核心微架构差异：
-<ul>
-<li><strong>OCP MXFP4</strong>：<strong>32 元素块</strong> + <strong><code>E8M0</code></strong> 缩放因子；</li>
-<li><strong>NVIDIA NVFP4</strong>：<strong>16 元素微块</strong> + <strong><code>E4M3</code></strong> 浮点缩放因子（外加第二级逐张量 FP32 全局缩放以保障 <code>E4M3</code> 缩放因子自身不溢出/下溢）。</li>
-</ul>
-</li>
-</ul>
-<p><strong>缩放因子选择配方与精度影响（Slide 44）</strong>：
-经典块缩放编码配方分为两步：</p>
-<ol>
-<li>计算高精度输入块中的绝对值最大值 $\text{amax} = \max_i |x_i|$；</li>
-<li>计算编码缩放因子 $\text{encode\_scale}$，使得 $\text{amax} \times \text{encode\_scale}$ <strong>尽可能逼近目标格式的最大可表示值 $V_{\max}$，但绝不溢出</strong>。</li>
-</ol>
-<ul>
-<li><strong>经验警示</strong>：部分 FP8 训练实验表明，如果放任最大值溢出并做饱和截断（Overflow &amp; Saturate），模型训练收敛曲线会明显落后；</li>
-<li><strong>提高缩放因子精度的双重红利</strong>：
-<ol>
-<li><strong>充分释放目标格式的表示范围</strong>，避免高端码位空置浪费；</li>
-<li><strong>显著提升解码（反量化）后的数值重建准确度</strong>。</li>
-</ol>
-</li>
-</ul>
-<p><strong>经典算例：为什么 <code>E4M3</code> 缩放因子大幅优于 <code>E8M0</code>（Slide 45）</strong>：
-给定 FP4（<code>E2M1</code>）非负采样点 $\{0, 0.5, 1, 1.5, 2, 3, 4, 6\}$，假设某数据块的 $\text{amax} = 3.6$：</p>
-<div class="table-wrap"><table>
-<thead>
-<tr>
-<th style="text-align:left">缩放因子格式</th>
-<th style="text-align:left">合法最大缩放因子 <code>encode_scale</code></th>
-<th style="text-align:left">缩放后值与 FP4 舍入结果</th>
-<th style="text-align:left">采样点利用率</th>
-<th style="text-align:left">解码重建值与绝对/相对误差</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td style="text-align:left"><strong><code>E8M0</code></strong>（仅 2 的幂次）</td>
-<td style="text-align:left">$\text{scale} = 1$（不可选 $2$，因 $2 \times 3.6 = 7.2 > 6$ 溢出）</td>
-<td style="text-align:left">$1 \times 3.6 = 3.6 \to \mathbf{4}$</td>
-<td style="text-align:left"><strong>彻底浪费采样点 <code>6</code></strong>（浪费约 $15\%$ 的可用非零样本！）</td>
-<td style="text-align:left">$4 / 1.000 = \mathbf{4.0000}$（相对误差 $11.11\%$）</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong><code>E4M3</code></strong>（含 3 位尾数）</td>
-<td style="text-align:left">$\text{scale} = 1.625$（$1.101_2$）</td>
-<td style="text-align:left">$1.625 \times 3.6 = 5.85 \to \mathbf{6}$</td>
-<td style="text-align:left"><strong>完整用满采样点 <code>6</code></strong>，无档位浪费</td>
-<td style="text-align:left">$6 / 1.625 = \mathbf{3.6923}$（相对误差仅 $2.56\%$）</td>
-</tr>
-</tbody>
-</table></div>
-<p>仅通过将块缩放因子从 <code>E8M0</code> 升级为 <code>E4M3</code>，同一数值 <code>3.6</code> 的重建误差便骤降 <strong>$4.3\times$</strong>，且避免了低比特网格最宝贵的高端离散点被闲置！</p>
-<h3 id="36-其他超低比特路线与网络分布重塑技术slides-4647">3.6 其他超低比特路线与网络分布重塑技术（Slides 46–47）</h3>
-<ul>
-<li><strong>二值与三值训练（Binary / Ternary Training，Slide 46）</strong>：使用 $\{0, 1\}$ 或 $\{-1, 0, 1\}$ 配合缩放因子训练模型，代表工作如 <em>The Era of 1-bit LLMs: All Large Language Models are in 1.58 Bits</em>（<a href="https://arxiv.org/abs/2402.17764"><code>arXiv:2402.17764</code></a>）。</li>
-<li><strong>码本量化（Codebooks，Slide 46）</strong>：利用查找表（LUT）压缩显存占用——例如 16 项码本仅需 4-bit 索引，但表内数值可保持高精度。在深度神经网络中的应用至少可追溯至 Song Han 等人 2015 年的经典论文 <em>Deep Compression</em>（<a href="https://arxiv.org/abs/1510.00149"><code>arXiv:1510.00149</code></a>）。</li>
-<li><strong>面向低精度的网络分布重塑技术（Slide 47）</strong>：当前极为活跃的研究前沿，核心思想是<strong>对张量施加等价或近似等价变换，压缩其所需的动态范围（抑制离群值）</strong>。代表技术包括：
-<ul>
-<li>额外归一化层（Additional Normalizations）；</li>
-<li><strong>AWQ</strong>（Activation-aware Weight Quantization）；</li>
-<li><strong>SmoothQuant</strong>（将激活离群值平滑迁移至权重）；</li>
-<li><strong>SVDQuant</strong>（低秩分支吸收离群值）；</li>
-<li><strong>RHT</strong>（Randomized Hadamard Transform，随机哈达玛正交旋转，将尖峰离群值能量均匀分散到所有通道）。</li>
-</ul>
-</li>
-</ul>
-<hr>
-<h2 id="4-浮点数的硬件怪癖fp-quirksslides-4853">4. 浮点数的硬件“怪癖”（FP Quirks）（Slides 48–53）</h2>
-<p>Slide 48–49 指出，浮点运算中几乎所有反直觉现象——核心是<strong>非结合律（Non-associativity）</strong>与 <strong>FMA（融合乘加）</strong>——其根本诱因只有一个：<strong>有限离散采样点带来的舍入（Rounding）</strong>。</p>
-<h3 id="41-浮点加法非结合律fp-non-associativityslide-50">4.1 浮点加法非结合律（FP Non-Associativity）（Slide 50）</h3>
-<p>在实数域成立的结合律在浮点算术中失效：</p>
-<p>\[(A + B) + C \neq A + (B + C)\]</p>
-<p>在 GPU 并行计算实践中，以下因素都会悄然改变求和的结合顺序，导致跨运行或跨硬件结果出现位级差异（Non-determinism）：</p>
-<ul>
-<li><strong>不同硬件架构</strong>：点积/矩阵乘硬件指令的归约尺寸（Dot-product instruction sizes）不同；</li>
-<li><strong>同一硬件平台</strong>：不同的编译器优化选项、使用非确定性原子加法（<code>atomicAdd</code>）、基于动态工作队列（Work-queue）的持久化内核调度实现。</li>
-</ul>
-<h3 id="42-浮点淹没效应fp-swamping与加法顺序分叉slides-5152">4.2 浮点“淹没效应”（FP Swamping）与加法顺序分叉（Slides 51–52）</h3>
-<p><strong>Swamping（淹没 / 大数吃小数）机制（Slide 51）</strong>：
-当两个量级悬殊的浮点数相加时，小数在对齐二进制小数点后被移出有效尾数窗口，舍入后结果等于原大数。</p>
-<p>以 <strong>FP8 <code>E5M2</code></strong> 为例计算 $32 + 3.5$：</p>
-<ol>
-<li><strong>二进制表示</strong>：$32 = 1.00_2 \times 2^5$，$3.5 = 1.11_2 \times 2^1$；</li>
-<li><strong>对阶（Align the binary point）</strong>：将较小数的指数对齐至 $2^5$，尾数右移 4 位：$1.11_2 \times 2^1 = 0.000111_2 \times 2^5$；</li>
-<li><strong>尾数相加</strong>：$1.00_2 \times 2^5 + 0.000111_2 \times 2^5 = 1.000111_2 \times 2^5$；</li>
-<li><strong>舍入回 2 位尾数</strong>：丢弃多余低位，结果为 $1.00_2 \times 2^5 = \mathbf{32}$！</li>
-</ol>
-<p><strong>加法顺序导致 $25\%$ 巨幅偏差的完整算例（Slide 52）</strong>：
-仍在 <strong><code>E5M2</code></strong> 下计算 $32 + 3.5 + 4$（精确十进制和为 $39.5$），其二进制表示为 $1.00_2 \times 2^5 + 1.11_2 \times 2^1 + 1.00_2 \times 2^2$：</p>
-<ul>
-<li><strong>顺序一：$(32 + 3.5) + 4 = \mathbf{32}$</strong>
-<ol>
-<li>$32 + 3.5 = 1.00_2 \times 2^5 + 0.000111_2 \times 2^5 = 1.000111_2 \times 2^5 \xrightarrow{\text{舍入}} 1.00_2 \times 2^5 = 32$；</li>
-<li>$32 + 4 = 1.00_2 \times 2^5 + 0.001_2 \times 2^5 = 1.001_2 \times 2^5 \xrightarrow{\text{向偶数舍入 (RTNE)}} 1.00_2 \times 2^5 = \mathbf{32}$。（<code>1.001</code> 恰好处于 <code>1.00</code> 与 <code>1.01</code> 的正中点，IEEE 向偶数舍入将其归整为末位为 <code>0</code> 的 <code>1.00</code>。）</li>
-</ol>
-</li>
-<li><strong>顺序二：$32 + (3.5 + 4) = \mathbf{40}$</strong>
-<ol>
-<li>$3.5 + 4 = 0.111_2 \times 2^2 + 1.00_2 \times 2^2 = 1.111_2 \times 2^2 \xrightarrow{\text{舍入}} 1.00_2 \times 2^3 = 8$；</li>
-<li>$32 + 8 = 1.00_2 \times 2^5 + 0.01_2 \times 2^5 = 1.01_2 \times 2^5 = \mathbf{40}$！</li>
+<li>激活梯度（Activation gradients）</li>
+<li>权重梯度（Weight gradients）</li>
+<li>权重（Weights）</li>
+<li>激活值（Activations）</li>
 </ol>
 </li>
 </ul>
-<blockquote>
-<p><strong>注（Slide 52 脚注）</strong>：上述例子借助 Swamping 放大了直观效果，但即使完全不存在 Swamping，仅因中间舍入不同，浮点加法非结合律同样会普遍发生。</p>
-</blockquote>
-<h3 id="43-融合乘加fma与-kahan-经典反例slide-53">4.3 融合乘加（FMA）与 Kahan 经典反例（Slide 53）</h3>
-<p><strong>融合乘加指令（Fused Multiply-Add, FMA）</strong> 在单条指令内执行 $a \times b + c$，由 IEEE-754 规范定义并被现代所有 GPU 与 CPU 广泛硬件实现：</p>
+<h3 id="slide-26-cnn-训练的-fp32-全张量直方图">Slide 26 · CNN 训练的 FP32 全张量直方图</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-26.jpg" alt="Slide 26：CNN 训练的 FP32 全张量直方图" loading="lazy" /><figcaption>Slide 26：CNN 训练的 FP32 全张量直方图</figcaption></figure>
 <ul>
-<li><strong>核心语义</strong>：中间乘积 $a \times b$ 在内部<strong>以完整精度保留（不进行乘后舍入）</strong>，直接与 $c$ 相加后再做<strong>唯一一次最终舍入</strong>；</li>
-<li>在绝大多数数值计算中，FMA 比拆分的 <code>FMUL</code> + <code>FADD</code> 指令对更准确、吞吐更高；</li>
-<li><strong>令人意外的副作用——Kahan 经典反例</strong>：即使严格满足 $x = y$，表达式 $x \cdot x - y \cdot y$ 的计算结果也<strong>可能不为 0</strong>！
+<li><strong>数据采集方式</strong>：在完整训练周期内，对模型所有张量进行统计收集（Collected over all tensors, throughout training）。</li>
+<li><strong>左侧四联子图说明</strong>（自上而下依次展示四类张量的 FP32 指数分布直方图）：
+<ol>
+<li><strong>Weights（蓝色）</strong>：权重集中在 $-12 \sim 0$ 指数附近。</li>
+<li><strong>Activations（绿色）</strong>：大量元素为 0（最左侧高柱），非零值集中在 $-6 \sim +3$ 指数附近。</li>
+<li><strong>Weight Gradients（红色）</strong>：权重梯度整体偏小，峰值位于约 $-10$ 指数附近。</li>
+<li><strong>Activation Gradients（黑色）</strong>：激活梯度量级最小，主体横跨 $-40 \sim -10$ 指数区间。</li>
+</ol>
+</li>
+</ul>
+<h3 id="slide-27-fp16-可表示范围在训练分布中的覆盖">Slide 27 · FP16 可表示范围在训练分布中的覆盖</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-27.jpg" alt="Slide 27：FP16 可表示范围在训练分布中的覆盖" loading="lazy" /><figcaption>Slide 27：FP16 可表示范围在训练分布中的覆盖</figcaption></figure>
 <ul>
-<li>触发条件：当精确乘积 $x \cdot x$ 所需有效位宽超过当前浮点格式的尾数长度（因此乘法必须舍入）时；</li>
-<li><strong>编译器生成 FMA 的执行序列</strong>：<pre><code class="hljs language-c">temp = y * y;          <span class="hljs-comment">// FMUL：发生一次舍入，丢失低位精度</span>
-res  = fma(x, x, -temp); <span class="hljs-comment">// FMA：x * x 保持精确全精度，减去已舍入的 temp != 0！</span>
+<li><strong>图注</strong>：<strong>蓝色阴影区域表示 FP16 的可表示范围</strong>（Blue indicates FP16 representable range）。</li>
+<li><strong>图示观察</strong>：
+<ul>
+<li>权重（Weights）、激活值（Activations）与权重梯度（Weight Gradients）基本完全落在 FP16 蓝色覆盖区之内；</li>
+<li>唯独<strong>激活梯度（Activation Gradients，最下方黑色直方图）有相当大比例的分布跌落到蓝色区域左侧</strong>——在未加处理的 FP16 训练中，这些小梯度会直接下溢归零（underflow to zero），破坏反向传播信号。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-28-fp16-在梯度分布中未使用的上界范围">Slide 28 · FP16 在梯度分布中未使用的上界范围</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-28.jpg" alt="Slide 28：FP16 在梯度分布中未使用的上界范围" loading="lazy" /><figcaption>Slide 28：FP16 在梯度分布中未使用的上界范围</figcaption></figure>
+<ul>
+<li><strong>图注</strong>：<strong>橙色阴影区域表示 FP16 中未被使用的范围</strong>（Orange indicates unused range of FP16）。</li>
+<li><strong>图示观察</strong>：在权重梯度（Weight Gradients）和激活梯度（Activation Gradients）两幅子图中，FP16 可表示范围的高端部分（从指数约 $0$ 一直到 $+15$）完全处于空置状态，浪费了超过一半的正指数动态空间，而与此同时低端大量激活梯度却在发生下溢。</li>
+</ul>
+<h3 id="slide-29-解决方案损失缩放loss-scaling">Slide 29 · 解决方案：损失缩放（Loss Scaling）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-29.jpg" alt="Slide 29：解决方案：损失缩放" loading="lazy" /><figcaption>Slide 29：解决方案：损失缩放</figcaption></figure>
+<ul>
+<li><strong>解决方案（Solution）</strong>：对损失值乘以一个缩放因子（apply a scale factor to loss）：
+<ul>
+<li>根据微积分链式法则（by chain rule），该操作会自动等比例放大反向传播中的所有梯度（will scale all gradients）。</li>
+<li>将原本偏小的梯度分布整体右移进 FP16 的可表示范围（moves values into FP16 representable range）。</li>
+<li>在优化器执行权重更新之前，对梯度执行反缩放（unscale prior to weight update by optimizer）。</li>
+</ul>
+</li>
+<li><strong>左侧图示变化</strong>：可以看到红色权重梯度与黑色激活梯度直方图均向右平移，完整落入蓝色 FP16 可表示区间内，同时仍未触及上溢出界限。</li>
+</ul>
+<h3 id="slide-30-损失缩放对训练收敛曲线的影响">Slide 30 · 损失缩放对训练收敛曲线的影响</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-30.jpg" alt="Slide 30：损失缩放对训练收敛曲线的影响" loading="lazy" /><figcaption>Slide 30：损失缩放对训练收敛曲线的影响</figcaption></figure>
+<p>（注：原幻灯片右上方残留了一行作者占位文本 <code>• asdf</code>。）</p>
+<ul>
+<li><strong>训练损失曲线解读</strong>（来自 NVIDIA 混合精度训练经典实验，横轴为迭代步数 <code>0K</code> 至 <code>2,000K</code>，纵轴为训练损失 <code>2.5</code> 至 <code>5.0</code>）：
+<ul>
+<li><strong>蓝色曲线（<code>F32</code>）</strong>：FP32 基线训练，损失平稳下降至约 <code>2.8</code>。</li>
+<li><strong>橙色曲线（<code>Volta, scale=1</code>）</strong>：在 Volta GPU 上直接以 FP16 训练而不做损失缩放（缩放因子为 1），在约 <code>400K</code> 步后由于梯度大量下溢开始偏离基线，损失持续攀升并在约 <code>900K</code> 步前发散。</li>
+<li><strong>绿色曲线（<code>Volta, scale=128</code>）</strong>：引入固定损失缩放因子 <code>128</code> 后，曲线与 <code>F32</code> 基线紧密重合。</li>
+</ul>
+</li>
+<li><strong>右上角局部放大子图</strong>（聚焦 <code>1,250K</code> 至 <code>1,950K</code> 步，纵轴 <code>2.6</code> 至 <code>3.1</code>）：绿色 <code>Volta, scale=128</code> 与蓝色 <code>F32</code> 在后期高度重合，并稳定收敛至 <code>2,000K</code> 步（损失约 <code>2.8</code>）。</li>
+</ul>
+<h3 id="slide-31-动态损失缩放因子演化轨迹">Slide 31 · 动态损失缩放因子演化轨迹</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-31.jpg" alt="Slide 31：动态损失缩放因子演化轨迹" loading="lazy" /><figcaption>Slide 31：动态损失缩放因子演化轨迹</figcaption></figure>
+<ul>
+<li><strong>折线图解读</strong>：展示动态损失缩放（Dynamic Loss Scaling）过程中，损失缩放因子（纵轴 <code>Loss scale</code>，对数刻度从 <code>524,288</code> 即 $2^{19}$ 到 <code>67,108,864</code> 即 $2^{26}$）随训练迭代步数（横轴 <code>Iteration</code>）的自适应阶梯变化：
+<ul>
+<li>初始设定较高（从 $2^{25}$ 开始），遇到梯度上溢时减半回退并跳过该步更新；若连续多步无上溢则倍增尝试上探，最终在 $2^{20}$（<code>1,048,576</code>）至 $2^{23}$（<code>8,388,608</code>）之间形成锯齿状稳定波动。</li>
+</ul>
+</li>
+<li><strong>底部核心结论</strong>：
+<ul>
+<li><code>Smallest scaling factor = 2^20 -&gt; max dW magnitude didn't exceed 2^-5</code></li>
+<li>译文：整个训练过程中最小的缩放因子为 $2^{20}$，这意味着权重梯度 $dW$ 的最大幅值从未超过 $2^{-5}$（因为 FP16 最大正规指数为 $2^{15}$，若 $2^{20} \cdot |dW|$ 未上溢，则 $|dW| \lesssim 2^{15 - 20} = 2^{-5}$）。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-32-梯度更新跳过update-skipping的影响">Slide 32 · 梯度更新跳过（Update Skipping）的影响</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-32.jpg" alt="Slide 32：梯度更新跳过的影响" loading="lazy" /><figcaption>Slide 32：梯度更新跳过的影响</figcaption></figure>
+<p>（注：原幻灯片右上方残留了一行作者占位文本 <code>• asdf</code>。）</p>
+<ul>
+<li><strong>图表解读</strong>：动态损失缩放机制在检测到梯度上溢（<code>Inf</code>/<code>NaN</code>）时会跳过当次权重更新（Update Skipping）。左图对比了跳过 0.1% 更新步（蓝色圆点 <code>Skip 0.1%</code>，带误差棒）与完全不跳过更新（橙色圆点 <code>No Skip</code>，带误差棒）在横轴 <code>200</code> 至 <code>380</code> 区间、纵轴精度指标 <code>0.56</code> 至 <code>0.574</code> 上的表现：
+<ul>
+<li>两条曲线连同误差区间高度重叠（蓝色 <code>Skip 0.1%</code> 甚至略微偏高），实证表明偶尔因溢出跳过极少量更新（如 0.1%）对最终模型收敛质量没有负面影响。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-33-16-位训练bf16-取代-fp16">Slide 33 · 16 位训练：BF16 取代 FP16</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-33.jpg" alt="Slide 33：16 位训练：BF16 取代 FP16" loading="lazy" /><figcaption>Slide 33：16 位训练：BF16 取代 FP16</figcaption></figure>
+<ul>
+<li><strong>16 位训练早已取代 FP32</strong>（Has long replaced FP32）。</li>
+<li><strong>BF16 进一步取代了 FP16</strong>（BF16 superseded FP16）：
+<ul>
+<li>更大的动态范围让工程实现大大简化：不再需要损失缩放因子（no need for scale factors）。</li>
+<li>偶尔仍会出现 FP16 更大尾数位带来优势的特殊场景：例如长序列（long sequences）以及注意力机制中的 Softmax 计算存在相关证据。</li>
+</ul>
+</li>
+<li><strong>右图</strong>：再次对照展示 <code>fp16 (e5m10)</code>（红）与 <code>bf16 (e8m7)</code>（深棕红）的范围-精度曲线，直观呼应 BF16 宽范围与 FP16 高尾数精度的差异。</li>
+</ul>
+<h3 id="slide-34-fp8-格式与行业变体">Slide 34 · FP8 格式与行业变体</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-34.jpg" alt="Slide 34：FP8 格式与行业变体" loading="lazy" /><figcaption>Slide 34：FP8 格式与行业变体</figcaption></figure>
+<ul>
+<li><strong>两种主力格式（Two formats）</strong>：
+<ul>
+<li><code>E4M3</code></li>
+<li><code>E5M2</code></li>
+</ul>
+</li>
+<li><strong>若干行业变体（Several variants）</strong>：
+<ul>
+<li>OCP、Graphcore、Tesla 以及 IEEE 工作组均提出过各自变体。</li>
+<li><strong>主要差异（Differences）</strong>：
+<ul>
+<li>保留正负零（<code>+-0</code>）还是仅保留单一零表示；</li>
+<li>指数偏置值（Exponent bias value）的选取不同。</li>
+<li>总体而言，这些差异对 AI 工作负载而言更多是“哲学层面”的分歧，而非产生实质性能或精度差异（More philosophical than impactful on AI workloads）。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>右图</strong>：对照展示 <code>e4m3</code>（蓝）与 <code>e5m2</code>（黄绿）的范围-精度曲线。</li>
+</ul>
+<h3 id="slide-35-fp8-动态范围与缩放因子粒度">Slide 35 · FP8 动态范围与缩放因子粒度</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-35.jpg" alt="Slide 35：FP8 动态范围与缩放因子粒度" loading="lazy" /><figcaption>Slide 35：FP8 动态范围与缩放因子粒度</figcaption></figure>
+<ul>
+<li><strong>FP8 动态范围（FP8 Dynamic range）</strong>：
+<ul>
+<li><code>E5M2</code>：约 32 个 binade（2 的幂次区间）。</li>
+<li><code>E4M3</code>：约 18 个 binade。</li>
+<li>仅靠一个全局缩放因子覆盖模型全部张量是远远不够的（Insufficient to have a single scale factor for all tensors）。</li>
+</ul>
+</li>
+<li><strong>缩放因子粒度（Scale factor granularity）</strong>：
+<ul>
+<li><strong>逐张量（Per-tensor）</strong>：适用于部分神经网络。</li>
+<li><strong>逐子张量（Per-subtensor）</strong>：另一些网络所必需：
+<ul>
+<li><strong>逐行（Per-row）</strong>：计算开销相对低廉。</li>
+<li><strong>逐块（Per-block）</strong>：在支持 MXFP 的 Blackwell / MI300 之前，随着分块尺寸变小，硬件计算代价会迅速变得高昂。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>右图说明</strong>：
+<ul>
+<li><strong>右上图</strong>：Transformer 不同线性层（<code>Proj</code>、<code>FC2</code>、<code>FC1</code>、<code>QKV</code>、<code>BMM1</code>）的指数分布曲线（横轴 <code>-70</code> 至 <code>-10</code>，纵轴 <code>0%</code> 至 <code>25%</code>），可见不同层的指数中心和长尾跨度显著错位（例如 <code>BMM1</code> 紫线尾部延伸至 <code>-60</code> 以下），单一全局缩放因子无法兼顾。</li>
+<li><strong>右下图</strong>：两个张量在指数 <code>-16</code> 至 <code>+4</code> 范围内的分布对比（分别峰值位于 <code>-5</code> 与 <code>-1</code>），进一步说明不同张量/子张量需要各自独立的缩放因子以对齐 FP8 的窄动态窗口。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-36-缩放因子粒度的精度与性能权衡">Slide 36 · 缩放因子粒度的精度与性能权衡</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-36.jpg" alt="Slide 36：缩放因子粒度的精度与性能权衡" loading="lazy" /><figcaption>Slide 36：缩放因子粒度的精度与性能权衡</figcaption></figure>
+<ul>
+<li><strong>结果质量（Result quality）</strong>：受益于<strong>更小的分块</strong>（smaller blocks）：
+<ul>
+<li>块内所需的动态范围更窄（Required dynamic range is narrower）。</li>
+<li>大幅值“离群点”（outlier）造成的“波及半径”（blast radius）更小：
+<ul>
+<li>被迫冲刷归零（flush to 0）的其他小数值更少。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>计算性能与速度（Compute performance / speed）</strong>：
+<ul>
+<li>矩阵乘法（Matrix multiplies）更受益于<strong>更大的分块</strong>（larger blocks，减少内积中途重缩放次数）。</li>
+<li>编码/量化过程（Encoding）本身则可能受益于<strong>更小的分块</strong>（如在寄存器/局部归约内更易求取块最大绝对值）。</li>
+</ul>
+</li>
+<li><strong>右图说明</strong>：
+<ul>
+<li><strong>右上（Per-Tensor Scaling Factors）</strong>：整个行向量与列向量各仅配 1 个紫色缩放因子，“每个点积只需处理<strong>一次</strong>缩放因子”（Scaling factor processing once per dot-product）。</li>
+<li><strong>右下（Per-Block Scaling Factors）</strong>：行向量与列向量被切分为多个小块，每块自带紫色缩放因子，“每个点积需要处理<strong>多次</strong>缩放因子”（Scaling factor processing many times per dot-product）。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-37-ocp-mx-微缩放分块格式">Slide 37 · OCP MX 微缩放分块格式</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-37.jpg" alt="Slide 37：OCP MX 微缩放分块格式" loading="lazy" /><figcaption>Slide 37：OCP MX 微缩放分块格式</figcaption></figure>
+<ul>
+<li><strong>细粒度缩放（Fine-grained scaling）</strong>：
+<ul>
+<li><strong>数据块（Data）</strong>：32 个元素构成一个块（32-element blocks），块内元素采用 OCP FP8、FP6 或 FP4 编码。</li>
+<li><strong>元数据（Metadata）</strong>：每个块共享一个 <code>E8M0</code> 格式（纯 8 位无符号指数、无尾数，即 2 的整数次幂）的缩放因子。</li>
+</ul>
+</li>
+<li><strong>硬件原生支持（HW support）</strong>：
+<ul>
+<li>GEMM 矩阵乘法<strong>无性能降速</strong>（No slowdowns for GEMMs）。</li>
+<li>代表硬件：NVIDIA Blackwell、AMD MI300。</li>
+</ul>
+</li>
+<li><strong>右图结构示意</strong>：
+<ul>
+<li>左侧紫色方块为 <strong>Metadata</strong>（缩放因子 <code>16</code>），右侧绿色序列为低精度数据块 <strong>Block of data values</strong>（<code>1.5</code>, <code>3.0</code>, <code>0.5</code>, <code>...</code>, <code>2.0</code>）。</li>
+<li>箭头展示反缩放解码过程：$16 \times 1.5 = 24$、$16 \times 0.5 = 8$。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-38-mxfp8-推理实践与实证数据">Slide 38 · MXFP8 推理实践与实证数据</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-38.jpg" alt="Slide 38：MXFP8 推理实践与实证数据" loading="lazy" /><figcaption>Slide 38：MXFP8 推理实践与实证数据</figcaption></figure>
+<ul>
+<li><strong>出处</strong>：NVIDIA GTC 2025 演讲 <a href="https://www.nvidia.com/en-us/on-demand/session/gtc25-s72458/">Session S72458</a>。</li>
+<li><strong>针对高精度（BF16、FP16）训练出的模型</strong>：
+<ul>
+<li><strong>无需量化感知训练（QAT），也无需校准式训练后量化（PTQ）</strong>（Don't need QAT, don't need PTQ）。</li>
+<li><strong>推理引擎工作流</strong>：
+<ul>
+<li>离线将模型参数转换为 MXFP8（Converts model params to MXFP8 offline）。</li>
+<li>在运行时动态将激活值转换为 MXFP8，并依据每个数据块的实际数值逐块计算元数据缩放因子（Converts activations to MXFP8 at run-time; metadata is computed per block, based on its values）。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>实证数据（Empirical data）</strong>：
+<ul>
+<li><strong>DeepSeekR1</strong>：FP8 基线 <code>87.05</code> vs MXFP8 <code>87.03</code></li>
+<li><strong>Llama 3 70B</strong>：BF16 基线 <code>78.6</code> vs FP8 <code>78.4</code></li>
+<li><strong>Nemotron 340B</strong>：BF16 基线 <code>81.1</code> vs MXFP8 <code>81.0</code></li>
+</ul>
+</li>
+<li><strong>右下柱状图（MXFP8 5-shot MMLU）</strong>：对比 <code>baseline</code>（深蓝；DeepSeek R1 基线为 FP8，其余均为 BF16）与 <code>MXFP8</code>（橙色）在 7 个不同规模模型（<code>8B-3.3T</code>、<code>22B-1T</code>、<code>22B-3.5T</code>、<code>15B-8T</code>、<code>340B-15T</code>、<code>llama3 70B</code>、<code>DeepSeekR1</code>）上的 5-shot MMLU 得分，各模型柱高几乎完全一致，呈现近乎无损的即插即用推理表现。</li>
+</ul>
+<h3 id="slide-39-mxfp8-训练实践">Slide 39 · MXFP8 训练实践</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-39.jpg" alt="Slide 39：MXFP8 训练实践" loading="lazy" /><figcaption>Slide 39：MXFP8 训练实践</figcaption></figure>
+<ul>
+<li><strong>出处</strong>：论文 <a href="https://arxiv.org/abs/2506.08027">arXiv:2506.08027</a>。</li>
+<li><strong>全程仅使用 E4M3（Only E4M3）</strong>：
+<ul>
+<li>包括激活梯度（activation gradients）在内也统一采用 E4M3。</li>
+<li>过去在采用较粗粒度缩放因子的“标准（vanilla）”FP8 训练中，必须使用 <code>E5M2</code> 来承接大动态范围的梯度。</li>
+<li>在细粒度分块缩放加持下统一改用 <code>E4M3</code>，使得更多原本对精密度要求较高的网络层也能被安全量化。</li>
+</ul>
+</li>
+<li><strong>右图（Figure 2：8B LLM 在 15T tokens 上的预训练结果）</strong>：
+<ul>
+<li><strong>上方曲线（Validation perplexity）</strong>：BF16（黑色）与 MXFP8（绿色）在 0 至 15T tokens 全程验证困惑度紧密重合；局部放大图（14T–15T tokens，困惑度 <code>3.22</code> 至 <code>3.32</code>）显示两条曲线几乎无法区分。</li>
+<li><strong>下方左图（Avg. 5-shot MMLU score）</strong>：对比 BF16（黑）、FP8（橙）与 MXFP8（绿）从 3T 到 15T tokens 的 MMLU 曲线（约 56% 升至约 70.5%，放大图聚焦 13T–15T），三者走势一致。</li>
+<li><strong>下方右图（Avg. 1-shot score across 9 reasoning tasks）</strong>：在 9 项推理任务平均 1-shot 得分上（约 59% 升至约 64.5%，放大图聚焦 13T–15T），MXFP8（采用论文提出的舍入方法与全张量 E4M3 量化）全面追平 BF16 与 FP8。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-40-fp4e2m1编码规范">Slide 40 · FP4（E2M1）编码规范</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-40.jpg" alt="Slide 40：FP4（E2M1）编码规范" loading="lazy" /><figcaption>Slide 40：FP4（E2M1）编码规范</figcaption></figure>
+<ul>
+<li><strong>由 OCP MXFP 规范定义编码</strong>（左下角标注 OCP MXFP spec 链接，即 Open Compute Project MX v1.0 规范）：
+<ul>
+<li><strong><code>E2M1</code> 格式</strong>：可表示的非负幅值仅有 8 个，分别为 <strong><code>0, 0.5, 1, 1.5, 2, 3, 4, 6</code></strong>（加上符号位共 16 个编码，含 $\pm 0$）。</li>
+<li><strong>无无穷大、无 NaN</strong>（No infinities, no NaNs）：改由块级指数（block exponent / metadata）来传递异常信号。
+<ul>
+<li>省去特殊值编码后，可以在 4 比特极小码空间中多换取一个实数轴采样点（即多出幅值 <code>6</code>）。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-41-nvfp4-训练后量化ptq推理实证">Slide 41 · NVFP4 训练后量化（PTQ）推理实证</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-41.jpg" alt="Slide 41：NVFP4 训练后量化（PTQ）推理实证" loading="lazy" /><figcaption>Slide 41：NVFP4 训练后量化（PTQ）推理实证</figcaption></figure>
+<ul>
+<li><strong>出处</strong>：NVIDIA GTC 2025 演讲 <a href="https://www.nvidia.com/en-us/on-demand/session/gtc25-s72458/">Session S72458</a>。</li>
+<li><strong>核心观察（Observations）</strong>：
+<ul>
+<li>直接采用 PTQ 通常会带来几个百分点的精度下降（PTQ reduces accuracy by a couple percentage points）。</li>
+<li><strong>模型规模越大，精度保持得越好</strong>（Larger models retain more accuracy）：以下超大模型的精度降幅均控制在 <strong>0.5 个百分点以内</strong>：
+<ul>
+<li><code>DeepSeek 671B R1</code></li>
+<li><code>Llama3.1 405B instruct</code></li>
+<li><code>Nemotron 340B</code></li>
+</ul>
+</li>
+</ul>
+</li>
+<li><strong>量化范围（Quantization）</strong>：
+<ul>
+<li>量化全部 Transformer 块中线性层的权重与激活值（<code>QKV</code>、<code>Proj</code>、<code>MLP</code>）。</li>
+<li>MoE 路由器（MoE router）保留在 FP8 精度，对整体推理速度无影响（No impact on speed）。</li>
+</ul>
+</li>
+<li><strong>校准方式（Calibration）</strong>：
+<ul>
+<li>最大值校准（Max-calibration）。</li>
+<li>校准数据集：<code>Wikitext-103</code>、<code>CNN_DailyNews</code>。</li>
+</ul>
+</li>
+<li><strong>右侧柱状图（MMLU 5-shot）</strong>：对比 <code>BF16</code>（深蓝）与 <code>FP4-PTQ</code>（橙色）在 17 个模型上的表现（<code>Llama3 8B</code>、<code>Llama3 8B Instr</code>、<code>Llama3 70B</code>、<code>Llama3.1 405B Instr</code>、<code>Gemma 2B</code>、<code>Gemma 7B</code>、<code>Gemma2 9B</code>、<code>Mixtral 8x7B</code>、<code>Qwen-1.5-1.8B</code>、<code>Qwen-1.5-4B</code>、<code>Qwen-1.5-7B</code>、<code>Qwen-1.5-14B</code>、<code>Qwen-1.5-32B</code>、<code>Qwen-1.5-72B</code>、<code>Nemotron4-15B</code>、<code>Nemotron4-340B</code>、<code>DeepSeek 671B R1</code>），清晰呈现小模型略有掉点而百亿/千亿级大模型几乎与 BF16 持平的规律。</li>
+</ul>
+<h3 id="slide-42-nvfp4超越-ptq-的精度恢复手段">Slide 42 · NVFP4：超越 PTQ 的精度恢复手段</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-42.jpg" alt="Slide 42：NVFP4：超越 PTQ 的精度恢复手段" loading="lazy" /><figcaption>Slide 42：NVFP4：超越 PTQ 的精度恢复手段</figcaption></figure>
+<ul>
+<li><strong>出处</strong>：NVIDIA GTC 2025 演讲 <a href="https://www.nvidia.com/en-us/on-demand/session/gtc25-s72458/">Session S72458</a>。</li>
+<li><strong>当 PTQ 精度不足时的几种恢复选项</strong>：
+<ul>
+<li>仅量化一部分算子（Quantize a subset of operations）。</li>
+<li>对所有算子实行“仅权重量化”（Quantize only weights for all operations）：
+<ul>
+<li>无法加速算术计算（Does not accelerate math）；</li>
+<li>但有助于缓解显存占用与显存带宽压力，对推理生成阶段的小批量（low-batch gen-phase）场景可能很有收益。</li>
+</ul>
+</li>
+<li>应用 AWQ 等同类平滑/激活感知量化技术（Apply AWQ and similar techniques）。</li>
+<li><strong>量化感知训练（QAT，Quantization Aware Training）</strong>。</li>
+</ul>
+</li>
+<li><strong>左下柱状图（MMLU 5-shot）</strong>：在 <code>Nemotron 15B</code>、<code>Nemotron 340B</code> 与 <code>llama 3.1 8B</code> 上对比 <code>BF16</code>（蓝）、<code>FP4 PTQ</code>（橙）与 <code>FP4 QAT</code>（绿），可见经过 QAT 后，<code>Nemotron 15B</code> 和 <code>llama 3.1 8B</code> 的掉点被完全补齐，恢复至与 BF16 基本一致的水平。</li>
+<li><strong>右下 QAT 配方说明</strong>：
+<ul>
+<li><strong>Nemotron QAT</strong>：使用原始任务损失进行 QAT，仅消耗不到原始训练数据量的 <strong>0.05%</strong>。</li>
+<li><strong>Llama QAT</strong>：针对每个线性层开展蒸馏训练，使用 NVIDIA 数据集的一个子集。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-43-fp4-预训练mxfp4-与-nvfp4-对比">Slide 43 · FP4 预训练：MXFP4 与 NVFP4 对比</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-43.jpg" alt="Slide 43：FP4 预训练：MXFP4 与 NVFP4 对比" loading="lazy" /><figcaption>Slide 43：FP4 预训练：MXFP4 与 NVFP4 对比</figcaption></figure>
+<ul>
+<li><strong>出处</strong>：论文 <a href="https://arxiv.org/abs/2509.25149">arXiv:2509.25149</a>。</li>
+<li><strong>两种 FP4 块格式规格对比</strong>：
+<ul>
+<li><strong>MXFP4</strong>：32 元素分块（32-element block）+ <code>E8M0</code> 缩放因子。</li>
+<li><strong>NVFP4</strong>：16 元素分块（16-element block）+ <code>E4M3</code> 缩放因子。</li>
+</ul>
+</li>
+<li><strong>右图（Figure 6：NVFP4 与 MXFP4 预训练对比）</strong>：
+<ul>
+<li><strong>(a) 相对 BF16 基线的训练损失相对差异（<code>0</code> 至 <code>1T</code> tokens）</strong>：纵轴为相对 BF16 的损失百分比差距（<code>0.0%</code> 至 <code>-3.0%</code>）。绿线 <strong>NVFP4</strong> 稳定保持在 <code>-0.5%</code> 至 <code>-1.5%</code> 左右；红线 <strong>MXFP4</strong> 差距明显更大，逐步跌至 <code>-1.5%</code> 至 <code>-2.7%</code>（且在约 <code>0.8T</code> 处出现一次尖峰波动）。</li>
+<li><strong>(b) 不同 token 预算下的最终验证损失（Validation loss）</strong>：绿点 <strong>NVFP4</strong> 在训练 <strong><code>1T</code> tokens</strong> 时达到约 <code>1.267</code> 的验证损失；红线 <strong>MXFP4</strong> 在 <code>1T</code> tokens 时验证损失为约 <code>1.277</code>、<code>1.25T</code> tokens 时为约 <code>1.2695</code>，必须多消耗 36% 算力训练至 <strong><code>1.36T</code> tokens</strong> 才能追平 NVFP4 在 <code>1T</code> tokens 时的验证损失（训练至 <code>1.5T</code> tokens 降至约 <code>1.264</code>）。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-44-深入缩放因子选择与格式精度">Slide 44 · 深入缩放因子选择与格式精度</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-44.jpg" alt="Slide 44：深入缩放因子选择与格式精度" loading="lazy" /><figcaption>Slide 44：深入缩放因子选择与格式精度</figcaption></figure>
+<ul>
+<li><strong>缩放因子的选取策略各不相同</strong>（Scale factor selection recipes can vary）。</li>
+<li><strong>经典配方（Classical recipe）</strong>：
+<ul>
+<li>在高精度数值块中找到最大绝对值 <code>amax</code>（maximum absolute value）。</li>
+<li>计算编码缩放因子 <code>encode_scale</code>，使 <code>amax * encode_scale</code> 尽可能接近目标低精度格式的最大可表示值，同时不发生溢出。</li>
+<li>经验教训：在部分 FP8 训练实验中，如果允许溢出并采用饱和截断（saturating），训练收敛进度会出现落后。</li>
+</ul>
+</li>
+<li><strong>缩放因子自身的数据格式也会带来显著差异</strong>：
+<ul>
+<li>更高精度的缩放因子可以更充分地利用目标低精度格式的表示范围（expose more of the format's range）。</li>
+<li>更高精度的缩放因子还能在反量化解码时更准确地还原块内原始数值（more accurately represent block values）。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-45-缩放因子精度算例e8m0-对比-e4m3">Slide 45 · 缩放因子精度算例：E8M0 对比 E4M3</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-45.jpg" alt="Slide 45：缩放因子精度算例：E8M0 对比 E4M3" loading="lazy" /><figcaption>Slide 45：缩放因子精度算例：E8M0 对比 E4M3</figcaption></figure>
+<ul>
+<li><strong>已知条件</strong>：
+<ul>
+<li>FP4 正幅值采样点：<code>0, 0.5, 1, 1.5, 2, 3, 4, 6</code>。</li>
+<li>假设某数据块的最大绝对值 <code>block amax</code> 为 <strong><code>3.6</code></strong>。</li>
+</ul>
+</li>
+<li><strong>采用 <code>E8M0</code> 缩放因子（仅支持 2 的整数次幂）</strong>：
+<ul>
+<li>只能取 <code>scale = 1</code>（取 <code>2</code> 则过大，因为 $2 \times 3.6 = 7.2 > 6$ 会发生溢出）。</li>
+<li><code>3.6</code> 只能被舍入为 <strong><code>4</code></strong>——直接“浪费”了 FP4 中的最大采样点 <code>6</code>（相当于浪费了约 <strong>15%</strong> 的可用非零采样点）。</li>
+</ul>
+</li>
+<li><strong>采用 <code>E4M3</code> 缩放因子（具备 3 位小数尾数精度）</strong>：
+<ul>
+<li>可选取精细缩放因子 <code>scale = 1.625</code>。</li>
+<li>$1.625 \times 3.6 = 5.85$，舍入到 <strong><code>6</code></strong>——不再浪费 15% 的编码采样点！</li>
+<li>同时，反量化解码后对原始值 <code>3.6</code> 的还原准确度也明显更高：
+<ul>
+<li><code>E4M3</code> 方案解码值：$6 / 1.625 = 3.6923$（误差约 <code>0.0923</code>）；</li>
+<li><code>E8M0</code> 方案解码值：$4 / 1.000 = 4$（误差高达 <code>0.4</code>）。</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-46-其他低精度方向二值三值训练与码本量化">Slide 46 · 其他低精度方向：二值/三值训练与码本量化</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-46.jpg" alt="Slide 46：其他低精度方向：二值/三值训练与码本量化" loading="lazy" /><figcaption>Slide 46：其他低精度方向：二值/三值训练与码本量化</figcaption></figure>
+<ul>
+<li><strong>二值与三值训练（Binary and Ternary Training）</strong>：
+<ul>
+<li>使用 $\{0, 1\}$ 或 $\{-1, 0, 1\}$ 离散集合进行训练（当然同样需要配合缩放因子）。</li>
+<li>代表论文之一（该领域还有诸多工作）：<a href="https://arxiv.org/abs/2402.17764">arXiv:2402.17764</a> <em>The Era of 1-bit LLMs: All Large Language Models are in 1.58 Bits</em>。</li>
+</ul>
+</li>
+<li><strong>码本量化（Codebooks）</strong>：
+<ul>
+<li>利用查找表（look-up tables，LUT）压缩存储占用。</li>
+<li>示例：一张 16 项查找表仅需 4 位索引（4-bit indices），而表内存储的实际数值可以是更高精度。</li>
+<li>其在深度神经网络中的应用至少可追溯至 2015 年前后 Song Han 等人的经典工作：<a href="https://arxiv.org/abs/1510.00149">arXiv:1510.00149</a> <em>Deep Compression: Compressing Deep Neural Networks with Pruning, Trained Quantization and Huffman Coding</em>。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-47-面向低精度的网络适配与张量变换技术">Slide 47 · 面向低精度的网络适配与张量变换技术</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-47.jpg" alt="Slide 47：面向低精度的网络适配与张量变换技术" loading="lazy" /><figcaption>Slide 47：面向低精度的网络适配与张量变换技术</figcaption></figure>
+<ul>
+<li>这是一个非常活跃的研究领域（Active area of research）。</li>
+<li><strong>核心思路（General idea）</strong>：
+<ul>
+<li>对张量施加特定的数学变换，以压缩其所需的动态范围（reduce the required dynamic range）。</li>
+</ul>
+</li>
+<li><strong>代表方法（Examples）</strong>：
+<ul>
+<li>额外的归一化层（Additional normalizations）。</li>
+<li><strong>AWQ</strong>、<strong>SmoothQuant</strong>、<strong>SVDQuant</strong>、<strong>RHT</strong>（随机哈达玛变换，Randomized Hadamard Transform）等。</li>
+</ul>
+</li>
+</ul>
+<h2 id="4-浮点数运算特性与硬件怪癖">4. 浮点数运算特性与硬件怪癖</h2>
+<h3 id="slide-48-浮点怪癖">Slide 48 · 浮点怪癖</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-48.jpg" alt="Slide 48：浮点怪癖" loading="lazy" /><figcaption>Slide 48：浮点怪癖</figcaption></figure>
+<ul>
+<li><strong>章节标题页</strong>：浮点怪癖（FP Quirks），由此进入浮点运算中的非结合律、淹没效应与融合乘加指令（FMA）解析。</li>
+</ul>
+<h3 id="slide-49-浮点怪癖概览">Slide 49 · 浮点怪癖概览</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-49.jpg" alt="Slide 49：浮点怪癖概览" loading="lazy" /><figcaption>Slide 49：浮点怪癖概览</figcaption></figure>
+<ul>
+<li><strong>两大典型现象</strong>：
+<ul>
+<li>非结合律（Non-associativity）</li>
+<li>融合乘加指令（FMA）</li>
+</ul>
+</li>
+<li><strong>根本诱因</strong>：
+<ul>
+<li>有限精度下的<strong>舍入</strong>（Rounding）几乎是所有这些反直觉现象的默认根源。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-50-浮点加法非结合律">Slide 50 · 浮点加法非结合律</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-50.jpg" alt="Slide 50：浮点加法非结合律" loading="lazy" /><figcaption>Slide 50：浮点加法非结合律</figcaption></figure>
+<ul>
+<li><strong>在浮点运算中，加法求值顺序至关重要</strong>：
+<ul>
+<li>$(A + B) + C$ 并不总是等于 $A + (B + C)$。</li>
+<li>根本原因在于每次运算后都必须向有限个采样点进行舍入（后页展开算例）。</li>
+</ul>
+</li>
+<li><strong>现实工程中会导致运算顺序发生变化的因素</strong>：
+<ul>
+<li><strong>不同硬件平台</strong>：底层点积（dot-product）指令归约树宽度与尺寸不同。</li>
+<li><strong>同一硬件平台</strong>：不同的编译器优化级别、原子操作（atomics）的并发完成顺序、基于任务队列（work-queue）的动态调度实现。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-51-浮点淹没效应swamping">Slide 51 · 浮点“淹没效应”（Swamping）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-51.jpg" alt="Slide 51：浮点淹没效应" loading="lazy" /><figcaption>Slide 51：浮点淹没效应</figcaption></figure>
+<ul>
+<li><strong>定义</strong>：当两个数量级悬殊的浮点数相加时，若相加结果仍等于那个较大数本身，这种现象称为<strong>淹没效应</strong>（Swamping）。</li>
+<li><strong>以 <code>E5M2</code>（2 位尾数）为例</strong>：
+<ul>
+<li>十进制直观：$32 + 3.5 = 32$。</li>
+<li>二进制推导：</li>
+</ul>
+</li>
+</ul>
+<p>\[1.00_2 \times 2^5 + 1.11_2 \times 2^1 = \underbrace{1.00_2 \times 2^5 + 0.000111_2 \times 2^5}_{\text{加法前先对齐二进制小数点（将指数对齐到较大者）}} = \underbrace{1.00\color{red}{0111}_2 \times 2^5 = 1.00_2 \times 2^5}_{\text{将结果尾数舍入至 2 位（此处完全丢失低位精度）}}\]</p>
+<ul>
+<li><strong>图示标注说明</strong>：
+<ul>
+<li>第一段花括号：<code>Align the binary point prior to addition (make exponents equal to the larger of the 2)</code>——加法前对齐二进制小数点，使两者指数统一为较大指数 $2^5$；</li>
+<li>第二段花括号（图中将舍去的 <code>0111</code> 标红）：<code>Round the result mantissa to 2 bits (in this case loses precision)</code>——结果尾数截断舍入回 2 位，<code>0111</code> 小于半个 ULP 而被舍去，最终仍得 $1.00_2 \times 2^5 = 32$。</li>
+</ul>
+</li>
+</ul>
+<h3 id="slide-52-浮点加法顺序对结果的影响">Slide 52 · 浮点加法顺序对结果的影响</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-52.jpg" alt="Slide 52：浮点加法顺序对结果的影响" loading="lazy" /><figcaption>Slide 52：浮点加法顺序对结果的影响</figcaption></figure>
+<ul>
+<li><strong>以 <code>E5M2</code> 格式计算三数之和为例</strong>：
+<ul>
+<li>十进制表达式：$32 + 3.5 + 4$</li>
+<li><code>E5M2</code> 二进制表示：$1.00_2 \times 2^5 + 1.11_2 \times 2^1 + 1.00_2 \times 2^2$</li>
+</ul>
+</li>
+<li><strong>顺序一：$(32 + 3.5) + 4 = 32$</strong>
+<ul>
+<li>先算 $32 + 3.5$：
+\[1.00_2 \times 2^5 + 0.000111_2 \times 2^5 = 1.000111_2 \times 2^5 \xrightarrow{\text{舍入}} 1.00_2 \times 2^5 = 32\]</li>
+<li>再算 $32 + 4$：
+\[1.00_2 \times 2^5 + 1.00_2 \times 2^2 = 1.00_2 \times 2^5 + 0.001_2 \times 2^5 = 1.001_2 \times 2^5 \xrightarrow{\text{向偶数舍入}} 1.00_2 \times 2^5 = 32\]
+（图中将第 3 位小数 <code>1</code> 与舍入后末位 <code>0</code> 标红，说明 $1.001_2$ 恰好处于中点，按 IEEE 754 就近舍入到偶数规则向下舍入为 $1.00_2$。）</li>
+</ul>
+</li>
+<li><strong>顺序二：$32 + (3.5 + 4) = 40$</strong>
+<ul>
+<li>先算 $3.5 + 4$：
+\[1.11_2 \times 2^1 + 1.00_2 \times 2^2 = 0.111_2 \times 2^2 + 1.00_2 \times 2^2 = 1.111_2 \times 2^2 \xrightarrow{\text{向偶数舍入进位}} 1.00_2 \times 2^3 = 8\]
+（$1.111_2$ 同样位于中点，按就近舍入到偶数规则进位至 $2.00_2 \times 2^2 = 1.00_2 \times 2^3 = 8$。）</li>
+<li>再算 $32 + 8$：
+\[1.00_2 \times 2^5 + 1.00_2 \times 2^3 = 1.00_2 \times 2^5 + 0.01_2 \times 2^5 = 1.01_2 \times 2^5 = 40\]</li>
+</ul>
+</li>
+<li><strong>底部注释（Note）</strong>：本算例借助淹没效应演示加法顺序差异，但即便在不发生淹没效应的情况下，非结合律同样可能出现。</li>
+</ul>
+<h3 id="slide-53-融合乘加指令fma">Slide 53 · 融合乘加指令（FMA）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-53.jpg" alt="Slide 53：融合乘加指令（FMA）" loading="lazy" /><figcaption>Slide 53：融合乘加指令（FMA）</figcaption></figure>
+<ul>
+<li><strong>单条指令完成 $a \times b + c$</strong>：
+<ul>
+<li>由 IEEE 754 标准定义，绝大多数现代芯片（GPU、CPU）均已硬件实现。</li>
+<li>规范要求中间乘积 $a \times b$ 必须以<strong>全精度</strong>保留（即在执行加法之前不进行舍入）。</li>
+</ul>
+</li>
+<li><strong>大多数情况下，FMA 比分立的 <code>FMUL</code> + <code>FADD</code> 指令对更准确</strong>。</li>
+<li><strong>但也可能导致初看令人意外的结果</strong>：
+<ul>
+<li><strong>William Kahan 经典反例</strong>：即便 $x = y$，计算 $x \times x - y \times y$ 的结果也可能<strong>不为 0</strong>！</li>
+<li>触发条件：当精确乘积 $x \times x$ 所需的有效位超过当前浮点格式所能容纳的尾数位宽（从而发生舍入）时。</li>
+<li><strong>FMA 实现方式</strong>：<pre><code class="hljs language-c">temp = y * y;        <span class="hljs-comment">// 会发生舍入（Rounding will happen）</span>
+FMA(x, x, -temp);    <span class="hljs-comment">// x * x 保留全精度，不舍入（No rounding of x * x）</span>
 </code></pre>
-结果恰好暴露了 $x^2$ 的乘后舍入误差（可能为正也可能为负，甚至导致 <code>sqrt(x*x - y*y)</code> 产出 <code>NaN</code>！）；</li>
-<li><strong>拆分 <code>FMUL</code> + <code>FADD</code> 的执行序列</strong>：$x \cdot x$ 与 $y \cdot y$ 经历完全相同的舍入，二者相减严格等于 <code>0</code>。</li>
+结果即为 $x^2 - \text{round}(x^2) \neq 0$（甚至可能是负数！）。</li>
+<li><strong>分立 <code>FMUL</code> + <code>FADD</code> 实现方式</strong>：对 $x \times x$ 和 $y \times y$ 均执行相同舍入，相减必得 0。</li>
 </ul>
 </li>
-<li><strong>编译器控制</strong>：编译器优化等级会决定自动融合 FMA 的激进程度，但主流编译器均提供显式开关（如 NVCC 的 <code>--fmad=true/false</code> 或 GCC/Clang 的 <code>-ffp-contract=off</code>）加以控制。</li>
+<li><strong>编译器优化会影响 FMA 的使用程度</strong>：
+<ul>
+<li>编译器通常提供专门的编译选项（flags）来控制是否自动融合生成 FMA 指令（如 GCC/NVCC 的 <code>-ffp-contract</code> / <code>--fmad</code>）。</li>
 </ul>
-<hr>
-<h2 id="5-附录定点数编码与真实大模型分块动态范围实证slides-5459">5. 附录：定点数编码与真实大模型分块动态范围实证（Slides 54–59）</h2>
-<h3 id="51-定点编码fixed-point-encoding的本质slide-55">5.1 定点编码（Fixed-Point Encoding）的本质（Slide 55）</h3>
-<p>定点数的核心思想是将二进制小数点固定在预设位置（整数本质上是小数点位于最低有效位 LSB 之后的定点数）。Slide 55 给出一个 <strong>4-bit <code>SI.FF</code></strong> 编码算例（符号-幅值编码：1 位符号 <code>S</code>、1 位整数 <code>I</code>、2 位小数 <code>FF</code>），其非负值完整映射如下：</p>
+</li>
+</ul>
+<h2 id="5-附录定点编码与-llm-权重分块动态范围实证">5. 附录：定点编码与 LLM 权重分块动态范围实证</h2>
+<h3 id="slide-54-附录">Slide 54 · 附录</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-54.jpg" alt="Slide 54：附录" loading="lazy" /><figcaption>Slide 54：附录</figcaption></figure>
+<ul>
+<li><strong>章节标题页</strong>：附录（Backup），包含定点数编码补充说明以及大语言模型真实权重张量的分块动态范围实证实验。</li>
+</ul>
+<h3 id="slide-55-关于定点数编码的说明">Slide 55 · 关于定点数编码的说明</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-55.jpg" alt="Slide 55：关于定点数编码的说明" loading="lazy" /><figcaption>Slide 55：关于定点数编码的说明</figcaption></figure>
+<ul>
+<li><strong>核心思想</strong>：将二进制小数点固定在某一不变位置（binary point is in a fixed position）。
+<ul>
+<li>可将普通整数视为小数点固定在最低有效位（LSB）之后的特例。</li>
+</ul>
+</li>
+<li><strong>以 4 位 <code>SI.FF</code> 定点编码为例</strong>：
+<ul>
+<li>1 位符号位（采用符号-幅值编码）；</li>
+<li>1 位整数位；</li>
+<li>2 位小数位（即二进制小数点后有 2 比特）。</li>
+</ul>
+</li>
+<li><strong>不失一般性，列出全部非负值映射</strong>：</li>
+</ul>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:left">4-bit 二进制编码</th>
-<th style="text-align:left">十进制精确值</th>
-<th style="text-align:left">4-bit 二进制编码</th>
-<th style="text-align:left">十进制精确值</th>
+<th style="text-align:center">4 位二进制编码（<code>SI.FF</code>）</th>
+<th style="text-align:center">对应十进制数值</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td style="text-align:left"><code>0000_2</code></td>
-<td style="text-align:left"><code>0.00</code></td>
-<td style="text-align:left"><code>0100_2</code></td>
-<td style="text-align:left"><code>1.00</code></td>
+<td style="text-align:center"><code>0000</code>$_2$</td>
+<td style="text-align:center">$0.00_{10}$</td>
 </tr>
 <tr>
-<td style="text-align:left"><code>0001_2</code></td>
-<td style="text-align:left"><code>0.25</code></td>
-<td style="text-align:left"><code>0101_2</code></td>
-<td style="text-align:left"><code>1.25</code></td>
+<td style="text-align:center"><code>0001</code>$_2$</td>
+<td style="text-align:center">$0.25_{10}$</td>
 </tr>
 <tr>
-<td style="text-align:left"><code>0010_2</code></td>
-<td style="text-align:left"><code>0.50</code></td>
-<td style="text-align:left"><code>0110_2</code></td>
-<td style="text-align:left"><code>1.50</code></td>
+<td style="text-align:center"><code>0010</code>$_2$</td>
+<td style="text-align:center">$0.50_{10}$</td>
 </tr>
 <tr>
-<td style="text-align:left"><code>0011_2</code></td>
-<td style="text-align:left"><code>0.75</code></td>
-<td style="text-align:left"><code>0111_2</code></td>
-<td style="text-align:left"><code>1.75</code></td>
+<td style="text-align:center"><code>0011</code>$_2$</td>
+<td style="text-align:center">$0.75_{10}$</td>
+</tr>
+<tr>
+<td style="text-align:center"><code>0100</code>$_2$</td>
+<td style="text-align:center">$1.00_{10}$</td>
+</tr>
+<tr>
+<td style="text-align:center"><code>0101</code>$_2$</td>
+<td style="text-align:center">$1.25_{10}$</td>
+</tr>
+<tr>
+<td style="text-align:center"><code>0110</code>$_2$</td>
+<td style="text-align:center">$1.50_{10}$</td>
+</tr>
+<tr>
+<td style="text-align:center"><code>0111</code>$_2$</td>
+<td style="text-align:center">$1.75_{10}$</td>
 </tr>
 </tbody>
 </table></div>
-<p><strong>本质等价结论</strong>：对于 AI 数值分析而言，定点数与<strong>符号-幅值整数 + 固定缩放因子</strong>（本例中为 $0.25 = 2^{-2}$）完全等价——任意相邻采样点之间的步长恒定不变（Uniform Sampling）。</p>
-<h3 id="52-真实-llm-权重幅值与分块动态范围直方图slides-5659">5.2 真实 LLM 权重幅值与分块动态范围直方图（Slides 56–59）</h3>
-<p>为了实证第 3.3 节关于“块越小、动态范围越窄、离群值爆炸半径越小”的论断，Paulius 抽取了开源大模型 <strong><code>DeepSeek-R1-Distill-Llama-8B</code></strong>（HuggingFace: <code>deepseek-ai/DeepSeek-R1-Distill-Llama-8B</code>）中 <code>Layer1.up_proj</code> 的真实权重张量进行剖析：</p>
-<ol>
-<li><strong>全张量权重幅值直方图（Slide 57）</strong>：
 <ul>
-<li>双对数坐标（log-log）统计显示，整个 <code>Layer1.up_proj</code> 权重张量的跨度高达约 <strong>32 binades</strong>（即 $\max|w| / \min_{w \neq 0}|w| \approx 2^{32}$），远远超出单块 <code>E4M3</code>（18 binades）或 <code>FP4</code>（3.6 binades）的原生表达能力。</li>
+<li><strong>在本讲讨论语境下，定点数与“符号-幅值整数”本质等价</strong>：
+<ul>
+<li>相邻每对采样点之间的间距完全恒定（均匀采样，uniform sampling）。</li>
+<li>任何定点数采样分布都可以用“整数 + 固定缩放因子”完全等价地实现（在上例中缩放因子即为 $0.25$）。</li>
 </ul>
 </li>
-<li><strong>分块动态范围直方图实验（Slides 58–59）</strong>：
+</ul>
+<h3 id="slide-56-探索真实模型权重幅值分布">Slide 56 · 探索真实模型权重幅值分布</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-56.jpg" alt="Slide 56：探索真实模型权重幅值分布" loading="lazy" /><figcaption>Slide 56：探索真实模型权重幅值分布</figcaption></figure>
 <ul>
-<li><strong>实验流程</strong>：将权重张量划分为尺寸为 $B$ 的一维连续块（1D blocks），计算每个块各自的局部动态范围，并将所有块的动态范围统计为双对数坐标直方图；随后逐步缩小块尺寸 $B$ 进行横向对比。</li>
-<li><strong>两条决定性实证发现</strong>：
+<li><strong>章节标题页</strong>：探索权重幅值（Exploring Weight Magnitudes）。</li>
+</ul>
+<h3 id="slide-57-权重幅值直方图layer1upproj">Slide 57 · 权重幅值直方图：Layer1.up_proj</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-57.jpg" alt="Slide 57：权重幅值直方图：Layer1.up_proj" loading="lazy" /><figcaption>Slide 57：权重幅值直方图：Layer1.up_proj</figcaption></figure>
+<ul>
+<li><strong>张量来源（Tensor source）</strong>：<a href="https://huggingface.co/deepseek-ai/DeepSeek-R1-Distill-Llama-8B">DeepSeek-R1-Distill-Llama-8B</a> 中的 <code>Layer1.up_proj</code> 权重张量。</li>
+<li><strong>核心读数</strong>：
+<ul>
+<li><strong>动态范围（Dynamic range）</strong>：约 <strong>32</strong> 个 binade（图中非零柱横跨指数 <code>-34</code> 至 <code>-2</code>）。</li>
+<li><strong>注意</strong>：坐标轴为双对数刻度（graph is log-log）——横轴为幅值的 $\log_2$ 指数（从 <code>-40</code> 到 <code>+4</code>），纵轴为元素频次的 2 的幂次刻度（从 $2^1$ 到 $2^{25}$）。</li>
+</ul>
+</li>
+<li><strong>直方图特征</strong>：权重主体高度集中在指数 <code>-12</code> 至 <code>-5</code> 附近（峰值位于指数 <code>-7</code>，元素数达约 $2^{24}$），但向左侧长尾一直拖曳至指数 <code>-34</code>，右侧延伸至指数 <code>-2</code>，形成横跨约 32 个 2 的幂次区间的全局动态范围。</li>
+</ul>
+<h3 id="slide-58-分块动态范围直方图实验方法与观察">Slide 58 · 分块动态范围直方图实验方法与观察</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-58.jpg" alt="Slide 58：分块动态范围直方图实验方法与观察" loading="lazy" /><figcaption>Slide 58：分块动态范围直方图实验方法与观察</figcaption></figure>
+<ul>
+<li><strong>实验步骤（What was done）</strong>：
 <ol>
-<li><strong>块尺寸越小，直方图质量中心整体大幅左移</strong>：当把一个父块切分为多个子块时，总块数增加（纵轴 Y 轴上限升高），且从数学上保证<strong>每一个子块的动态范围必然小于等于父块的动态范围</strong>，绝大多数子块落入极窄的动态范围区间，极大降低了低比特量化的难度；</li>
-<li><strong>位于最大动态范围右尾端的块数量几乎保持恒定</strong>：无论块尺寸 $B$ 如何细分，处于极端高动态范围的块个数始终只有寥寥无几——这直接证实了极端动态范围是由极少数稀疏大离群值（Sparse Outliers）触发的；缩小块尺寸（如从逐张量 → 32 元素 → 16 元素）能精准将离群值的负面影响锁死在极小局部范围内，保护绝大多数正常权重免遭下溢淹没。</li>
+<li>将权重张量划分为大小为 $B$ 的一维连续块（1D blocks of size $B$）。</li>
+<li>分别计算每个块内部的动态范围（dynamic range for each block）。</li>
+<li>将所有块的动态范围分箱统计为直方图。</li>
 </ol>
+</li>
+<li><strong>关键观察（Observations）</strong>：
+<ul>
+<li><strong>更小的块尺寸会将直方图的“质量中心”向左移动</strong>（Smaller blocks &quot;shift&quot; histogram &quot;mass&quot; to the left）：
+<ul>
+<li>减小块大小时，切分出的总块数不断增多。</li>
+<li>将一个大块细分为若干子块时，所得子块的动态范围必定小于或等于原父块的动态范围。</li>
+</ul>
+</li>
+<li><strong>处于最大动态范围区间的块数量几乎保持恒定</strong>（Number of blocks for the max dynamic ranges stays fairly constant）：
+<ul>
+<li>这一现象表明，极端大动态范围是由极少数大幅值离群点（a few outlier large magnitudes）主导造成的——无论块切分得多小，包含这些离群点的块总数大致固定，而其余绝大多数子块的动态范围则大幅收缩。</li>
+</ul>
 </li>
 </ul>
 </li>
-</ol>
+</ul>
+<h3 id="slide-59-不同块大小下的分块动态范围直方图">Slide 59 · 不同块大小下的分块动态范围直方图</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-084/slide-59.jpg" alt="Slide 59：不同块大小下的分块动态范围直方图" loading="lazy" /><figcaption>Slide 59：不同块大小下的分块动态范围直方图</figcaption></figure>
+<ul>
+<li><strong>六联子图解读</strong>（统一为双对数坐标：横轴 <code>Dynamic Range</code> 为 <code>0</code> 至 <code>40</code>，纵轴 <code>Frequency</code> 为对数频次；随着块大小缩小，总块数成倍增加，因此各子图纵轴上限逐步抬高）：
+<ul>
+<li><strong><code>block size = 4096</code></strong>（左上）：块动态范围下限约 <code>10</code>，峰值集中在 <code>13–14</code>，最大约 <code>29</code>，纵轴上限约 $2^{11}$。</li>
+<li><strong><code>block size = 512</code></strong>（中上）：分布明显左移，下限降至约 <code>6</code>，峰值降至约 <code>10</code>，最大仍约 <code>28</code>，纵轴上限升至约 $2^{15}$。</li>
+<li><strong><code>block size = 128</code></strong>（右上）：继续左移，下限约 <code>4</code>，峰值约 <code>8</code>，最大约 <code>28</code>，纵轴上限约 $2^{17}$。</li>
+<li><strong><code>block size = 64</code></strong>（左下）：下限约 <code>3</code>，峰值约 <code>6–7</code>，最大约 <code>28</code>，纵轴上限超 $2^{17}$。</li>
+<li><strong><code>block size = 32</code></strong>（中下，对应 OCP MXFP 块大小）：下限约 <code>2</code>，峰值约 <code>5–6</code>，最大约 <code>28</code>，纵轴上限超 $2^{18}$。</li>
+<li><strong><code>block size = 16</code></strong>（右下，对应 NVFP4 块大小）：质量中心最靠左，下限低至约 <code>1</code>，峰值降至约 <code>4</code>，而最右端 <code>26–28</code> 处的极少数离群块计数仍维持在个位数，纵轴上限达 $2^{20}$。</li>
+</ul>
+</li>
+<li><strong>底部注释</strong>：请注意坐标轴均为双对数刻度（log-log），且纵轴量程随块大小减小而不断增大（因为切分后的总块数越来越多）。</li>
+</ul>
 </article>
       
       <nav class="chapter-pager" aria-label="章节导航">
@@ -563,7 +1390,7 @@ res  = fma(x, x, -temp); <span class="hljs-comment">// FMA：x * x 保持精确�
         <a class="pager-card next" href="../lecture-037/"><span class="pager-dir">下一讲 (L37) →</span><span class="pager-title">L37 SASS 与 GPU 微架构</span></a>
       </nav>
     </main>
-    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-数表示基础有限采样精密度与准确度slides-111">1. 数表示基础：有限采样、精密度与准确度（Slides 1–11）</a></li><li class="toc-h3"><a href="#11-实数轴与计算机数值的本质slides-34">1.1 实数轴与计算机数值的本质（Slides 3–4）</a></li><li class="toc-h3"><a href="#12-术语辨析precision精密度vs-accuracy准确度slide-5">1.2 术语辨析：Precision（精密度）vs Accuracy（准确度）（Slide 5）</a></li><li class="toc-h3"><a href="#13-两大主流二进制表示体系slides-67">1.3 两大主流二进制表示体系（Slides 6–7）</a></li><li class="toc-h3"><a href="#14-整数编码及其在-gpu-编译器中的性能陷阱slide-8">1.4 整数编码及其在 GPU 编译器中的性能陷阱（Slide 8）</a></li><li class="toc-h3"><a href="#15-整数在-ai-中的应用线性缩放与校准脆弱性slides-911">1.5 整数在 AI 中的应用、线性缩放与校准脆弱性（Slides 9–11）</a></li><li class="toc-h2"><a href="#2-浮点数编码机制与范围-精度谱系slides-1222">2. 浮点数编码机制与范围-精度谱系（Slides 12–22）</a></li><li class="toc-h3"><a href="#21-ieee-754-浮点编码结构slide-13">2.1 IEEE-754 浮点编码结构（Slide 13）</a></li><li class="toc-h3"><a href="#22-浮点采样规律与-exm2-实数轴示意slides-1415">2.2 浮点采样规律与 ExM2 实数轴示意（Slides 14–15）</a></li><li class="toc-h3"><a href="#23-特殊值编码与次正规数subnormalsslides-1617">2.3 特殊值编码与次正规数（Subnormals）（Slides 16–17）</a></li><li class="toc-h3"><a href="#24-范围-精度曲线range-precision-graph跨格式全景对比slides-1822">2.4 范围-精度曲线（Range-Precision Graph）跨格式全景对比（Slides 18–22）</a></li><li class="toc-h2"><a href="#3-ai-数值学演进简史从-fp32-到-fp16bf16fp8-与-nvfp4slides-2347">3. AI 数值学演进简史：从 FP32 到 FP16/BF16、FP8 与 NVFP4（Slides 23–47）</a></li><li class="toc-h3"><a href="#31-ai-究竟需要怎样的采样分布slide-24">3.1 AI 究竟需要怎样的采样分布？（Slide 24）</a></li><li class="toc-h3"><a href="#32-混合精度训练mixed-precision-training的诞生slides-2533">3.2 混合精度训练（Mixed Precision Training）的诞生（Slides 25–33）</a></li><li class="toc-h3"><a href="#33-fp8-生态与缩放因子粒度演进slides-3436">3.3 FP8 生态与缩放因子粒度演进（Slides 34–36）</a></li><li class="toc-h3"><a href="#34-ocp-mx-微缩放格式与-mxfp8-训练突破slides-3739">3.4 OCP MX 微缩放格式与 MXFP8 训练突破（Slides 37–39）</a></li><li class="toc-h3"><a href="#35-fp4-时代ocp-mxfp4-vs-nvidia-nvfp4-与缩放因子精度算例slides-4045">3.5 FP4 时代：OCP MXFP4 vs NVIDIA NVFP4 与缩放因子精度算例（Slides 40–45）</a></li><li class="toc-h3"><a href="#36-其他超低比特路线与网络分布重塑技术slides-4647">3.6 其他超低比特路线与网络分布重塑技术（Slides 46–47）</a></li><li class="toc-h2"><a href="#4-浮点数的硬件怪癖fp-quirksslides-4853">4. 浮点数的硬件“怪癖”（FP Quirks）（Slides 48–53）</a></li><li class="toc-h3"><a href="#41-浮点加法非结合律fp-non-associativityslide-50">4.1 浮点加法非结合律（FP Non-Associativity）（Slide 50）</a></li><li class="toc-h3"><a href="#42-浮点淹没效应fp-swamping与加法顺序分叉slides-5152">4.2 浮点“淹没效应”（FP Swamping）与加法顺序分叉（Slides 51–52）</a></li><li class="toc-h3"><a href="#43-融合乘加fma与-kahan-经典反例slide-53">4.3 融合乘加（FMA）与 Kahan 经典反例（Slide 53）</a></li><li class="toc-h2"><a href="#5-附录定点数编码与真实大模型分块动态范围实证slides-5459">5. 附录：定点数编码与真实大模型分块动态范围实证（Slides 54–59）</a></li><li class="toc-h3"><a href="#51-定点编码fixed-point-encoding的本质slide-55">5.1 定点编码（Fixed-Point Encoding）的本质（Slide 55）</a></li><li class="toc-h3"><a href="#52-真实-llm-权重幅值与分块动态范围直方图slides-5659">5.2 真实 LLM 权重幅值与分块动态范围直方图（Slides 56–59）</a></li></ul></aside>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-导论与数表示基础">1. 导论与数表示基础</a></li><li class="toc-h3"><a href="#slide-01-数值学与人工智能">Slide 01 · 数值学与人工智能</a></li><li class="toc-h3"><a href="#slide-02-课程大纲与素材说明">Slide 02 · 课程大纲与素材说明</a></li><li class="toc-h3"><a href="#slide-03-实数轴">Slide 03 · 实数轴</a></li><li class="toc-h3"><a href="#slide-04-计算机数值表示">Slide 04 · 计算机数值表示</a></li><li class="toc-h3"><a href="#slide-05-术语辨析精密度与准确度">Slide 05 · 术语辨析：精密度与准确度</a></li><li class="toc-h3"><a href="#slide-06-两类主流二进制格式">Slide 06 · 两类主流二进制格式</a></li><li class="toc-h3"><a href="#slide-07-整数采样与浮点采样对比">Slide 07 · 整数采样与浮点采样对比</a></li><li class="toc-h3"><a href="#slide-08-整数表示法">Slide 08 · 整数表示法</a></li><li class="toc-h3"><a href="#slide-09-整数在-ai-中的采用">Slide 09 · 整数在 AI 中的采用</a></li><li class="toc-h3"><a href="#slide-10-线性运算可低成本处理缩放因子">Slide 10 · 线性运算可低成本处理缩放因子</a></li><li class="toc-h3"><a href="#slide-11-整数校准实证示例">Slide 11 · 整数校准实证示例</a></li><li class="toc-h2"><a href="#2-浮点数编码机制与范围-精度谱系">2. 浮点数编码机制与范围-精度谱系</a></li><li class="toc-h3"><a href="#slide-12-浮点数">Slide 12 · 浮点数</a></li><li class="toc-h3"><a href="#slide-13-ieee-浮点编码结构">Slide 13 · IEEE 浮点编码结构</a></li><li class="toc-h3"><a href="#slide-14-浮点采样规律">Slide 14 · 浮点采样规律</a></li><li class="toc-h3"><a href="#slide-15-exm2-在实数轴上的采样分布">Slide 15 · ExM2 在实数轴上的采样分布</a></li><li class="toc-h3"><a href="#slide-16-浮点编码的特殊值细节">Slide 16 · 浮点编码的特殊值细节</a></li><li class="toc-h3"><a href="#slide-17-浮点次正规数">Slide 17 · 浮点次正规数</a></li><li class="toc-h3"><a href="#slide-18-范围-精度图fp32">Slide 18 · 范围-精度图（FP32）</a></li><li class="toc-h3"><a href="#slide-19-16-位浮点格式对比fp16-与-bf16">Slide 19 · 16 位浮点格式对比（FP16 与 BF16）</a></li><li class="toc-h3"><a href="#slide-20-走向更低位宽fp8-格式">Slide 20 · 走向更低位宽：FP8 格式</a></li><li class="toc-h3"><a href="#slide-21-全部浮点格式同图对比">Slide 21 · 全部浮点格式同图对比</a></li><li class="toc-h3"><a href="#slide-22-8-位浮点格式与-8-位-posites2对比">Slide 22 · 8 位浮点格式与 8 位 Posit（es=2）对比</a></li><li class="toc-h2"><a href="#3-ai-数值演进历程从-fp32fp16bf16-到-fp8-与-fp4">3. AI 数值演进历程：从 FP32、FP16/BF16 到 FP8 与 FP4</a></li><li class="toc-h3"><a href="#slide-23-ai-数值演进之旅">Slide 23 · AI 数值演进之旅</a></li><li class="toc-h3"><a href="#slide-24-ai-需要怎样的数值采样">Slide 24 · AI 需要怎样的数值采样</a></li><li class="toc-h3"><a href="#slide-25-cnn-训练数值直方图">Slide 25 · CNN 训练数值直方图</a></li><li class="toc-h3"><a href="#slide-26-cnn-训练的-fp32-全张量直方图">Slide 26 · CNN 训练的 FP32 全张量直方图</a></li><li class="toc-h3"><a href="#slide-27-fp16-可表示范围在训练分布中的覆盖">Slide 27 · FP16 可表示范围在训练分布中的覆盖</a></li><li class="toc-h3"><a href="#slide-28-fp16-在梯度分布中未使用的上界范围">Slide 28 · FP16 在梯度分布中未使用的上界范围</a></li><li class="toc-h3"><a href="#slide-29-解决方案损失缩放loss-scaling">Slide 29 · 解决方案：损失缩放（Loss Scaling）</a></li><li class="toc-h3"><a href="#slide-30-损失缩放对训练收敛曲线的影响">Slide 30 · 损失缩放对训练收敛曲线的影响</a></li><li class="toc-h3"><a href="#slide-31-动态损失缩放因子演化轨迹">Slide 31 · 动态损失缩放因子演化轨迹</a></li><li class="toc-h3"><a href="#slide-32-梯度更新跳过update-skipping的影响">Slide 32 · 梯度更新跳过（Update Skipping）的影响</a></li><li class="toc-h3"><a href="#slide-33-16-位训练bf16-取代-fp16">Slide 33 · 16 位训练：BF16 取代 FP16</a></li><li class="toc-h3"><a href="#slide-34-fp8-格式与行业变体">Slide 34 · FP8 格式与行业变体</a></li><li class="toc-h3"><a href="#slide-35-fp8-动态范围与缩放因子粒度">Slide 35 · FP8 动态范围与缩放因子粒度</a></li><li class="toc-h3"><a href="#slide-36-缩放因子粒度的精度与性能权衡">Slide 36 · 缩放因子粒度的精度与性能权衡</a></li><li class="toc-h3"><a href="#slide-37-ocp-mx-微缩放分块格式">Slide 37 · OCP MX 微缩放分块格式</a></li><li class="toc-h3"><a href="#slide-38-mxfp8-推理实践与实证数据">Slide 38 · MXFP8 推理实践与实证数据</a></li><li class="toc-h3"><a href="#slide-39-mxfp8-训练实践">Slide 39 · MXFP8 训练实践</a></li><li class="toc-h3"><a href="#slide-40-fp4e2m1编码规范">Slide 40 · FP4（E2M1）编码规范</a></li><li class="toc-h3"><a href="#slide-41-nvfp4-训练后量化ptq推理实证">Slide 41 · NVFP4 训练后量化（PTQ）推理实证</a></li><li class="toc-h3"><a href="#slide-42-nvfp4超越-ptq-的精度恢复手段">Slide 42 · NVFP4：超越 PTQ 的精度恢复手段</a></li><li class="toc-h3"><a href="#slide-43-fp4-预训练mxfp4-与-nvfp4-对比">Slide 43 · FP4 预训练：MXFP4 与 NVFP4 对比</a></li><li class="toc-h3"><a href="#slide-44-深入缩放因子选择与格式精度">Slide 44 · 深入缩放因子选择与格式精度</a></li><li class="toc-h3"><a href="#slide-45-缩放因子精度算例e8m0-对比-e4m3">Slide 45 · 缩放因子精度算例：E8M0 对比 E4M3</a></li><li class="toc-h3"><a href="#slide-46-其他低精度方向二值三值训练与码本量化">Slide 46 · 其他低精度方向：二值/三值训练与码本量化</a></li><li class="toc-h3"><a href="#slide-47-面向低精度的网络适配与张量变换技术">Slide 47 · 面向低精度的网络适配与张量变换技术</a></li><li class="toc-h2"><a href="#4-浮点数运算特性与硬件怪癖">4. 浮点数运算特性与硬件怪癖</a></li><li class="toc-h3"><a href="#slide-48-浮点怪癖">Slide 48 · 浮点怪癖</a></li><li class="toc-h3"><a href="#slide-49-浮点怪癖概览">Slide 49 · 浮点怪癖概览</a></li><li class="toc-h3"><a href="#slide-50-浮点加法非结合律">Slide 50 · 浮点加法非结合律</a></li><li class="toc-h3"><a href="#slide-51-浮点淹没效应swamping">Slide 51 · 浮点“淹没效应”（Swamping）</a></li><li class="toc-h3"><a href="#slide-52-浮点加法顺序对结果的影响">Slide 52 · 浮点加法顺序对结果的影响</a></li><li class="toc-h3"><a href="#slide-53-融合乘加指令fma">Slide 53 · 融合乘加指令（FMA）</a></li><li class="toc-h2"><a href="#5-附录定点编码与-llm-权重分块动态范围实证">5. 附录：定点编码与 LLM 权重分块动态范围实证</a></li><li class="toc-h3"><a href="#slide-54-附录">Slide 54 · 附录</a></li><li class="toc-h3"><a href="#slide-55-关于定点数编码的说明">Slide 55 · 关于定点数编码的说明</a></li><li class="toc-h3"><a href="#slide-56-探索真实模型权重幅值分布">Slide 56 · 探索真实模型权重幅值分布</a></li><li class="toc-h3"><a href="#slide-57-权重幅值直方图layer1upproj">Slide 57 · 权重幅值直方图：Layer1.up_proj</a></li><li class="toc-h3"><a href="#slide-58-分块动态范围直方图实验方法与观察">Slide 58 · 分块动态范围直方图实验方法与观察</a></li><li class="toc-h3"><a href="#slide-59-不同块大小下的分块动态范围直方图">Slide 59 · 不同块大小下的分块动态范围直方图</a></li></ul></aside>
   </div>
   <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
   <script src="../assets/app.js"></script>

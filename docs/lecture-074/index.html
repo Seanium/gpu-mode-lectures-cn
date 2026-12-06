@@ -91,353 +91,433 @@
           <a href="../guide/lecture-074/">切换至交互精学版 →</a>
         </div>
       </header>
-      <article class="prose"><p>本讲对应 GPU MODE 第 74 讲（ScaleML Series），由 MIT CSAIL 博士生 <strong>Songlin Yang（杨松林，Flash Linear Attention / <code>fla</code> 核心作者）</strong> 主讲，原始讲义为 <code>upstream/lecture_074/path_talk.pdf</code>（标题：<em>Modern Position Encoding in Transformers: RoPE/YaRN and PaTH</em>）。本讲从 Transformer 位置编码的演进出发，系统梳理了从绝对正弦编码、旋转位置编码（RoPE）到长度外推方法（PI、NTK-aware、NTK-by-parts、YaRN）的数学机制；随后从电路复杂度（$\mathsf{TC}^0$ vs $\mathsf{NC}^1$）揭示了 RoPE 无法解决非交换状态追踪任务的根本局限，并完整介绍了 <strong>PaTH Attention（Position Encoding via Accumulating Householder Transformations）</strong> 及其融合遗忘门的 <strong>PaTH-FoX</strong> 架构、基于 WY 表示的分块并行 FlashAttention 风格算法、推理期原位 KV 更新机制，以及在合成状态追踪、RoPE 蒸馏转换、持续预训练和 760M 全量预训练长上下文基准上的系统评测结果。</p>
+      <article class="prose"><p>本讲为 GPU MODE 第 74 讲，由 MIT CSAIL 博士生 Songlin Yang（杨松林，Flash Linear Attention 核心作者）主讲，主题为 <em>Modern Position Encoding in Transformers: RoPE/YaRN and PaTH</em>。内容涵盖旋转位置编码（RoPE）的矩阵基础与频域分工、长度外推插值方法（PI、NTK-aware、NTK-by-parts、YaRN）、基于电路复杂度 $\mathsf{TC}^0$ 与 $\mathsf{NC}^1$ 的表达能力分析、通过累积广义 Householder 变换实现状态追踪的 PaTH 注意力及其 FlashAttention 风格分块算法，以及融合遗忘门的 PaTH-FoX 架构与长上下文评测。</p>
 <hr>
-<h2 id="1-位置编码的动机与绝对正弦编码slides-13">1. 位置编码的动机与绝对正弦编码（Slides 1–3）</h2>
-<h3 id="11-为什么-self-attention-需要位置信息">1.1 为什么 Self-Attention 需要位置信息</h3>
-<p>在不加因果掩码（Causal Mask）的情况下，标准 Self-Attention 将输入 Token 序列视为一个<strong>无序集合（Unordered Set）</strong>——注意力权重仅由内容向量之间的内积决定，对序列排列具有置换等变性（Permutation Equivariance）。因此，模型无法区分词序不同但词袋相同的句子：</p>
-<p>\[\text{"The cat sat on the mat"} \neq \text{"The mat sat on the cat"}\]</p>
-<p>缺乏位置信息会导致模型丧失词序判别能力。基本解决方案是将位置信息注入 Token 嵌入（Token Embeddings）或注意力交互算子中。</p>
-<h3 id="12-绝对位置编码absolute-positional-encoding">1.2 绝对位置编码（Absolute Positional Encoding）</h3>
-<p>Vaswani 等人（2017 / arXiv 2023 版）提出将正弦/余弦绝对位置编码直接加到输入嵌入上：</p>
+<h2 id="1-封面与旋转位置编码rope基础">1. 封面与旋转位置编码（RoPE）基础</h2>
+<h3 id="slide-01-标题页transformer-中的现代位置编码">Slide 01 · 标题页：Transformer 中的现代位置编码</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-01.jpg" alt="Slide 01：Transformer 中的现代位置编码——RoPE/YaRN 与 PaTH" loading="lazy" /><figcaption>Slide 01：Transformer 中的现代位置编码——RoPE/YaRN 与 PaTH</figcaption></figure>
+<ul>
+<li><strong>主标题</strong>：Transformer 中的现代位置编码（Modern Position Encoding in Transformers）</li>
+<li><strong>副标题</strong>：RoPE/YaRN 与 PaTH（RoPE/Yarn and PaTH）</li>
+<li><strong>主讲人</strong>：Songlin Yang（杨松林）</li>
+<li><strong>所属机构</strong>：MIT CSAIL</li>
+<li><strong>个人主页</strong>：<a href="https://sustcsonglin.github.io/">sustcsonglin.github.io/</a></li>
+</ul>
+<h3 id="slide-02-为什么需要位置信息">Slide 02 · 为什么需要位置信息</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-02.jpg" alt="Slide 02：为什么需要位置信息" loading="lazy" /><figcaption>Slide 02：为什么需要位置信息</figcaption></figure>
+<p>不带因果掩码（w/o causal mask）的自注意力机制将输入 Token 视为一个<strong>无序集合</strong>（unordered set）。</p>
+<ul>
+<li><strong>图示说明</strong>：左侧插画是一只神态安详的灰猫坐在垫子上，右侧插画是一张垫子反过来压在一只受惊的灰猫身上，对应下方图注：
+\[\text{"The cat sat on the mat"} \neq \text{"The mat sat on the cat"}\]
+（“猫坐在垫子上” $\neq$ “垫子压在猫身上”）</li>
+<li><strong>核心问题</strong>：如果没有位置信息，模型无法区分词序。</li>
+<li><strong>解决方案</strong>：将位置信息注入 Token 嵌入（token embeddings）中。</li>
+</ul>
+<h3 id="slide-03-绝对位置编码">Slide 03 · 绝对位置编码</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-03.jpg" alt="Slide 03：绝对位置编码" loading="lazy" /><figcaption>Slide 03：绝对位置编码</figcaption></figure>
+<p>Vaswani 等人（2023，指 <em>Attention Is All You Need</em> 的 arXiv 2023 修订版）将正弦/余弦位置编码直接加到输入嵌入上：</p>
 <p>\[X_{\text{input}} = \text{Embedding}(X) + \text{PE}\]</p>
-<p>对于序列位置 $\text{pos}$ 与特征维度索引 $i$，正弦位置编码定义为：</p>
-<p>\[\text{PE}(\text{pos}, 2i) = \sin\!\left(\frac{\text{pos}}{10000^{2i / d_{\text{model}}}}\right), \qquad \text{PE}(\text{pos}, 2i+1) = \cos\!\left(\frac{\text{pos}}{10000^{2i / d_{\text{model}}}}\right)\]</p>
-<hr>
-<h2 id="2-旋转位置编码rope的矩阵基础与频域分工slides-48">2. 旋转位置编码（RoPE）的矩阵基础与频域分工（Slides 4–8）</h2>
-<h3 id="21-二维旋转矩阵与代数性质">2.1 二维旋转矩阵与代数性质</h3>
-<p>理解旋转位置编码（Rotary Position Embedding, RoPE，Su et al. 2023）的核心在于二维正交旋转矩阵：</p>
-<p>\[R(\theta) = \begin{pmatrix} \cos\theta & -\sin\theta \\ \sin\theta & \cos\theta \end{pmatrix}\]</p>
-<p>二维旋转矩阵满足三条关键代数性质：</p>
+<p>对于序列位置 $\text{pos}$ 与特征维度索引 $i$，偶数维与奇数维的位置编码分别定义为：</p>
+<p>\[\text{PE}_{(\text{pos}, 2i)} = \sin\!\left(\frac{\text{pos}}{10000^{2i / d_{\text{model}}}}\right)\]</p>
+<p>\[\text{PE}_{(\text{pos}, 2i+1)} = \cos\!\left(\frac{\text{pos}}{10000^{2i / d_{\text{model}}}}\right)\]</p>
+<h3 id="slide-04-旋转位置编码rope总览">Slide 04 · 旋转位置编码（RoPE）总览</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-04.jpg" alt="Slide 04：旋转位置编码（RoPE）总览" loading="lazy" /><figcaption>Slide 04：旋转位置编码（RoPE）总览</figcaption></figure>
+<p><strong>图注</strong>：RoPE 总览，引自 Su 等人（2023，RoFormer）。</p>
+<p><strong>图示详解</strong>：</p>
 <ul>
-<li><strong>幂次性质（Power Property）</strong>：$R(\theta)^n = R(n\theta)$；</li>
-<li><strong>正交逆元（Inverse）</strong>：$R^{-1}(\theta) = R(\theta)^\top = R(-\theta)$；</li>
-<li><strong>可加复合（Composition）</strong>：$R(\theta_1) \cdot R(\theta_2) = R(\theta_1 + \theta_2)$。</li>
+<li><strong>下方主框（序列级视角）</strong>：以 6 个词元构成的句子 <code>Enhanced Transformer with Rotary Position Embedding</code> 为例，每个词元的 Query / Key 向量按相邻两维划分为 $d/2$ 组特征对，分别对应旋转基频 $\theta_1, \theta_2, \dots, \theta_{d/2-1}, \theta_{d/2}$；中间一列标出各词元的绝对位置索引 $m \in \{1, 2, 3, 4, 5, 6\}$。经过旋转变换后，右侧输出带有位置编码的 Query / Key（图中标注为 Position Encoded Query / Key，颜色渐变代表各位置施加了不同角度的相位旋转）。</li>
+<li><strong>上方虚线放大框（单个二维子空间视角）</strong>：取出第 1 组二维特征 $(x_1, x_2)$ 及其所在位置 $m$，在二维直角坐标系中将向量 $(x_1, x_2)$ 逆时针旋转角度 $m\theta_1$，得到旋转后的新特征对 $(x'_1, x'_2)$，再放回位置编码后的 Query / Key 对应通道中。</li>
 </ul>
-<h3 id="22-分块对角矩阵形式">2.2 分块对角矩阵形式</h3>
-<p>对于 $d$ 维注意力头向量，RoPE 将 $d$ 个通道两两划分为 $d/2$ 个二维子空间（对），第 $m$ 对通道（$m \in \{0, 1, \dots, d/2 - 1\}$）分配几何递减的旋转频率：</p>
-<p>\[\theta_m = 10000^{-2m / d}\]</p>
-<p>由此构造 $d \times d$ 分块对角正交旋转矩阵 $R(\Theta)$：</p>
-<p>\[R(\Theta) = \begin{bmatrix} R(\theta_0) & 0 & 0 & \cdots & 0 \\ 0 & R(\theta_1) & 0 & \cdots & 0 \\ 0 & 0 & R(\theta_2) & \cdots & 0 \\ \vdots & \vdots & \vdots & \ddots & \vdots \\ 0 & 0 & 0 & \cdots & R(\theta_{d/2 - 1}) \end{bmatrix}\]</p>
-<p>分块对角结构完整保留了二维旋转矩阵的群论运算性质：</p>
-<p>\[R^m(\Theta) = R(m\Theta), \qquad R^{-1}(\Theta) = R(\Theta)^\top = R(-\Theta), \qquad R(\Theta_1) \cdot R(\Theta_2) = R(\Theta_1 + \Theta_2)\]</p>
-<h3 id="23-相对位置不变性的推导">2.3 相对位置不变性的推导</h3>
-<p>将位置 $i$ 的旋转矩阵 $R_i \triangleq R(i\Theta)$ 与位置 $j$ 的旋转矩阵 $R_j \triangleq R(j\Theta)$ 分别施加于查询向量 $q_i$ 和键向量 $k_j$：</p>
-<p>\[q_i^{\text{RoPE}} = R_i q_i, \qquad k_j^{\text{RoPE}} = R_j k_j\]</p>
-<p>则未归一化的注意力对数几率（Logits）为：</p>
-<p>\[A_{ij} \propto \left(q_i^{\text{RoPE}}\right)^\top k_j^{\text{RoPE}} = q_i^\top R_i^\top R_j k_j = q_i^\top R_{j - i} k_j = k_j^\top R_{i - j} q_i\]</p>
+<h3 id="slide-05-旋转矩阵基础">Slide 05 · 旋转矩阵基础</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-05.jpg" alt="Slide 05：旋转矩阵基础" loading="lazy" /><figcaption>Slide 05：旋转矩阵基础</figcaption></figure>
+<p>理解旋转矩阵对于掌握 RoPE 至关重要：</p>
+<p><strong>二维旋转矩阵</strong>：</p>
+<p>\[R(\theta) = \begin{bmatrix} \cos\theta & -\sin\theta \\ \sin\theta & \cos\theta \end{bmatrix}\]</p>
+<p><strong>关键代数性质</strong>：</p>
+<ul>
+<li><strong>幂次性质</strong>（Power property）：$R(\theta)^n = R(n\theta)$</li>
+<li><strong>逆矩阵</strong>（Inverse）：$R^{-1}(\theta) = R(\theta)^T = R(-\theta)$</li>
+<li><strong>复合性质</strong>（Composition）：$R(\theta_1) \cdot R(\theta_2) = R(\theta_1 + \theta_2)$</li>
+</ul>
+<h3 id="slide-06-分块对角矩阵形式">Slide 06 · 分块对角矩阵形式</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-06.jpg" alt="Slide 06：分块对角矩阵形式" loading="lazy" /><figcaption>Slide 06：分块对角矩阵形式</figcaption></figure>
+<p>RoPE 将 $d$ 个通道两两划分为 $d/2$ 对，每对分配不同的旋转频率 $\theta_m = 10000^{-2m/d}$，其中 $m$ 为通道对索引：</p>
+<p>\[R(\Theta) = \begin{bmatrix} R(\theta_0) & 0 & 0 & \cdots & 0 \\ 0 & R(\theta_1) & 0 & \cdots & 0 \\ 0 & 0 & R(\theta_2) & \cdots & 0 \\ \vdots & \vdots & \vdots & \ddots & \vdots \\ 0 & 0 & 0 & \cdots & R(\theta_{\frac{d}{2}-1}) \end{bmatrix}\]</p>
+<p>分块对角结构完整保留了旋转矩阵的代数性质：</p>
+<p>\[R^m(\Theta) = R(m\Theta)\]</p>
+<p>\[R^{-1}(\Theta) = R^\top(\Theta) = R(-\Theta)\]</p>
+<p>\[R(\Theta_1) \cdot R(\Theta_2) = R(\Theta_1 + \Theta_2)\]</p>
 <blockquote>
-<p><strong>核心结论（Slide 7）</strong>：RoPE 的注意力分数仅依赖于查询位置 $i$ 与键位置 $j$ 之间的<strong>相对位置差 $i - j$</strong>，从而使注意力得分对绝对位置平移保持不变。（注：原幻灯片将 $q_i^\top R_i^\top R_j k_j$ 简记为 $q_i^\top R_{i-j} k_j$，对应于将内积写为 $k_j^\top R_j^\top R_i q_i = k_j^\top R_{i-j} q_i$，即后文 Slide 27 的连乘约定。）</p>
+<p>注：原幻灯片第二行中间项排版作 $R^{-T}(\Theta)$，按正交矩阵逆等于转置的数学定义实为 $R^\top(\Theta)$。</p>
 </blockquote>
-<h3 id="24-高频与低频通道的功能分工slide-8">2.4 高频与低频通道的功能分工（Slide 8）</h3>
-<p>讲义引用 Barbero 等人（Oxford &amp; Google DeepMind）的研究 <em>Round and Round We Go! What makes Rotary Positional Encodings useful?</em>，阐明了 RoPE 不同频率维度的表征分工：</p>
+<h3 id="slide-07-rope-的相对位置不变性">Slide 07 · RoPE 的相对位置不变性</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-07.jpg" alt="Slide 07：将 RoPE 应用于 Query 和 Key 的相对位置推导" loading="lazy" /><figcaption>Slide 07：将 RoPE 应用于 Query 和 Key 的相对位置推导</figcaption></figure>
+<p>将 RoPE 施加于查询向量（query）和键向量（key），并将 $R^i(\Theta)$ 简记为 $R^i$：</p>
+<p>\[q_i^{\text{RoPE}} = R^i q_i, \qquad k_j^{\text{RoPE}} = R^j k_j\]</p>
+<p>由此可得注意力对数几率（logit）：</p>
+<p>\[\begin{aligned} A_{ij} &\propto \left(q_i^{\text{RoPE}}\right)^\top k_j^{\text{RoPE}} \\ &= q_i^\top (R^i)^\top R^j k_j \\ &= q_i^\top R^{i - j} k_j \qquad \text{（相对位置）} \end{aligned}\]</p>
+<blockquote>
+<p><strong>核心结论（Takeaway）</strong>：RoPE 的注意力对数几率仅取决于 Query 与 Key 之间的<strong>相对位置</strong> $i - j$，从而使 RoPE 注意力分数对绝对位置平移保持不变。</p>
+<p>注：严格按矩阵转置规则，$(R^i)^\top R^j = R^{-i} R^j = R^{j-i}$；若将标量内积写为 $(k_j^{\text{RoPE}})^\top q_i^{\text{RoPE}} = k_j^\top (R^j)^\top R^i q_i$，则精确得到 $k_j^\top R^{i-j} q_i$（与后文 Slide 27 的连乘记法完全一致）。</p>
+</blockquote>
+<h3 id="slide-08-rope-高频与低频通道的功能分工">Slide 08 · RoPE 高频与低频通道的功能分工</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-08.jpg" alt="Slide 08：RoPE 高频与低频通道的功能分工" loading="lazy" /><figcaption>Slide 08：RoPE 高频与低频通道的功能分工</figcaption></figure>
+<p>本页顶部引用了牛津大学与 Google DeepMind 合作论文的标题页截图：<em>Round and Round We Go! What makes Rotary Positional Encodings useful?</em>（作者：Federico Barbero、Alex Vitvitskyi、Christos Perivolaropoulos、Razvan Pascanu、Petar Veličković）。</p>
 <ul>
-<li><strong>高频通道（$\theta_m \uparrow$，快速旋转）</strong>：
+<li><strong>高频通道</strong>（$\theta_m \uparrow$，快速旋转）：
 <ul>
-<li>负责构建精细的<strong>局部位置模式</strong>（例如定位最近的第 $k$ 个词）；</li>
-<li>无位置编码（NoPE）模型无法构造此类依赖精确相对距离的模式。</li>
+<li>用于捕捉位置模式（positional patterns，例如查找最近的第 $k$ 个词）。</li>
+<li>无位置编码（NoPE）无法构造这类位置模式。</li>
 </ul>
 </li>
-<li><strong>低频通道（$\theta_m \downarrow$，缓慢旋转）</strong>：
+<li><strong>低频通道</strong>（$\theta_m \downarrow$，缓慢旋转）：
 <ul>
-<li>负责承载长程<strong>语义匹配模式</strong>；</li>
-<li>缓慢的相位变化对向量内积的扰动极小，允许跨远距离检索语义相关 Token。</li>
+<li>用于捕捉语义模式（semantic patterns）。</li>
+<li>旋转对向量内积（dot-product）的影响微乎其微。</li>
 </ul>
 </li>
 </ul>
-<p>这种频谱分工使 RoPE 在位置感知与语义检索之间取得了良好平衡。</p>
+<p><strong>核心洞察</strong>：这种频域分工使 RoPE 能够高效地平衡位置信息与语义信息。</p>
 <hr>
-<h2 id="3-长度外推危机与-rope-频域插值方法pintk-与-yarnslides-917">3. 长度外推危机与 RoPE 频域插值方法：PI、NTK 与 YaRN（Slides 9–17）</h2>
-<h3 id="31-rope-的长度外推失效slide-9">3.1 RoPE 的长度外推失效（Slide 9）</h3>
-<p>尽管 RoPE 具备相对位置形式，但当测试序列长度超出训练长度 $L$ 时，RoPE 的困惑度（Perplexity, PPL）会急剧飙升。原讲义 Slide 9 给出了在训练上下文长度约为 $4096$ 的模型上测试 $0 \to 8000$ Token 的对比曲线：</p>
+<h2 id="2-长度外推与频域插值pintk-与-yarn">2. 长度外推与频域插值：PI、NTK 与 YaRN</h2>
+<h3 id="slide-09-问题长度外推失效">Slide 09 · 问题：长度外推失效</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-09.jpg" alt="Slide 09：RoPE 的长度外推问题" loading="lazy" /><figcaption>Slide 09：RoPE 的长度外推问题</figcaption></figure>
+<p><strong>折线图解读</strong>：横轴为上下文长度（Context length，Token 数量，范围 $0$ 至 $8000$），纵轴为困惑度（Perplexity，范围约 $4.00$ 至 $5.65$），对比三条曲线：</p>
 <ul>
-<li>在 $L \le 4096$ 范围内，RoPE、Dynamic-PI 与 Dynamic-YaRN 的困惑度一致下降至约 $4.04$；</li>
-<li>一旦超过 $4096$，原生 <strong>RoPE</strong> 的困惑度垂直攀升，在 $4800$ Token 处即突破 $5.6$；</li>
-<li><strong>Dynamic-PI</strong> 将困惑度稳定在约 $4.10\text{–}4.28$ 区间；</li>
-<li><strong>Dynamic-YaRN</strong> 在整个 $4096\text{–}8000$ 区间保持最低困惑度（约 $3.98\text{–}4.18$）。</li>
+<li><strong>RoPE</strong>（蓝色）：在训练长度约 $4096$ 以内，困惑度随上下文增长平滑下降至约 $4.04$；一旦越过约 $4100$ Token，困惑度几乎垂直飙升，在 $4800$ Token 处即突破 $5.6$。</li>
+<li><strong>Dynamic-PI</strong>（橙色）：超过 $4096$ 后避免崩溃，但困惑度随长度缓慢抬升，在 $8000$ Token 处升至约 $4.28$。</li>
+<li><strong>Dynamic-YaRN</strong>（绿色）：在整个 $4096\text{–}8000$ 外推区间始终保持最低困惑度，长期维持在 $4.00\text{–}4.18$ 左右。</li>
 </ul>
-<h3 id="32-位置插值position-interpolation-pichen-et-al-2023slide-10">3.2 位置插值（Position Interpolation, PI，Chen et al. 2023，Slide 10）</h3>
-<p>设原训练上下文长度为 $L$，目标扩展长度为 $L'$，定义缩放因子 $s = L' / L$。位置插值将所有位置索引线性压缩为 $i / s$：</p>
-<p>\[q_i^{\text{RoPE}} = R_{i/s} q_i, \qquad k_j^{\text{RoPE}} = R_{j/s} k_j\]</p>
-<p>所有位置角频率被统一缩小 $s$ 倍，使扩展后的最大相位严格落回训练期间见过的角度区间内。</p>
-<h3 id="33-ntk-aware-插值slides-1113">3.3 NTK-aware 插值（Slides 11–13）</h3>
-<p><strong>神经正切核（Neural Tangent Kernel, NTK）理论</strong>指出，当满足以下两个条件时，深度神经网络极难学习高频信息：</p>
+<p><strong>底部结论</strong>：当测试序列长度超出训练长度时，RoPE 的困惑度（PPL）会急剧恶化。</p>
+<h3 id="slide-10-位置插值position-interpolation">Slide 10 · 位置插值（Position Interpolation）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-10.jpg" alt="Slide 10：位置插值（Chen et al. 2023）" loading="lazy" /><figcaption>Slide 10：位置插值（Chen et al. 2023）</figcaption></figure>
+<p>位置插值（Position Interpolation，PI，Chen et al. 2023）将旋转位置统一按比例缩放：</p>
+<p>\[q_i^{\text{RoPE}} = R^{i/s} q_i, \qquad k_j^{\text{RoPE}} = R^{j/s} k_j\]</p>
+<p>其中各符号定义为：</p>
+<ul>
+<li>$L$ = 原始上下文长度（original context length）。</li>
+<li>$L'$ = 新目标上下文长度（new context length）。</li>
+<li>$s = L'/L$ = 缩放因子（scale factor）。</li>
+</ul>
+<p>每一个位置 $i$ 都被线性插值压缩到 $i/s$。</p>
+<h3 id="slide-11-ntk-aware-插值理论动机">Slide 11 · NTK-aware 插值：理论动机</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-11.jpg" alt="Slide 11：NTK-aware 插值的神经正切核理论背景" loading="lazy" /><figcaption>Slide 11：NTK-aware 插值的神经正切核理论背景</figcaption></figure>
+<p>神经正切核（NTK, Neural Tangent Kernel）理论指出，当满足以下两个条件时，深度神经网络很难学习高频信息：</p>
+<ul>
+<li>输入维度较低（例如，位置索引只是 1 维标量）。</li>
+<li>对应的嵌入表征缺乏高频分量。</li>
+</ul>
+<p>直接套用均匀位置插值会压缩高频通道，削弱模型对精细局部位置的分辨力，因此需要引入频率感知的缩放策略。</p>
+<h3 id="slide-12-ntk-aware-插值高低频边界条件">Slide 12 · NTK-aware 插值：高低频边界条件</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-12.jpg" alt="Slide 12：NTK-aware 插值的高低频边界条件" loading="lazy" /><figcaption>Slide 12：NTK-aware 插值的高低频边界条件</figcaption></figure>
+<p>对于频率缩放因子 $\alpha(m)$，我们需要同时满足两个极端频段的边界要求：</p>
+<ul>
+<li><strong>高频通道</strong>（$m \approx 0$）：保持原始频率不变，直接外推（extrapolate）：
+\[f(\theta_d, L, L') = \theta_d \qquad \text{（外推）}\]</li>
+<li><strong>低频通道</strong>（$m \approx d/2$）：采用线性缩放，进行插值（interpolate）：
+\[f(\theta_d, L, L') = \theta_d \cdot \frac{L}{L'} \qquad \text{（插值）}\]</li>
+</ul>
+<h3 id="slide-13-ntk-aware-插值指数平滑拟合">Slide 13 · NTK-aware 插值：指数平滑拟合</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-13.jpg" alt="Slide 13：NTK-aware 插值的指数拟合公式" loading="lazy" /><figcaption>Slide 13：NTK-aware 插值的指数拟合公式</figcaption></figure>
+<p>为了在两个端点 $(0, 1)$ 与 $(d/2 - 1, L/L')$ 之间实现平滑过渡，NTK-aware 方法使用指数函数进行拟合：</p>
+<p>\[\alpha(m) = s^{2m/(d-2)}, \qquad s = \frac{L'}{L}\]</p>
+<blockquote>
+<p>注：这里 $\alpha(m)$ 表示施加在频率分母上（或等价于基数缩放后）的波长缩放因子，即缩放后的频率为 $\theta_m / \alpha(m)$：当 $m = 0$ 时 $\alpha(0) = 1$（保持原频率，比例为 $1$），当 $m = d/2 - 1$ 时 $\alpha(d/2 - 1) = s = L'/L$（频率乘以 $1/s = L/L'$，退化为线性位置插值）。</p>
+</blockquote>
+<h3 id="slide-14-高频插值损害短距精度">Slide 14 · 高频插值损害短距精度</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-14.jpg" alt="Slide 14：高频插值损害短距精度" loading="lazy" /><figcaption>Slide 14：高频插值损害短距精度</figcaption></figure>
+<ul>
+<li>高频分量编码<strong>细粒度的局部顺序</strong>（如 $n$-gram、局部句法结构）。</li>
+<li>对高频进行缩放会扭曲这些分量 $\Rightarrow$ 损害短距离位置精度。</li>
+<li>保持高频分量不变 $\Rightarrow$ 保留模型的局部位置分辨能力。</li>
+</ul>
+<h3 id="slide-15-低频外推引发分布外ood问题">Slide 15 · 低频外推引发分布外（OOD）问题</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-15.jpg" alt="Slide 15：低频外推导致 OOD 问题的余弦曲线示意" loading="lazy" /><figcaption>Slide 15：低频外推导致 OOD 问题的余弦曲线示意</figcaption></figure>
+<p><strong>图示解读</strong>：横轴为位置 $m$，纵轴为单通道余弦值 $\cos(m\theta_d) \in [-1, 1]$，横轴标出训练最大位置 $(L - 1)$ 与该通道的波长 $\lambda_d = 2\pi / \theta_d$。曲线按训练期是否见过划分为三段：</p>
+<ul>
+<li><strong>蓝色实线</strong>（<code>seen during training</code>，训练期见过）：位置区间 $[0, L-1]$，模型在训练阶段完整经历过这一段的角度与余弦值分布。</li>
+<li><strong>红色虚线</strong>（<code>unseen angle &amp; cos value</code>，未见过的角度与余弦值）：紧接 $(L-1)$ 之后的低频外推区段，一旦某低频维度的波长大于训练长度，外推位置会进入模型训练期从未见过的相位角度乃至全新的余弦取值区间，触发严重的分布外（OOD）失真。</li>
+<li><strong>蓝色点线</strong>（<code>unseen angle</code>，未见过的角度）：继续延伸至一个完整周期 $\lambda_d$ 的剩余区间，即便余弦数值本身曾出现过，对应的旋转角度组合仍是训练期未见的。</li>
+</ul>
+<h3 id="slide-16-ntk-by-parts-分段插值">Slide 16 · NTK-by-parts 分段插值</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-16.jpg" alt="Slide 16：NTK-by-parts 分段插值公式" loading="lazy" /><figcaption>Slide 16：NTK-by-parts 分段插值公式</figcaption></figure>
+<p>定义训练长度与第 $d$ 维波长之比 $r(d) = \frac{L}{\lambda_d}$（即该通道在训练长度内完成的旋转圈数），并构造斜坡函数（ramp function）：</p>
+<p>\[\gamma(r) = \begin{cases} 0, & r < \alpha, \\ 1, & r > \beta, \\ \dfrac{r - \alpha}{\beta - \alpha}, & \text{其他情况（otherwise）}. \end{cases}\]</p>
+<p>由此得到 NTK-by-parts 的频率插值公式：</p>
+<p>\[h(\theta_d) = \bigl(1 - \gamma(r(d))\bigr)\frac{\theta_d}{s} + \gamma(r(d))\theta_d\]</p>
+<p>三个频段的行为清晰分明：</p>
+<ul>
+<li>$r(d) < \alpha$（极低频，训练期旋转不足 $\alpha$ 圈）：完全线性插值（与 PI 相同）。</li>
+<li>$r(d) > \beta$（高频，训练期已充分旋转超过 $\beta$ 圈）：保持频率不变（直接外推）。</li>
+<li>$\alpha \leqslant r(d) \leqslant \beta$（中频过渡带）：在插值与原频率之间做线性平滑过渡。</li>
+</ul>
+<h3 id="slide-17-yarnntk-by-parts-与温度缩放的结合">Slide 17 · YaRN：NTK-by-parts 与温度缩放的结合</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-17.jpg" alt="Slide 17：YaRN（Peng et al. 2023）" loading="lazy" /><figcaption>Slide 17：YaRN（Peng et al. 2023）</figcaption></figure>
+<p>YaRN（Peng et al. 2023）将 NTK-by-parts 与注意力温度缩放因子 $t$ 相结合：</p>
+<p>\[\sqrt{1/t} = 0.1\ln(s) + 1, \qquad s = L'/L\]</p>
+<p>其中 $L'$ 为目标长度，$L$ 为训练长度。加入温度缩放后的注意力权重计算公式为：</p>
+<p>\[A = \text{softmax}\!\left(\frac{QK^\top}{t\sqrt{d}}\right)\]</p>
+<p>关于熵不变注意力（entropy-invariant attention）的更多深入讨论，参见苏剑林博客：<a href="https://spaces.ac.cn/archives/8823">https://spaces.ac.cn/archives/8823</a>。</p>
+<hr>
+<h2 id="3-rope-的表达能力瓶颈与电路复杂度分析">3. RoPE 的表达能力瓶颈与电路复杂度分析</h2>
+<h3 id="slide-18-过渡页rope-transformer-的根本表达局限">Slide 18 · 过渡页：RoPE Transformer 的根本表达局限</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-18.jpg" alt="Slide 18：除长度外推外，RoPE Transformer 还存在根本的表达能力局限" loading="lazy" /><figcaption>Slide 18：除长度外推外，RoPE Transformer 还存在根本的表达能力局限</figcaption></figure>
+<blockquote>
+<p>除了长度外推问题之外，基于 RoPE 的 Transformer 还存在一个根本性的表达能力局限（fundamental expressivity limitation）。</p>
+</blockquote>
+<h3 id="slide-19-电路复杂度层级mathsftc0-与-mathsfnc1">Slide 19 · 电路复杂度层级：$\mathsf{TC}^0$ 与 $\mathsf{NC}^1$</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-19.jpg" alt="Slide 19：电路复杂度层级图示与 RoPE 的复杂度上界" loading="lazy" /><figcaption>Slide 19：电路复杂度层级图示与 RoPE 的复杂度上界</figcaption></figure>
+<p><strong>图注</strong>：图示引自 Merrill、Petty 与 Sabharwal（2025，<em>The Illusion of State in State-Space Models</em>）。</p>
+<p><strong>图示详解</strong>：一个嵌套维恩图直观展示了两类电路复杂度与代表性模型/问题的归属关系：</p>
+<ul>
+<li><strong>内层紫色椭圆</strong>（$\mathsf{TC}^0$）：包含标准 <strong>Transformers</strong> 与常见状态空间模型 <strong>SSMs</strong>。</li>
+<li><strong>外层粉色椭圆</strong>（$\mathsf{NC}^1$）：位于 $\mathsf{TC}^0$ 之外、属于 $\mathsf{NC}^1$ 的典型状态追踪与推理任务包括五元置换群 <strong>$S_5$</strong>、国际象棋状态推演（<strong>Chess</strong>）、代码执行追踪（<strong>Code</strong>）以及实体状态追踪（<strong>Entities</strong>）。</li>
+</ul>
+<p><strong>幻灯片要点</strong>：</p>
+<ul>
+<li>带 RoPE 的 Transformer 其计算能力落入 $\mathsf{TC}^0$ 复杂度类之内（Chen et al. 2024）。</li>
+<li>因此无法在固定层数下求解代码追踪、实体追踪等复杂状态追踪任务。</li>
+</ul>
+<h3 id="slide-20-mathsftc0-复杂度类概览">Slide 20 · $\mathsf{TC}^0$ 复杂度类概览</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-20.jpg" alt="Slide 20：TC0 复杂度类概览" loading="lazy" /><figcaption>Slide 20：TC0 复杂度类概览</figcaption></figure>
+<ul>
+<li><strong>电路结构</strong>（Circuits）：常数深度（constant depth）、多项式规模（polynomial size）。</li>
+<li><strong>逻辑门</strong>（Gates）：无界扇入（unbounded fan-in）的 AND / OR / NOT 门，加上<strong>阈值门</strong>（threshold gates）。
+<ul>
+<li>阈值门的定义：当 $\sum x_i \geqslant t$ 时输出 $1$（否则输出 $0$）。</li>
+</ul>
+</li>
+<li><strong>直觉理解</strong>（Intuition）：即使是浅层电路，只要拥有阈值门，也能够完成计数（counting）操作。</li>
+<li><strong>典型问题</strong>（Examples）：加法、大小比较、前缀和（prefix sums）、奇偶校验（parity）、整数乘法与除法。</li>
+</ul>
+<h3 id="slide-21-mathsfnc1-复杂度类概览">Slide 21 · $\mathsf{NC}^1$ 复杂度类概览</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-21.jpg" alt="Slide 21：NC1 复杂度类概览" loading="lazy" /><figcaption>Slide 21：NC1 复杂度类概览</figcaption></figure>
+<ul>
+<li><strong>电路结构</strong>（Circuits）：对数深度 $O(\log n)$、多项式规模（polynomial size）。</li>
+<li><strong>逻辑门</strong>（Gates）：有界扇入（bounded fan-in）的 AND / OR / NOT 门。</li>
+<li><strong>直觉理解</strong>（Intuition）：刻画了并行分治（parallel divide-and-conquer）与公式求值（formula evaluation）类计算。</li>
+<li><strong>典型问题</strong>（Examples）：布尔公式求值（Boolean formula evaluation）、置换复合（permutation composition）。</li>
+</ul>
+<h3 id="slide-22-最小-mathsfnc1-完全问题五元置换复合">Slide 22 · 最小 $\mathsf{NC}^1$-完全问题：五元置换复合</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-22.jpg" alt="Slide 22：最小 NC1-完全问题——五元置换群 S5 的置换复合" loading="lazy" /><figcaption>Slide 22：最小 NC1-完全问题——五元置换群 S5 的置换复合</figcaption></figure>
+<ul>
+<li>考虑五个元素组成的集合 $\{1, 2, 3, 4, 5\}$。</li>
+<li>一个<strong>置换</strong>（permutation）是对这五个元素的重新排列。</li>
+<li><strong>对换/交换</strong>（Swaps / transpositions）是构成置换的基本积木：任意置换都可以写成一系列交换操作的复合。</li>
+<li><strong>问题定义</strong>：给定一串交换操作序列 $s_1, s_2, \dots, s_m$（每次交换这五个元素中的任意两个），计算最终得到的置换结果。</li>
+<li>这正是对称群 $S_5$ 中的<strong>置换复合</strong>（permutation composition）问题。</li>
+</ul>
+<h3 id="slide-23-为什么-rope-会失效直觉分析">Slide 23 · 为什么 RoPE 会失效（直觉分析）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-23.jpg" alt="Slide 23：为什么 RoPE 在非交换任务上失效" loading="lazy" /><figcaption>Slide 23：为什么 RoPE 在非交换任务上失效</figcaption></figure>
+<p>幻灯片采用左右双栏对照揭示矛盾根源：</p>
+<p><strong>左栏 · 任务需求（Task Requirements）</strong>：</p>
+<ul>
+<li><strong>数据依赖的操作</strong>（Data-dependent operations）：不同输入对应不同变换，例如 $\text{swap}(A, B) \neq \text{swap}(C, D)$。</li>
+<li><strong>非交换行为</strong>（Non-commutative behavior）：操作顺序改变会导致结果不同：
+<ul>
+<li>$\text{swap}(A, B) \to \text{swap}(B, C) \implies A$ 最终落在 $C$ 处；</li>
+<li>$\text{swap}(B, C) \to \text{swap}(A, B) \implies A$ 最终落在 $B$ 处。</li>
+</ul>
+</li>
+</ul>
+<p><strong>右栏 · RoPE 局限（RoPE Limitations）</strong>：</p>
+<ul>
+<li><strong>仅依赖位置的旋转</strong>（Position-only rotations）：旋转矩阵与 Token 内容完全无关。</li>
+<li><strong>可交换的角度加法</strong>（Commutative angles）：旋转角满足交换律 $\theta_m + \theta_n = \theta_n + \theta_m$。</li>
+</ul>
+<p><strong>底部总结 · 根本局限（Fundamental Limitation）</strong>：
+RoPE 的可交换、分块对角结构决定了其本质上处于 <strong>$\mathsf{TC}^0$ 复杂度</strong> $\implies$ <strong>无法处理非交换任务</strong>（Cannot handle non-commutative tasks）。</p>
+<hr>
+<h2 id="4-householder-反射变换与-path-注意力机制">4. Householder 反射变换与 PaTH 注意力机制</h2>
+<h3 id="slide-24-反射变换-rightarrow-元素交换">Slide 24 · 反射变换 $\Rightarrow$ 元素交换</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-24.jpg" alt="Slide 24：Householder 反射实现基向量交换" loading="lazy" /><figcaption>Slide 24：Householder 反射实现基向量交换</figcaption></figure>
+<p><strong>左栏 · 直觉与数学</strong>：</p>
+<ul>
+<li><strong>直觉</strong>（Intuition）：Householder 变换 = 反射（镜像，mirror）。沿恰当的对称轴做反射 $\implies$ 交换两个基向量 $e_i$ 与 $e_j$。</li>
+<li><strong>数学表达</strong>（Math）：
+\[v = e_j - e_i, \qquad H = I - 2\frac{vv^\top}{v^\top v}\]</li>
+</ul>
+<p><strong>右栏 · 几何图示</strong>：
+在由 $x$ 轴与 $y$ 轴张成的二维平面中，基向量 $e_i$ 位于 $x$ 轴正半轴，基向量 $e_j$ 位于 $y$ 轴正半轴；蓝色虚线（直线 $y = x$）标为 <strong>Mirror</strong>（镜面，即与法向量 $v = e_j - e_i$ 正交的超平面）。一条绿色双向弧线跨越镜面连接 $e_i$ 与 $e_j$，直观展示一次 Householder 反射即可精确互换 $e_i$ 与 $e_j$。</p>
+<h3 id="slide-25-累积反射-rightarrow-交换的复合">Slide 25 · 累积反射 $\Rightarrow$ 交换的复合</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-25.jpg" alt="Slide 25：累积 Householder 反射等价于交换操作的复合" loading="lazy" /><figcaption>Slide 25：累积 Householder 反射等价于交换操作的复合</figcaption></figure>
+<ul>
+<li>单次反射 $\implies$ 交换两个坐标轴。</li>
+<li>一连串反射序列 $\implies$ 复合多次交换操作。</li>
+<li>累积效果：在基向量上构成任意<strong>置换</strong>（permutations）。</li>
+<li>代数等价性：Householder 矩阵的连乘积 = 交换操作的连乘积（置换复合）。</li>
+</ul>
+<p><strong>底部图示</strong>：三个节点 $e_1, e_2, e_3$ 排成一行，绿色双向弧连接 $e_1 \leftrightarrow e_2$，红色双向弧连接 $e_2 \leftrightarrow e_3$，下方标注：<code>two reflections</code> $\Rightarrow$ <code>composed permutation</code>（两次反射 $\Rightarrow$ 复合置换）。</p>
+<h3 id="slide-26-广义-householder-变换">Slide 26 · 广义 Householder 变换</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-26.jpg" alt="Slide 26：广义 Householder 变换及参数 beta 的几何含义" loading="lazy" /><figcaption>Slide 26：广义 Householder 变换及参数 beta 的几何含义</figcaption></figure>
+<p>广义 Householder 变换定义为：</p>
+<p>\[H_t = I - \beta_t \hat{k}_t \hat{k}_t^\top \qquad \text{（其中 } \hat{k}_t = k_t / \|k_t\| \text{）}\]</p>
+<p>通过连续可学习的标量门控 $\beta_t$，单个变换矩阵可统一表达三种几何动作：</p>
+<ul>
+<li>$\beta_t = 0$：恒等变换（identity，什么都不做）。</li>
+<li>$\beta_t = 1$：投影到 $\text{span}(\hat{k}_t)$ 上（projection onto $\text{span}(\hat{k}_t)$）。</li>
+<li>$\beta_t = 2$：关于 $\hat{k}_t$ 所张成直线的反射（reflection across the line spanned by $\hat{k}_t$）。</li>
+</ul>
+<p><strong>底部几何图示</strong>：从原点出发的黑色向量 $x$ 对应 $\beta = 0$（原向量不动）；蓝色虚线表示方向 $\hat{k}_t$；橙色短向量标为 $\beta = 1$ 与 $\text{proj}_{\hat{k}_t}(x)$；跨越蓝色虚线对称翻转到另一侧的绿色向量 $x'$ 标为 $\beta = 2$。</p>
+<blockquote>
+<p>注：按严格的线性代数定义，算子 $H_t = I - \beta_t \hat{k}_t \hat{k}_t^\top$ 以 $\hat{k}_t$ 为法向量，因此 $\beta_t = 1$ 实为向 $\hat{k}_t$ 的正交补超平面 $\hat{k}_t^\perp$ 做投影，$\beta_t = 2$ 为关于超平面 $\hat{k}_t^\perp$ 做镜像反射（在二维平面中，$\hat{k}_t^\perp$ 是一条与 $\hat{k}_t$ 垂直的直线）；幻灯片此处以蓝色虚线做几何直觉示意。</p>
+</blockquote>
+<h3 id="slide-27-rope-与-path-的形式化对比">Slide 27 · RoPE 与 PaTH 的形式化对比</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-27.jpg" alt="Slide 27：RoPE 与 PaTH 注意力公式的直接对比" loading="lazy" /><figcaption>Slide 27：RoPE 与 PaTH 注意力公式的直接对比</figcaption></figure>
+<p>将 RoPE 改写为步进矩阵连乘形式后，RoPE 与 PaTH 的结构对称性一目了然：</p>
+<p>\[A_{ij} \propto \exp\!\left(\mathbf{k}_j^\top \left[\prod_{m=j+1}^{i} R(\Theta)\right] \mathbf{q}_i\right) \qquad \text{(RoPE)}\]</p>
+<p>\[A_{ij} \propto \exp\!\left(\mathbf{k}_j^\top \left[\prod_{m=j+1}^{i} H_m\right] \mathbf{q}_i\right) \qquad \text{(PaTH)}\]</p>
+<p>核心差异与理论结论：</p>
+<ul>
+<li><strong>RoPE</strong>：采用与数据无关的固定<strong>旋转矩阵</strong> $R(\Theta)$（幻灯片以蓝色高亮）。</li>
+<li><strong>PaTH</strong>：采用依赖输入数据的<strong>广义 Householder 矩阵</strong> $H_m$（幻灯片以红色高亮）。</li>
+<li><strong>复杂度定理</strong>：在 $\mathsf{AC}^0$ 归约下，PaTH 是 <strong>$\mathsf{NC}^1$-完全</strong>的（Yang et al. 2025）。</li>
+</ul>
+<hr>
+<h2 id="5-path-的状态追踪验证蒸馏转换与持续预训练">5. PaTH 的状态追踪验证、蒸馏转换与持续预训练</h2>
+<h3 id="slide-28-合成任务多查询五元交换multiquery-swap-5">Slide 28 · 合成任务：多查询五元交换（Multiquery Swap-5）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-28.jpg" alt="Slide 28：合成任务 Multiquery Swap-5 示意图" loading="lazy" /><figcaption>Slide 28：合成任务 Multiquery Swap-5 示意图</figcaption></figure>
+<p><strong>图示流程详解</strong>：</p>
 <ol>
-<li>输入维度极低（例如位置标量是一维的）；</li>
-<li>对应的位置嵌入缺乏高频分量。</li>
+<li><strong>初始状态（<code>state</code>）</strong>：5 个位置依次存放元素 <code>0, 1, 2, 3, 4</code>。</li>
+<li><strong>第 1 步操作</strong>（蓝框 <code>s_1: swap(0, 1)</code>）：用红色双向弧交换位置 0 与位置 1 的元素，状态更新为 <code>1, 0, 2, 3, 4</code>。此时元素 <code>4</code>（绿圈高亮）触发查询（红框 <code>q_1: where is element 4?</code>，元素 4 在哪？），对应标准答案（绿框 <code>a_1: position 4</code>，在位置 4）。</li>
+<li><strong>第 2 步操作</strong>（蓝框 <code>s_2: swap(1, 3)</code>）：用红色双向弧交换位置 1（当前为 <code>0</code>）与位置 3（当前为 <code>3</code>）的元素，状态更新为 <code>1, 3, 2, 0, 4</code>。随后触发查询（红框 <code>q_2: where is element m?</code>，元素 $m$ 在哪？），模型需输出对应位置（绿框 <code>a_2: position ...</code>）。</li>
 </ol>
-<p>直接对所有维度做线性位置插值（PI）会同等压缩高频分量，削弱模型对近邻 Token 相对顺序的分辨力。因此，NTK-aware 插值提出按通道频率索引 $m$ 区别对待缩放因子 $\alpha(m)$：</p>
+<h3 id="slide-29-multiquery-swap-5-实验结果">Slide 29 · Multiquery Swap-5 实验结果</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-29.jpg" alt="Slide 29：Multiquery Swap-5 验证准确率曲线（RoPE vs PaTH）" loading="lazy" /><figcaption>Slide 29：Multiquery Swap-5 验证准确率曲线（RoPE vs PaTH）</figcaption></figure>
+<p>模型基于如下交错序列进行语言模型自回归训练（LM auto-regressive training）：</p>
+<p>\[s_1, q_1, a_1, s_2, q_2, a_2, \dots, s_m, q_m, a_m\]</p>
+<p><strong>结果折线图解读</strong>：横轴为训练轮数（Epoch，从 1 到 15），纵轴为验证集准确率（Validation Accuracy，20% 至 100%）：</p>
 <ul>
-<li><strong>高频端（$m \approx 0$）</strong>：保持原始频率不变（外推，extrapolate）：
-\[f(\theta_d, L, L') = \theta_d\]</li>
-<li><strong>低频端（$m \approx d/2$）</strong>：执行线性缩放（插值，interpolate）：
-\[f(\theta_d, L, L') = \theta_d \cdot \frac{L}{L'}\]</li>
+<li><strong>PaTH</strong>（红色方形曲线）：第 1 轮从约 23% 起步，第 2 轮跃升至约 80%，第 3 轮达约 98%，第 4 轮起稳定锁死在 <strong>100%</strong> 准确率直至第 15 轮。</li>
+<li><strong>RoPE</strong>（蓝色圆形曲线）：从第 1 轮到第 15 轮始终停滞在约 23%–27% 区间（仅略高于五选一随机猜测的 20%），完全无法学会长程非交换状态追踪。</li>
 </ul>
-<p>为在两端点 $(0, 1)$ 与 $(d/2 - 1, L/L')$ 之间平滑过渡，NTK-aware 插值采用指数函数拟合频率除数（等价于调大 RoPE 基频 $\text{base}$）：</p>
-<p>\[\alpha(m) = s^{2m / (d - 2)}, \qquad s = \frac{L'}{L}\]</p>
-<h3 id="34-频域权衡机理高频插值伤近程低频外推致-oodslides-1415">3.4 频域权衡机理：高频插值伤近程，低频外推致 OOD（Slides 14–15）</h3>
-<p>讲义进一步从正弦波波长视角剖析了高频与低频外推的非对称性：</p>
-<ul>
-<li><strong>高频插值损害短程精度（Slide 14）</strong>：高频维度编码了细粒度的局部顺序（如 $n$-gram、局部句法依赖）。线性缩放扭曲了这些近距离相位差，直接拉低短程任务准确率；保持高频不变即可保全局部辨别能力。</li>
-<li><strong>低频外推引发分布外（OOD）问题（Slide 15）</strong>：对于波长 $\lambda_d = 2\pi / \theta_d$ 较长的低频维度，在训练长度 $L$ 内位置 $m \in [0, L-1]$ 甚至未走完一个完整周期 $\lambda_d$（即 $L - 1 < \lambda_d$）。当测试长度超过 $L$ 时，$\cos(m\theta_d)$ 会进入训练期从未见过的相位区间与余弦取值区（unseen angle &amp; unseen $\cos$ value），触发严重的分布外激活异常。</li>
-</ul>
-<h3 id="35-ntk-by-partsslide-16">3.5 NTK-by-parts（Slide 16）</h3>
-<p>针对上述机理，NTK-by-parts 定义了训练长度与第 $d$ 维波长之比（即训练期间经历的完整周期数）：</p>
-<p>\[r(d) = \frac{L}{\lambda_d}\]</p>
-<p>并引入由超参数 $\alpha, \beta$ 控制的分段线性斜坡函数（Ramp Function）：</p>
-<p>\[\gamma(r) = \begin{cases} 0, & r < \alpha, \\ 1, & r > \beta, \\ \dfrac{r - \alpha}{\beta - \alpha}, & \alpha \le r \le \beta. \end{cases}\]</p>
-<p>由此得到 NTK-by-parts 的修正角频率：</p>
-<p>\[h(\theta_d) = \bigl(1 - \gamma(r(d))\bigr) \frac{\theta_d}{s} + \gamma(r(d))\,\theta_d\]</p>
-<p>其分频策略清晰对应三个频段：</p>
-<ul>
-<li>$r(d) < \alpha$（极低频，训练期内未完整旋转足够圈数）：执行线性插值（与 PI 相同）；</li>
-<li>$r(d) > \beta$（高频，训练期内已旋转多圈，全相位均已见过）：保持原始频率不变（直接外推）；</li>
-<li>$\alpha \le r(d) \le \beta$（过渡频段）：在插值与原频率之间平滑过渡。</li>
-</ul>
-<h3 id="36-yarnpeng-et-al-2023slide-17">3.6 YaRN（Peng et al. 2023，Slide 17）</h3>
-<p><strong>YaRN</strong> 将 NTK-by-parts 与注意力温度缩放（Attention Temperature Scaling）$t$ 结合：</p>
-<p>\[\frac{1}{t} = 0.1 \ln(s) + 1, \qquad s = \frac{L'}{L}\]</p>
-<p>注意力权重按如下公式计算：</p>
-<p>\[A = \text{softmax}\!\left(\frac{Q K^\top}{t \sqrt{d}}\right)\]</p>
-<p>通过随上下文长度对数增大注意力 Logits 锐度（等价于将 $Q, K$ 乘以 $\sqrt{1/t}$），补偿长序列下 Softmax 分布熵增问题。讲义同时推荐参考苏剑林关于熵不变性注意力的博客文章（<code>https://spaces.ac.cn/archives/8823</code>）。</p>
-<hr>
-<h2 id="4-rope-的根本表达力瓶颈电路复杂度-mathsftc0-与状态追踪slides-1823">4. RoPE 的根本表达力瓶颈：电路复杂度 $\mathsf{TC}^0$ 与状态追踪（Slides 18–23）</h2>
-<p>除了长度外推问题外，采用 RoPE 的 Transformer 还存在一个更本质的<strong>表达力上限（Fundamental Expressivity Limitation）</strong>。</p>
-<h3 id="41-电路复杂度层级mathsftc0-与-mathsfnc1slides-1921">4.1 电路复杂度层级：$\mathsf{TC}^0$ 与 $\mathsf{NC}^1$（Slides 19–21）</h3>
-<p>讲义引用 Merrill, Petty &amp; Sabharwal (2025)（<em>The Illusion of State in State-Space Models<em>）与 Chen et al. (2024)（</em>Circuit Complexity Bounds for RoPE-based Transformer Architecture</em>）的结论：</p>
-<ul>
-<li><strong>RoPE Transformer 与标准对角状态空间模型（SSMs）的表达力均被严格限制在 $\mathsf{TC}^0$ 复杂度类内</strong>；</li>
-<li>因而无法以固定层数解决需要持续状态演化的复杂任务，包括<strong>对称群 $S_5$ 置换复合、国际象棋棋局推演（Chess）、程序代码执行追踪（Code）与多步实体追踪（Entity Tracking）</strong>——这些任务均位于 $\mathsf{NC}^1 \setminus \mathsf{TC}^0$。</li>
-</ul>
-<p>两类电路复杂度的定义对比如下：</p>
+<h3 id="slide-30-实证结果触发器语言建模fflm">Slide 30 · 实证结果：触发器语言建模（FFLM）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-30.jpg" alt="Slide 30：触发器语言建模（FFLM）错误率对比" loading="lazy" /><figcaption>Slide 30：触发器语言建模（FFLM）错误率对比</figcaption></figure>
+<p><strong>左栏 · 任务说明（The Task）</strong>：
+Flip-Flop Language Modeling（FFLM）是一项用于诊断序列推理能力的任务。模型依次读取一系列操作指令（<code>write</code>、<code>read</code>、<code>ignore</code>），并在每次遇到 <code>read</code> 词元时，必须准确回忆出最近一次 <code>write</code> 写入的比特值。</p>
+<p><strong>右栏 · FFLM 错误率对比表（Error Rate (%) on FFLM）</strong>：</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:left">复杂度类</th>
-<th style="text-align:left">电路深度</th>
-<th style="text-align:left">电路规模</th>
-<th style="text-align:left">逻辑门类型</th>
-<th style="text-align:left">直观计算能力</th>
-<th style="text-align:left">典型问题示例</th>
+<th style="text-align:left">方法（Method）</th>
+<th style="text-align:center">分布内（ID）</th>
+<th style="text-align:center">分布外 · 稀疏（OOD Sparse）</th>
+<th style="text-align:center">分布外 · 稠密（OOD Dense）</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td style="text-align:left"><strong>$\mathsf{TC}^0$</strong></td>
-<td style="text-align:left">常数深度 $O(1)$</td>
-<td style="text-align:left">多项式规模</td>
-<td style="text-align:left">无界扇入 AND / OR / NOT + <strong>阈值门</strong>（Threshold Gate：$\sum x_i \ge t$ 时输出 1）</td>
-<td style="text-align:left">即使浅层电路也能执行全局计数与求和</td>
-<td style="text-align:left">整数加减、大小比较、前缀和、奇偶校验（Parity）、整数乘除法</td>
+<td style="text-align:left">RoPE</td>
+<td style="text-align:center">6.9%</td>
+<td style="text-align:center">40.3%</td>
+<td style="text-align:center">0.01%</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>$\mathsf{NC}^1$</strong></td>
-<td style="text-align:left">对数深度 $O(\log n)$</td>
-<td style="text-align:left">多项式规模</td>
-<td style="text-align:left">有界扇入 AND / OR / NOT</td>
-<td style="text-align:left">刻画并行分治（Divide-and-Conquer）与树形公式求值</td>
-<td style="text-align:left">布尔公式求值、<strong>群置换复合（Permutation Composition）</strong></td>
-</tr>
-</tbody>
-</table></div>
-<h3 id="42-最小-mathsfnc1-完全问题五元置换群-s5slide-22">4.2 最小 $\mathsf{NC}^1$-完全问题：五元置换群 $S_5$（Slide 22）</h3>
-<p>考虑包含 5 个元素的集合 $\{1, 2, 3, 4, 5\}$：</p>
-<ul>
-<li>任意一个<strong>置换（Permutation）</strong>对应这 5 个元素的一种重新排列；</li>
-<li><strong>对换/交换（Swaps / Transpositions）</strong>是置换的基本构造块——任何置换都可以分解为一系列两两交换的复合；</li>
-<li><strong>状态追踪问题</strong>：给定一串交换操作序列 $s_1, s_2, \dots, s_m$（每步交换其中两个元素），计算最终的排列状态。这正是对称群 $S_5$ 中的置换复合问题，也是 Barrington 定理确立的最小 $\mathsf{NC}^1$-完全问题。</li>
-</ul>
-<h3 id="43-为什么-rope-必然失败slide-23">4.3 为什么 RoPE 必然失败（Slide 23）</h3>
-<p>从代数结构对比任务需求与 RoPE 机制：</p>
-<div class="table-wrap"><table>
-<thead>
-<tr>
-<th style="text-align:left">维度</th>
-<th style="text-align:left">$S_5$ 状态追踪任务需求</th>
-<th style="text-align:left">RoPE 机制的固有局限</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td style="text-align:left"><strong>数据依赖性</strong></td>
-<td style="text-align:left"><strong>必须数据依赖</strong>：不同输入指令触发不同变换（$\text{swap}(A,B) \neq \text{swap}(C,D)$）</td>
-<td style="text-align:left"><strong>仅依赖位置</strong>：旋转矩阵 $R(\Theta)$ 与 Token 内容完全无关</td>
+<td style="text-align:left">SBA</td>
+<td style="text-align:center">9.6%</td>
+<td style="text-align:center">38.9%</td>
+<td style="text-align:center">0%</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>交换律（Commutativity）</strong></td>
-<td style="text-align:left"><strong>必须非交换</strong>：先 $\text{swap}(A,B)$ 再 $\text{swap}(B,C)$ 使 $A \to C$；反序先 $\text{swap}(B,C)$ 再 $\text{swap}(A,B)$ 使 $A \to B$</td>
-<td style="text-align:left"><strong>严格可交换</strong>：旋转角满足加法交换律（$\theta_m + \theta_n = \theta_n + \theta_m$），分块 $2\times 2$ 旋转群是阿贝尔群</td>
-</tr>
-</tbody>
-</table></div>
-<p><strong>根本结论</strong>：RoPE 的可交换、数据无关、分块对角结构决定了其本质上停留在 $\mathsf{TC}^0$ 复杂度，无法处理非交换状态追踪任务。</p>
-<hr>
-<h2 id="5-path-attention累积广义-householder-变换slides-2427">5. PaTH Attention：累积广义 Householder 变换（Slides 24–27）</h2>
-<p>为突破 $\mathsf{TC}^0$ 枷锁并保持高效并行化，Yang 等人（2025）提出 <strong>PaTH Attention（Position Encoding via Accumulating Householder Transformations）</strong>。</p>
-<h3 id="51-几何直观householder-反射即坐标对换slides-2425">5.1 几何直观：Householder 反射即坐标对换（Slides 24–25）</h3>
-<p>Householder 矩阵对应高维欧氏空间中的<strong>镜面反射（Reflection）</strong>。若选取单位基向量 $e_i, e_j$ 的差向量作为反射超平面的法向量：</p>
-<p>\[v = e_j - e_i, \qquad H = I - 2\frac{v v^\top}{v^\top v}\]</p>
-<p>容易验证：$H e_i = e_j$，$H e_j = e_i$，且对任意 $k \notin \{i, j\}$ 有 $H e_k = e_k$。即<strong>单次 Householder 反射精确实现了坐标轴 $e_i$ 与 $e_j$ 的对换（Swap）</strong>。</p>
-<p>进一步地：</p>
-<ul>
-<li>单次反射 $\Rightarrow$ 交换两个坐标；</li>
-<li>连续反射序列 $\Rightarrow$ 复合多次交换；</li>
-<li>累积效应 $\Rightarrow$ 在基向量上生成任意置换；</li>
-<li>代数对应：<strong>Householder 矩阵的连乘积精确对应交换操作的复合</strong>，并且矩阵乘法天然是<strong>非交换的</strong>。</li>
-</ul>
-<h3 id="52-广义-householder-变换slide-26">5.2 广义 Householder 变换（Slide 26）</h3>
-<p>PaTH 将标准 Householder 反射推广为<strong>数据依赖的广义 Householder 状态转移矩阵</strong>：</p>
-<p>\[H_t = I - \beta_t \hat{k}_t \hat{k}_t^\top, \qquad \hat{k}_t = \frac{k_t}{\|k_t\|_2}\]</p>
-<p>（在后文硬件算法记号中，也等价写作 $H_t = I - \beta_t w_t w_t^\top$，其中 $w_t$ 为单位 $\ell_2$ 范数向量，标量门控 $\beta_t \in [0, 2]$ 均由当前输入 Token 动态投影产生。）</p>
-<p>不同 $\beta_t$ 取值的几何语义如下：</p>
-<ul>
-<li><strong>$\beta_t = 0$</strong>：恒等变换 $H_t = I$（保持状态不变，do nothing）；</li>
-<li><strong>$\beta_t = 1$</strong>：正交投影（移除沿 $\hat{k}_t$ 方向的分量，将向量投影到与 $\hat{k}_t$ 正交的超平面 $\hat{k}_t^\perp$ 上；注：原 Slide 26 简标为 projection onto $\text{span}(\hat{k}_t)$，严格几何含义为沿 $\text{span}(\hat{k}_t)$ 方向消去并投影至其正交补，对应 DeltaNet 的单步遗忘/擦除）；</li>
-<li><strong>$\beta_t = 2$</strong>：标准 Householder 反射（关于超平面 $\hat{k}_t^\perp$ 镜像翻转，严格保持向量欧氏范数不变且特征值为 $-1$）。</li>
-</ul>
-<h3 id="53-rope-与-path-的统一矩阵乘积视图slide-27">5.3 RoPE 与 PaTH 的统一矩阵乘积视图（Slide 27）</h3>
-<p>将 RoPE 与 PaTH 置于同一累积转移矩阵框架下对比：</p>
-<p>\[A_{ij} \propto \exp\!\left(k_j^\top \left[\prod_{m=j+1}^{i} R(\Theta)\right] q_i\right) \qquad (\text{RoPE})\]</p>
-<p>\[A_{ij} \propto \exp\!\left(k_j^\top \left[\prod_{m=j+1}^{i} H_m\right] q_i\right) \qquad (\text{PaTH})\]</p>
-<ul>
-<li><strong>RoPE</strong>：累积乘积中的因子是<strong>数据无关</strong>的固定旋转矩阵 $R(\Theta)$；</li>
-<li><strong>PaTH</strong>：累积乘积中的因子是<strong>数据依赖</strong>的广义 Householder 矩阵 $H_m$；</li>
-<li><strong>理论表达力（Yang et al. 2025）</strong>：在 $\mathsf{AC}^0$ 归约下，<strong>PaTH Attention 是 $\mathsf{NC}^1$-完全的（$\mathsf{NC}^1$-complete）</strong>。</li>
-</ul>
-<hr>
-<h2 id="6-诊断实验ropepath-低成本蒸馏与持续预训练slides-2835">6. 诊断实验、RoPE→PaTH 低成本蒸馏与持续预训练（Slides 28–35）</h2>
-<h3 id="61-合成任务一多查询五元交换multiquery-swap-5slides-2829">6.1 合成任务一：多查询五元交换（Multiquery Swap-5，Slides 28–29）</h3>
-<p>任务设定：维护 5 个位置的初始状态 $[0, 1, 2, 3, 4]$。序列交替给出交换指令 $s_t$、状态查询 $q_t$ 与真实答案 $a_t$：</p>
-<ul>
-<li>例如：$s_1: \text{swap}(0, 1) \implies [1, 0, 2, 3, 4]$；$q_1$: &quot;元素 4 在哪？&quot; $\to a_1$: 位置 4；</li>
-<li>接着：$s_2: \text{swap}(1, 3) \implies [1, 3, 2, 0, 4]$；$q_2$: &quot;元素 $m$ 在哪？&quot; $\to a_2$: 对应位置。</li>
-</ul>
-<p>模型以自回归语言建模方式在序列 $s_1, q_1, a_1, s_2, q_2, a_2, \dots, s_m, q_m, a_m$ 上训练 15 个 Epoch。验证准确率结果显示：<strong>PaTH 快速收敛至接近 100% 准确率</strong>，而 <strong>RoPE 在整个训练过程中均显著受阻</strong>，验证了非交换数据依赖转移对状态追踪的决定性作用。</p>
-<h3 id="62-合成任务二触发器语言建模flip-flop-language-modeling-fflmslide-30">6.2 合成任务二：触发器语言建模（Flip-Flop Language Modeling, FFLM，Slide 30）</h3>
-<p><strong>任务定义</strong>：FFLM 是诊断序列状态追踪能力的标准基准。模型接收由 <code>write</code>（写入比特）、<code>read</code>（读取当前比特）、<code>ignore</code>（忽略干扰）构成的指令流，并在每次遇到 <code>read</code> Token 时准确回忆最近一次 <code>write</code> 写入的比特值。</p>
-<p>实验使用 <strong>1 层、2 头、64 维</strong>的极简模型，在分布内（ID）与分布外（OOD Sparse 稀疏写入 / OOD Dense 密集写入）测试错误率（越低越好）：</p>
-<div class="table-wrap"><table>
-<thead>
-<tr>
-<th style="text-align:left">方法（1-layer, 2-head, 64-dim）</th>
-<th style="text-align:center">ID Error Rate ($\downarrow$)</th>
-<th style="text-align:center">OOD Sparse Error Rate ($\downarrow$)</th>
-<th style="text-align:center">OOD Dense Error Rate ($\downarrow$)</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td style="text-align:left"><strong>RoPE</strong></td>
-<td style="text-align:center">$6.9\%$</td>
-<td style="text-align:center">$40.3\%$</td>
-<td style="text-align:center">$0.01\%$</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>SBA（Stick-Breaking Attention）</strong></td>
-<td style="text-align:center">$9.6\%$</td>
-<td style="text-align:center">$38.9\%$</td>
-<td style="text-align:center">$0\%$</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>FoX（Forgetting Transformer）</strong></td>
-<td style="text-align:center">$8.3\%$</td>
-<td style="text-align:center">$36.3\%$</td>
-<td style="text-align:center">$0\%$</td>
+<td style="text-align:left">FoX</td>
+<td style="text-align:center">8.3%</td>
+<td style="text-align:center">36.3%</td>
+<td style="text-align:center">0%</td>
 </tr>
 <tr>
 <td style="text-align:left"><strong>PaTH</strong></td>
-<td style="text-align:center"><strong>$0\%$</strong></td>
-<td style="text-align:center"><strong>$0.0001\%$</strong></td>
-<td style="text-align:center"><strong>$0\%$</strong></td>
+<td style="text-align:center"><strong>0%</strong></td>
+<td style="text-align:center"><strong>0.0001%</strong></td>
+<td style="text-align:center"><strong>0%</strong></td>
 </tr>
 </tbody>
 </table></div>
-<p>作者同时在论文中从理论上证明了 <strong>PaTH 可以可证明地（provably）精确求解 FFLM</strong>。</p>
-<h3 id="63-合成任务三a5-群字问题a5-word-problemslide-31">6.3 合成任务三：$A_5$ 群字问题（$A_5$ Word Problem，Slide 31）</h3>
-<p><strong>任务定义</strong>：一个典型的 $\mathsf{NC}^1$-难代数推理问题，要求模型判断一串交替群 $A_5$ 的群元素乘积（如 $g_1 \cdot g_2 \cdot g_1^{-1} \cdots$）最终是否等于单位元。</p>
-<p>在序列长度从 $5$ 增长至 $20$ 的测试中（对比求解所需的最少 Transformer 层数，Min. # of Layers 1–4）：</p>
+<p><em>表注：所有模型均为 1 层、2 头、64 维（1-layer, 2-head, 64-dim models）。</em></p>
+<p><strong>底部强调结论</strong>：作者在论文中从理论上证明了 PaTH 能够可证明地求解（provably solves）FFLM 任务。</p>
+<h3 id="slide-31-实证结果a5-词问题word-problem">Slide 31 · 实证结果：$A_5$ 词问题（Word Problem）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-31.jpg" alt="Slide 31：A5 词问题求解所需最小层数对比" loading="lazy" /><figcaption>Slide 31：A5 词问题求解所需最小层数对比</figcaption></figure>
+<p><strong>左栏 · 任务说明（The Task）</strong>：
+$A_5$（五元交错群）词问题是一个检验代数推理能力的 $\mathsf{NC}^1$-难（$\mathsf{NC}^1$-hard）问题。模型必须判定一串群元素运算序列（例如 $g_1 \cdot g_2 \cdot g_1^{-1}$）的最终乘积是否等于单位元（identity）。</p>
+<p><strong>右栏 · 求解所需最小层数折线图（Minimum Layers to Solve）</strong>：
+横轴为序列长度（Sequence Length：5、10、15、20），纵轴为求解该长度任务所需的最小网络层数（Min. # of Layers：1、2、3、4），对比四种方法：RoPE（红菱形）、PaTH（橙方形）、FoX（蓝圆形）、Stick-Breaking（绿三角形）：</p>
 <ul>
-<li><strong>PaTH</strong> 以极少且不随长度剧增的层数即可求解；</li>
-<li><strong>RoPE、FoX 与 Stick-Breaking</strong> 均随着序列长度增加被迫堆叠更多层数以模拟对数深度树形归约，印证了 $\mathsf{TC}^0$ 模型的深度瓶颈。</li>
+<li><strong>RoPE、FoX 与 Stick-Breaking</strong>（三条曲线完全重合）：所需最小层数随序列长度线性增长——长度 5 需 1 层，长度 10 需 2 层，长度 15 需 3 层，长度 20 需 4 层。</li>
+<li><strong>PaTH</strong>（橙色曲线）：长度 5 需 1 层，长度 10 需 2 层，此后在长度 15 与长度 20 上<strong>始终稳定保持在 2 层</strong>即可完全求解，印证了其常数深度解决 $\mathsf{NC}^1$-难状态追踪的能力。</li>
 </ul>
-<h3 id="64-从-rope-到-path-的低成本权重转换slides-3233">6.4 从 RoPE 到 PaTH 的低成本权重转换（Slides 32–33）</h3>
-<p>由于 PaTH 的表达能力严格强于 RoPE，可以直接将已预训练好的 RoPE 检查点低成本转换为 PaTH 架构，无需从零训练。转换采用两阶段蒸馏流程：</p>
+<h3 id="slide-32-从-rope-低成本转换为-path">Slide 32 · 从 RoPE 低成本转换为 PaTH</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-32.jpg" alt="Slide 32：从 RoPE 预训练权重低成本转换为 PaTH" loading="lazy" /><figcaption>Slide 32：从 RoPE 预训练权重低成本转换为 PaTH</figcaption></figure>
+<p>由于 PaTH 的表达能力严格强于 RoPE，可以将已有的 RoPE 预训练检查点（pretrained checkpoints）低成本转换为 PaTH 架构，转换分两阶段进行：</p>
 <ul>
-<li><strong>Stage 1（100M tokens）</strong>：逐层输出 $\ell_2$ 距离对齐（Per-layer output $\ell_2$ alignment）；</li>
-<li><strong>Stage 2（3B tokens）</strong>：最小化输出 Logits 的 KL 散度，即标准知识蒸馏（Knowledge Distillation）。</li>
+<li><strong>阶段 1（Stage 1）</strong>：逐层对齐输出向量的 $L_2$ 距离（align per layer output $l_2$ distance）。</li>
+<li><strong>阶段 2（Stage 2）</strong>：最小化输出对数几率（logit）的 KL 散度，即知识蒸馏（Knowledge Distillation）。</li>
 </ul>
-<p>下表展示了以 <code>Qwen2.5-7B-Instruct</code> 为教师模型、仅消耗 3.1B Token 蒸馏得到的 <code>Distilled PaTH</code> 学生模型在 9 项基准上的初步结果（Preliminary results）：</p>
+<h3 id="slide-33-rope-到-path-蒸馏转换结果">Slide 33 · RoPE 到 PaTH 蒸馏转换结果</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-33.jpg" alt="Slide 33：Qwen2.5-7B-Instruct 蒸馏转换为 PaTH 的评测结果" loading="lazy" /><figcaption>Slide 33：Qwen2.5-7B-Instruct 蒸馏转换为 PaTH 的评测结果</figcaption></figure>
+<p>训练预算：阶段 1 使用 100M Token，阶段 2 使用 3B Token。教师模型与蒸馏后 PaTH 学生模型评测结果如下（每行较优值以粗体标出）：</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:left">基准任务（Task）</th>
-<th style="text-align:center">Teacher (<code>Qwen2.5-7B-Instruct</code>)</th>
-<th style="text-align:center">Student (<code>Distilled PaTH</code>)</th>
-<th style="text-align:center">差值 ($\Delta$)</th>
+<th style="text-align:left">评测任务（Task）</th>
+<th style="text-align:center">教师模型（Qwen2.5-7B-Instruct）</th>
+<th style="text-align:center">学生模型（Distilled PaTH）</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td style="text-align:left"><strong>MMLU</strong></td>
-<td style="text-align:center">$74.21$</td>
-<td style="text-align:center">$73.28$</td>
-<td style="text-align:center">$-0.93$</td>
+<td style="text-align:left">MMLU</td>
+<td style="text-align:center"><strong>74.21</strong></td>
+<td style="text-align:center">73.28</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>HellaSwag</strong></td>
-<td style="text-align:center">$85.20$</td>
-<td style="text-align:center">$84.83$</td>
-<td style="text-align:center">$-0.37$</td>
+<td style="text-align:left">Hellaswag</td>
+<td style="text-align:center"><strong>85.20</strong></td>
+<td style="text-align:center">84.83</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>WinoGrande</strong></td>
-<td style="text-align:center">$71.51$</td>
-<td style="text-align:center">$68.90$</td>
-<td style="text-align:center">$-2.61$</td>
+<td style="text-align:left">Winogrande</td>
+<td style="text-align:center"><strong>71.51</strong></td>
+<td style="text-align:center">68.90</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>GPQA_Diamond</strong></td>
-<td style="text-align:center">$33.33$</td>
-<td style="text-align:center"><strong>$34.34$</strong></td>
-<td style="text-align:center">$+1.01$</td>
+<td style="text-align:left">GPQA_Diamond</td>
+<td style="text-align:center">33.33</td>
+<td style="text-align:center"><strong>34.34</strong></td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>TheoremQA</strong></td>
-<td style="text-align:center">$18.12$</td>
-<td style="text-align:center"><strong>$21.88$</strong></td>
-<td style="text-align:center">$+3.76$</td>
+<td style="text-align:left">TheoremQA</td>
+<td style="text-align:center">18.12</td>
+<td style="text-align:center"><strong>21.88</strong></td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>GSM-8K</strong></td>
-<td style="text-align:center">$80.29$</td>
-<td style="text-align:center"><strong>$80.67$</strong></td>
-<td style="text-align:center">$+0.38$</td>
+<td style="text-align:left">GSM-8K</td>
+<td style="text-align:center">80.29</td>
+<td style="text-align:center"><strong>80.67</strong></td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>MATH</strong></td>
-<td style="text-align:center">$69.10$</td>
-<td style="text-align:center">$65.38$</td>
-<td style="text-align:center">$-3.72$</td>
+<td style="text-align:left">MATH</td>
+<td style="text-align:center"><strong>69.10</strong></td>
+<td style="text-align:center">65.38</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>HumanEval</strong></td>
-<td style="text-align:center">$82.32$</td>
-<td style="text-align:center">$77.44$</td>
-<td style="text-align:center">$-4.88$</td>
+<td style="text-align:left">HumanEval</td>
+<td style="text-align:center"><strong>82.32</strong></td>
+<td style="text-align:center">77.44</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>MBPP</strong></td>
-<td style="text-align:center">$74.71$</td>
-<td style="text-align:center"><strong>$75.10$</strong></td>
-<td style="text-align:center">$+0.39$</td>
+<td style="text-align:left">MBPP</td>
+<td style="text-align:center">74.71</td>
+<td style="text-align:center"><strong>75.10</strong></td>
 </tr>
 </tbody>
 </table></div>
-<p>值得注意的是，仅用极少量 Token 转换后，蒸馏得到的 PaTH 在多项高阶推理任务（GPQA_Diamond、TheoremQA、GSM-8K、MBPP）上已反超原 RoPE 教师模型。</p>
-<h3 id="65-持续预训练结果continual-pretraining-cptslides-3435">6.5 持续预训练结果（Continual Pretraining, CPT，Slides 34–35）</h3>
-<p>基于 <code>SmolLM-2-1.7B (pre-decay)</code> 检查点开展了两组持续预训练对比实验（Preliminary results）：</p>
-<p><strong>实验 1：混合领域持续预训练（12B tokens）</strong>
-数据配比：Code 33%（<code>python-edu</code>）、Math 33%（<code>MegaMath MathWebPro</code>）、Text 33%（<code>DCLM</code>）。</p>
+<p><strong>底部说明</strong>：初步实验结果，敬请期待后续更新（Preliminary results. Stay tuned.）。仅用 3.1B Token 蒸馏，PaTH 在 GPQA_Diamond、TheoremQA、GSM-8K 与 MBPP 上已反超原 RoPE 教师模型。</p>
+<h3 id="slide-34-持续预训练结果实验-1混合领域-12b-token">Slide 34 · 持续预训练结果：实验 1（混合领域 12B Token）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-34.jpg" alt="Slide 34：持续预训练实验 1——混合领域 CPT（12B Token）" loading="lazy" /><figcaption>Slide 34：持续预训练实验 1——混合领域 CPT（12B Token）</figcaption></figure>
+<p><strong>实验 1</strong>：混合领域持续预训练（Mixed domain CPT，12B tokens）</p>
+<ul>
+<li><strong>数据配比</strong>：代码占 33%（python-edu），数学占 33%（MegaMath MathWebPro），通用文本占 33%（DCLM）。</li>
+</ul>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -450,32 +530,37 @@
 <tbody>
 <tr>
 <td style="text-align:left"><strong>PaTH</strong></td>
-<td style="text-align:center"><strong>$20.09$</strong></td>
-<td style="text-align:center"><strong>$25.60$</strong></td>
-<td style="text-align:center"><strong>$51.32$</strong></td>
+<td style="text-align:center"><strong>20.09</strong></td>
+<td style="text-align:center"><strong>25.60</strong></td>
+<td style="text-align:center"><strong>51.32</strong></td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>RoPE</strong></td>
-<td style="text-align:center">$19.86$</td>
-<td style="text-align:center">$23.10$</td>
-<td style="text-align:center">$47.09$</td>
+<td style="text-align:left">RoPE</td>
+<td style="text-align:center">19.86</td>
+<td style="text-align:center">23.10</td>
+<td style="text-align:center">47.09</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>FoX</strong></td>
-<td style="text-align:center">$15.54$</td>
-<td style="text-align:center">$21.30$</td>
-<td style="text-align:center">$48.15$</td>
+<td style="text-align:left">FoX</td>
+<td style="text-align:center">15.54</td>
+<td style="text-align:center">21.30</td>
+<td style="text-align:center">48.15</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>SmolLM-2-1.7B (pre-decay)</strong></td>
-<td style="text-align:center">$8.60$</td>
-<td style="text-align:center">$16.40$</td>
-<td style="text-align:center">$38.62$</td>
+<td style="text-align:left">SmolLM-2-1.7B (pre-decay)</td>
+<td style="text-align:center">8.60</td>
+<td style="text-align:center">16.40</td>
+<td style="text-align:center">38.62</td>
 </tr>
 </tbody>
 </table></div>
-<p><strong>实验 2：纯数学领域持续预训练（50B tokens）</strong>
-数据配比：Math 100%（<code>MegaMath MathWebProMax</code>）。</p>
+<p><strong>底部说明</strong>：初步实验结果，敬请期待后续更新（Preliminary results. Stay tuned.）。</p>
+<h3 id="slide-35-持续预训练结果实验-2纯数学领域-50b-token">Slide 35 · 持续预训练结果：实验 2（纯数学领域 50B Token）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-35.jpg" alt="Slide 35：持续预训练实验 2——纯数学领域 CPT（50B Token）" loading="lazy" /><figcaption>Slide 35：持续预训练实验 2——纯数学领域 CPT（50B Token）</figcaption></figure>
+<p><strong>实验 2</strong>：聚焦数学领域的持续预训练（Math-focused CPT，50B tokens）</p>
+<ul>
+<li><strong>数据配比</strong>：数学数据占 100%（MegaMath MathWebProMax）。</li>
+</ul>
 <div class="table-wrap"><table>
 <thead>
 <tr>
@@ -486,204 +571,194 @@
 <tbody>
 <tr>
 <td style="text-align:left"><strong>PaTH</strong></td>
-<td style="text-align:center"><strong>$31.46$</strong></td>
+<td style="text-align:center"><strong>31.46</strong></td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>RoPE</strong></td>
-<td style="text-align:center">$29.57$</td>
+<td style="text-align:left">RoPE</td>
+<td style="text-align:center">29.57</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>SmolLM-2-1.7B (pre-decay)</strong></td>
-<td style="text-align:center">$8.60$</td>
+<td style="text-align:left">SmolLM-2-1.7B (pre-decay)</td>
+<td style="text-align:center">8.60</td>
 </tr>
 </tbody>
 </table></div>
-<p>在代码与数学两类强依赖符号/变量状态追踪的领域中，PaTH 均稳定优于同等训练预算下的 RoPE 与 FoX。</p>
+<p><strong>底部说明</strong>：初步实验结果，敬请期待后续更新（Preliminary results. Stay tuned.）。</p>
 <hr>
-<h2 id="7-硬件高效算法wy-分块并行-flashattention-与原位解码slides-3639">7. 硬件高效算法：WY 分块并行 FlashAttention 与原位解码（Slides 36–39）</h2>
-<h3 id="71-朴素实现的计算瓶颈slide-36">7.1 朴素实现的计算瓶颈（Slide 36）</h3>
-<p>在 PaTH 中，任意一对查询-键 $(i, j)$（$i > j$）的注意力得分依赖于广义 Householder 矩阵的累积连乘：</p>
-<p>\[\text{score}(i, j) \propto k_j^\top \left(\prod_{s=j+1}^{i} H_s\right) q_i, \qquad H_t = I - \beta_t w_t w_t^\top\]</p>
-<p>其中 $\beta_t \in (0, 2)$ 且 $w_t$ 为 $\ell_2$-归一化向量。如果对所有 $(i, j)$ 对朴素地逐一计算 $d \times d$ 矩阵连乘，计算与显存开销将达到 $O(N^2 d^2)$ 或完全串行化，在 GPU 上不可行。</p>
-<h3 id="72-分块三段分解与-wy-表示slide-37">7.2 分块三段分解与 WY 表示（Slide 37）</h3>
-<p>将长度为 $N$ 的序列划分为大小为 $C$ 的连续块（Block）。对于位于块 $B_i$ 的查询 $i$ 与位于更早块 $B_j$ 的键 $j$，可将两者之间的累积 Householder 乘积精确分解为三部分：</p>
-<p>\[\text{score}(i, j) \propto k_j^\top \left(\underbrace{\prod_{s=j+1}^{\text{end}(B_j)} H_s}_{\text{键块内后缀}} \;\cdot\; \underbrace{\prod_{m=\text{block}(j)+1}^{\text{block}(i)-1} P_{[m]}}_{\text{块间完整转移}} \;\cdot\; \underbrace{\prod_{s=\text{start}(B_i)}^{i} H_s}_{\text{查询块内前缀}}\right) q_i\]</p>
-<p>借助数值线性代数中的 <strong>WY 表示（UT 变换）</strong>，令每个块内吸收 $\sqrt{\beta_t}$ 后的反射向量按行堆叠为 $W_{[m]} \in \mathbb{R}^{C \times d}$（或等价在主对角线上显式保留 $\beta_t^{-1}$），并定义下三角矩阵的逆：</p>
-<p>\[T_{[j]}^{-1} = \left(I + \text{strictLower}\!\left(W_{[j]} W_{[j]}^\top\right)\right)^{-1}\]</p>
-<p>则上述三段连乘均可转化为<strong>无需显式串行循环的块级矩阵运算（GEMM）</strong>：</p>
-<ol>
-<li><strong>键侧块内变换（Key-side Transform，在键所在块内完成后缀累积）</strong>：
-\[\overrightarrow{K}_{[j]} = K_{[j]} - \left(T_{[j]}^{-1}\,\text{strictLower}\!\left(W_{[j]} K_{[j]}^\top\right)\right)^\top W_{[j]}\]
-（注：原 Slide 37 排版中将 <code>strictLower</code> 内参数简写为 $K_{[j]} W_{[j]}^\top$；严格矩阵维数与下三角索引对齐应为 $W_{[j]} K_{[j]}^\top$，其转置展开等价于 $\text{strictUpper}(K_{[j]} W_{[j]}^\top)\,(T_{[j]}^{-1})^\top W_{[j]}$，确保第 $j$ 行准确计算 $k_j^\top \prod_{s=j+1}^{\text{end}(B_j)} H_s$。）</li>
-<li><strong>块间转移矩阵（Inter-Block Transform）</strong>：
-\[P_{[m]}^\top = I - W_{[m]}^\top T_{[m]}^{-1} W_{[m]}, \qquad P_{[m]} = I - W_{[m]}^\top \left(T_{[m]}^{-1}\right)^\top W_{[m]}\]
-（注：Slide 37 记为 $P_{[m]} = I - W_{[m]}^\top T_{[m]}^{-1} W_{[m]}$，对应于右向左扫描中对行存储的 $\overleftarrow{Q}_{[i]}$ 右乘 $P_{[m]}^\top$。）</li>
-<li><strong>查询侧块内变换（Query-side Transform，在查询所在块内完成前缀累积）</strong>：
-\[\overleftarrow{Q}_{[i]} = Q_{[i]} - \text{lower}\!\left(Q_{[i]} W_{[i]}^\top\right) \cdot T_{[i]}^{-1} W_{[i]}\]</li>
-</ol>
-<h3 id="73-flashattention-风格的右向左扫描算法slide-38">7.3 FlashAttention 风格的右向左扫描算法（Slide 38）</h3>
-<p>完成上述块级预处理后，PaTH 的前向注意力核函数可以直接复用 <strong>FlashAttention 的分块片上 SRAM 融合架构</strong>，核心差异仅在于内层 KV 块循环改为<strong>从右向左（Right-to-Left）反向扫描</strong>，并在每一步顺带演进驻留在 SRAM 中的查询块 $\overleftarrow{Q}_{[i]}$：</p>
-<ol>
-<li>将当前查询块的预处理结果 $\overleftarrow{Q}_{[i]}$ 从 HBM 加载到片上 <strong>SRAM</strong>（并先处理对角块 $j = i$ 的块内因果注意力）；</li>
-<li>对所有历史键/值块执行<strong>从右向左扫描（right-to-left scan）</strong> $j = i - 1, i - 2, \dots, 0$：
+<h2 id="6-path-的-flashattention-风格分块算法与高效推理">6. PaTH 的 FlashAttention 风格分块算法与高效推理</h2>
+<h3 id="slide-36-计算挑战累积矩阵连乘的复杂度瓶颈">Slide 36 · 计算挑战：累积矩阵连乘的复杂度瓶颈</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-36.jpg" alt="Slide 36：PaTH 累积 Householder 矩阵乘积的计算挑战" loading="lazy" /><figcaption>Slide 36：PaTH 累积 Householder 矩阵乘积的计算挑战</figcaption></figure>
+<p>在 PaTH 中，任意一对查询-键 $(i, j)$ 的注意力得分取决于一段矩阵的累积连乘积：</p>
+<p>\[\text{score}(i, j) \propto k_j^\top \left(\prod_{s=j+1}^{i} H_s\right) q_i\]</p>
+<p>\[H_t = I - \beta_t w_t w_t^\top\]</p>
+<p>其中 $\beta_t \in (0, 2)$，$w_t$ 为经过 $L_2$ 归一化的单位向量。若直接按定义逐对计算这些矩阵连乘，其计算与显存开销在工程上将完全不可行（computationally intractable）。</p>
+<h3 id="slide-37-解决方案基于分块分解的-flashattention-风格算法">Slide 37 · 解决方案：基于分块分解的 FlashAttention 风格算法</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-37.jpg" alt="Slide 37：PaTH 注意力分数的三段式分块分解与 WY 表示" loading="lazy" /><figcaption>Slide 37：PaTH 注意力分数的三段式分块分解与 WY 表示</figcaption></figure>
+<p>将序列划分为定长分块（blocks），把任意跨块查询-键对 $(i, j)$ 的注意力得分分解为三段（幻灯片以橙、蓝、绿三色底纹对应标出）：</p>
+<p>\[\text{score}(i, j) \propto \underbrace{k_j^\top \prod_{s=j+1}^{\text{end}(B_j)} H_s}_{\text{键侧块内变换（橙）}} \cdot \underbrace{\prod_{m=\text{block}(j)+1}^{\text{block}(i)-1} P_{[m]}}_{\text{块间转移变换（蓝）}} \cdot \underbrace{\left(\prod_{s=\text{start}(B_i)}^{i} H_s\right) q_i}_{\text{查询侧块内变换（绿）}}\]</p>
+<p>利用紧凑 WY 表示（Compact WY Representation），三段变换均可写成高吞吐的矩阵乘法（GEMM）形式：</p>
 <ul>
-<li>从 HBM 加载 $\overrightarrow{K}_{[j]}$、$V_{[j]}$ 以及块转移算子 $P_{[j]}$（在 <code>fla</code> Triton 实际核函数中加载紧凑因子 $W_{[j]}$ 与 $U_{[j]} = T_{[j]}^{-1} W_{[j]}$）至 SRAM；</li>
-<li>计算当前块注意力得分：$\widetilde{A}_{[i],[j]} = \overleftarrow{Q}_{[i]} \overrightarrow{K}_{[j]}^\top$；</li>
-<li>与标准 FlashAttention 完全一致，执行 Online Softmax 统计量更新并累加输出块 $O_{[i]}$；</li>
-<li><strong>就地演进查询状态</strong>：$\overleftarrow{Q}_{[i]} \leftarrow \overleftarrow{Q}_{[i]} P_{[j]}^\top$（将块 $j$ 的累积 Householder 变换吸收到查询块中，供下一个更早的块 $j-1$ 使用）；</li>
+<li><strong>键侧变换</strong>（Key-side Transform，橙色）：在 Key 所属分块内完成前向累积变换：
+\[\overrightarrow{K}_{[j]} = K_{[j]} - \left(T_{[j]}^{-1}\,\text{strictLower}\!\left(K_{[j]} W_{[j]}^\top\right)\right)^\top W_{[j]}\]</li>
+<li><strong>块间变换</strong>（Inter-Block Transform，蓝色）：将一整块 $m$ 内的所有 Householder 矩阵合并为单个块级转移矩阵：
+\[P_{[m]} = I - W_{[m]}^\top T_{[m]}^{-1} W_{[m]}\]</li>
+<li><strong>查询侧变换</strong>（Query-side Transform，绿色）：在 Query 所属分块内完成后向累积变换：
+\[\overleftarrow{Q}_{[i]} = Q_{[i]} - \text{lower}\!\left(Q_{[i]} W_{[i]}^\top\right) \cdot T_{[i]}^{-1} W_{[i]}\]</li>
+</ul>
+<p>其中每个分块的三角求逆矩阵定义为：</p>
+<p>\[T_{[j]}^{-1} = \left(I + \text{strictLower}\!\left(W_{[j]} W_{[j]}^\top\right)\right)^{-1}\]</p>
+<h3 id="slide-38-flashattention-风格分块执行流程">Slide 38 · FlashAttention 风格分块执行流程</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-38.jpg" alt="Slide 38：PaTH 的 FlashAttention 风格前向分块扫描伪代码" loading="lazy" /><figcaption>Slide 38：PaTH 的 FlashAttention 风格前向分块扫描伪代码</figcaption></figure>
+<p>本页以算法框完整展示了 PaTH 跨块注意力的片上 SRAM 执行流程（其中与标准 FlashAttention 的三处核心差异在原图中以粉色高亮标出）：</p>
+<ol>
+<li>将经过块内变换的查询块 $\overleftarrow{\mathbf{Q}}_{[i]}$ 加载到 SRAM 中。</li>
+<li>对键值块执行<strong>从右到左的逆序扫描</strong>（粉色高亮）：<code>j = i - 1, ..., 0</code>（right-to-left scan）：
+<ul>
+<li>从 HBM 加载键块 $\overrightarrow{\mathbf{K}}_{[j]}$、值块 $\mathbf{V}_{[j]}$ 以及块间转移矩阵 $\mathbf{P}_{[j]}$（粉色高亮）到 SRAM 中。</li>
+<li>计算当前分块对的注意力对数几率：$\widetilde{\mathbf{A}}_{[i],[j]} = \overleftarrow{\mathbf{Q}}_{[i]} \overrightarrow{\mathbf{K}}_{[j]}^\top$。</li>
+<li>按照标准 FlashAttention 的方式更新在线 Softmax（online softmax）统计量并累加输出。</li>
+<li><strong>递推更新查询块</strong>（粉色高亮）：
+\[\overleftarrow{\mathbf{Q}}_{[i]} \leftarrow \overleftarrow{\mathbf{Q}}_{[i]} \mathbf{P}_{[j]}^\top\]</li>
 </ul>
 </li>
-<li>扫描结束后，按标准 FlashAttention 完成最终归一化并将输出写回 HBM。</li>
+<li>扫描结束后，按照标准 FlashAttention 的方式对累加输出做归一化并写回 HBM。</li>
 </ol>
-<p>这种设计彻底消除了显式物化 $O(N^2)$ 转移矩阵或注意力矩阵的开销，并将全部计算映射为 Tensor Core 友好的分块 GEMM。</p>
-<h3 id="74-高效自回归推理原位-kv-更新slide-39">7.4 高效自回归推理：原位 KV 更新（Slide 39）</h3>
-<p>在自回归解码（Decoding）阶段，PaTH 同样无需缓存或重复计算任何历史 Householder 矩阵乘积。只需在每个新时间步 $t$ 对历史 KV Cache 中的键向量执行一次<strong>原位秩-1 更新（In-place Key Update）</strong>：</p>
-<p>\[k_i^{(t)} \leftarrow \left(I - \beta_t w_t w_t^\top\right) k_i^{(t-1)} \qquad \forall\, i < t, \qquad \text{且初始化 } k_i^{(i)} = k_i\]</p>
-<p>由于 $H_s$ 为对称矩阵，第 $t$ 步时所有历史键均已累积了 $k_i^{(t)} = H_t H_{t-1} \cdots H_{i+1} k_i$，因此当前查询 $q_t$ 与缓存键的内积自动等于：</p>
-<p>\[\left(k_i^{(t)}\right)^\top q_t = k_i^\top \left(H_{i+1} \cdots H_t\right) q_t\]</p>
-<p>由此产生的<strong>解码器兼容性（Decoder Compatibility）</strong>：注意力计算退化为标准 Softmax 解码形式，可直接复用 <strong>FlashDecoding、PagedAttention</strong> 等现有推理引擎基础设施。</p>
+<blockquote>
+<p>算法关键点：正因为采用了从 $i-1$ 到 $0$ 的逆序遍历，每处理完一个键块 $j$，只需用 $\mathbf{P}_{[j]}^\top$ 右乘一次片上驻留的 $\overleftarrow{\mathbf{Q}}_{[i]}$，即可把跨块连乘状态无缝传递到更靠左的键块 $j-1$，避免任何 $O(N^2)$ 级别的矩阵乘积物化。</p>
+</blockquote>
+<h3 id="slide-39-path-的高效自回归推理">Slide 39 · PaTH 的高效自回归推理</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-39.jpg" alt="Slide 39：PaTH 在推理阶段的原位键更新与解码器兼容性" loading="lazy" /><figcaption>Slide 39：PaTH 在推理阶段的原位键更新与解码器兼容性</figcaption></figure>
+<ul>
+<li><strong>原位键更新</strong>（In-place key update）：在当前时间步 $t$，使用本步的 Householder 转移矩阵对 KV Cache 中所有历史键向量做一次原位秩-1 更新：
+\[\mathbf{k}_i^{(t)} \leftarrow \left(\mathbf{I} - \beta_t \mathbf{w}_t \mathbf{w}_t^\top\right)\mathbf{k}_i^{(t-1)} \qquad \text{for } i < t\]
+其中初始值为 $\mathbf{k}_i^{(i)} = \mathbf{k}_i$。这一步只需一次向量内积与一次外积减法，完全消除了缓存或重复计算 Householder 连乘积的需求。</li>
+<li><strong>解码器兼容性</strong>（Decoder compatibility）：更新后的 KV Cache 直接产生标准的 Softmax 解码形式，能够与 <strong>FlashDecoding</strong>、<strong>PagedAttention</strong> 等主流推理引擎优化无缝兼容。</li>
+</ul>
 <hr>
-<h2 id="8-path-fox-融合架构rnn-统一谱系与全量预训练评测slides-4048">8. PaTH-FoX 融合架构、RNN 统一谱系与全量预训练评测（Slides 40–48）</h2>
-<h3 id="81-forgetting-transformerfox与-path-foxslides-4041">8.1 Forgetting Transformer（FoX）与 PaTH-FoX（Slides 40–41）</h3>
-<p><strong>Forgetting Transformer（FoX）</strong> 引入数据依赖的标量遗忘门 $f_s \in (0, 1]$，在乘性权重空间（等价于在 Logits 空间叠加负偏置 $\sum_{s=j+1}^i \log f_s$）衰减过时记忆：</p>
+<h2 id="7-path-fox-融合架构与长上下文评测">7. PaTH-FoX 融合架构与长上下文评测</h2>
+<h3 id="slide-40-遗忘-transformerforgetting-transformer-fox">Slide 40 · 遗忘 Transformer（Forgetting Transformer, FoX）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-40.jpg" alt="Slide 40：遗忘 Transformer（FoX）机制" loading="lazy" /><figcaption>Slide 40：遗忘 Transformer（FoX）机制</figcaption></figure>
+<p>遗忘 Transformer（Forgetting Transformer，FoX）引入一个<strong>依赖数据的遗忘门</strong>（data-dependent forget gate）$f_s$，以加性偏置（在指数外表现为连乘衰减系数）的方式调制注意力对数几率：</p>
 <p>\[A_{ij} \propto \left(\prod_{s=j+1}^{i} f_s\right) \exp\!\left(k_j^\top q_i\right)\]</p>
-<p>该机制允许模型动态遗忘陈旧上下文，显著增强长度外推能力。</p>
-<p>PaTH 的状态追踪能力与 FoX 的数据依赖遗忘门可以自然融合为统一的 <strong>PaTH-FoX</strong> 注意力机制：</p>
+<p>这种机制使模型能够主动<strong>遗忘陈旧记忆</strong>（forget stale memory），并显著提升<strong>长度泛化能力</strong>（length generalization）。</p>
+<h3 id="slide-41-path-fox-统一注意力机制">Slide 41 · PaTH-FoX 统一注意力机制</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-41.jpg" alt="Slide 41：融合状态追踪与遗忘门的 PaTH-FoX 注意力机制" loading="lazy" /><figcaption>Slide 41：融合状态追踪与遗忘门的 PaTH-FoX 注意力机制</figcaption></figure>
+<p>PaTH 的状态追踪能力与 FoX 的遗忘门可以自然融合成一个统一的注意力机制：</p>
 <p>\[A_{ij} \propto \left(\prod_{s=j+1}^{i} f_s\right) \exp\!\left(k_j^\top \left(\prod_{s=j+1}^{i} H_s\right) q_i\right)\]</p>
-<p>该混合架构兼具非交换表达力与远超训练长度的稳健外推能力。</p>
-<h3 id="82-rnn-家族的统一视角slide-42">8.2 RNN 家族的统一视角（Slide 42）</h3>
-<p>从线性循环状态转移与 Softmax 注意力的对偶视角，四种注意力架构与现代线性 RNN / SSM 家族呈现一一对应的结构映射：</p>
+<p>这种混合机制兼顾<strong>高表达能力</strong>（expressive）与<strong>强鲁棒性</strong>（robust），能够泛化到远超训练长度的上下文序列。</p>
+<h3 id="slide-42-rnn-视角下的-path-fox-谱系定位">Slide 42 · RNN 视角下的 PaTH-FoX 谱系定位</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-42.jpg" alt="Slide 42：从 RNN 家族演进视角理解 PaTH-FoX" loading="lazy" /><figcaption>Slide 42：从 RNN 家族演进视角理解 PaTH-FoX</figcaption></figure>
+<p><strong>与 RNN 家族的类比对应（Analogy to RNN Families）</strong>：</p>
+<ul>
+<li><strong>NoPE</strong>：带 Softmax 的线性注意力（Linear attention with softmax）。</li>
+<li><strong>FoX</strong>：带 Softmax 的类 Mamba-2 模型（Mamba2-like model with softmax）。</li>
+<li><strong>PaTH</strong>：带 Softmax 的 DeltaNet（DeltaNet with softmax）。</li>
+<li><strong>PaTH-FoX</strong>：带 Softmax 的 Gated DeltaNet（Gated DeltaNet with softmax）。</li>
+</ul>
+<p><strong>集两家之所长（Combining the Best of Both Worlds）</strong>：</p>
+<ul>
+<li><strong>Softmax</strong>：提供精准的长距离信息检索能力。</li>
+<li><strong>类 Householder 转移</strong>（Householder-like transition）：支持硬件友好的并行状态追踪。</li>
+<li><strong>遗忘门</strong>（Forget gate）：选择性衰减陈旧记忆，增强长度外推表现。</li>
+</ul>
+<h3 id="slide-43-760m-模型从头预训练实验设置">Slide 43 · 760M 模型从头预训练实验设置</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-43.jpg" alt="Slide 43：760M 模型实验设置" loading="lazy" /><figcaption>Slide 43：760M 模型实验设置</figcaption></figure>
+<ul>
+<li><strong>模型规格</strong>：760M 参数规模，24 层，隐藏层维度 1536，单头维度（head dim）64。</li>
+<li><strong>训练语料</strong>：50B FineWeb-Edu Token。</li>
+<li><strong>对比公平性</strong>：所有对比模型均在完全一致的实验配置下从头重新训练（re-trained from scratch）。</li>
+</ul>
+<h3 id="slide-44-常识推理与语言建模评测结果">Slide 44 · 常识推理与语言建模评测结果</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-44.jpg" alt="Slide 44：760M 模型常识推理与语言建模评测表" loading="lazy" /><figcaption>Slide 44：760M 模型常识推理与语言建模评测表</figcaption></figure>
+<p>评测结果汇总如下（<strong>粗体</strong>表示最优，<u>下划线</u>表示次优；LM 指标为 WikiText 与 LAMBADA 困惑度，越低越好；其余均为零样本准确率，越高越好）：</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:left">注意力变体（Softmax Attention）</th>
-<th style="text-align:left">对应的线性 RNN / SSM 家族</th>
-<th style="text-align:left">转移算子核心特征</th>
+<th style="text-align:left">模型（Model）</th>
+<th style="text-align:center">Wiki. ppl $\downarrow$</th>
+<th style="text-align:center">LMB. ppl $\downarrow$</th>
+<th style="text-align:center">LMB. acc $\uparrow$</th>
+<th style="text-align:center">PIQA acc $\uparrow$</th>
+<th style="text-align:center">Hella. $\text{acc}_n$ $\uparrow$</th>
+<th style="text-align:center">Wino. acc $\uparrow$</th>
+<th style="text-align:center">ARC-e acc $\uparrow$</th>
+<th style="text-align:center">ARC-c $\text{acc}_n$ $\uparrow$</th>
+<th style="text-align:center">平均（Avg.） $\uparrow$</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td style="text-align:left"><strong>NoPE</strong></td>
-<td style="text-align:left">Linear Attention + Softmax</td>
-<td style="text-align:left">恒等转移 $I$</td>
+<td style="text-align:left">RoPE</td>
+<td style="text-align:center">19.01</td>
+<td style="text-align:center">19.77</td>
+<td style="text-align:center">40.4</td>
+<td style="text-align:center">70.2</td>
+<td style="text-align:center">50.3</td>
+<td style="text-align:center">54.9</td>
+<td style="text-align:center">67.2</td>
+<td style="text-align:center">33.3</td>
+<td style="text-align:center">52.7</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>FoX</strong></td>
-<td style="text-align:left">Mamba-2 类模型 + Softmax</td>
-<td style="text-align:left">数据依赖标量衰减门 $f_t I$</td>
+<td style="text-align:left">FoX</td>
+<td style="text-align:center">18.33</td>
+<td style="text-align:center">18.28</td>
+<td style="text-align:center">41.7</td>
+<td style="text-align:center"><strong>70.8</strong></td>
+<td style="text-align:center">50.9</td>
+<td style="text-align:center"><strong>57.1</strong></td>
+<td style="text-align:center">65.7</td>
+<td style="text-align:center">32.6</td>
+<td style="text-align:center">53.1</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>PaTH</strong></td>
-<td style="text-align:left">DeltaNet + Softmax</td>
-<td style="text-align:left">数据依赖广义 Householder 转移 $I - \beta_t w_t w_t^\top$</td>
+<td style="text-align:left">PaTH</td>
+<td style="text-align:center"><u>18.03</u></td>
+<td style="text-align:center"><u>16.79</u></td>
+<td style="text-align:center"><u>44.0</u></td>
+<td style="text-align:center">70.5</td>
+<td style="text-align:center"><u>51.5</u></td>
+<td style="text-align:center">56.0</td>
+<td style="text-align:center"><strong>68.9</strong></td>
+<td style="text-align:center"><strong>34.4</strong></td>
+<td style="text-align:center"><strong>54.2</strong></td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>PaTH-FoX</strong></td>
-<td style="text-align:left">Gated DeltaNet + Softmax</td>
-<td style="text-align:left">遗忘门 + Householder 转移 $f_t (I - \beta_t w_t w_t^\top)$</td>
-</tr>
-</tbody>
-</table></div>
-<p><strong>集两者之所长（Combining the Best of Both Worlds）</strong>：</p>
-<ul>
-<li><strong>Softmax</strong>：保留精准的长程无损检索能力（突破固定大小压缩状态的记忆容量瓶颈）；</li>
-<li><strong>类 Householder 转移</strong>：赋予硬件友好、可块并行的非交换状态追踪能力；</li>
-<li><strong>遗忘门（Forget Gate）</strong>：选择性衰减过时记忆，大幅强化长度外推泛化。</li>
-</ul>
-<h3 id="83-760m-全量预训练实验设置与语言建模常识推理基准slides-4344">8.3 760M 全量预训练实验设置与语言建模/常识推理基准（Slides 43–44）</h3>
-<p><strong>实验设置（Slide 43）</strong>：</p>
-<ul>
-<li>模型规模：<strong>760M 参数</strong>，24 层，隐藏维 1536，注意力头维 64；</li>
-<li>训练语料：<strong>50B FineWeb-Edu tokens</strong>，训练上下文长度 $4096$；</li>
-<li>所有对比模型（RoPE、FoX、PaTH、PaTH-FoX）在完全相同的超参数与实验设置下从零重新训练（re-trained from scratch）。</li>
-</ul>
-<p><strong>语言建模与零样本常识推理结果（Slide 44）</strong>（最优项加粗，次优项以斜体标示）：</p>
-<div class="table-wrap"><table>
-<thead>
-<tr>
-<th style="text-align:left">Model</th>
-<th style="text-align:center">Wiki. ppl ($\downarrow$)</th>
-<th style="text-align:center">LMB. ppl ($\downarrow$)</th>
-<th style="text-align:center">LMB. acc ($\uparrow$)</th>
-<th style="text-align:center">PIQA acc ($\uparrow$)</th>
-<th style="text-align:center">Hella. acc_n ($\uparrow$)</th>
-<th style="text-align:center">Wino. acc ($\uparrow$)</th>
-<th style="text-align:center">ARC-e acc ($\uparrow$)</th>
-<th style="text-align:center">ARC-c acc_n ($\uparrow$)</th>
-<th style="text-align:center">Avg. ($\uparrow$)</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td style="text-align:left"><strong>RoPE</strong></td>
-<td style="text-align:center">$19.01$</td>
-<td style="text-align:center">$19.77$</td>
-<td style="text-align:center">$40.4$</td>
-<td style="text-align:center">$70.2$</td>
-<td style="text-align:center">$50.3$</td>
-<td style="text-align:center">$54.9$</td>
-<td style="text-align:center">$67.2$</td>
-<td style="text-align:center">$33.3$</td>
-<td style="text-align:center">$52.7$</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>FoX</strong></td>
-<td style="text-align:center">$18.33$</td>
-<td style="text-align:center">$18.28$</td>
-<td style="text-align:center">$41.7$</td>
-<td style="text-align:center"><strong>$70.8$</strong></td>
-<td style="text-align:center">$50.9$</td>
-<td style="text-align:center"><strong>$57.1$</strong></td>
-<td style="text-align:center">$65.7$</td>
-<td style="text-align:center">$32.6$</td>
-<td style="text-align:center">$53.1$</td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>PaTH</strong></td>
-<td style="text-align:center"><em>$18.03$</em></td>
-<td style="text-align:center"><em>$16.79$</em></td>
-<td style="text-align:center"><em>$44.0$</em></td>
-<td style="text-align:center">$70.5$</td>
-<td style="text-align:center"><em>$51.5$</em></td>
-<td style="text-align:center">$56.0$</td>
-<td style="text-align:center"><strong>$68.9$</strong></td>
-<td style="text-align:center"><strong>$34.4$</strong></td>
-<td style="text-align:center"><strong>$54.2$</strong></td>
-</tr>
-<tr>
-<td style="text-align:left"><strong>PaTH-FoX</strong></td>
-<td style="text-align:center"><strong>$17.35$</strong></td>
-<td style="text-align:center"><strong>$16.23$</strong></td>
-<td style="text-align:center"><strong>$44.1$</strong></td>
-<td style="text-align:center"><strong>$70.8$</strong></td>
-<td style="text-align:center"><strong>$52.2$</strong></td>
-<td style="text-align:center"><strong>$57.1$</strong></td>
-<td style="text-align:center"><em>$67.3$</em></td>
-<td style="text-align:center"><em>$33.9$</em></td>
-<td style="text-align:center"><strong>$54.2$</strong></td>
+<td style="text-align:left">PaTH-FoX</td>
+<td style="text-align:center"><strong>17.35</strong></td>
+<td style="text-align:center"><strong>16.23</strong></td>
+<td style="text-align:center"><strong>44.1</strong></td>
+<td style="text-align:center"><strong>70.8</strong></td>
+<td style="text-align:center"><strong>52.2</strong></td>
+<td style="text-align:center"><strong>57.1</strong></td>
+<td style="text-align:center"><u>67.3</u></td>
+<td style="text-align:center"><u>33.9</u></td>
+<td style="text-align:center"><strong>54.2</strong></td>
 </tr>
 </tbody>
 </table></div>
-<p>相比原生 RoPE，PaTH 与 PaTH-FoX 将 LAMBADA 困惑度大幅降低 $3.0\text{–}3.5$ 个点，常识推理平均分提升 $+1.5$ 个百分点。</p>
-<h3 id="84-长度外推至-64k-tokenslide-45">8.4 长度外推至 64K Token（Slide 45）</h3>
-<p>在三个长文本领域上将训练长度为 4K 的 760M 模型直接外推测试至 <strong>64K Token</strong>（横轴位置 $1\text{K} \to 22\text{K} \to 43\text{K} \to 64\text{K}$）：</p>
+<p><em>表注：最优值加粗，次优值加下划线。LM 指标为 Wiki 与 LAMBADA 困惑度，其余任务为零样本准确率（zero-shot accuracy）。</em></p>
+<h3 id="slide-45-长度外推评测1k-至-64k">Slide 45 · 长度外推评测（1K 至 64K）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-45.jpg" alt="Slide 45：CodeParrot、PG19 与 Narrative QA 长度外推困惑度曲线" loading="lazy" /><figcaption>Slide 45：CodeParrot、PG19 与 Narrative QA 长度外推困惑度曲线</figcaption></figure>
+<p><strong>三联折线图解读</strong>：横轴为词元位置索引（Token position indices，1K 至 64K），纵轴为困惑度（Perplexity），对比 FoX（蓝色实线）、PaTH-FoX（橙色虚线）、PaTH（绿色点划线）与 RoPE（红色点线）：</p>
 <ul>
-<li><strong>CodeParrot</strong>（代码领域，PPL 范围 5–20）；</li>
-<li><strong>PG-19</strong>（长篇书籍，PPL 范围 10–30）；</li>
-<li><strong>NarrativeQA</strong>（长文档问答，PPL 范围 10–30）。</li>
+<li><strong>CodeParrot</strong>（代码，纵轴 5–20）：RoPE 在超过 4K 训练长度后立刻垂直冲顶失效；PaTH 在 1K–35K 保持极低困惑度（约 7–9），但在 43K 之后明显上扬并在约 55K 突破 20；FoX 全程稳定在 10 左右；<strong>PaTH-FoX</strong> 从 1K 到 64K 全程平稳贴底（约 7–8），显著领先所有基线。</li>
+<li><strong>PG19</strong>（书籍，纵轴 10–30）：RoPE 同样在 4K 后迅速崩溃；FoX 维持在约 18–19，PaTH 略微随长度爬升至约 19–20；<strong>PaTH-FoX</strong> 全程稳定在约 15–16 最低水平。</li>
+<li><strong>Narrative QA</strong>（长文问答，纵轴 10–30）：RoPE 迅速失效；FoX 维持在 21–23；PaTH 在 18–22 间温和上升；<strong>PaTH-FoX</strong> 全程维持在约 18–19 最低水平。</li>
 </ul>
-<p>实验结论：</p>
+<p><strong>幻灯片要点</strong>：</p>
 <ul>
-<li><strong>PaTH-FoX 在全部三个领域、整个 1K–64K 范围内始终维持最低困惑度</strong>；</li>
-<li>在高度依赖变量与作用域状态追踪的 <strong>CodeParrot 代码领域</strong>，PaTH-FoX 的优势尤为显著；</li>
-<li>验证了数据依赖位置编码与遗忘门协同设计对超长上下文泛化的关键收益。</li>
+<li>评测覆盖三个领域：<strong>PG-19</strong>（书籍）、<strong>CodeParrot</strong>（代码）与 <strong>NarrativeQA</strong>（问答）。</li>
+<li><strong>PaTH-FoX</strong> 全程保持最低困惑度，在高度依赖状态追踪的代码领域优势尤为显著。</li>
+<li>充分凸显了<strong>数据依赖位置编码</strong>与<strong>遗忘机制</strong>在长上下文泛化中的协同价值。</li>
 </ul>
-<h3 id="85-长上下文综合基准测试slide-46">8.5 长上下文综合基准测试（Slide 46）</h3>
-<p>下表汇总了训练长度为 4096 的 760M 模型在四大长上下文基准（RULER、BABILONG、PhoneBook、LongBench-E）上的平均得分：</p>
+<h3 id="slide-46-长上下文综合基准与-ruler-任务分解">Slide 46 · 长上下文综合基准与 RULER 任务分解</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-46.jpg" alt="Slide 46：长上下文基准测试总表与 RULER 五项子任务性能分解" loading="lazy" /><figcaption>Slide 46：长上下文基准测试总表与 RULER 五项子任务性能分解</figcaption></figure>
+<p><strong>上半部分 · 长上下文基准汇总表</strong>（训练长度为 4096 的 760M 模型在四大长上下文评测集上的平均得分，每列最优值加粗）：</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th style="text-align:left">Model</th>
+<th style="text-align:left">模型（Model）</th>
 <th style="text-align:center">RULER 4K</th>
 <th style="text-align:center">RULER 8K</th>
 <th style="text-align:center">RULER 16K</th>
@@ -701,87 +776,97 @@
 </thead>
 <tbody>
 <tr>
-<td style="text-align:left"><strong>RoPE</strong></td>
-<td style="text-align:center">$35.7$</td>
-<td style="text-align:center">$1.3$</td>
-<td style="text-align:center">$0.0$</td>
-<td style="text-align:center">$33.0$</td>
-<td style="text-align:center">$13.8$</td>
-<td style="text-align:center">$0.0$</td>
-<td style="text-align:center">$0.0$</td>
-<td style="text-align:center">$32.3$</td>
-<td style="text-align:center">$15.6$</td>
-<td style="text-align:center">$0.0$</td>
-<td style="text-align:center">$18.7$</td>
-<td style="text-align:center">$3.7$</td>
-<td style="text-align:center">$2.0$</td>
+<td style="text-align:left">RoPE</td>
+<td style="text-align:center">35.7</td>
+<td style="text-align:center">1.3</td>
+<td style="text-align:center">0.0</td>
+<td style="text-align:center">33.0</td>
+<td style="text-align:center">13.8</td>
+<td style="text-align:center">0.0</td>
+<td style="text-align:center">0.0</td>
+<td style="text-align:center">32.3</td>
+<td style="text-align:center">15.6</td>
+<td style="text-align:center">0.0</td>
+<td style="text-align:center">18.7</td>
+<td style="text-align:center">3.7</td>
+<td style="text-align:center">2.0</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>FoX</strong></td>
-<td style="text-align:center">$41.6$</td>
-<td style="text-align:center">$29.5$</td>
-<td style="text-align:center">$4.9$</td>
-<td style="text-align:center">$23.8$</td>
-<td style="text-align:center">$20.2$</td>
-<td style="text-align:center">$8.2$</td>
-<td style="text-align:center">$4.4$</td>
-<td style="text-align:center">$62.5$</td>
-<td style="text-align:center">$38.5$</td>
-<td style="text-align:center">$17.7$</td>
-<td style="text-align:center">$23.4$</td>
-<td style="text-align:center">$16.9$</td>
-<td style="text-align:center">$11.7$</td>
+<td style="text-align:left">FoX</td>
+<td style="text-align:center">41.6</td>
+<td style="text-align:center">29.5</td>
+<td style="text-align:center">4.9</td>
+<td style="text-align:center">23.8</td>
+<td style="text-align:center">20.2</td>
+<td style="text-align:center">8.2</td>
+<td style="text-align:center">4.4</td>
+<td style="text-align:center">62.5</td>
+<td style="text-align:center">38.5</td>
+<td style="text-align:center">17.7</td>
+<td style="text-align:center">23.4</td>
+<td style="text-align:center">16.9</td>
+<td style="text-align:center">11.7</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>PaTH</strong></td>
-<td style="text-align:center"><strong>$44.6$</strong></td>
-<td style="text-align:center"><strong>$34.8$</strong></td>
-<td style="text-align:center">$18.7$</td>
-<td style="text-align:center"><strong>$33.8$</strong></td>
-<td style="text-align:center">$24.6$</td>
-<td style="text-align:center">$16.8$</td>
-<td style="text-align:center"><strong>$11.6$</strong></td>
-<td style="text-align:center">$55.2$</td>
-<td style="text-align:center">$20.8$</td>
-<td style="text-align:center">$0.0$</td>
-<td style="text-align:center"><strong>$27.2$</strong></td>
-<td style="text-align:center"><strong>$22.5$</strong></td>
-<td style="text-align:center">$14.4$</td>
+<td style="text-align:left">PaTH</td>
+<td style="text-align:center"><strong>44.6</strong></td>
+<td style="text-align:center"><strong>34.8</strong></td>
+<td style="text-align:center">18.7</td>
+<td style="text-align:center"><strong>33.8</strong></td>
+<td style="text-align:center">24.6</td>
+<td style="text-align:center">16.8</td>
+<td style="text-align:center"><strong>11.6</strong></td>
+<td style="text-align:center">55.2</td>
+<td style="text-align:center">20.8</td>
+<td style="text-align:center">0.0</td>
+<td style="text-align:center"><strong>27.2</strong></td>
+<td style="text-align:center"><strong>22.5</strong></td>
+<td style="text-align:center">14.4</td>
 </tr>
 <tr>
-<td style="text-align:left"><strong>PaTH-FoX</strong></td>
-<td style="text-align:center">$42.3$</td>
-<td style="text-align:center">$34.0$</td>
-<td style="text-align:center"><strong>$22.6$</strong></td>
-<td style="text-align:center">$28.6$</td>
-<td style="text-align:center"><strong>$25.6$</strong></td>
-<td style="text-align:center"><strong>$19.2$</strong></td>
-<td style="text-align:center">$10.0$</td>
-<td style="text-align:center"><strong>$89.6$</strong></td>
-<td style="text-align:center"><strong>$93.8$</strong></td>
-<td style="text-align:center"><strong>$66.6$</strong></td>
-<td style="text-align:center">$23.4$</td>
-<td style="text-align:center">$21.8$</td>
-<td style="text-align:center"><strong>$16.1$</strong></td>
+<td style="text-align:left">PaTH-FoX</td>
+<td style="text-align:center">42.3</td>
+<td style="text-align:center">34.0</td>
+<td style="text-align:center"><strong>22.6</strong></td>
+<td style="text-align:center">28.6</td>
+<td style="text-align:center"><strong>25.6</strong></td>
+<td style="text-align:center"><strong>19.2</strong></td>
+<td style="text-align:center">10.0</td>
+<td style="text-align:center"><strong>89.6</strong></td>
+<td style="text-align:center"><strong>93.8</strong></td>
+<td style="text-align:center"><strong>66.6</strong></td>
+<td style="text-align:center">23.4</td>
+<td style="text-align:center">21.8</td>
+<td style="text-align:center"><strong>16.1</strong></td>
 </tr>
 </tbody>
 </table></div>
-<p>此外，原讲义 Slide 46 还给出了 <strong>RULER 五大子任务分解图</strong>（覆盖 2K / 4K / 6K / 8K 序列长度），包括 <strong>Single-NIAH（单针检索）</strong>、<strong>Multi-NIAH（多针检索）</strong>、<strong>Aggregation（聚合统计）</strong>、<strong>Variable Tracking（变量追踪）</strong> 与 <strong>Question Answering（长文问答）</strong>：</p>
-<ul>
-<li>原生 RoPE 在超出 4K 训练长度后几乎全线崩溃（RULER 8K 跌至 1.3，16K 归零；BABILONG 8K/16K 归零）；</li>
-<li><strong>PaTH</strong> 在 4K/8K 区间（尤其 Variable Tracking 与 BABILONG 多跳推理）表现卓越，但在超长纯检索（如 PhoneBook 8K）上仍会受限于缺乏遗忘衰减；</li>
-<li><strong>PaTH-FoX</strong> 结合两者优势，在 <strong>PhoneBook（89.6 / 93.8 / 66.6）</strong> 以及 <strong>16K 外推长度下的 RULER（22.6）与 LongBench-E（16.1）</strong> 全面领先。</li>
-</ul>
-<hr>
-<h2 id="9-参考文献slides-4748">9. 参考文献（Slides 47–48）</h2>
+<p><em>表注：训练长度 4096 的 760M 模型在长上下文任务上的平均得分汇总。</em></p>
+<p><strong>下半部分 · RULER 子任务性能分解图</strong>（<code>Task performance decomposition on RULER</code>）：
+五幅子图分别展示不同序列长度（2k、4k、6k、8k，其中 Question Answering 为 4k、6k、8k）下 PaTH-FoX（蓝圆实线）、FoX（橙方虚线）、RoPE（绿三角实线）与 PaTH（红菱虚线）的准确率：</p>
 <ol>
-<li><strong>Chen, Bo et al. (2024).</strong> <em>Circuit Complexity Bounds for RoPE-based Transformer Architecture.</em> arXiv:2411.07602 [cs.LG]. <code>https://arxiv.org/abs/2411.07602</code></li>
-<li><strong>Chen, Shouyuan et al. (2023).</strong> <em>Extending Context Window of Large Language Models via Positional Interpolation.</em> arXiv:2306.15595 [cs.CL]. <code>https://arxiv.org/abs/2306.15595</code></li>
-<li><strong>Merrill, William, Jackson Petty, and Ashish Sabharwal (2025).</strong> <em>The Illusion of State in State-Space Models.</em> arXiv:2404.08819 [cs.LG]. <code>https://arxiv.org/abs/2404.08819</code></li>
-<li><strong>Peng, Bowen et al. (2023).</strong> <em>YaRN: Efficient Context Window Extension of Large Language Models.</em> arXiv:2309.00071 [cs.CL]. <code>https://arxiv.org/abs/2309.00071</code></li>
-<li><strong>Su, Jianlin et al. (2023).</strong> <em>RoFormer: Enhanced Transformer with Rotary Position Embedding.</em> arXiv:2104.09864 [cs.CL]. <code>https://arxiv.org/abs/2104.09864</code></li>
-<li><strong>Vaswani, Ashish et al. (2017 / 2023).</strong> <em>Attention Is All You Need.</em> arXiv:1706.03762 [cs.CL]. <code>https://arxiv.org/abs/1706.03762</code></li>
-<li><strong>Yang, Songlin et al. (2025).</strong> <em>PaTH Attention: Position Encoding via Accumulating Householder Transformations.</em> arXiv:2505.16381 [cs.CL]. <code>https://arxiv.org/abs/2505.16381</code></li>
+<li><strong>Single-NIAH</strong>（单针大海捞针）：RoPE 在 6k/8k 跌至 0；FoX 在 2k–6k 最高（约 0.95），8k 降至约 0.76；PaTH 在 8k 保持约 0.76；PaTH-FoX 在 8k 约 0.60。</li>
+<li><strong>Multi-NIAH</strong>（多针大海捞针）：RoPE 在 6k 跌至 0；PaTH-FoX 在 6k/8k 略微领先（约 0.32），PaTH 与 FoX 紧随其后（约 0.29）。</li>
+<li><strong>Aggregation</strong>（聚合统计）：<strong>PaTH-FoX</strong> 优势最突出，在 4k（约 0.38）、6k（约 0.31）与 8k（约 0.23）均大幅领先；PaTH 次之（8k 约 0.10）；FoX 在 8k 跌至约 0.03；RoPE 在 6k 归零。</li>
+<li><strong>Variable Tracking</strong>（变量追踪）：核心状态追踪任务。<strong>PaTH 与 PaTH-FoX</strong> 在 4k 均达约 0.24，在 6k–8k 维持在 0.13–0.17（PaTH-FoX 在 8k 最高约 0.17）；而 FoX 全程低于 0.08，RoPE 在 4k 即跌至近零。</li>
+<li><strong>Question Answering</strong>（问答）：PaTH（约 0.29 $\to$ 0.23）与 PaTH-FoX（约 0.27 $\to$ 0.21）全程明显高于 FoX（约 0.23 $\to$ 0.15），RoPE 在 6k/8k 归零。</li>
+</ol>
+<hr>
+<h2 id="8-参考文献">8. 参考文献</h2>
+<h3 id="slide-47-参考文献一">Slide 47 · 参考文献（一）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-47.jpg" alt="Slide 47：参考文献 I" loading="lazy" /><figcaption>Slide 47：参考文献 I</figcaption></figure>
+<ol>
+<li><strong>Chen, Bo et al. (2024).</strong> <em>Circuit Complexity Bounds for RoPE-based Transformer Architecture</em>. arXiv: 2411.07602 [cs.LG]. URL: <a href="https://arxiv.org/abs/2411.07602">https://arxiv.org/abs/2411.07602</a>.</li>
+<li><strong>Chen, Shouyuan et al. (2023).</strong> <em>Extending Context Window of Large Language Models via Positional Interpolation</em>. arXiv: 2306.15595 [cs.CL]. URL: <a href="https://arxiv.org/abs/2306.15595">https://arxiv.org/abs/2306.15595</a>.</li>
+<li><strong>Merrill, William, Jackson Petty, and Ashish Sabharwal (2025).</strong> <em>The Illusion of State in State-Space Models</em>. arXiv: 2404.08819 [cs.LG]. URL: <a href="https://arxiv.org/abs/2404.08819">https://arxiv.org/abs/2404.08819</a>.</li>
+<li><strong>Peng, Bowen et al. (2023).</strong> <em>YaRN: Efficient Context Window Extension of Large Language Models</em>. arXiv: 2309.00071 [cs.CL]. URL: <a href="https://arxiv.org/abs/2309.00071">https://arxiv.org/abs/2309.00071</a>.</li>
+</ol>
+<h3 id="slide-48-参考文献二">Slide 48 · 参考文献（二）</h3>
+<figure class="book-figure"><img src="../assets/slides/lecture-074/slide-48.jpg" alt="Slide 48：参考文献 II" loading="lazy" /><figcaption>Slide 48：参考文献 II</figcaption></figure>
+<ol start="5">
+<li><strong>Su, Jianlin et al. (2023).</strong> <em>RoFormer: Enhanced Transformer with Rotary Position Embedding</em>. arXiv: 2104.09864 [cs.CL]. URL: <a href="https://arxiv.org/abs/2104.09864">https://arxiv.org/abs/2104.09864</a>.</li>
+<li><strong>Vaswani, Ashish et al. (2023).</strong> <em>Attention Is All You Need</em>. arXiv: 1706.03762 [cs.CL]. URL: <a href="https://arxiv.org/abs/1706.03762">https://arxiv.org/abs/1706.03762</a>.</li>
+<li><strong>Yang, Songlin et al. (2025).</strong> <em>PaTH Attention: Position Encoding via Accumulating Householder Transformations</em>. arXiv: 2505.16381 [cs.CL]. URL: <a href="https://arxiv.org/abs/2505.16381">https://arxiv.org/abs/2505.16381</a>.</li>
 </ol>
 </article>
       
@@ -790,7 +875,7 @@
         <a class="pager-card next" href="../lecture-014/"><span class="pager-dir">下一讲 (L14) →</span><span class="pager-title">L14 Triton 实战指南</span></a>
       </nav>
     </main>
-    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-位置编码的动机与绝对正弦编码slides-13">1. 位置编码的动机与绝对正弦编码（Slides 1–3）</a></li><li class="toc-h3"><a href="#11-为什么-self-attention-需要位置信息">1.1 为什么 Self-Attention 需要位置信息</a></li><li class="toc-h3"><a href="#12-绝对位置编码absolute-positional-encoding">1.2 绝对位置编码（Absolute Positional Encoding）</a></li><li class="toc-h2"><a href="#2-旋转位置编码rope的矩阵基础与频域分工slides-48">2. 旋转位置编码（RoPE）的矩阵基础与频域分工（Slides 4–8）</a></li><li class="toc-h3"><a href="#21-二维旋转矩阵与代数性质">2.1 二维旋转矩阵与代数性质</a></li><li class="toc-h3"><a href="#22-分块对角矩阵形式">2.2 分块对角矩阵形式</a></li><li class="toc-h3"><a href="#23-相对位置不变性的推导">2.3 相对位置不变性的推导</a></li><li class="toc-h3"><a href="#24-高频与低频通道的功能分工slide-8">2.4 高频与低频通道的功能分工（Slide 8）</a></li><li class="toc-h2"><a href="#3-长度外推危机与-rope-频域插值方法pintk-与-yarnslides-917">3. 长度外推危机与 RoPE 频域插值方法：PI、NTK 与 YaRN（Slides 9–17）</a></li><li class="toc-h3"><a href="#31-rope-的长度外推失效slide-9">3.1 RoPE 的长度外推失效（Slide 9）</a></li><li class="toc-h3"><a href="#32-位置插值position-interpolation-pichen-et-al-2023slide-10">3.2 位置插值（Position Interpolation, PI，Chen et al. 2023，Slide 10）</a></li><li class="toc-h3"><a href="#33-ntk-aware-插值slides-1113">3.3 NTK-aware 插值（Slides 11–13）</a></li><li class="toc-h3"><a href="#34-频域权衡机理高频插值伤近程低频外推致-oodslides-1415">3.4 频域权衡机理：高频插值伤近程，低频外推致 OOD（Slides 14–15）</a></li><li class="toc-h3"><a href="#35-ntk-by-partsslide-16">3.5 NTK-by-parts（Slide 16）</a></li><li class="toc-h3"><a href="#36-yarnpeng-et-al-2023slide-17">3.6 YaRN（Peng et al. 2023，Slide 17）</a></li><li class="toc-h2"><a href="#4-rope-的根本表达力瓶颈电路复杂度-mathsftc0-与状态追踪slides-1823">4. RoPE 的根本表达力瓶颈：电路复杂度 $\mathsf{TC}^0$ 与状态追踪（Slides 18–23）</a></li><li class="toc-h3"><a href="#41-电路复杂度层级mathsftc0-与-mathsfnc1slides-1921">4.1 电路复杂度层级：$\mathsf{TC}^0$ 与 $\mathsf{NC}^1$（Slides 19–21）</a></li><li class="toc-h3"><a href="#42-最小-mathsfnc1-完全问题五元置换群-s5slide-22">4.2 最小 $\mathsf{NC}^1$-完全问题：五元置换群 $S_5$（Slide 22）</a></li><li class="toc-h3"><a href="#43-为什么-rope-必然失败slide-23">4.3 为什么 RoPE 必然失败（Slide 23）</a></li><li class="toc-h2"><a href="#5-path-attention累积广义-householder-变换slides-2427">5. PaTH Attention：累积广义 Householder 变换（Slides 24–27）</a></li><li class="toc-h3"><a href="#51-几何直观householder-反射即坐标对换slides-2425">5.1 几何直观：Householder 反射即坐标对换（Slides 24–25）</a></li><li class="toc-h3"><a href="#52-广义-householder-变换slide-26">5.2 广义 Householder 变换（Slide 26）</a></li><li class="toc-h3"><a href="#53-rope-与-path-的统一矩阵乘积视图slide-27">5.3 RoPE 与 PaTH 的统一矩阵乘积视图（Slide 27）</a></li><li class="toc-h2"><a href="#6-诊断实验ropepath-低成本蒸馏与持续预训练slides-2835">6. 诊断实验、RoPE→PaTH 低成本蒸馏与持续预训练（Slides 28–35）</a></li><li class="toc-h3"><a href="#61-合成任务一多查询五元交换multiquery-swap-5slides-2829">6.1 合成任务一：多查询五元交换（Multiquery Swap-5，Slides 28–29）</a></li><li class="toc-h3"><a href="#62-合成任务二触发器语言建模flip-flop-language-modeling-fflmslide-30">6.2 合成任务二：触发器语言建模（Flip-Flop Language Modeling, FFLM，Slide 30）</a></li><li class="toc-h3"><a href="#63-合成任务三a5-群字问题a5-word-problemslide-31">6.3 合成任务三：$A_5$ 群字问题（$A_5$ Word Problem，Slide 31）</a></li><li class="toc-h3"><a href="#64-从-rope-到-path-的低成本权重转换slides-3233">6.4 从 RoPE 到 PaTH 的低成本权重转换（Slides 32–33）</a></li><li class="toc-h3"><a href="#65-持续预训练结果continual-pretraining-cptslides-3435">6.5 持续预训练结果（Continual Pretraining, CPT，Slides 34–35）</a></li><li class="toc-h2"><a href="#7-硬件高效算法wy-分块并行-flashattention-与原位解码slides-3639">7. 硬件高效算法：WY 分块并行 FlashAttention 与原位解码（Slides 36–39）</a></li><li class="toc-h3"><a href="#71-朴素实现的计算瓶颈slide-36">7.1 朴素实现的计算瓶颈（Slide 36）</a></li><li class="toc-h3"><a href="#72-分块三段分解与-wy-表示slide-37">7.2 分块三段分解与 WY 表示（Slide 37）</a></li><li class="toc-h3"><a href="#73-flashattention-风格的右向左扫描算法slide-38">7.3 FlashAttention 风格的右向左扫描算法（Slide 38）</a></li><li class="toc-h3"><a href="#74-高效自回归推理原位-kv-更新slide-39">7.4 高效自回归推理：原位 KV 更新（Slide 39）</a></li><li class="toc-h2"><a href="#8-path-fox-融合架构rnn-统一谱系与全量预训练评测slides-4048">8. PaTH-FoX 融合架构、RNN 统一谱系与全量预训练评测（Slides 40–48）</a></li><li class="toc-h3"><a href="#81-forgetting-transformerfox与-path-foxslides-4041">8.1 Forgetting Transformer（FoX）与 PaTH-FoX（Slides 40–41）</a></li><li class="toc-h3"><a href="#82-rnn-家族的统一视角slide-42">8.2 RNN 家族的统一视角（Slide 42）</a></li><li class="toc-h3"><a href="#83-760m-全量预训练实验设置与语言建模常识推理基准slides-4344">8.3 760M 全量预训练实验设置与语言建模/常识推理基准（Slides 43–44）</a></li><li class="toc-h3"><a href="#84-长度外推至-64k-tokenslide-45">8.4 长度外推至 64K Token（Slide 45）</a></li><li class="toc-h3"><a href="#85-长上下文综合基准测试slide-46">8.5 长上下文综合基准测试（Slide 46）</a></li><li class="toc-h2"><a href="#9-参考文献slides-4748">9. 参考文献（Slides 47–48）</a></li></ul></aside>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#1-封面与旋转位置编码rope基础">1. 封面与旋转位置编码（RoPE）基础</a></li><li class="toc-h3"><a href="#slide-01-标题页transformer-中的现代位置编码">Slide 01 · 标题页：Transformer 中的现代位置编码</a></li><li class="toc-h3"><a href="#slide-02-为什么需要位置信息">Slide 02 · 为什么需要位置信息</a></li><li class="toc-h3"><a href="#slide-03-绝对位置编码">Slide 03 · 绝对位置编码</a></li><li class="toc-h3"><a href="#slide-04-旋转位置编码rope总览">Slide 04 · 旋转位置编码（RoPE）总览</a></li><li class="toc-h3"><a href="#slide-05-旋转矩阵基础">Slide 05 · 旋转矩阵基础</a></li><li class="toc-h3"><a href="#slide-06-分块对角矩阵形式">Slide 06 · 分块对角矩阵形式</a></li><li class="toc-h3"><a href="#slide-07-rope-的相对位置不变性">Slide 07 · RoPE 的相对位置不变性</a></li><li class="toc-h3"><a href="#slide-08-rope-高频与低频通道的功能分工">Slide 08 · RoPE 高频与低频通道的功能分工</a></li><li class="toc-h2"><a href="#2-长度外推与频域插值pintk-与-yarn">2. 长度外推与频域插值：PI、NTK 与 YaRN</a></li><li class="toc-h3"><a href="#slide-09-问题长度外推失效">Slide 09 · 问题：长度外推失效</a></li><li class="toc-h3"><a href="#slide-10-位置插值position-interpolation">Slide 10 · 位置插值（Position Interpolation）</a></li><li class="toc-h3"><a href="#slide-11-ntk-aware-插值理论动机">Slide 11 · NTK-aware 插值：理论动机</a></li><li class="toc-h3"><a href="#slide-12-ntk-aware-插值高低频边界条件">Slide 12 · NTK-aware 插值：高低频边界条件</a></li><li class="toc-h3"><a href="#slide-13-ntk-aware-插值指数平滑拟合">Slide 13 · NTK-aware 插值：指数平滑拟合</a></li><li class="toc-h3"><a href="#slide-14-高频插值损害短距精度">Slide 14 · 高频插值损害短距精度</a></li><li class="toc-h3"><a href="#slide-15-低频外推引发分布外ood问题">Slide 15 · 低频外推引发分布外（OOD）问题</a></li><li class="toc-h3"><a href="#slide-16-ntk-by-parts-分段插值">Slide 16 · NTK-by-parts 分段插值</a></li><li class="toc-h3"><a href="#slide-17-yarnntk-by-parts-与温度缩放的结合">Slide 17 · YaRN：NTK-by-parts 与温度缩放的结合</a></li><li class="toc-h2"><a href="#3-rope-的表达能力瓶颈与电路复杂度分析">3. RoPE 的表达能力瓶颈与电路复杂度分析</a></li><li class="toc-h3"><a href="#slide-18-过渡页rope-transformer-的根本表达局限">Slide 18 · 过渡页：RoPE Transformer 的根本表达局限</a></li><li class="toc-h3"><a href="#slide-19-电路复杂度层级mathsftc0-与-mathsfnc1">Slide 19 · 电路复杂度层级：$\mathsf{TC}^0$ 与 $\mathsf{NC}^1$</a></li><li class="toc-h3"><a href="#slide-20-mathsftc0-复杂度类概览">Slide 20 · $\mathsf{TC}^0$ 复杂度类概览</a></li><li class="toc-h3"><a href="#slide-21-mathsfnc1-复杂度类概览">Slide 21 · $\mathsf{NC}^1$ 复杂度类概览</a></li><li class="toc-h3"><a href="#slide-22-最小-mathsfnc1-完全问题五元置换复合">Slide 22 · 最小 $\mathsf{NC}^1$-完全问题：五元置换复合</a></li><li class="toc-h3"><a href="#slide-23-为什么-rope-会失效直觉分析">Slide 23 · 为什么 RoPE 会失效（直觉分析）</a></li><li class="toc-h2"><a href="#4-householder-反射变换与-path-注意力机制">4. Householder 反射变换与 PaTH 注意力机制</a></li><li class="toc-h3"><a href="#slide-24-反射变换-rightarrow-元素交换">Slide 24 · 反射变换 $\Rightarrow$ 元素交换</a></li><li class="toc-h3"><a href="#slide-25-累积反射-rightarrow-交换的复合">Slide 25 · 累积反射 $\Rightarrow$ 交换的复合</a></li><li class="toc-h3"><a href="#slide-26-广义-householder-变换">Slide 26 · 广义 Householder 变换</a></li><li class="toc-h3"><a href="#slide-27-rope-与-path-的形式化对比">Slide 27 · RoPE 与 PaTH 的形式化对比</a></li><li class="toc-h2"><a href="#5-path-的状态追踪验证蒸馏转换与持续预训练">5. PaTH 的状态追踪验证、蒸馏转换与持续预训练</a></li><li class="toc-h3"><a href="#slide-28-合成任务多查询五元交换multiquery-swap-5">Slide 28 · 合成任务：多查询五元交换（Multiquery Swap-5）</a></li><li class="toc-h3"><a href="#slide-29-multiquery-swap-5-实验结果">Slide 29 · Multiquery Swap-5 实验结果</a></li><li class="toc-h3"><a href="#slide-30-实证结果触发器语言建模fflm">Slide 30 · 实证结果：触发器语言建模（FFLM）</a></li><li class="toc-h3"><a href="#slide-31-实证结果a5-词问题word-problem">Slide 31 · 实证结果：$A_5$ 词问题（Word Problem）</a></li><li class="toc-h3"><a href="#slide-32-从-rope-低成本转换为-path">Slide 32 · 从 RoPE 低成本转换为 PaTH</a></li><li class="toc-h3"><a href="#slide-33-rope-到-path-蒸馏转换结果">Slide 33 · RoPE 到 PaTH 蒸馏转换结果</a></li><li class="toc-h3"><a href="#slide-34-持续预训练结果实验-1混合领域-12b-token">Slide 34 · 持续预训练结果：实验 1（混合领域 12B Token）</a></li><li class="toc-h3"><a href="#slide-35-持续预训练结果实验-2纯数学领域-50b-token">Slide 35 · 持续预训练结果：实验 2（纯数学领域 50B Token）</a></li><li class="toc-h2"><a href="#6-path-的-flashattention-风格分块算法与高效推理">6. PaTH 的 FlashAttention 风格分块算法与高效推理</a></li><li class="toc-h3"><a href="#slide-36-计算挑战累积矩阵连乘的复杂度瓶颈">Slide 36 · 计算挑战：累积矩阵连乘的复杂度瓶颈</a></li><li class="toc-h3"><a href="#slide-37-解决方案基于分块分解的-flashattention-风格算法">Slide 37 · 解决方案：基于分块分解的 FlashAttention 风格算法</a></li><li class="toc-h3"><a href="#slide-38-flashattention-风格分块执行流程">Slide 38 · FlashAttention 风格分块执行流程</a></li><li class="toc-h3"><a href="#slide-39-path-的高效自回归推理">Slide 39 · PaTH 的高效自回归推理</a></li><li class="toc-h2"><a href="#7-path-fox-融合架构与长上下文评测">7. PaTH-FoX 融合架构与长上下文评测</a></li><li class="toc-h3"><a href="#slide-40-遗忘-transformerforgetting-transformer-fox">Slide 40 · 遗忘 Transformer（Forgetting Transformer, FoX）</a></li><li class="toc-h3"><a href="#slide-41-path-fox-统一注意力机制">Slide 41 · PaTH-FoX 统一注意力机制</a></li><li class="toc-h3"><a href="#slide-42-rnn-视角下的-path-fox-谱系定位">Slide 42 · RNN 视角下的 PaTH-FoX 谱系定位</a></li><li class="toc-h3"><a href="#slide-43-760m-模型从头预训练实验设置">Slide 43 · 760M 模型从头预训练实验设置</a></li><li class="toc-h3"><a href="#slide-44-常识推理与语言建模评测结果">Slide 44 · 常识推理与语言建模评测结果</a></li><li class="toc-h3"><a href="#slide-45-长度外推评测1k-至-64k">Slide 45 · 长度外推评测（1K 至 64K）</a></li><li class="toc-h3"><a href="#slide-46-长上下文综合基准与-ruler-任务分解">Slide 46 · 长上下文综合基准与 RULER 任务分解</a></li><li class="toc-h2"><a href="#8-参考文献">8. 参考文献</a></li><li class="toc-h3"><a href="#slide-47-参考文献一">Slide 47 · 参考文献（一）</a></li><li class="toc-h3"><a href="#slide-48-参考文献二">Slide 48 · 参考文献（二）</a></li></ul></aside>
   </div>
   <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
   <script src="../assets/app.js"></script>

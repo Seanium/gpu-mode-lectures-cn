@@ -1,201 +1,355 @@
-本讲为 **GPU MODE Lecture 103**（2026 年 4 月 18 日），由 **Colfax Research** 的 **Jack Carlisle、Jay Shah、Reuben Stern 与 Paul VanKoughnett** 共同呈现（Jack Carlisle 与 Jay Shah 主讲），系统阐述 **CuTe 布局代数（Layout Algebra）的严格数学基础及其范畴论解释（Category-Theoretic Interpretation）**。
+本讲为 GPU MODE Lecture 103（2026 年 4 月 18 日），由 Colfax Research 的 Jack Carlisle、Jay Shah、Reuben Stern 与 Paul VanKoughnett 呈现，系统建立 CuTe 布局代数的严格数学基础与范畴论解释，并据此推导出针对可处理布局的通用复合算法。
 
-在 Hopper（`wgmma` / TMA）与 Blackwell（`tcgen05` / TMEM）时代，GPU 高性能张量内核的核心复杂度已从单纯的算术指令调度转移到**多级存储层次（GMEM $\leftrightarrow$ SMEM $\leftrightarrow$ RMEM/TMEM）与线程/Warp/Warpgroup 之间的复杂数据划分与索引映射**。本讲从最基本的嵌套元组与反字典序同构出发，完整建立了 CuTe 布局代数的五大核心算子（Coalesce、Complement、Composition、Logical Divide、Logical Product）及其派生形式，随后引入扁平布局范畴 $\mathbf{Tuple}$ 与嵌套布局范畴 $\mathbf{Nest}$，证明**可处理布局（Tractable Layouts）与标准型态射之间存在一一对应，布局函数构成实现函子**，并由此导出一个**可证明完备且良定义的通用布局复合算法**。
+## 导览与课程大纲
 
-课程分为五个核心部分：
-1. **CuTe 布局（CuTe Layouts）**：张量与 $L = S : D$ 表示、硬件累加器布局、坐标函数、嵌套元组细化与反字典序同构 $\Phi_L$；
-2. **CuTe 布局代数（CuTe Layout Algebra）**：逻辑除法、逻辑乘法、复合、拼接、补集、合并、派生划分/乘积与逆布局，以及可处理布局的定义；
-3. **范畴论基础（Categories）**：范畴、态射、$\mathbf{FinSet}$ / $\mathbf{Vect}$ / $(\mathbb{Z}_{>0}, \mid)$ 范例与函子；
-4. **布局的范畴（Categories of Layouts）**：$\mathbf{Tuple}$ 与 $\mathbf{Nest}$ 范畴、Operad 背景、对应定理、实现函子以及各大代数算子的范畴论刻画；
-5. **通用复合算法（The Composition Algorithm）**：基于公共细化（Mutual Refinement）、拉回（Pullback）与推前（Pushforward）的算法推导、完整算例、正确性定理及前沿方向。
+### Slide 001 · 标题页：CuTe 布局代数基础与范畴论解释
+
+![Slide 001：CuTe 布局代数基础与范畴论解释](/assets/slides/lecture-103/slide-001.jpg)
+
+**标题**：CuTe 布局代数基础与范畴论解释（*Fundamentals of CuTe Layout Algebra and Category-theoretic Interpretation*）
+
+**作者与机构**：Colfax Research —— Jack Carlisle、Jay Shah、Reuben Stern、Paul VanKoughnett
+
+**日期**：2026 年 4 月 18 日
+
+**顶栏导航结构**：大纲（Outline） · CuTe 布局（CuTe layouts） · CuTe 布局代数（CuTe layout algebra） · 范畴（Categories） · 布局的范畴（Categories of layouts） · 复合算法（The composition algorithm）
 
 ---
 
-## 第一部分：CuTe 布局基础（CuTe Layouts）
+### Slide 002 · 课程目录
 
-### 1.1 动机：从 GEMM 到高秩张量
+![Slide 002：课程目录](/assets/slides/lecture-103/slide-002.jpg)
 
-考虑一个计算矩阵乘法 $C = AB$ 的 GEMM 内核。操作数 $A, B$ 与输出 $C$ 均为张量；在现代深度学习算子（如 Multi-Head / FlashAttention）中，更高秩的张量同样无处不在：
+本讲共包含五个核心部分：
 
-| 算子类别 | 张量 | 形状（Shape） |
-| :--- | :---: | :--- |
-| **GEMM** | $A$ | $(M, K)$ |
-| **GEMM** | $B$ | $(K, N)$ |
-| **GEMM** | $C$ | $(M, N)$ |
-| **Attention** | $Q$ | $(B, M, H, D)$ |
-| **Attention** | $K$ | $(B, N, H, D)$ |
-| **Attention** | $V$ | $(B, N, H, D)$ |
+1. **CuTe 布局**（CuTe layouts）
+2. **CuTe 布局代数**（CuTe layout algebra）
+3. **范畴**（Categories）
+4. **布局的范畴**（Categories of layouts）
+5. **复合算法**（The composition algorithm）
 
-在 CuTe 中，一个**张量（Tensor）**由两部分唯一确定：**迭代器（Iterator，即底层基址指针或内存引擎）**与**布局（Layout）**：
+---
+
+## 第一部分：CuTe 布局（CuTe Layouts）
+
+### Slide 003 · 动机：GEMM 内核
+
+![Slide 003：GEMM 内核动机](/assets/slides/lecture-103/slide-003.jpg)
+
+考虑一个用于计算矩阵乘法 $C = AB$ 的 GEMM 内核。
+
+---
+
+### Slide 004 · 操作数与高秩张量
+
+![Slide 004：GEMM 与高秩张量形状](/assets/slides/lecture-103/slide-004.jpg)
+
+操作数 $A$、$B$ 与输出 $C$ 均为**张量**（tensors）：
+
+| 张量 | 形状（Shape） |
+| :---: | :---: |
+| $A$ | $(M, K)$ |
+| $B$ | $(K, N)$ |
+| $C$ | $(M, N)$ |
+
+更高秩（higher rank）的张量同样十分常见（例如多头注意力机制中的 $Q, K, V$）：
+
+| 张量 | 形状（Shape） |
+| :---: | :---: |
+| $Q$ | $(B, M, H, D)$ |
+| $K$ | $(B, N, H, D)$ |
+| $V$ | $(B, N, H, D)$ |
+
+---
+
+### Slide 005 · CuTe 中张量与布局的表示
+
+![Slide 005：CuTe 布局表示 L = S : D](/assets/slides/lecture-103/slide-005.jpg)
+
+在 CuTe 中，一个张量由一个**迭代器**（iterator）和一个**布局**（layout）共同指定：
 
 $$L = S : D$$
 
-其中 $S$ 是**形状（Shape）**，$D$ 是与 $S$ 具有相同嵌套轮廓（Profile）的**步幅（Stride）**。常见示例包括：
-- 行主序矩阵：$L = (4, 6) : (6, 1)$
-- 列广播布局：$L = (8, 8) : (1, 0)$
-- 跨步子张量：$L = (5, 5) : (20, 2)$
-- 层次化分块布局：$L = ((2, 3), (4, 2)) : ((4, 16), (1, 8))$
+其中 $S$ 为形状（shape），$D$ 为步幅（stride）。
 
-### 1.2 经典二维与层次化布局的坐标映射可视化
+**示例**：
 
-以下矩阵网格展示了不同 $L = S : D$ 将二维逻辑坐标 $(i, j)$ 映射到的线性内存偏移量（即布局的**坐标函数**）：
+- $L = (4, 6) : (6, 1)$
+- $L = (8, 8) : (1, 0)$
+- $L = (5, 5) : (20, 2)$
+- $L = ((2, 3), (4, 2)) : ((4, 16), (1, 8))$
 
-#### 行主序 vs 列主序
+---
 
-**行主序 $L = (4, 6) : (6, 1)$**（沿行步幅为 $6$，沿列步幅为 $1$）：
+### Slide 006 · 行主序与列主序布局图示
 
-| $i \backslash j$ | 0 | 1 | 2 | 3 | 4 | 5 |
-| :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **0** | 0 | 1 | 2 | 3 | 4 | 5 |
-| **1** | 6 | 7 | 8 | 9 | 10 | 11 |
-| **2** | 12 | 13 | 14 | 15 | 16 | 17 |
-| **3** | 18 | 19 | 20 | 21 | 22 | 23 |
+![Slide 006：行主序与列主序布局](/assets/slides/lecture-103/slide-006.jpg)
 
-**列主序 $L = (4, 6) : (1, 4)$**（沿行步幅为 $1$，沿列步幅为 $4$）：
+本页对比了两个形状同为 $(4, 6)$ 的二维紧凑布局，并附带讲者手写标注（左侧标注 `Row major`，右侧标注 `Column Major`）：
 
-| $i \backslash j$ | 0 | 1 | 2 | 3 | 4 | 5 |
-| :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **0** | 0 | 4 | 8 | 12 | 16 | 20 |
-| **1** | 1 | 5 | 9 | 13 | 17 | 21 |
-| **2** | 2 | 6 | 10 | 14 | 18 | 22 |
-| **3** | 3 | 7 | 11 | 15 | 19 | 23 |
+**左图：行主序（Row major）** $L = (4, 6) : (6, 1)$
+- 沿列方向（向右）步幅为 $+1$，同一行元素在内存中连续（`contiguous`）；
+- 沿行方向（向下）步幅为 $+6$。
 
-#### 广播布局 vs 带填充跨步布局
+| 0 | 1 | 2 | 3 | 4 | 5 |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| 6 | 7 | 8 | 9 | 10 | 11 |
+| 12 | 13 | 14 | 15 | 16 | 17 |
+| 18 | 19 | 20 | 21 | 22 | 23 |
 
-**广播布局 $L = (4, 6) : (1, 0)$**（列步幅为 $0$，同一行所有列映射到同一偏移）：
+**右图：列主序（Column major）** $L = (4, 6) : (1, 4)$
+- 沿行方向（向下）步幅为 $+1$，同一列元素在内存中连续（`contiguous`）；
+- 沿列方向（向右）步幅为 $+4$。
 
-| $i \backslash j$ | 0 | 1 | 2 | 3 | 4 | 5 |
-| :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **0** | 0 | 0 | 0 | 0 | 0 | 0 |
-| **1** | 1 | 1 | 1 | 1 | 1 | 1 |
-| **2** | 2 | 2 | 2 | 2 | 2 | 2 |
-| **3** | 3 | 3 | 3 | 3 | 3 | 3 |
+| 0 | 4 | 8 | 12 | 16 | 20 |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| 1 | 5 | 9 | 13 | 17 | 21 |
+| 2 | 6 | 10 | 14 | 18 | 22 |
+| 3 | 7 | 11 | 15 | 19 | 23 |
 
-**跨步/填充行主序 $L = (4, 6) : (12, 1)$**（每行跨度为 $12$，隐含每行末尾 $6$ 个元素的填充或大矩阵的子切片）：
+---
 
-| $i \backslash j$ | 0 | 1 | 2 | 3 | 4 | 5 |
-| :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **0** | 0 | 1 | 2 | 3 | 4 | 5 |
-| **1** | 12 | 13 | 14 | 15 | 16 | 17 |
-| **2** | 24 | 25 | 26 | 27 | 28 | 29 |
-| **3** | 36 | 37 | 38 | 39 | 40 | 41 |
+### Slide 007 · 广播布局与跨步布局图示
 
-#### 层次化分块布局
+![Slide 007：广播布局与跨步布局](/assets/slides/lecture-103/slide-007.jpg)
 
-**嵌套布局 $L = ((2, 3), (4, 2)) : ((4, 16), (1, 8))$** 表示一个 $6 \times 8$ 矩阵被划分为 $3 \times 2$ 个大小为 $2 \times 4$ 的行主序子块（Tile）。块内行步幅 $4$、列步幅 $1$；水平相邻块步幅 $8$，垂直相邻块步幅 $16$：
+本页展示了另外两种典型二维布局（附带讲者手写标注）：
 
-| 行坐标 $(i_0, i_1)$ \ 列坐标 $(j_0, j_1)$ | (0,0) | (1,0) | (2,0) | (3,0) | (0,1) | (1,1) | (2,1) | (3,1) |
-| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **(0, 0)** | 0 | 1 | 2 | 3 | 8 | 9 | 10 | 11 |
-| **(1, 0)** | 4 | 5 | 6 | 7 | 12 | 13 | 14 | 15 |
-| **(0, 1)** | 16 | 17 | 18 | 19 | 24 | 25 | 26 | 27 |
-| **(1, 1)** | 20 | 21 | 22 | 23 | 28 | 29 | 30 | 31 |
-| **(0, 2)** | 32 | 33 | 34 | 35 | 40 | 41 | 42 | 43 |
-| **(1, 2)** | 36 | 37 | 38 | 39 | 44 | 45 | 46 | 47 |
+**左图：广播布局（Broadcast layout）** $L = (4, 6) : (1, 0)$
+- 列步幅为 $0$，同一行的所有列映射到相同的偏移量；
+- 手写批注：将形状为 $4$ 的向量广播为形状为 $4 \times 6$ 的矩阵（`vector of shape 4 ~> matrix of shape 4x6`）。
 
-### 1.3 真实 GPU 硬件布局：Tensor Core 累加器 TV-Layout
+| 0 | 0 | 0 | 0 | 0 | 0 |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| 1 | 1 | 1 | 1 | 1 | 1 |
+| 2 | 2 | 2 | 2 | 2 | 2 |
+| 3 | 3 | 3 | 3 | 3 | 3 |
 
-CuTe 嵌套布局不仅用于描述主存/共享内存排布，更直接描述 **Tensor Core 硬件指令的线程-值（Thread-Value, TV）寄存器分布**：
+**右图：跨步布局（Strided layout）** $L = (4, 6) : (12, 1)$
+- 沿列方向步幅为 $+1$，沿行方向步幅为 $+12$（行间跳过 $6$ 个元素的间隔）。
 
-1. **Ampere/Ada `mma.sync` 累加器布局**（对应一个 Warp 32 线程协同计算 $16 \times 8$ 矩阵块，每线程持有 $4$ 个累加器寄存器）：
-   $$L = ((4, 8), (2, 2)) : ((32, 1), (16, 8))$$
-   - 模态 0（线程维度 $T$，大小 $4 \times 8 = 32$）：$8$ 个连续线程沿 $M$ 维以步幅 $1$ 覆盖 $8$ 行，$4$ 组线程沿 $N$ 维以步幅 $32$ 覆盖 $4$ 个 $2$-列条带；
-   - 模态 1（值/寄存器维度 $V$，大小 $2 \times 2 = 4$）：每个线程持有的 $2$ 个元素沿 $N$ 维步幅为 $16$（对应 $16 \times 8$ 列主序中的相邻列），另 $2$ 个元素沿 $M$ 维步幅为 $8$（对应上半 $8$ 行与下半 $8$ 行）。
+| 0 | 1 | 2 | 3 | 4 | 5 |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| 12 | 13 | 14 | 15 | 16 | 17 |
+| 24 | 25 | 26 | 27 | 28 | 29 |
+| 36 | 37 | 38 | 39 | 40 | 41 |
 
-2. **Hopper `wgmma` 累加器布局**（对应一个 Warpgroup 128 线程协同计算 $64 \times 64$ 矩阵块，每线程持有 $32$ 个累加器寄存器）：
-   $$L = ((4, 8, 4), (2, 2, 8)) : ((128, 1, 16), (64, 8, 512))$$
-   - 模态 0（线程维度 $T$，大小 $4 \times 8 \times 4 = 128$）：$4$ 个 Warp 沿 $M$ 维以步幅 $16$ 划分 $64$ 行，每个 Warp 内部的 $(4, 8)$ 结构与 `mma.sync` 同构；
-   - 模态 1（值维度 $V$，大小 $2 \times 2 \times 8 = 32$）：在 $64 \times 8$ 基础原子块上沿 $N$ 维重复 $8$ 次（步幅 $64 \times 8 = 512$），总计覆盖 $64 \times 64 = 4096$ 个累加元素。
+---
 
-### 1.4 非布局反例与 Swizzle 的必要性
+### Slide 008 · 交错分块（嵌套）布局图示
 
-并非所有离散索引标号表都对应一个合法的纯仿射 CuTe 布局。
+![Slide 008：层次化交错分块布局](/assets/slides/lecture-103/slide-008.jpg)
 
-**反例**：考虑如下 $2 \times 2$ 映射：
+本页展示了嵌套分块布局：
 
-$$\begin{pmatrix} 0 & 1 \\ 3 & 2 \end{pmatrix}, \qquad L = (2, 2) : (?, ?)$$
+$$L = ((2, 3), (4, 2)) : ((4, 16), (1, 8))$$
 
-若假设存在步幅 $(d_0, d_1)$ 使得 $L(i, j) = d_0 i + d_1 j$：
-- $L(0, 1) = 1 \implies d_1 = 1$；
-- $L(1, 0) = 3 \implies d_0 = 3$；
-- 由此必得 $L(1, 1) = d_0 + d_1 = 4 \neq 2$，矛盾！
+**图示与手写批注解析**：
+- 逻辑形状为 $6 \times 8$（`Logical shape 6 x 8`，由 $2 \times 3 = 6$ 行与 $4 \times 2 = 8$ 列组成），整体呈现交错排布（`Interleaved`）；
+- 图中用黄、红、绿、蓝等色线标记了各个 $2 \times 4$ 的子块（tile），批注指出：**每个 $2 \times 4$ 子块在内存中都是连续存放的**（`Each 2x4 tile is contiguous in memory`）；
+- 块内列步幅 $+1$、行步幅 $+4$；跨列子块步幅 $+8$，跨行子块步幅 $+16$。
 
-这类非线性（但在 $\mathbb{F}_2$ 上仿射的）双射映射——例如共享内存消除 Bank 冲突所用的位异或重排 $(i, j) \mapsto 2i + (j \oplus i)$——需要通过**布局与 Swizzle 函数复合（Layout with Swizzle）**来表达。
+| 0 | 1 | 2 | 3 | 8 | 9 | 10 | 11 |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| 4 | 5 | 6 | 7 | 12 | 13 | 14 | 15 |
+| 16 | 17 | 18 | 19 | 24 | 25 | 26 | 27 |
+| 20 | 21 | 22 | 23 | 28 | 29 | 30 | 31 |
+| 32 | 33 | 34 | 35 | 40 | 41 | 42 | 43 |
+| 36 | 37 | 38 | 39 | 44 | 45 | 46 | 47 |
 
-### 1.5 坐标函数（Coordinate Function）
+---
 
-**记号**：若 $S$ 是一个嵌套整数元组（`IntTuple`），定义其**坐标盒（Coordinate Box）**为：
+### Slide 009 · `mma.sync` 指令的累加器布局
 
-$$[0, S) = \{ X \mid \operatorname{prof}(X) = \operatorname{prof}(S) \text{ 且对每个叶子条目有 } 0 \le x_i < s_i \}$$
+![Slide 009：mma.sync 累加器布局](/assets/slides/lecture-103/slide-009.jpg)
 
-其中 $\operatorname{prof}(S)$ 表示 $S$ 的嵌套括号树结构（Profile）。
+$$L = ((4, 8), (2, 2)) : ((32, 1), (16, 8))$$
 
-**定义（坐标函数）**：给定布局 $L = S : D$（要求 $\operatorname{prof}(S) = \operatorname{prof}(D)$），其**坐标函数**定义为内积映射：
+**图注**：`mma.sync` 指令的累加器布局（*Figure: Accumulator layout for a `mma.sync` instruction*）。
 
-$$D \cdot : [0, S) \longrightarrow \mathbb{Z}, \qquad X \longmapsto D \cdot X = \sum_{i=1}^{\operatorname{len}(S)} d_i x_i$$
+**图示与手写批注解析**：
+- 形状第一模态 $(4, 8)$ 标注为 `32 threads`（一个 Warp 的 32 个线程），第二模态 $(2, 2)$ 标注为 `4 values`（每个线程持有的 4 个寄存器片段 `{c0, c1, c2, c3}`）；
+- 表格（来自 NVIDIA PTX 规范，底部标注 `%laneid:{fragments}`）展示了 $16 \times 8$ 矩阵中各元素到线程与寄存器的映射：
+  - 第 0 行：列 0–1 属于 `T0: {c0, c1}`，列 2–3 属于 `T1: {c0, c1}`，列 4–5 属于 `T2: {c0, c1}`，列 6–7 属于 `T3: {c0, c1}`；
+  - 第 1 行：由 `T4` 至 `T7` 持有 `{c0, c1}`，依此类推至第 7 行由 `T28` 至 `T31` 持有 `{c0, c1}`；
+  - 第 8–15 行重复相同的线程排布，但持有后两个寄存器 `{c2, c3}`（对应行步幅 $8$）。
 
-**示例**：设 $L = ((3, 2), 2) : ((4, 0), 2)$，其坐标函数 $[0, S) \to \mathbb{Z}$ 的全部 $3 \times 2 \times 2 = 12$ 个映射值如下：
+---
 
-| 嵌套坐标 $X \in [0, ((3, 2), 2))$ | 内积计算 $D \cdot X$ | 输出偏移 |
+### Slide 010 · `wgmma` 指令的累加器布局
+
+![Slide 010：wgmma 累加器布局](/assets/slides/lecture-103/slide-010.jpg)
+
+$$L = ((4, 8, 4), (2, 2, 8)) : ((128, 1, 16), (64, 8, 512))$$
+
+**图注**：`wgmma` 指令的累加器布局（*Figure: Accumulator layout for a `wgmma` instruction*）。
+
+**图示与手写批注解析**：
+- 形状第一模态 $(4, 8, 4)$ 标注为 `128 threads`（其中外层 `4` 标注为 `4 warps`），第二模态 $(2, 2, 8)$ 对应每线程 32 个寄存器值；
+- 手写映射说明：`(Thread, Value) ~> logical (M, N)`，即将线程-值坐标映射到 $64 \times 64$ 逻辑矩阵的线性偏移；
+- 图表右侧用花括号将 64 行划分为 4 个连续的 16 行条带，分别由 `Warp 0`（行 0–15，T0–T31）、`Warp 1`（行 16–31，T32–T63）、`Warp 2`（行 32–47，T64–T95）与 `Warp 3`（行 48–63，T96–T127）负责；
+- 图中方框标出了 `Thread 0` 在前 16 列中持有的 4 组寄存器片段：`T0:{d0, d1}`（行 0 列 0–1）、`T0:{d4, d5}`（行 0 列 8–9）、`T0:{d2, d3}`（行 8 列 0–1）与 `T0:{d6, d7}`（行 8 列 8–9），底部标注 `(tid % 128) : fragments`。
+
+---
+
+### Slide 011 · 反例：并非所有标号都对应合法布局
+
+![Slide 011：非布局反例与 Swizzle 需求](/assets/slides/lecture-103/slide-011.jpg)
+
+并非所有网格标号方式都对应一个合法的（纯线性）布局。
+
+**反例（Non-example）**：考虑如下 $2 \times 2$ 网格标号：
+
+| 0 | 1 |
+| :---: | :---: |
+| 3 | 2 |
+
+$$L = (2, 2) : (?, ?)$$
+
+- 手写推理标注：第一行向右增量为 $+1$，要求列步幅为 $1$；第一列向下从 $0$ 到 $3$，要求行步幅为 $3$；但由此推出右下角 $(1, 1)$ 的值必为 $3 + 1 = 4 \neq 2$，产生矛盾。
+- 需要借助**带 Swizzle 函数的布局**（layout with swizzle function，手写批注称作 `Composed Layout`）才能表示这种映射。
+
+---
+
+### Slide 012 · 坐标函数的定义
+
+![Slide 012：坐标函数定义](/assets/slides/lecture-103/slide-012.jpg)
+
+前面展示的网格图像描绘的正是布局 $L$ 的**坐标函数**（coordinate function）。
+
+**记号（Notation）**：若 $S$ 是一个嵌套元组（nested tuple），记：
+
+$$[0, S) = \{ X \mid \operatorname{prof}(X) = \operatorname{prof}(S) \text{ 且 } 0 \le x_i < s_i \}$$
+
+手写批注举例说明了轮廓相等（profile equality）的含义：$\operatorname{prof}(((3, 2), 2)) = \operatorname{prof}(((1, 1), 4))$，即只要括号嵌套结构一致，轮廓就相同。
+
+**定义（坐标函数，Coordinate function）**：若 $L = S : D$ 是一个布局，则 $L$ 的**坐标函数**由内积映射给出：
+
+$$[0, S) \xrightarrow{\; D \cdot \;} \mathbb{Z}$$
+
+$$X \longmapsto D \cdot X$$
+
+---
+
+### Slide 013 · 坐标函数计算示例
+
+![Slide 013：坐标函数示例](/assets/slides/lecture-103/slide-013.jpg)
+
+以布局 $L = ((3, 2), 2) : ((4, 0), 2)$ 为例，其坐标函数 $[0, S) \xrightarrow{D \cdot} \mathbb{Z}$（其中 $D = ((4, 0), 2)$）将 $[0, S)$ 中的全部 12 个嵌套坐标映射到整数偏移：
+
+| 坐标 $X \in [0, S)$ | 内积计算 $D \cdot X$（按原页展示） | 输出值 |
 | :---: | :--- | :---: |
 | $((0, 0), 0)$ | $4 \cdot 0 + 0 \cdot 0 + 2 \cdot 0$ | $0$ |
 | $((1, 0), 0)$ | $4 \cdot 1 + 0 \cdot 0 + 2 \cdot 0$ | $4$ |
-| $((2, 0), 0)$ | $4 \cdot 2 + 0 \cdot 0 + 2 \cdot 0$ | $8$ |
+| $((2, 0), 0)$ | $4 \cdot 2 + 0 \cdot 1 + 2 \cdot 0$（注：原页第二项笔误印作 $0 \cdot 1$，乘积仍为 $0$） | $8$ |
 | $((0, 1), 0)$ | $4 \cdot 0 + 0 \cdot 1 + 2 \cdot 0$ | $0$ |
-| $((1, 1), 0)$ | $4 \cdot 1 + 0 \cdot 1 + 2 \cdot 0$ | $4$ |
-| $((2, 1), 0)$ | $4 \cdot 2 + 0 \cdot 1 + 2 \cdot 0$ | $8$ |
-| $((0, 0), 1)$ | $4 \cdot 0 + 0 \cdot 0 + 2 \cdot 1$ | $2$ |
-| $((1, 0), 1)$ | $4 \cdot 1 + 0 \cdot 0 + 2 \cdot 1$ | $6$ |
+| $((1, 1), 0)$ | $4 \cdot 1 + 0 \cdot 0 + 2 \cdot 0$（注：原页第二项印作 $0 \cdot 0$，结果不变） | $4$ |
+| $((2, 1), 0)$ | $4 \cdot 2 + 0 \cdot 0 + 2 \cdot 0$（注：原页第二项印作 $0 \cdot 0$，结果不变） | $8$ |
+| $((0, 0), 1)$ | $4 \cdot 0 + 0 \cdot 1 + 2 \cdot 1$（注：原页第二项印作 $0 \cdot 1$，结果不变） | $2$ |
+| $((1, 0), 1)$ | $4 \cdot 1 + 0 \cdot 1 + 2 \cdot 1$（注：原页第二项印作 $0 \cdot 1$，结果不变） | $6$ |
 | $((2, 0), 1)$ | $4 \cdot 2 + 0 \cdot 0 + 2 \cdot 1$ | $10$ |
-| $((0, 1), 1)$ | $4 \cdot 0 + 0 \cdot 1 + 2 \cdot 1$ | $2$ |
+| $((0, 1), 1)$ | $4 \cdot 0 + 0 \cdot 0 + 2 \cdot 1$（注：原页第二项印作 $0 \cdot 0$，结果不变） | $2$ |
 | $((1, 1), 1)$ | $4 \cdot 1 + 0 \cdot 1 + 2 \cdot 1$ | $6$ |
 | $((2, 1), 1)$ | $4 \cdot 2 + 0 \cdot 1 + 2 \cdot 1$ | $10$ |
 
-**关键观察**：坐标函数的输入是**嵌套元组**，输出是**整数**——定义域与值域类型不匹配，因此**无法直接对坐标函数做函数复合**！为了允许布局接受更一般的输入（特别是单个线性整数索引，从而使两个布局可以复合），我们需要建立一套处理嵌套元组的严格词汇与坐标编码同构。
+讲者手写圈出了左侧全部 12 个输入集合 $[0, S)$ 与右侧对应的 12 个整数输出值。
 
-### 1.6 嵌套元组（`IntTuple`）术语与细化关系
+---
 
-**示例定义**：考虑嵌套元组 $S = (4, (5, 5), (2, (3, 3)))$：
-1. **模态（Modes）**：顶层子元组，即 $4$、$(5, 5)$、$(2, (3, 3))$；
-2. **叶子条目（Entries）**：彻底展平后的所有整数，即 $4, 5, 5, 2, 3, 3$；
-3. **秩（Rank）**：顶层模态的个数，$\operatorname{rank}(S) = 3$；
-4. **长度（Length）**：叶子条目的总数，$\operatorname{len}(S) = 6$；
-5. **大小（Size）**：所有叶子条目的乘积，$\operatorname{size}(S) = 4 \cdot 5 \cdot 5 \cdot 2 \cdot 3 \cdot 3 = 1800$。
+### Slide 014 · 评注：为何无法直接复合坐标函数
 
-**定义（细化，Refinement）**：称嵌套元组 $S$ **细化** $S'$，记作：
+![Slide 014：坐标函数无法直接复合](/assets/slides/lecture-103/slide-014.jpg)
 
-$$S \preceq S'$$
+**评注（Remark）**：坐标函数具有如下输入输出类型：
 
-当且仅当 $S$ 可以通过将 $S'$ 中的若干条目替换为**具有相同总大小（Size）的嵌套元组**而得到。
+- **输入**：嵌套元组（nested tuples）；
+- **输出**：整数（integers）。
 
-**示例（嵌套元组细化格）**：由 $S = ((2, 3), (4, 2))$ 所细化的全部嵌套元组构成一个偏序格（Hasse 图）：
+**无法对它们直接进行函数复合！**
+
+我们可以允许布局接收更一般的输入（例如不同粒度的元组或单个整数）。为此，首先需要建立一套处理嵌套元组的术语体系。
+
+---
+
+### Slide 015 · 嵌套元组的基本术语
+
+![Slide 015：嵌套元组基本术语](/assets/slides/lecture-103/slide-015.jpg)
+
+**示例定义（Definition by example）**：考虑嵌套元组 $S = (4, (5, 5), (2, (3, 3)))$：
+
+1. $S$ 的**模态**（modes）为：$4$，$(5, 5)$，$(2, (3, 3))$；
+2. $S$ 的**条目**（entries）为：$4, 5, 5, 2, 3, 3$；
+3. $S$ 的**秩**（rank）即顶层模态的个数：$\operatorname{rank}(S) = 3$；
+4. $S$ 的**长度**（length）即所有叶子条目的个数：$\operatorname{len}(S) = 6$；
+5. $S$ 的**大小**（size）即所有条目的乘积：$\operatorname{size}(S) = 1800$。
+
+---
+
+### Slide 016 · 嵌套元组的细化关系
+
+![Slide 016：嵌套元组细化定义](/assets/slides/lecture-103/slide-016.jpg)
+
+**定义（Definition）**：
+
+1. 我们称 $S$ **细化**（refines）$S'$，记作：
+
+$$S \twoheadrightarrow S'$$
+
+当且仅当 $S$ 可以通过将 $S'$ 中的若干条目替换为**具有相同大小（size）的嵌套元组**而得到。
+
+**手写批注与示例**：
+- `refines` 上方批注：在 CuTe 术语中也常称作“兼容于”（`"compatible with"`）；
+- 下方手写示例：$((2, 2), (5, 5)) \twoheadrightarrow (4, 25)$，即 $S \twoheadrightarrow S'$（将 $4$ 替换为 $(2, 2)$，将 $25$ 替换为 $(5, 5)$）。
+
+---
+
+### Slide 017 · 嵌套元组细化格示例
+
+![Slide 017：嵌套元组细化格示例](/assets/slides/lecture-103/slide-017.jpg)
+
+**示例（嵌套元组细化，Nested tuple refinements）**：
+
+所有被 $S = ((2, 3), (4, 2))$ 所细化的嵌套元组构成如下偏序格：
 
 ```text
-         ((2, 3), (4, 2))
-            /        \
-           v          v
-     ((2, 3), 8)   (6, (4, 2))
-            \        /
-             v      v
-              (6, 8)
-                |
-                v
-                48
+           ((2, 3), (4, 2))
+             ↙          ↘
+     ((2, 3), 8)      (6, (4, 2))
+             ↘          ↙
+                (6, 8)
+                  ↓
+                  48
 ```
 
-### 1.7 反字典序同构（Colexicographical Isomorphism）与布局函数 $\Phi_L$
+图中所有箭头均为细化箭头 $\twoheadrightarrow$；讲者额外画出了从 $((2, 3), 8)$ 直接指向 $48$ 的虚线与实线箭头，示意细化关系具有传递性。
 
-**定义（反字典序同构 `colex` / `crd2idx` / `idx2crd`）**：若 $S = (s_1, \dots, s_m)$ 是展平后大小为 $N = \prod_{i=1}^m s_i$ 的（嵌套）元组，则**反字典序同构**定义为双射：
+---
 
-$$\operatorname{colex} : [0, S) \xrightarrow{\;\sim\;} [0, N), \qquad (x_1, \dots, x_m) \longmapsto \sum_{i=1}^{m} \left( \prod_{k=1}^{i-1} s_k \right) x_i$$
+### Slide 018 · 反字典序同构的定义
 
-其逆映射（即 CuTe 中的 `idx2crd`）为：
+![Slide 018：反字典序同构定义](/assets/slides/lecture-103/slide-018.jpg)
 
-$$\operatorname{colex}^{-1} : [0, N) \xrightarrow{\;\sim\;} [0, S), \qquad x \longmapsto \left( \left\lfloor \frac{x}{s_1 \cdots s_{i-1}} \right\rfloor \bmod s_i \right)_{i=1}^{m}$$
+**定义（Definition）**：若 $S = (s_1, \dots, s_m)$ 是一个大小为 $N$ 的（嵌套）元组，则**反字典序同构**（colexicographic isomorphism）定义为如下双射：
 
-**示例**：对于 $S = ((3, 2), 2)$（大小为 $12$，展平为 $(3, 2, 2)$，各位置权重为 $1, 3, 6$），$\operatorname{colex} : [0, S) \xrightarrow{\sim} [0, 12)$ 的完整对应表如下（注意左侧坐标变化最快，右侧变化最慢——这正是“反字典序 / 列主序”的本质）：
+$$[0, S) \xrightarrow{\;\cong\;} [0, N)$$
 
-| 嵌套坐标 $X \in [0, ((3, 2), 2))$ | 线性索引 $\operatorname{colex}(X) \in [0, 12)$ |
+正向映射 $\operatorname{colex}$：
+
+$$(x_1, \dots, x_m) \xmapsto{\;\operatorname{colex}\;} \sum_{i=1}^{m} s_1 \cdots s_{i-1} x_i$$
+
+逆向映射 $\operatorname{colex}^{-1}$：
+
+$$\left( \left\lfloor \frac{x}{s_1 \cdots s_{i-1}} \right\rfloor \bmod s_i \right)_{i=1}^{m} \xleftarrow{\;\operatorname{colex}^{-1}\;} x$$
+
+---
+
+### Slide 019 · 反字典序同构计算示例
+
+![Slide 019：反字典序同构示例](/assets/slides/lecture-103/slide-019.jpg)
+
+对于 $S = ((3, 2), 2)$（总大小 $N = 12$），反字典序同构 $\operatorname{colex} : [0, S) \xrightarrow{\;\sim\;} [0, 12)$ 的完整映射表如下：
+
+| $[0, ((3, 2), 2))$ | $\operatorname{colex}$ 映射结果 $[0, 12)$ |
 | :---: | :---: |
 | $((0, 0), 0)$ | $0$ |
 | $((1, 0), 0)$ | $1$ |
@@ -210,534 +364,1349 @@ $$\operatorname{colex}^{-1} : [0, N) \xrightarrow{\;\sim\;} [0, S), \qquad x \lo
 | $((1, 1), 1)$ | $10$ |
 | $((2, 1), 1)$ | $11$ |
 
-**推广（按条目细化同构）**：更一般地，只要 $S \preceq S'$，将上述 $\operatorname{colex}$ 公式按 $S'$ 的每个条目独立应用，就诱导了一个自然的双射同构：
+---
 
-$$[0, S) \xrightarrow{\;\sim\;} [0, S')$$
+### Slide 020 · 一般细化情形的反字典序同构
 
-例如，沿 $S = ((2, 3), (4, 2))$ 的细化格，坐标 $((0, 1), (3, 0))$ 在各层级上的等价表示为：
+![Slide 020：逐条目反字典序同构](/assets/slides/lecture-103/slide-020.jpg)
 
-```text
-  Shape 细化格                         对应坐标同构映射
-  ((2, 3), (4, 2))                    ((0, 1), (3, 0))
-     /        \                          /        \
-    v          v                        v          v
-((2, 3), 8)  (6, (4, 2))         ((0, 1), 3)   (2, (3, 0))
-     \        /                          \        /
-      v      v                            v      v
-       (6, 8)                              (2, 3)
-         |                                   |
-         v                                   v
-         48                                  20
-```
+更一般地，若 $S$ 细化 $S'$（$S \twoheadrightarrow S'$），则存在一个反字典序同构（手写标注映射名 $\operatorname{colex}$）：
 
-（验证：在 $(2,3)$ 中 $0 + 2\cdot 1 = 2$；在 $(4,2)$ 中 $3 + 4\cdot 0 = 3$；在 $(6,8)$ 中 $2 + 6\cdot 3 = 20$。）
+$$[0, S) \xrightarrow[\;\operatorname{colex}\;]{\;\cong\;} [0, S')$$
 
-**定义（布局函数 $\Phi_L$）**：在工程与代数中，我们最关心以一维整数作为输入的布局求值。给定布局 $L = S : D$，其**布局函数**定义为反字典序解码与步幅内积的复合：
+其计算方式是将相同的反字典序公式**逐条目**（“entrywise”）应用到 $S'$ 的每个被细化的位置上。
 
-$$\Phi_L = (D \cdot) \circ \operatorname{colex}^{-1} : [0, \operatorname{size}(L)) \longrightarrow \mathbb{Z}$$
+---
 
-即先经 $\operatorname{colex}^{-1}$ 将整数 $x \in [0, \operatorname{size}(L))$ 映射为嵌套坐标 $(x_1, \dots, x_m) \in [0, S)$，再经 $D \cdot$ 映射为 $d_1 x_1 + \dots + d_m x_m \in \mathbb{Z}$。
+### Slide 021 · 细化格上的兼容坐标输入示例
 
-**示例**：设 $L = (5, 3) : (3, 1)$，求 $\Phi_L(11)$：
-1. $\operatorname{colex}^{-1}(11) = (11 \bmod 5, \lfloor 11 / 5 \rfloor \bmod 3) = (1, 2) \in [0, 5) \times [0, 3)$；
-2. $(3, 1) \cdot (1, 2) = 3 \cdot 1 + 1 \cdot 2 = 5$。
+![Slide 021：细化格与等价合法坐标输入](/assets/slides/lecture-103/slide-021.jpg)
 
-因此 $\Phi_L(11) = 5$。由于 $\Phi_L$ 是整数集合 $\mathbb{Z}_M \to \mathbb{Z}$ 上的函数，**布局函数的复合成为可能**！
+本页左右对照展示了 $S = ((2, 3), (4, 2))$ 的细化格与对应坐标点之间的双射关系：
+
+- **左图**（手写标题 `Refinements of S = ((2, 3), (4, 2))`）：
+  $((2, 3), (4, 2))$ 分别细化 $((2, 3), 8)$ 与 $(6, (4, 2))$，二者共同细化 $(6, 8)$，最终细化标量 $48$。
+- **右图**（各节点间由双向箭头 $\leftrightarrow$ 连接，表示逐条目反字典序同构）：
+  - 顶层坐标 $((0, 1), (3, 0))$ 被圈出，标注为：`valid input for coordinate fn of L`（布局 $L$ 坐标函数的原始合法输入）；
+  - 下方通过同构对应的坐标 $((0, 1), 3)$、$(2, (3, 0))$、$(2, 3)$ 以及标量 $20$ 被统一圈出，标注为：`ALSO valid inputs!`（同样都是合法输入，因为 $0 + 2 \cdot 1 = 2$，$3 + 4 \cdot 0 = 3$，$2 + 6 \cdot 3 = 20$）。
+
+---
+
+### Slide 022 · 布局函数 $\Phi_L$ 的定义
+
+![Slide 022：布局函数定义](/assets/slides/lecture-103/slide-022.jpg)
+
+我们尤其关注整数输入的情形。
+
+**定义（Definition）**：布局 $L = S : D$ 的**布局函数**（layout function）$\Phi_L$ 定义为如下复合映射：
+
+$$[0, \operatorname{size}(L)) \xrightarrow{\;\operatorname{colex}^{-1}\;} [0, S) \xrightarrow{\;D \cdot\;} \mathbb{Z}$$
+
+即满足交换三角形 $\Phi_L = (D \cdot) \circ \operatorname{colex}^{-1}$：
+
+$$x \longmapsto (x_1, \dots, x_m) \longmapsto d_1 x_1 + \cdots + d_m x_m$$
+
+---
+
+### Slide 023 · 布局函数计算示例
+
+![Slide 023：布局函数计算示例](/assets/slides/lecture-103/slide-023.jpg)
+
+**示例（Example）**：考虑行主序布局 $L = (5, 3) : (3, 1)$。
+
+其布局函数 $\Phi_L : [0, 15) \to \mathbb{Z}$ 分解为两步（讲者用蓝色手写分别圈出两步，称 $\operatorname{colex}^{-1}$ 为 `"Shape fn"`，称 $(3, 1) \cdot$ 为 `"Stride fn"`）：
+
+$$[0, 15) \xrightarrow{\;\operatorname{colex}^{-1}\;} [0, 5) \times [0, 3) \xrightarrow{\;(3, 1) \cdot\;} \mathbb{Z}$$
+
+代入具体输入 $x = 11$：
+1. 先经 $\operatorname{colex}^{-1}$ 解码为二维坐标：$(11 \bmod 5,\; \lfloor 11 / 5 \rfloor \bmod 3) = (1, 2)$；
+2. 再与步幅 $(3, 1)$ 做内积：$3 \cdot 1 + 1 \cdot 2 = 5$。
+
+因此 $\Phi_L(11) = 5$。
 
 ---
 
 ## 第二部分：CuTe 布局代数（CuTe Layout Algebra）
 
-在 GPU 内核设计中，高度交错或分层的内存与线程布局很少手工硬编码，而是通过**布局代数运算**自然构造出来的：
-1. **逻辑除法（Logical Division）**：$A \oslash B$（用于将一个大张量按 Tile 形状切分为“块内坐标”与“块间坐标”）
-2. **逻辑乘法（Logical Product）**：$A \otimes B$（用于将一个基本模式沿更大的结构平铺/复制）
-3. **派生变体（Variants）**：Zipped / Tiled / Flat Divide 与 Blocked / Raked / Zipped / Tiled / Flat Product，以及左/右逆布局。
+### Slide 024 · 布局代数运算概览
 
-### 2.1 逻辑除法与逻辑乘法的直观实例
+![Slide 024：布局代数运算概览](/assets/slides/lecture-103/slide-024.jpg)
 
-#### 实例 1：逻辑除法 $A \oslash B$
+交错布局（interleaved layouts）会通过代数运算自然产生：
 
-设被除布局 $A = (6, 8) : (1, 6)$（$6 \times 8$ 列主序矩阵，共 $48$ 个元素），除数（Tile 布局）$B = (2, 4) : (1, 6)$（对应 $A$ 左上角的 $2 \times 4$ 子块 $\{0, 1, 6, 7, 12, 13, 18, 19\}$）：
+1. **逻辑除法**（Logical division）：$A \oslash B$
+2. **逻辑乘法**（Logical product）：$A \otimes B$
+3. 上述运算的各类变体（variants of these）
+
+---
+
+### Slide 025 · 逻辑除法 $A \oslash B$ 可视化示例
+
+![Slide 025：逻辑除法可视化示例](/assets/slides/lecture-103/slide-025.jpg)
+
+本页以彩色网格直观演示**逻辑除法**（手写标题 `Logical division`）：
+
+- **被分块布局** $A = (6, 8) : (1, 6)$（列主序 $6 \times 8$ 矩阵，手写标注外维 $M = 6$、$N = 8$）：
+
+| 0 | 6 | 12 | 18 | 24 | 30 | 36 | 42 |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| 1 | 7 | 13 | 19 | 25 | 31 | 37 | 43 |
+| 2 | 8 | 14 | 20 | 26 | 32 | 38 | 44 |
+| 3 | 9 | 15 | 21 | 27 | 33 | 39 | 45 |
+| 4 | 10 | 16 | 22 | 28 | 34 | 40 | 46 |
+| 5 | 11 | 17 | 23 | 29 | 35 | 41 | 47 |
+
+  图中用 6 种颜色将 $A$ 划分为 $3 \times 2$ 个大小为 $2 \times 4$ 的子块（红、黄、草绿、薄荷绿、青、蓝）。
+
+- **分块器（Tiler）** $B = (2, 4) : (1, 6)$（手写标注 `Tile_M` $= 2$，`Tile_N` $= 4$，灰度渐变表示块内元素顺序）：
+
+| 0 | 6 | 12 | 18 |
+| :---: | :---: | :---: | :---: |
+| 1 | 7 | 13 | 19 |
+
+- **逻辑除法结果**：
 
 $$A \oslash B = ((2, 4), (3, 2)) : ((1, 6), (2, 24))$$
 
-- **模态 0**：$(2, 4) : (1, 6)$，遍历单个 $2 \times 4$ 子块内的 $8$ 个元素；
-- **模态 1**：$(3, 2) : (2, 24)$，遍历整个 $6 \times 8$ 矩阵中排列的 $3 \times 2 = 6$ 个互不相交的 $2 \times 4$ 子块（垂直下一块偏移 $+2$，水平下一块偏移 $+24$）。
+  右侧 $8 \times 6$ 网格将每个颜色子块拉直为单独的一列：
+  - 纵轴（第一模态，长度 $\text{Tile\_M} \cdot \text{Tile\_N} = 8$）：手写标注 `Entries within a tile`（单个子块内的 8 个元素）；
+  - 横轴（第二模态，长度 $\text{Rest\_M} \cdot \text{Rest\_N} = 6$）：手写标注 `Tiles`（按列主序遍历全部 6 个子块）。
 
-将模态 0 作为行（块内 $8$ 个位置）、模态 1 作为列（$6$ 个子块）展开，得到完整的 $8 \times 6$ 索引表：
+| 0 | 2 | 4 | 24 | 26 | 28 |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| 1 | 3 | 5 | 25 | 27 | 29 |
+| 6 | 8 | 10 | 30 | 32 | 34 |
+| 7 | 9 | 11 | 31 | 33 | 35 |
+| 12 | 14 | 16 | 36 | 38 | 40 |
+| 13 | 15 | 17 | 37 | 39 | 41 |
+| 18 | 20 | 22 | 42 | 44 | 46 |
+| 19 | 21 | 23 | 43 | 45 | 47 |
 
-| 块内索引 \ 块坐标 | 块 (0,0) | 块 (1,0) | 块 (2,0) | 块 (0,1) | 块 (1,1) | 块 (2,1) |
-| :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **0: (0,0)** | 0 | 2 | 4 | 24 | 26 | 28 |
-| **1: (1,0)** | 1 | 3 | 5 | 25 | 27 | 29 |
-| **2: (0,1)** | 6 | 8 | 10 | 30 | 32 | 34 |
-| **3: (1,1)** | 7 | 9 | 11 | 31 | 33 | 35 |
-| **4: (0,2)** | 12 | 14 | 16 | 36 | 38 | 40 |
-| **5: (1,2)** | 13 | 15 | 17 | 37 | 39 | 41 |
-| **6: (0,3)** | 18 | 20 | 22 | 42 | 44 | 46 |
-| **7: (1,3)** | 19 | 21 | 23 | 43 | 45 | 47 |
+---
 
-#### 实例 2：逻辑乘法 $A \otimes B$
+### Slide 026 · 逻辑乘法 $A \otimes B$ 可视化示例
 
-设基本块 $A = (3, 3) : (3, 1)$（$3 \times 3$ 行主序块，大小为 $9$），平铺布局 $B = (2, 2) : (1, 4)$（大小为 $4$，陪域跨度 $\operatorname{cosize}(B) = 1 + 1\cdot 1 + 1\cdot 4 = 6$，其矩阵元素为 $\begin{pmatrix}0 & 4\\ 1 & 5\end{pmatrix}$）：
+![Slide 026：逻辑乘法可视化示例](/assets/slides/lecture-103/slide-026.jpg)
+
+本页以彩色网格直观演示**逻辑乘法**：
+
+- **基础子块（手写标注 `Tile`）** $A = (3, 3) : (3, 1)$（行主序 $3 \times 3$ 矩阵，灰度渐变）：
+
+| 0 | 1 | 2 |
+| :---: | :---: | :---: |
+| 3 | 4 | 5 |
+| 6 | 7 | 8 |
+
+- **子块排列方式（手写标注 `Arrangements of Tiles`）** $B = (2, 2) : (1, 4)$（4 个彩色格子，注意其跨步步幅 4 使得索引为 0, 1, 4, 5）：
+
+| 0 | 4 |
+| :---: | :---: |
+| 1 | 5 |
+
+- **逻辑乘法结果**：
 
 $$A \otimes B = ((3, 3), (2, 2)) : ((3, 1), (9, 36))$$
 
-- **模态 0**：保持原始块 $A = (3, 3) : (3, 1)$ 不变（按反字典序展平 $A$ 的 $9$ 个元素依次为 $0, 3, 6, 1, 4, 7, 2, 5, 8$）；
-- **模态 1**：将 $B$ 经由 $A$ 的补空间 $A^c = (6) : (9)$ 提升，得到 $(2, 2) : (9, 36)$，将 $A$ 完整复制到基址 $0, 9, 36, 45$ 处（保留了 $B$ 中偏移 $2, 3$ 对应的空隙 $18..35$！）。
+  右侧 $9 \times 4$ 网格中，纵轴标注为 `entries within each tile`（每个 $3 \times 3$ 块内的 9 个元素，按反字典序坐标依次为 $0, 3, 6, 1, 4, 7, 2, 5, 8$），横轴标注为 `Tiles`（4 个按 $B$ 排列的子块，偏移基址分别为 $0, 9, 36, 45$）：
 
-展开为 $9 \times 4$ 索引表（行 = 模态 0 的 9 个块内位置，列 = 模态 1 的 4 个副本位置）：
+| 0 | 9 | 36 | 45 |
+| :---: | :---: | :---: | :---: |
+| 3 | 12 | 39 | 48 |
+| 6 | 15 | 42 | 51 |
+| 1 | 10 | 37 | 46 |
+| 4 | 13 | 40 | 49 |
+| 7 | 16 | 43 | 52 |
+| 2 | 11 | 38 | 47 |
+| 5 | 14 | 41 | 50 |
+| 8 | 17 | 44 | 53 |
 
-| 块内反字典序 \ 副本坐标 | (0,0) | (1,0) | (0,1) | (1,1) |
-| :---: | :---: | :---: | :---: | :---: |
-| **0: (0,0)** | 0 | 9 | 36 | 45 |
-| **1: (1,0)** | 3 | 12 | 39 | 48 |
-| **2: (2,0)** | 6 | 15 | 42 | 51 |
-| **3: (0,1)** | 1 | 10 | 37 | 46 |
-| **4: (1,1)** | 4 | 13 | 40 | 49 |
-| **5: (2,1)** | 7 | 16 | 43 | 52 |
-| **6: (0,2)** | 2 | 11 | 38 | 47 |
-| **7: (1,2)** | 5 | 14 | 41 | 50 |
-| **8: (2,2)** | 8 | 17 | 44 | 53 |
+---
 
-### 2.2 四大核心原语：复合、拼接、补集与合并
+### Slide 027 · 逻辑除法与逻辑乘法的严格定义
 
-逻辑除法与逻辑乘法完全建立在四个更底层的原子操作之上：
+![Slide 027：逻辑除法与逻辑乘法的定义](/assets/slides/lecture-103/slide-027.jpg)
 
-**定义（逻辑除法与逻辑乘法）**：
-1. **$A$ 被 $B$ 逻辑除（Logical Division）**：
-   $$A \oslash B = \left( A \circ B,\; A \circ B^c \right) = A \circ (B, B^c), \qquad \text{其中 } B^c = \operatorname{comp}(B, \operatorname{size}(A))$$
-2. **$A$ 与 $B$ 逻辑乘（Logical Product）**：
-   $$A \otimes B = \left( A,\; A^c \circ B \right), \qquad \text{其中 } A^c = \operatorname{comp}(A, \operatorname{size}(A) \cdot \operatorname{cosize}(B))$$
+逻辑除法与逻辑乘法均由更基础的布局运算定义而成。
 
-下面逐一给出这四个原子操作的严格定义：
+**定义（Definition）**：
 
-#### 1. 复合（Composition：$B \circ A$）
+1. $A$ 被 $B$ 的**逻辑除法**（logical division）定义为：
 
-**定义**：给定两个布局 $A$ 与 $B$，它们的**复合**是一个满足如下两条性质的布局 $B \circ A$：
-1. **形状细化条件**：$\operatorname{shape}(B \circ A) \preceq \operatorname{shape}(A)$（即复合结果的形状是对 $A$ 的形状的细化，从而保持 $A$ 的逻辑模态边界）；
-2. **函数等价条件**：$\Phi_{B \circ A} = \Phi_B \circ \Phi_A$。
+$$A \oslash B = (A \circ B,\; A \circ B^c)$$
 
-**示例**：设 $A = (4, 6) : (6, 1)$，$B = (12, 4) : (4, 1)$，则：
+其中 $B^c = \operatorname{comp}(B, \operatorname{size}(A))$。
+
+2. $A$ 与 $B$ 的**逻辑乘法**（logical product）定义为：
+
+$$A \otimes B = (A,\; A^c \circ B)$$
+
+其中 $A^c = \operatorname{comp}(A, \operatorname{size}(A) \cdot \operatorname{cosize}(B))$。
+
+手写彩色批注标出了两式内部所依赖的三种基础运算：蓝色指向 $B^c / A^c$（`complementation` 补集）、红色指向 $\circ$（`composition` 复合）、黄色括号指向逗号拼接（`concatenation` 拼接）。
+
+为此，我们需要系统理解四个基础算子：**复合**（composition）、**补集**（complements）、**合并**（coalesce）与**拼接**（concatenation）。
+
+---
+
+### Slide 028 · 什么是布局复合
+
+![Slide 028：布局复合定义](/assets/slides/lecture-103/slide-028.jpg)
+
+什么是**复合**（composition）？
+
+**定义（Definition）**：若 $A$ 与 $B$ 是两个布局，则 $A$ 与 $B$ 的复合是一个布局 $B \circ A$（讲者手写批注：Cris Cecka 在其体系中亦称之为 `"group composition"`），满足以下两个条件：
+
+1. $B \circ A$ 的形状**细化** $A$ 的形状；
+2. 布局函数满足函数复合等式：
+
+$$\Phi_{B \circ A} = \Phi_B \circ \Phi_A$$
+
+---
+
+### Slide 029 · 布局复合验证示例
+
+![Slide 029：布局复合示例与验算](/assets/slides/lecture-103/slide-029.jpg)
+
+**示例（复合，Composition）**：
+
+- $A = (4, 6) : (6, 1)$（手写批注：`Row major`）
+- $B = (12, 4) : (4, 1)$（手写批注：`Row major`）
+
+二者的复合布局为：
 
 $$B \circ A = ((2, 2), 6) : ((24, 1), 4)$$
 
-**点态验证**（取输入 $x = 3$）：
-- $\Phi_A(3) = (3, 0) \cdot (6, 1) = 18$；
-- $\Phi_B(18) = (18 \bmod 12, \lfloor 18 / 12 \rfloor) \cdot (4, 1) = (6, 1) \cdot (4, 1) = 25$；
-- $\Phi_{B \circ A}(3) = ((1, 1), 0) \cdot ((24, 1), 4) = 24 \cdot 1 + 1 \cdot 1 + 4 \cdot 0 = 25$。完全一致！
+**代入 $x = 3$ 进行检验**（Check，手写标出每一步先通过 $\operatorname{colex}^{-1}$ 将整数解码为元组坐标）：
+- $\Phi_A(3) = (3, 0) \cdot (6, 1) = 18$
+- $\Phi_B(18) = (6, 1) \cdot (4, 1) = 25$
+- $\Phi_{B \circ A}(3) = ((1, 1), 0) \cdot ((24, 1), 4) = 25$
 
-#### 2. 拼接（Concatenation：$(L, L')$）
+结果完全一致（打勾验算通过）。
 
-**定义**：给定两个布局 $L = S : D$ 与 $L' = S' : D'$，它们的**拼接**直接将形状与步幅分别并列组成二元元组：
+---
+
+### Slide 030 · 什么是布局拼接
+
+![Slide 030：布局拼接定义与示例](/assets/slides/lecture-103/slide-030.jpg)
+
+什么是**拼接**（concatenation）？
+
+**定义（Definition）**：若 $L = S : D$ 与 $L' = S' : D'$ 是两个布局，则它们的**拼接**定义为：
 
 $$(L, L') = (S, S') : (D, D')$$
 
-**示例**：若 $L = (2, 2) : (2, 1)$ 且 $L' = (3, 5) : (1, 3)$，则 $(L, L') = ((2, 2), (3, 5)) : ((2, 1), (1, 3))$。
+**示例（拼接，Concatenation）**：若 $L = (2, 2) : (2, 1)$ 且 $L' = (3, 5) : (1, 3)$，则：
 
-#### 3. 补集（Complement：$\operatorname{comp}(L, N)$）
+$$(L, L') = ((2, 2), (3, 5)) : ((2, 1), (1, 3))$$
 
-**定义**：给定布局 $L$ 与目标陪域大小（正整数）$N$，其**补布局** $L' = \operatorname{comp}(L, N)$ 是一个满足以下两条性质的布局：
-1. 拼接布局 $(L, L')$ 是**紧致的（Compact）**（即 $\Phi_{(L, L')} : [0, N) \to [0, N)$ 为双射，所有模态按步幅升序排列后严丝合缝地铺满 $[0, N)$，无空隙且无重叠）；
-2. 大小互补：$\operatorname{size}(L) \cdot \operatorname{size}(L') = N$。
+---
 
-**示例**：设 $L = (3, 7) : (2, 30)$ 且 $N = 210$，则：
+### Slide 031 · 什么是布局补集
 
-$$\operatorname{comp}(L, 210) = (2, 5) : (1, 6)$$
+![Slide 031：布局补集与紧凑布局定义](/assets/slides/lecture-103/slide-031.jpg)
 
-**验证**：拼接后的全部模态按步幅升序排列为：
-- $2 : 1$（覆盖 $[0, 2)$，下一连续步幅 $2 \cdot 1 = 2$）
-- $3 : 2$（下一连续步幅 $3 \cdot 2 = 6$）
-- $5 : 6$（下一连续步幅 $5 \cdot 6 = 30$）
-- $7 : 30$（覆盖总大小 $7 \cdot 30 = 210$）
+什么是**补集**（complementation）？
 
-因此 $(L, L') = ((3, 7), (2, 5)) : ((2, 30), (1, 6))$（或等价地 $((2, 5), (3, 7)) : ((1, 6), (2, 30))$）确实是大小为 $210$ 的紧致布局。
+**定义（Definition）**：若 $L$ 是一个布局且 $N$ 是一个整数，则 $L' = \operatorname{comp}(L, N)$ 是一个满足以下条件的布局：
 
-#### 4. 合并（Coalesce：$\operatorname{coal}(L)$）
+1. 拼接布局 $(L, L')$ 是**紧凑的**（compact）；
+2. $\operatorname{size}(L) \cdot \operatorname{size}(L') = N$。
 
-**定义**：给定布局 $L$，其**合并布局** $\operatorname{coal}(L)$ 通过以下两步获得：
-1. 将 $L$ 彻底**展平（Flatten）**为一维模态序列（同时移除大小为 $1$ 的退化模态）；
-2. 只要相邻两个模态满足连续步幅条件 $s_i d_i = d_{i+1}$，就将其合并：
-   $$(s_i, s_{i+1}) : (d_i, d_{i+1}) \;\rightsquigarrow\; (s_i s_{i+1}) : d_i \qquad (\text{当 } s_i d_i = d_{i+1})$$
+**右侧讲者手写补充定义（紧凑布局）**：
+若 $A$ 是一个布局，称 $A$ 是**紧凑的**（compact），当且仅当其布局函数 $[0, \operatorname{size}(A)) \xrightarrow{\Phi_A} \mathbb{Z}$ 的像恰好为 $[0, \operatorname{size}(A)) \subseteq \mathbb{Z}$，并且构成双射（`Layout function is a bijection`），即 $[0, \operatorname{size}(A)) \xrightarrow{\;\cong\;} [0, \operatorname{size}(A))$。
 
-`coalesce` 在**严格保持布局函数 $\Phi_L$ 不变**的前提下，将布局化简为最简规范形式。
+---
 
-**示例**：设 $L = (2, 3, 2, 3) : (12, 6, 1, 2)$：
-- $2 \cdot 12 = 24 \neq 6$（不能合并）；
-- $3 \cdot 6 = 18 \neq 1$（不能合并）；
-- $2 \cdot 1 = 2$（满足条件！合并为 $6 : 1$）。
+### Slide 032 · 布局补集示例
 
-于是 $\operatorname{coal}(L) = (2, 3, 6) : (12, 6, 1)$。
+![Slide 032：布局补集示例](/assets/slides/lecture-103/slide-032.jpg)
 
-### 2.3 派生划分、乘积变体与左右逆布局
+**示例（补集，Complement）**：若 $L = (3, 7) : (2, 30)$ 且 $N = 210$，则：
 
-在实际 CuTe 编程（如 `local_tile`、`local_partition`、`TiledCopy` 与 `TiledMMA`）中，为了处理多维张量并按模态保持语义对齐，CuTe 在逻辑除法与逻辑乘法的基础上定义了一组标准派生运算（以模态级 `Tiler` $\langle B_0, B_1, \dots, B_{r-1} \rangle$ 按各模态独立作用，再通过 `zip` 重排模态层级）：
+$$L' = \operatorname{comp}(L, N) = (2, 5) : (1, 6)$$
 
-| 派生算子 | 代数定义（以二维 $A = (A_0, A_1)$ 与 $B = \langle B_0, B_1 \rangle$ 为例） | 输出模态语义 | 典型 GPU 场景 |
-| :--- | :--- | :--- | :--- |
-| **Zipped Divide** | $\operatorname{zip}(A_0 \oslash B_0,\; A_1 \oslash B_1) = ((B_0\text{-tile}, B_1\text{-tile}),\; (\text{Rest}_0, \text{Rest}_1))$ | `((TileM, TileN), (RestM, RestN))` | `local_tile`（按 CTA 坐标切片提取 Tile） |
-| **Tiled Divide** | 将 Zipped Divide 的外层 Rest 模态展平展开 | `((TileM, TileN), RestM, RestN)` | 直接以 `(_, cta_m, cta_n)` 索引 |
-| **Flat Divide** | 将内层 Tile 与外层 Rest 全部展平到顶层 | `(TileM, TileN, RestM, RestN)` | 供多维逐模态算子继续分块 |
-| **Blocked Product** | $\operatorname{zip}(A_0 \otimes B_0,\; A_1 \otimes B_1)$ | `((TileM, RestM), (TileN, RestN))` | 按块平铺：每个块内元素在逻辑空间相邻 |
-| **Raked Product** | 对 Blocked Product 交换每个维度内的 `(Tile, Rest)` 顺序 | `((RestM, TileM), (RestN, TileN))` | 线程交错分区：相邻逻辑坐标交错分配给不同线程 |
-| **Zipped / Tiled / Flat Product** | 与 Divide 对偶的模态重组方式 | `((Tile), (Rest))` 等 | 构造 `TiledMMA` 与 `TiledCopy` 原子重复 |
+因为拼接布局：
 
-此外，在建立线程坐标到张量坐标（TV $\to$ MN）与张量坐标到线程坐标（MN $\to$ TV）的双向映射时，需要布局的**广义逆**：
+$$(L', L) = ((2, 5), (3, 7)) : ((1, 6), (2, 30))$$
 
-- **右逆（Right-Inverse，$L^{-1}_R$）**：满足 $\Phi_L \circ \Phi_{L^{-1}_R} = \operatorname{id}_{[0, M')}$（其中 $M'$ 是 $L$ 的值域从 $0$ 开始的最大连续前缀长度）。右逆将物理偏移量还原为能命中该偏移量的逻辑坐标（常用于从 SMEM/GMEM 物理偏移反推对应元素）。
-- **左逆（Left-Inverse，$L^{-1}_L$）**：当 $L$ 是单射（无 stride-0 广播且无碰撞）时，存在左逆满足 $\Phi_{L^{-1}_L} \circ \Phi_L = \operatorname{id}_{[0, \operatorname{size}(L))}$。左逆将由 $L$ 生成的物理偏移量映射回原始逻辑索引（是 `local_partition` 将线程布局映射到张量空间的核心工具）。
+是大小为 $2 \cdot 5 \cdot 3 \cdot 7 = 210$ 的紧凑布局（注：原页印刷为 $(L, L')$，讲者手写用双向交换箭头更正为 $(L', L)$ 以与右侧顺序对齐，并连线标出了各步幅前缀积关系：$1 \to 2 \to 6 \to 30$）。
 
-### 2.4 复合的微妙边界与可处理布局（Tractable Layouts）
+---
 
-计算上述布局代数运算——特别是**复合 $B \circ A$**——存在本质的数学微妙之处。考察两个布局函数 $\Phi_A$ 与 $\Phi_B$ 的串联：
+### Slide 033 · 什么是布局合并
 
-```text
-          colex⁻¹         D·                  colex⁻¹         E·
-  [0, M) ────────> [0, S) ──> [0, N) ────────> [0, T) ──────> [0, K)
-  \__________________________/        \__________________________/
-               Φ_A                                 Φ_B
-```
+![Slide 033：布局合并定义](/assets/slides/lecture-103/slide-033.jpg)
 
-**核心问题**：我们能否总将复合函数 $\Phi_B \circ \Phi_A : [0, M) \to [0, K)$ 重新分解为单个布局的形式：
+什么是**合并**（coalesce）？
 
-```text
-          colex⁻¹          ?·
-  [0, M) ────────> [0, ?) ────> [0, K)
-  \__________________________________/
-                 Φ_B ∘ Φ_A
-```
+**定义（Definition）**：若 $L$ 是一个布局，则 $\operatorname{coal}(L)$ 通过以下两步获得：
 
-**答案：并非总是如此！** 因此，我们需要刻画一类既具有足够表达力、又满足良态数学性质的布局子集，以保证复合与代数运算的存在性与闭性。
+1. 将 $L$ **展平**（flattening $L$）；
+2. 尽可能地**合并相邻模态**（consolidating adjacent modes）：
 
-**定义（可处理布局，Tractable Layout）**：称一个布局 $L$ 是**可处理的（Tractable）**，当且仅当 $L$ 可以通过对某个**列主序（Column-Major）布局**施行以下四种操作的有限次组合得到：
-1. **置换模态（Permuting modes）**；
-2. **删除模态（Removing modes）**；
-3. **插入步幅为 $0$ 的模态（Inserting modes with stride 0）**；
-4. **重新加括号 / 改变嵌套轮廓（Reparenthesizing）**。
+$$s_i, s_{i+1} : d_i, d_{i+1} \;\leadsto\; s_i s_{i+1} : d_i \qquad \text{当 } s_i d_i = d_{i+1} \text{ 时}$$
 
-> **注记（显式整除性刻画）**：可处理布局等价于一条清晰的显式整除条件——将 $L$ 中所有非零步幅模态 $(s_i : d_i)$ 按步幅从小到大排序为 $(s_{\pi(1)} : d_{\pi(1)}), \dots, (s_{\pi(k)} : d_{\pi(k)})$ 后，对所有 $1 \le r < k$ 均满足**步幅整除条件**：
-> $$s_{\pi(r)} \cdot d_{\pi(r)} \;\Big|\; d_{\pi(r+1)}$$
-> （其中对 $r=1$ 隐含 $1 \mid d_{\pi(1)}$，即所有步幅均为正整数且每个模态所张成的跨度整除下一个更大步幅）。
+这一操作在不改变布局函数 $\Phi_L$ 的前提下“化简”了布局表示。
 
-可处理布局涵盖了 GPU 编程中几乎所有核心模式（置换、切片、广播、分区）：
-- **紧致布局（Compact Layouts）**：凡紧致布局必可处理。例如 $L = ((2, 2), (2, 2)) : ((8, 1), (4, 2))$（排序后为 $2:1, 2:2, 2:4, 2:8$）。
-- **跨步布局（Strided Layouts）**：从可处理布局删除若干模态所得。例如 $L = (8, 8) : (1, 16)$（可视为从 $(8, 2, 8) : (1, 8, 16)$ 删除 $2:8$ 模态得到）。
-- **广播布局（Broadcast Layouts）**：向可处理布局追加步幅为 $0$ 的模态所得。例如 $L = (128, 128) : (1, 0)$。
+---
+
+### Slide 034 · 布局合并示例
+
+![Slide 034：布局合并示例](/assets/slides/lecture-103/slide-034.jpg)
+
+**示例（合并，Coalesce）**：若 $L = (2, 3, 2, 3) : (12, 6, 1, 2)$，则：
+
+$$\operatorname{coal}(L) = (2, 3, 6) : (12, 6, 1)$$
+
+**手写验算标注**：对第三、第四模态检查条件 $s_i \cdot d_i = d_{i+1}$，有 $2 \cdot 1 = 2$，满足合并条件，因此将 $(2, 3) : (1, 2)$ 合并为 $6 : 1$（`combine these modes`）。
+
+---
+
+### Slide 035 · 过渡：计算布局运算的微妙之处
+
+![Slide 035：计算布局运算尤其是复合的微妙之处](/assets/slides/lecture-103/slide-035.jpg)
+
+计算这些布局运算——尤其是**复合**（composition）——是非常微妙的：
+
+---
+
+### Slide 036 · 复合的微妙之处（一）：多线性分解与连续复合
+
+![Slide 036：复合的微妙之处与交换图](/assets/slides/lecture-103/slide-036.jpg)
+
+**复合的微妙之处（Composition subtleties）**：
+
+若 $A$ 是一个布局，则其布局函数 $\Phi_A$ 具有如下分解形式（讲者手写批注在 $D \cdot$ 上方标注 `multilinear` 多线性映射）：
+
+$$[0, M) \xrightarrow{\;\operatorname{colex}^{-1}\;} [0, S) \xrightarrow{\;D \cdot\;} [0, N)$$
+
+底部直箭头为 $\Phi_A : [0, M) \to [0, N)$。
+
+若将 $\Phi_A$ 与另一个布局函数 $\Phi_B$ 复合，我们得到两段拼接的分解图：
+
+$$[0, M) \xrightarrow{\;\operatorname{colex}^{-1}\;} [0, S) \xrightarrow{\;D \cdot\;} [0, N) \xrightarrow{\;\operatorname{colex}^{-1}\;} [0, T) \xrightarrow{\;E \cdot\;} [0, K)$$
+
+底部依次为 $[0, M) \xrightarrow{\Phi_A} [0, N) \xrightarrow{\Phi_B} [0, K)$。
+
+---
+
+### Slide 037 · 复合的微妙之处（二）：复合布局何时存在
+
+![Slide 037：复合布局的存在性问题](/assets/slides/lecture-103/slide-037.jpg)
+
+**复合的微妙之处（Composition subtleties）**：
+
+**问题（Q）**：我们能否始终将 $\Phi_B \circ \Phi_A$ 重新分解为单个布局函数的三角形形式（即寻找某个细化形状 $[0, S')$ 与步幅 $D'$）？
+
+$$[0, M) \xrightarrow{\;\operatorname{colex}^{-1}\;} \;?\; \xrightarrow{\;?\cdot\;} [0, K)$$
+
+其中底部直箭头为 $\Phi_B \circ \Phi_A : [0, M) \to [0, K)$（手写批注在问号处写上 $[0, S')$ 与 $D' \cdot$）。
+
+**回答（A）**：**并非总是可以！** 我们的目标是找出能够保证复合布局 $B \circ A$ 必然存在的充分/充要条件。
+
+---
+
+### Slide 038 · 阶段小结
+
+![Slide 038：布局与代数运算阶段小结](/assets/slides/lecture-103/slide-038.jpg)
+
+**回顾（Recap）**：
+
+1. **布局至关重要**：
+   - 刻画数据在内存中的存储方式；
+   - 刻画数据在计算执行单元（agents，如线程/Warp/Warpgroup）之间的划分方式。
+2. **我们需要操作的核心运算**：
+   - 逻辑除法（Logical division）；
+   - 逻辑乘法（Logical product）；
+   - 复合（Composition）；
+   - 补集（Complement）。
+
+---
+
+### Slide 039 · 引入可处理布局的动机
+
+![Slide 039：限制到可处理布局的动机](/assets/slides/lecture-103/slide-039.jpg)
+
+通过将研究范围限制在**可处理布局**（tractable layouts）上，我们可以建立一套既直观又强大的布局数学理论。这类布局同时具备两大特质：
+
+1. **表达力足够强**：能够完整支持我们关心的所有核心操作（置换、切片、广播、划分等）；
+2. **结构足够简洁**：能够支撑清晰优雅的数学理论。
+
+---
+
+### Slide 040 · 可处理布局的定义
+
+![Slide 040：可处理布局的定义](/assets/slides/lecture-103/slide-040.jpg)
+
+**定义（Definition）**：我们称一个布局 $L$ 是**可处理的**（tractable），如果 $L$ 可以通过对某个**列主序布局**（column major layout）施加以下操作得到：
+
+1. 置换模态（permuting modes）；
+2. 删除模态（removing modes）；
+3. 插入步幅为 $0$ 的模态（inserting modes with stride 0）；
+4. 重新加括号（reparenthesizing）。
+
+**评注（Remark）**：同样可以给出一个显式的**整除性条件**（explicit divisibility condition）来等价刻画可处理布局。
+
+---
+
+### Slide 041 · 可处理布局的三类典型示例
+
+![Slide 041：紧凑、跨步与广播可处理布局示例](/assets/slides/lecture-103/slide-041.jpg)
+
+**示例（紧凑布局，Compact layouts）**：
+若 $L$ 是紧凑的，则 $L$ 是可处理的。例如：
+
+$$L = ((2, 2), (2, 2)) : ((8, 1), (4, 2))$$
+
+**示例（跨步布局，Strided layouts）**：
+若 $L$ 由某个可处理布局通过删除模态得到，则 $L$ 是可处理的。例如：
+
+$$L = (8, 8) : (1, 16)$$
+
+**示例（广播布局，Broadcast layouts）**：
+若 $L$ 由某个可处理布局通过追加步幅为 $0$ 的模态得到，则 $L$ 是可处理的。例如：
+
+$$L = (128, 128) : (1, 0)$$
 
 ---
 
 ## 第三部分：范畴论基础（Categories）
 
-为了给可处理布局的代数体系建立统一、严谨且直观的数学框架，本讲将其与抽象代数中的核心工具——**范畴（Category）**与**函子（Functor）**联系起来。
+### Slide 042 · 将布局理论与抽象代数及范畴论相连接
 
-### 3.1 范畴的定义与经典范例
+![Slide 042：连接布局理论与范畴论](/assets/slides/lecture-103/slide-042.jpg)
 
-**定义（范畴，Category）**：一个范畴 $\mathcal{C}$ 由以下三部分组成：
-1. 一个**对象（Objects）**类 $\operatorname{ob}(\mathcal{C}) = \{X, Y, Z, \dots\}$；
-2. 一个**态射（Morphisms）**类 $\operatorname{mor}(\mathcal{C}) = \{f, g, h, \dots\}$，每个态射具有定义域与陪域 $f : X \to Y$；
-3. 一个满足结合律与恒等态射公理的**复合规则（Composition Rule）**：
-   $$X \xrightarrow{\;f\;} Y \xrightarrow{\;g\;} Z \quad\rightsquigarrow\quad X \xrightarrow{\;g \circ f\;} Z$$
-
-#### 范例 1：有限集范畴 $\mathbf{FinSet}$
-- **对象**：有限整数区间 $[0, n) = \{0, 1, \dots, n - 1\}$（$n \ge 0$）；
-- **态射**：集合间的函数 $f : [0, n) \to [0, m)$；
-- **复合**：普通函数复合 $[0, n) \xrightarrow{f} [0, m) \xrightarrow{g} [0, p) \rightsquigarrow g \circ f : [0, n) \to [0, p)$。
-
-#### 范例 2：有限维实向量空间范畴 $\mathbf{Vect}$
-- **对象**：欧氏空间 $\mathbb{R}^n$（$n \ge 0$）；
-- **态射**：$m \times n$ 矩阵 $A : \mathbb{R}^n \to \mathbb{R}^m$；
-- **复合**：矩阵乘法 $\mathbb{R}^n \xrightarrow{A} \mathbb{R}^m \xrightarrow{B} \mathbb{R}^p \rightsquigarrow BA : \mathbb{R}^n \to \mathbb{R}^p$。
-
-#### 范例 3：正整数整除偏序范畴 $(\mathbb{Z}_{>0}, \mid)$
-- **对象**：正整数 $a \in \mathbb{Z}_{>0}$；
-- **态射**：存在唯一态射 $a \to b$ 当且仅当 $a$ 整除 $b$（$a \mid b$），否则无态射；
-- **复合**：等价于整除关系的传递性（$a \mid b$ 且 $b \mid c \implies a \mid c$）。
-
-### 3.2 函子（Functor）
-
-范畴之间的保持结构的映射称为**函子**。
-
-**定义（函子）**：给定两个范畴 $\mathcal{C}$ 与 $\mathcal{D}$，一个**函子** $F : \mathcal{C} \to \mathcal{D}$ 将每个对象 $X \in \operatorname{ob}(\mathcal{C})$ 映为 $FX \in \operatorname{ob}(\mathcal{D})$，将每个态射 $f : X \to Y$ 映为 $Ff : FX \to FY$，且与复合及恒等态射兼容：
-
-$$F(g \circ f) = F(g) \circ F(f), \qquad F(\operatorname{id}_X) = \operatorname{id}_{FX}$$
-
-**范例（线性化函子 $F : \mathbf{FinSet} \to \mathbf{Vect}$）**：
-- 对象映射：$[0, n) \longmapsto \mathbb{R}^n$；
-- 态射映射：函数 $f : [0, n) \to [0, m)$ 映为 $m \times n$ 置换/指示矩阵 $Ff$：
-  $$(Ff)_{i, j} = \begin{cases} 1, & f(j) = i \\ 0, & \text{其他} \end{cases}$$
-
-函数复合在函子 $F$ 下精确对应矩阵乘法：$F(g \circ f) = (Fg)(Ff)$。
+我们的目标是将布局理论与抽象代数中经过充分检验的成熟概念——尤其是**范畴**（categories）——建立联系。范畴结构自然广泛地出现在数学、物理与计算机科学之中。
 
 ---
 
-## 第四部分：布局的范畴——$\mathbf{Tuple}$ 与 $\mathbf{Nest}$
+### Slide 043 · 范畴的定义
 
-我们的目标是构造一个范畴，使其**态射直接编码 CuTe 布局**，且态射复合直接对应布局复合。下面先从扁平元组情形（$\mathbf{Tuple}$）入手，再推广到完整的嵌套元组情形（$\mathbf{Nest}$）。
+![Slide 043：范畴的定义](/assets/slides/lecture-103/slide-043.jpg)
 
-### 4.1 扁平布局范畴 $\mathbf{Tuple}$
+**定义（Definition）**：一个**范畴**（category）$\mathbf{C}$ 由以下三部分组成：
 
-**定义（范畴 $\mathbf{Tuple}$）**：
-1. **对象**：扁平正整数元组 $S = (s_1, \dots, s_m)$；
-2. **态射**：从 $(s_1, \dots, s_m)$ 到 $(t_1, \dots, t_n)$ 的态射 $f : (s_1, \dots, s_m) \to (t_1, \dots, t_n)$ 由一个**带基点映射（Pointed Map）**
-   $$\alpha : \{*, 1, \dots, m\} \longrightarrow \{*, 1, \dots, n\}$$
-   指定，满足三条公理：
-   - **保基点**：$\alpha(*) = *$（映射到基点 $*$ 代表广播/丢弃，即步幅为 $0$）；
-   - **非基点单射性**：若 $\alpha(i) = \alpha(i') \neq *$，则 $i = i'$（不允许两个源模态映射到同一个目标模态）；
-   - **大小保持**：若 $\alpha(i) = j \neq *$，则 $s_i = t_j$；
-3. **复合**：直接取底层带基点映射的函数复合：
-   $$S \xrightarrow[\alpha]{f} T \xrightarrow[\beta]{g} U \quad\rightsquigarrow\quad S \xrightarrow[\beta \circ \alpha]{g \circ f} U$$
+1. 一族**对象**（objects）：
 
-#### 图形化表示（二分连线图）与合法/非法判别
+$$\operatorname{ob}(\mathbf{C}) = \{X, Y, Z, \dots\}$$
 
-在课件的图示惯例中，源元组 $S$ 写在左侧（**自下而上**依次为索引 $1, 2, \dots, m$），目标元组 $T$ 写在右侧（**自下而上**依次为索引 $1, 2, \dots, n$）；若 $\alpha(i) = j$，则从左侧第 $i$ 项连一条线到右侧第 $j$ 项；若 $\alpha(i) = *$，则左侧该项无连线。
+2. 一族**态射**（morphisms）：
 
-- **合法 $\mathbf{Tuple}$-态射示例**（Slides 51 & 56）：
-  - 恒等/平行映射 $f : (4, 6) \to (4, 6)$（$4 \to 4, 6 \to 6$）；
-  - 模态交换 $g : (4, 6) \to (6, 4)$（$4 \to 4, 6 \to 6$ 交叉连线）；
-  - 含插入与广播的映射 $h : (6, 4) \to (6, 2, 4, 3)$（$6 \to 6, 4 \to 4$，右侧的 $2, 3$ 无入边代表跨步间隙）；
-  - 部分广播映射 $k : (8, 8) \to (8, 8)$（仅其中一个 $8$ 连通，另一个映至 $*$）。
-- **非法反例**（Slide 52）：
-  - **违反单射性**：两条边同时指向目标中的同一个条目（例如 $(4, 6)$ 的两个条目或两个相同的条目汇聚到目标中的同一条目，导致地址叠加冲突）；
-  - **违反大小保持**：将大小为 $5$ 的条目连线到大小为 $2$ 的目标条目（$s_i \neq t_j$）。
-- **态射复合即图形拼接（Pasting Diagrams）**（Slide 53）：将 $g : (4, 6) \to (6, 4)$ 与 $h : (6, 4) \to (6, 2, 4)$ 首尾相接，沿连线追踪路径，立即得到复合态射 $h \circ g : (4, 6) \to (6, 2, 4)$（$4 \to 4$ 跨过 $6$ 与 $2$，$6 \to 6$ 保持在底端）。
+$$\operatorname{mor}(\mathbf{C}) = \{f, g, h, \dots\}$$
 
-> **数学注记（与 Operad 理论的深层联系）**：范畴 $\mathbf{Tuple}$ 的构造源于代数拓扑与高等代数中的 **Operad（运算子代数）**理论——如结合 Operad $\mathbf{Assoc}$、交换 Operad $\mathbf{Comm}$、李 Operad $\mathbf{Lie}$。更精确地说，$\mathbf{Tuple}$（及其嵌套变体 $\mathbf{Nest}$）自然作为特定**着色 Operad（Colored Operads）的算子范畴（Category of Operators）**的子范畴出现（记号中的基点 $*$ 正是 Segal 范畴与算子范畴中的经典记号）。
+3. 一条**复合规则**（composition rule）：
 
-### 4.2 从 $\mathbf{Tuple}$-态射到布局的编码构造与对应定理
+$$X \xrightarrow{\;f\;} Y \xrightarrow{\;g\;} Z \quad\leadsto\quad X \xrightarrow{\;g \circ f\;} Z$$
 
-**构造（编码布局 $L_f$）**：给定 $\mathbf{Tuple}$-态射 $f : (s_1, \dots, s_m) \xrightarrow{\alpha} (t_1, \dots, t_n)$，定义其编码的布局为：
+手写标注指出了态射 $f : X \to Y$ 的两端术语：$X$ 称为 $f$ 的**定义域**（`domain of f`），$Y$ 称为 $f$ 的**陪域**（`codomain of f`）。
+
+---
+
+### Slide 044 · 范畴示例 1：有限集范畴 `FinSet`
+
+![Slide 044：有限集范畴 FinSet](/assets/slides/lecture-103/slide-044.jpg)
+
+**示例 1（Example 1）**：在范畴 $\mathbf{FinSet}$ 中：
+
+1. 一个对象是一个有限整数区间集合 $[0, n) = \{0, \dots, n - 1\}$（$n \ge 0$）；
+2. 一个态射是一个函数：
+
+$$[0, n) \xrightarrow{\;f\;} [0, m)$$
+
+   右侧手写示例：$f : [0, 3) \to [0, 4)$，满足 $f(0) = 2$，$f(1) = 2$，$f(2) = 3$。
+3. 复合即为普通的函数复合：
+
+$$[0, n) \xrightarrow{\;f\;} [0, m) \xrightarrow{\;g\;} [0, p) \quad\leadsto\quad [0, n) \xrightarrow{\;g \circ f\;} [0, p)$$
+
+   手写补充：$(g \circ f)(x) = g(f(x))$。
+
+---
+
+### Slide 045 · 范畴示例 2：向量空间范畴 `Vect`
+
+![Slide 045：向量空间范畴 Vect](/assets/slides/lecture-103/slide-045.jpg)
+
+**示例 2（Example 2）**：在范畴 $\mathbf{Vect}$ 中：
+
+1. 一个对象是一个实向量空间 $\mathbb{R}^n$（$n \ge 0$，手写标注 $\mathbb{R}^n = \{(x_1, \dots, x_n) \mid x_i \in \mathbb{R}\}$）；
+2. 一个态射是一个矩阵（手写标注维度为 $m \times n$）：
+
+$$\mathbb{R}^n \xrightarrow{\;A\;} \mathbb{R}^m$$
+
+3. 复合即为矩阵乘法（手写标注各矩阵维度分别为 $m \times n$、$p \times m$ 与 $p \times n$）：
+
+$$\mathbb{R}^n \xrightarrow{\;A\;} \mathbb{R}^m \xrightarrow{\;B\;} \mathbb{R}^p \quad\leadsto\quad \mathbb{R}^n \xrightarrow{\;BA\;} \mathbb{R}^p$$
+
+---
+
+### Slide 046 · 范畴示例 3：正整数整除偏序范畴 `Z_{>0}`
+
+![Slide 046：正整数整除范畴 Z>0](/assets/slides/lecture-103/slide-046.jpg)
+
+**示例 3（Example 3）**：在范畴 $\mathbf{Z}_{>0}$ 中：
+
+1. 一个对象是一个正整数 $a$；
+2. 若 $a$ 整除 $b$，则存在唯一的态射 $a \to b$；否则不存在态射（右侧手写示例：$7 \to 21$ 存在，而 $7$ 与 $20$ 之间 `No morphism!` 无态射）；
+3. 复合规则等价于**整除关系的传递性**（Composition $\Leftrightarrow$ divisibility is transitive）：
+
+$$a \longrightarrow b \longrightarrow c \quad\leadsto\quad a \longrightarrow c$$
+
+底部手写批注：这是一种典型的**偏序集范畴**（`"Poset category"`，即 Partially Ordered set 诱导的范畴），并附带了从 $1$ 指向 $2, 3, 4$ 以及 $2 \to 4$、$2, 3 \to 6$ 的整除有向图示意。
+
+---
+
+### Slide 047 · 函子的定义
+
+![Slide 047：函子的定义](/assets/slides/lecture-103/slide-047.jpg)
+
+范畴之间同样存在态射，称为**函子**（functors）。
+
+**定义（Definition）**：若 $\mathbf{C}$ 与 $\mathbf{D}$ 是两个范畴，则从 $\mathbf{C}$ 到 $\mathbf{D}$ 的一个**函子**是一个映射指派：
+
+$$\mathbf{C} \xrightarrow{\;F\;} \mathbf{D}$$
+
+它将对象与态射分别映为：
+
+$$X \longmapsto FX, \qquad Y \longmapsto FY, \qquad (X \xrightarrow{f} Y) \longmapsto (FX \xrightarrow{Ff} FY)$$
+
+且与复合运算相容（手写补全公式）：
+
+$$F(g \circ f) = Fg \circ Ff$$
+
+其中左侧的 $g \circ f$ 标注为在范畴 $\mathbf{C}$ 中复合（`compose in C`），右侧的 $Fg \circ Ff$ 标注为在范畴 $\mathbf{D}$ 中复合（`compose in D`）。
+
+---
+
+### Slide 048 · 函子示例：从 `FinSet` 到 `Vect` 的线性化函子
+
+![Slide 048：FinSet 到 Vect 的函子示例](/assets/slides/lecture-103/slide-048.jpg)
+
+**示例（Example）**：构造函子 $F : \mathbf{FinSet} \longrightarrow \mathbf{Vect}$：
+
+- 对对象：$[0, n) \longmapsto \mathbb{R}^n$，$[0, m) \longmapsto \mathbb{R}^m$；
+- 对态射 $f : [0, n) \to [0, m)$：将其映为线性变换 $Ff : \mathbb{R}^n \to \mathbb{R}^m$（手写批注：`an m x n matrix!`），其矩阵元素定义为：
+
+$$(Ff)_{i, j} = \begin{cases} 1 & f(j) = i \\ 0 & \text{其他情况（else）} \end{cases}$$
+
+**底部手写练习（Exercise）**：验证对任意可复合函数 $f, g$，均有：
+
+$$F(g \circ f) = (Fg)(Ff)$$
+
+即左侧的函数复合（`functional composition`）恰好对应右侧的矩阵乘法（`matrix mult.`）。
+
+---
+
+## 第四部分：布局的范畴（Categories of Layouts）
+
+### Slide 049 · 构造布局范畴的路线图
+
+![Slide 049：构造编码布局的范畴](/assets/slides/lecture-103/slide-049.jpg)
+
+我们希望定义一个范畴，使其中的**态射能够直接编码布局**。
+
+- 首先从**扁平情形**（flat case）入手；
+- 随后推广到**嵌套情形**（nested case）。
+
+---
+
+### Slide 050 · 扁平元组范畴 `Tuple` 的定义
+
+![Slide 050：Tuple 范畴的定义](/assets/slides/lecture-103/slide-050.jpg)
+
+**定义（Definition）**：在范畴 $\mathbf{Tuple}$ 中：
+
+1. 一个对象是一个扁平元组 $(s_1, \dots, s_m)$（手写批注：每个分量均为正整数 `positive integers`）；
+2. 一个态射 $f : (s_1, \dots, s_m) \to (t_1, \dots, t_n)$ 由一个带基点函数：
+
+$$\alpha : \{*, 1, \dots, m\} \longrightarrow \{*, 1, \dots, n\}$$
+
+   唯一指定，且满足三条公理：
+   - $\alpha(*) = *$；
+   - 若 $\alpha(i) = \alpha(i') \neq *$，则 $i = i'$（在非 $*$ 像点上单射）；
+   - 若 $\alpha(i) = j$（$j \neq *$），则 $s_i = t_j$（被连线的两端条目必须相等）。
+3. 复合即为底层映射的函数复合：
+
+$$S \xrightarrow[\;\alpha\;]{\;f\;} T \xrightarrow[\;\beta\;]{\;g\;} U \quad\leadsto\quad S \xrightarrow[\;\beta \circ \alpha\;]{\;g \circ f\;} U$$
+
+---
+
+### Slide 051 · `Tuple` 态射的图示范例
+
+![Slide 051：Tuple 态射图示示例](/assets/slides/lecture-103/slide-051.jpg)
+
+**示例（Example）**：以下四个连线图展示了合法的 $\mathbf{Tuple}$ 态射（注意纵列中的元组条目按**自下而上**顺序编号，左侧手写标注底层为 $i = 1$、上层为 $i = 2$）：
+
+1. **$f : (4, 6) \to (4, 6)$**（手写标注底层映射 $\alpha(1) = 1,\; \alpha(2) = 2$）：
+   底层 $4 \mapsto 4$，上层 $6 \mapsto 6$（恒等态射）。
+2. **$g : (4, 6) \to (6, 4)$**：
+   底层 $4$ 交叉连向上层 $4$（$\alpha(1) = 2$），上层 $6$ 交叉连向底层 $6$（$\alpha(2) = 1$）（置换态射）。
+3. **$h : (6, 4) \to (6, 2, 4)$**（手写标注 $\alpha : \{*, 1, 2\} \to \{*, 1, 2, 3\}$，满足 $\alpha(1) = 1,\; \alpha(2) = 3$）：
+   底层 $6 \mapsto 6$，上层 $4 \mapsto 4$，陪域中间的条目 $2$ 没有入边（插入态射）。
+4. **$k : (8, 8, 3) \to (8, 8)$**：
+   底两层 $8 \mapsto 8$、$8 \mapsto 8$，顶层 $3$ 没有出边，即 $\alpha(3) = *$（投影态射）。
+
+---
+
+### Slide 052 · 反例：不合法的 `Tuple` 态射
+
+![Slide 052：非法的 Tuple 态射反例](/assets/slides/lecture-103/slide-052.jpg)
+
+**反例（Non-example）**：下面两张图并不表示合法的 $\mathbf{Tuple}$ 态射（手写批注均标明 `NOT ALLOWED!`）：
+
+1. **左图 $f$**：定义域 $(4, 6)$ 映向陪域 $(4, 6)$，但底层 $4$ 连向顶层 $6$（图中圈出了 $4$ 与 $6$），顶层 $6$ 连向底层 $4$。这违反了公理“若 $\alpha(i) = j$，则 $s_i = t_j$”。
+2. **右图 $g$**：定义域 $(5, 5)$ 映向陪域 $(2, 5)$，两条出边同时指向陪域中的同一个 $5$（图中圈出了目标 $5$）。这违反了公理“若 $\alpha(i) = \alpha(i') \neq *$，则 $i = i'$”。
+
+---
+
+### Slide 053 · 通过拼接连线图计算 `Tuple` 态射复合
+
+![Slide 053：拼接连线图实现态射复合](/assets/slides/lecture-103/slide-053.jpg)
+
+我们只需将两个态射的连线图首尾**粘贴**（pasting diagrams）即可得到它们的复合。
+
+**示例（Example）**：
+- 给定 $g : (4, 6) \to (6, 4)$（底层 $4 \mapsto$ 上层 $4$，上层 $6 \mapsto$ 底层 $6$）与 $h : (6, 4) \to (6, 2, 4)$（底层 $6 \mapsto$ 底层 $6$，上层 $4 \mapsto$ 顶层 $4$）；
+- 沿连线追踪路径（讲者手写描粗了两条完整通路并标注 $(4, 6) \xrightarrow{g} (6, 4) \xrightarrow{h} (6, 2, 4)$）：
+  - 底层 $4 \mapsto 4 \mapsto$ 顶层 $4$；
+  - 上层 $6 \mapsto 6 \mapsto$ 底层 $6$；
+- 最终得到复合态射 $h \circ g : (4, 6) \to (6, 2, 4)$，将 $4$ 映向顶层 $4$、将 $6$ 映向底层 $6$，陪域中间的 $2$ 无入边。
+
+---
+
+### Slide 054 · 数学注记：与算子代数（Operads）的渊源
+
+![Slide 054：与 Operad 理论的数学联系](/assets/slides/lecture-103/slide-054.jpg)
+
+**数学注记（Mathematical Remark）**：
+
+$\mathbf{Tuple}$ 范畴的构造深受**算子代数理论**（theory of operads）启发，经典算子代数包括：
+
+1. 结合算子代数 $\mathsf{Assoc}$（Associative operad）；
+2. 交换算子代数 $\mathsf{Comm}$（Commutative operad）；
+3. 李算子代数 $\mathsf{Lie}$（Lie operad）。
+
+更精确地说，我们构造的范畴 $\mathbf{Tuple}$（以及稍后引入的各类变体）自然地作为某些（带色）算子代数（colored operads）的**算子范畴**（category of operators）的子范畴出现。
+
+---
+
+### Slide 055 · 由 `Tuple` 态射编码布局的构造方法
+
+![Slide 055：Tuple 态射编码布局的公式](/assets/slides/lecture-103/slide-055.jpg)
+
+每一个 $\mathbf{Tuple}$ 态射都唯一编码了一个 CuTe 布局：
+
+**构造（Construction）**：给定一个 $\mathbf{Tuple}$ 态射：
+
+$$(s_1, \dots, s_m) \xrightarrow[\;\alpha\;]{\;f\;} (t_1, \dots, t_n)$$
+
+我们定义其编码的布局为：
 
 $$L_f = (s_1, \dots, s_m) : (d_1, \dots, d_m)$$
 
-其中每个模态的步幅由目标元组的前缀乘积唯一确定：
+其中每个步幅 $d_i$ 由陪域条目的**前缀积**（手写标注 `prefix product`）或**零**（手写标注 `zero`）确定：
 
-$$d_i = \begin{cases} t_1 \cdots t_{\alpha(i)-1}, & \alpha(i) \neq * \\ 0, & \alpha(i) = * \end{cases}$$
+$$d_i = \begin{cases} t_1 \cdots t_{\alpha(i) - 1} & \alpha(i) \neq * \\ 0 & \alpha(i) = * \end{cases}$$
 
-（约定当 $\alpha(i) = 1$ 时空乘积为 $1$。）
-
-**不可达反例**（Slide 57）：布局 $L = (4, 6) : (1, 5)$ 无法由任何 $\mathbf{Tuple}$-态射生成。因为 $d_1 = 1$ 要求 $t_1 = 4$ 位于目标最底端，那么后续任何目标位置的步幅 $t_1 \cdots t_{j-1}$ 必为 $4$ 的倍数，不可能等于 $5$（$4 \nmid 5$）！
-
-**扁平对应定理（Correspondence Theorem）**：
-1. 由 $\mathbf{Tuple}$-态射编码出的布局**恰好是全体扁平可处理布局（Flat Tractable Layouts）**；
-2. 在除去退化情形（如大小为 $1$ 的冗余模态与目标中末尾多余的未命中条目）后，存在严格的一一对应：
-
-$$\text{非退化扁平可处理布局} \;\longleftrightarrow\; \left\{ \text{标准型的非退化 } \mathbf{Tuple}\text{-态射} \right\}$$
-
-其中**标准型（Standard Form）**要求目标元组中仅保留被 $\alpha$ 命中的条目，以及为了产生相邻被命中条目之间的步幅倍增因子所必需的**单个最简间隙条目**（例如步幅从 $s_1 d_1 = 8$ 跳到 $d_2 = 64$，则在目标中插入唯一间隙条目 $64 / 8 = 8$）。
-
-三类基本可处理布局与 $\mathbf{Tuple}$-态射类型的精确字典对应如下：
-
-| 布局类别 | 示例布局 | 对应的 $\mathbf{Tuple}$-态射类型 | 标准态射结构（自下而上） |
-| :--- | :--- | :--- | :--- |
-| **紧致布局（Compact）** | $L = (4, 6) : (6, 1)$ | **置换（Permutation）**（双射） | $(4, 6) \to (6, 4)$：$4 \mapsto 4, 6 \mapsto 6$ |
-| **跨步布局（Strided）** | $L = (4, 6) : (2, 64)$ | **插入（Insertion）**（单射，含间隙） | $(4, 6) \to (2, 4, 8, 6)$：$4 \mapsto 4$（步幅 $2$），$6 \mapsto 6$（步幅 $2\cdot 4\cdot 8=64$） |
-| **广播布局（Broadcast）** | $L = (128, 128) : (128, 0)$ | **投影（Projection）**（含映至 $*$） | $(128, 128) \to (128, 128)$：第一个 $128 \mapsto t_2=128$（步幅 $128$），第二个 $128 \mapsto *$（步幅 $0$） |
-
-### 4.3 $\mathbf{Tuple}$ 上的代数运算与实现函子
-
-之所以引入范畴 $\mathbf{Tuple}$，是因为**布局上的所有复杂代数运算都精确对应于 $\mathbf{Tuple}$-态射上的极其简单的组合操作**：
-
-1. **复合定理与实现函子（Realization Functor）**（Slides 62–63）：
-   存在一个**实现函子** $\mathbf{Tuple} \to \mathbf{Set}$：
-   - 对象映射：$S \longmapsto [0, \operatorname{size}(S))$；
-   - 态射映射：$(f : S \to T) \longmapsto (\Phi_{L_f} : [0, \operatorname{size}(S)) \to [0, \operatorname{size}(T)))$。
-   特别地，若 $f : S \to T$ 与 $g : T \to U$ 可复合，则：
-   $$L_g \circ L_f = L_{g \circ f}$$
-   *示例*（Slide 62）：$f : (4, 6) \to (4, 2, 6)$（$4\mapsto 4, 6\mapsto 6$，对应 $L_f = (4,6):(1,8)$）与 $g : (4, 2, 6) \to (2, 4, 6)$（交换前两项），拼接即得 $g \circ f : (4, 6) \to (2, 4, 6)$（对应 $L_{g\circ f} = (4,6):(2,8)$）。
-
-2. **补集定理**（Slide 64）：
-   若 $f : S \to T$ 是**单射** $\mathbf{Tuple}$-态射（即所有源条目均不映至 $*$），定义其补态射 $f^c : S^c \to T$ 为将目标 $T$ 中**所有未被 $f$ 命中的条目**按自下而上顺序打包为源元组 $S^c$ 并恒等映入 $T$。则：
-   $$L_{f^c} = \operatorname{comp}(L_f, \operatorname{size}(T))$$
-   *示例*：$f : (8, 8) \to (2, 8, 2, 8)$ 命中两个 $8$（步幅 $2, 32$），则未命中条目为两个 $2$，故 $f^c : (2, 2) \to (2, 8, 2, 8)$，编码出 $L_{f^c} = (2, 2) : (1, 16) = \operatorname{comp}(L_f, 256)$。
-
-3. **合并定理**（Slide 65）：
-   在 $\mathbf{Tuple}$-态射的图示中，**相邻且平行（按相同顺序映至目标中相邻位置）的边束**可以合并为单条边，新条目大小为原条目乘积，记为 $\operatorname{coal}(f)$。则：
-   $$L_{\operatorname{coal}(f)} = \operatorname{coal}(L_f)$$
-   *示例*：$f : (2, 2, 5, 5) \to (2, 2, 2, 5, 5)$ 平行映射前两个 $2$ 至底端 $(2,2)$、后两个 $5$ 至顶端 $(5,5)$，合并后 $\operatorname{coal}(f) : (4, 25) \to (4, 2, 25)$，对应 $L_{\operatorname{coal}(f)} = (4, 25) : (1, 8)$。
-
-### 4.4 嵌套布局范畴 $\mathbf{Nest}$ 与完整代数定理
-
-为了表达层次化嵌套布局（如 `mma.sync` / `wgmma` TV 布局及分块张量），我们将 $\mathbf{Tuple}$ 推广至嵌套范畴 $\mathbf{Nest}$。
-
-**记号**：任意嵌套元组 $S$ 可唯一写作 $S = (s_1, \dots, s_m)^P$，其中 $S^\flat = (s_1, \dots, s_m)$ 是 $S$ 的展平（Flattening），$P = \operatorname{prof}(S)$ 是 $S$ 的括号轮廓（Profile）。
-
-**定义（范畴 $\mathbf{Nest}$）**：
-1. **对象**：嵌套元组 $S = (s_1, \dots, s_m)^P$；
-2. **态射**：$f : (s_1, \dots, s_m)^P \to (t_1, \dots, t_n)^Q$ 由满足与 $\mathbf{Tuple}$ 相同三条公理的带基点映射 $\alpha : \{*, 1, \dots, m\} \to \{*, 1, \dots, n\}$ 指定（$\alpha(*)=*$、非基点单射、$s_i = t_{\alpha(i)}$）；
-3. **复合**：底层带基点映射的函数复合。
-
-编码公式与 $\mathbf{Tuple}$ 完全一致，只需为步幅向量 $(d_1, \dots, d_m)$ 赋予源对象相同的轮廓 $P$：$L_f = (s_1, \dots, s_m)^P : (d_1, \dots, d_m)^P$。
-
-#### $\mathbf{Nest}$-态射编码真实布局的三大范例（Slides 68–73）
-
-1. **嵌套布局示例**：$L = ((2, 3), 2, 3) : ((3, 1), 18, 6)$
-   - 源对象：$S = ((2, 3), 2, 3)$（模态 0 组合为大小 $6$）；
-   - 目标对象：$T = (3, 2, 3, 2)$（前缀积步幅依次为 $1, 3, 6, 18$）；
-   - 映射 $\alpha$：$s_1=2 \mapsto t_2=2\,(3)$，$s_2=3 \mapsto t_1=3\,(1)$，$s_3=2 \mapsto t_4=2\,(18)$，$s_4=3 \mapsto t_3=3\,(6)$。
-
-2. **`mma.sync` 累加器 TV 布局**：$L = ((4, 8), (2, 2)) : ((32, 1), (16, 8))$
-   - 源对象：$S = ((4, 8), (2, 2))$（模态 0 = 32 线程，模态 1 = 4 值）；
-   - 目标对象：$T = (8, 2, 2, 4)$（前缀积步幅 $1, 8, 16, 32$，即 $16 \times 8$ 累加矩阵的列主序分解）；
-   - 映射 $\alpha$：$s_1=4 \mapsto t_4\,(32)$，$s_2=8 \mapsto t_1\,(1)$，$s_3=2 \mapsto t_3\,(16)$，$s_4=2 \mapsto t_2\,(8)$。
-
-3. **`wgmma` 累加器 TV 布局**：$L = ((4, 8, 4), (2, 2, 8)) : ((128, 1, 16), (64, 8, 512))$
-   - 源对象：$S = ((4, 8, 4), (2, 2, 8))$（模态 0 = 128 线程，模态 1 = 32 值）；
-   - 目标对象：$T = (8, 2, 4, 2, 4, 8)$（前缀积步幅 $1, 8, 16, 64, 128, 512$，覆盖 $64 \times 64$ 累加块）；
-   - 映射 $\alpha$：$s_1=4 \mapsto t_5\,(128)$，$s_2=8 \mapsto t_1\,(1)$，$s_3=4 \mapsto t_3\,(16)$，$s_4=2 \mapsto t_4\,(64)$，$s_5=2 \mapsto t_2\,(8)$，$s_6=8 \mapsto t_6\,(512)$。
-
-#### $\mathbf{Nest}$ 范畴核心定理总览（Slides 74–84）
-
-**定理 1（嵌套对应定理）**：
-1. 由 $\mathbf{Nest}$-态射编码出的布局**恰好是全体可处理布局（Tractable Layouts）**；
-2. 存在严格的一一对应：
-   $$\text{非退化可处理布局} \;\longleftrightarrow\; \left\{ \text{标准型的非退化 } \mathbf{Nest}\text{-态射} \right\}$$
-
-**定理 2（实现函子与复合定理）**：
-存在实现函子 $\mathbf{Nest} \to \mathbf{Set}$（$S \mapsto [0, \operatorname{size}(S))$，$f \mapsto \Phi_{L_f}$）。特别地，对任意可复合的非退化 $\mathbf{Nest}$-态射 $f : S \to T$ 与 $g : T \to U$：
-
-$$L_g \circ L_f = L_{g \circ f}$$
-
-*示例*（Slides 75–76）：
-- $f : ((4, 2), (2, 4)) \to (2, 2, 4, 4)$，编码 $L_f = ((4, 2), (2, 4)) : ((4, 1), (2, 16))$；
-- $g : (2, 2, 4, 4) \to (2, 2, 3, 4, 4)$，编码 $L_g = (2, 2, 4, 4) : (1, 2, 12, 48)$；
-- 复合态射 $g \circ f : ((4, 2), (2, 4)) \to (2, 2, 3, 4, 4)$ 直接编码出：
-  $$L_{g \circ f} = ((4, 2), (2, 4)) : ((12, 1), (2, 48))$$
-
-**定理 3（合并定理）**：对任意 $\mathbf{Nest}$-态射 $f : S \to T$，先忽略轮廓展平、再合并连续平行边束得 $\operatorname{coal}(f)$，则：
-
-$$L_{\operatorname{coal}(f)} = \operatorname{coal}(L_f)$$
-
-*示例*（Slides 78–79）：$L_f = ((2, 2, 2), 2) : ((8, 1, 2), 4)$，其后三个条目 $(2, 2, 2)$ 连续平行映至目标底端 $(2, 2, 2)$，合并后 $\operatorname{coal}(f) : (2, 8) \to (8, 2)$，得 $L_{\operatorname{coal}(f)} = (2, 8) : (8, 1)$。
-
-**定理 4（补集定理）**：若 $f : S \to T$ 是单射 $\mathbf{Nest}$-态射且 $N = \operatorname{size}(T)$，则补态射 $f^c$ 满足：
-
-$$\operatorname{coal}(L_{f^c}) = \operatorname{comp}(L_f, N)$$
-
-*示例*（Slides 80–81）：$f : ((4, 4, 4), 5) \to (5, 2, 4, 4, 4)$（$N = 640$），编码 $L_f = ((4, 4, 4), 5) : ((10, 40, 160), 1)$；唯一未命中条目为 $t_2 = 2$，故 $f^c : (2) \to (5, 2, 4, 4, 4)$，得 $L_{f^c} = (2) : (5)$。
-
-**定理 5（拼接定理）**：若 $f : S \to T$ 与 $g : U \to T$ 是具有**相同目标且像集不相交（Disjoint Images）**的 $\mathbf{Nest}$-态射，定义拼接态射 $(f, g) : (S, U) \to T$，则：
-
-$$L_{(f, g)} = (L_f, L_g)$$
-
-*示例*（Slides 82–83）：共同目标 $T = (5, 2, 2, 3)$（步幅 $1, 5, 10, 20$），$f : (2, 2) \to T$ 命中 $\{t_2, t_3\}$（$L_f = (2, 2) : (5, 10)$），$g : (3, 5) \to T$ 命中 $\{t_4, t_1\}$（$L_g = (3, 5) : (20, 1)$），像集不相交，故 $L_{(f, g)} = ((2, 2), (3, 5)) : ((5, 10), (20, 1))$。
-
-**定理 6（逻辑除法与逻辑乘法定理）**（Slide 84）：
-在态射层面定义：
-
-$$f \oslash g = (f \circ g,\; f \circ g^c), \qquad f \otimes g = (f,\; f^c \circ g)$$
-
-则对任意非退化 $\mathbf{Nest}$-态射 $f, g$：
-1. 若 $g$ **整除（Divides）** $f$（即除法可容许），则：
-   $$\operatorname{coal}(L_{f \oslash g}) = \operatorname{coal}(L_f \oslash L_g)$$
-2. 若 $f$ 与 $g$ **乘积可容许（Product Admissible）**，则：
-   $$L_{f \otimes g} = L_f \otimes L_g$$
+（约定当 $\alpha(i) = 1$ 时，空前缀积等于 $1$。）
 
 ---
 
-## 第五部分：基于范畴论的通用复合算法（The Composition Algorithm）
+### Slide 056 · 由 `Tuple` 态射读出布局的四个算例
 
-定理 2 告诉我们：只要两个态射 $f : S \to T$ 与 $g : U \to V$ 满足 $T = U$，复合就是平凡的连线拼接 $g \circ f$。然而在实际输入两个可处理布局 $A$ 与 $B$ 时，它们标准表示的中间元组 $T$ 与 $U$ 往往**形状不一致**（例如 $T = (6, 4)$ 而 $U = (12, 4)$）。
+![Slide 056：四个 Tuple 态射编码的具体布局](/assets/slides/lecture-103/slide-056.jpg)
 
-本节展示如何通过**公共细化（Mutual Refinement）**、**拉回（Pullback）**与**推前（Pushforward）**，将任意两个可复合的可处理布局 $A, B$ 转化为可直接拼接的态射 $f'$ 与 $g'$。
+**示例（Example）**：对 Slide 051 的四个态射逐一应用前缀积公式（讲者用右侧大括号标出计算步幅所取的前缀区间，并手写列出每个编码结果与布局类别）：
 
-### 5.1 完整算例 1：$A = (4, 6) : (6, 1)$，$B = (12, 4) : (4, 1)$
+1. **态射 $f : (4, 6) \to (4, 6)$**（$4 \mapsto 4,\; 6 \mapsto 6$）：
+   - $d_1 = 1$，$d_2 = 4$；
+   - $L_f = (4, 6) : (1, 4)$ —— **列主序**（`Col Major`）。
+2. **态射 $g : (4, 6) \to (6, 4)$**（$4 \mapsto 4,\; 6 \mapsto 6$ 交叉）：
+   - $d_1 = 6$，$d_2 = 1$；
+   - $L_g = (4, 6) : (6, 1)$ —— **行主序**（`Row major`）。
+3. **态射 $h : (6, 4) \to (6, 2, 4)$**（$6 \mapsto 6,\; 4 \mapsto 4$，中间夹 $2$）：
+   - $d_1 = 1$，$d_2 = 6 \cdot 2 = 12$；
+   - $L_h = (6, 4) : (1, 12)$ —— **跨步布局**（`Strided layout`）。
+4. **态射 $k : (8, 8, 3) \to (8, 8)$**（$\alpha : \{*, 1, 2, 3\} \to \{*, 1, 2\}$，且 $\alpha(3) = *$）：
+   - $d_1 = 1$，$d_2 = 8$，$d_3 = 0$；
+   - $L_k = (8, 8, 3) : (1, 8, 0)$ —— **广播布局**（`Broadcast layouts`）。
 
-**第 1 步：取标准型 $\mathbf{Nest}$-态射表示**
-- $f : (4, 6) \to (6, 4)$，映射 $s_1 = 4 \mapsto t_2 = 4$（步幅 $6$），$s_2 = 6 \mapsto t_1 = 6$（步幅 $1$）；
-- $g : (12, 4) \to (4, 12)$，映射 $u_1 = 12 \mapsto v_2 = 12$（步幅 $4$），$u_2 = 4 \mapsto v_1 = 4$（步幅 $1$）。
+---
 
-**第 2 步：构造 $T = (6, 4)$ 与 $U = (12, 4)$ 的公共细化 $(T', U')$**
-目标是将 $T$ 细化为 $T'$、将 $U$ 细化为 $U'$，使 $T'$ 恰好成为 $U'$ 的一个**前缀**（因为 $\operatorname{size}(T) = 24 \le 48 = \operatorname{size}(U)$）：
-- 比较最底端：$t_1 = 6$ 整除 $u_1 = 12$，故拆分 $u_1 = 12 = 6 \cdot 2$；
-- 剩余 $t_2 = 4$ 与余项 $2$：$2$ 整除 $4$，故拆分 $t_2 = 4 = 2 \cdot 2$；
-- 剩余的 $2$ 整除 $u_2 = 4$，故拆分 $u_2 = 4 = 2 \cdot 2$。
-- 最终得到公共细化：
-  $$T' = (6, 2, 2) \;\hookrightarrow\; U' = (6, 2, 2, 2)$$
+### Slide 057 · 反例：并非所有布局都能由 `Tuple` 态射产生
 
-**第 3 步：拉回 $f$ 与推前 $g$**
-- **沿 $T' \to T$ 拉回 $f$ 得 $f'$**：由于 $t_2 = 4$ 被拆分为 $(2, 2)$，源对象中映射到 $t_2$ 的模态 $s_1 = 4$ 相应细化为嵌套模态 $(2, 2)$，并嵌入 $U'$：
-  $$f' : ((2, 2), 6) \longrightarrow (6, 2, 2, 2)$$
-  映射关系：$s'_1=2 \mapsto u'_2=2$，$s'_2=2 \mapsto u'_3=2$，$s'_3=6 \mapsto u'_1=6$。
-- **沿 $U' \to U$ 推前 $g$ 得 $g'$**：由于 $u_1 = 12$ 拆分为 $(6, 2)$、$u_2 = 4$ 拆分为 $(2, 2)$，目标对象 $V = (4, 12)$ 中对应的 $v_1 = 4, v_2 = 12$ 同步拆分为 $V' = (2, 2, 6, 2)$（步幅 $1, 2, 4, 24$）：
-  $$g' : (6, 2, 2, 2) \longrightarrow (2, 2, 6, 2)$$
-  映射关系：$u'_1=6 \mapsto v'_3=6\,(4)$，$u'_2=2 \mapsto v'_4=2\,(24)$，$u'_3=2 \mapsto v'_1=2\,(1)$，$u'_4=2 \mapsto v'_2=2\,(2)$。
+![Slide 057：不可由 Tuple 态射编码的布局反例](/assets/slides/lecture-103/slide-057.jpg)
 
-**第 4 步：直接复合 $g' \circ f'$ 并读出布局**
-追踪每条路径：
-- $s'_1 = 2 \mapsto u'_2 \mapsto v'_4$（步幅 $24$）
-- $s'_2 = 2 \mapsto u'_3 \mapsto v'_1$（步幅 $1$）
-- $s'_3 = 6 \mapsto u'_1 \mapsto v'_3$（步幅 $4$）
+并非所有布局都来自这一构造。
 
-输出编码布局：
+**示例（Example）**：布局
+
+$$L = (4, 6) : (1, 5)$$
+
+**无法**作为任何 $\mathbf{Tuple}$ 态射 $f$ 的编码布局 $L_f$ 出现（手写批注：`will never arise from a tuple morphism!`）。
+
+原因如图中连线所示：底层 $4 \mapsto 4$ 占据陪域第一位（步幅 $1$），若要使上层 $6$ 获得步幅 $5$，则陪域在 $4$ 与 $6$ 之间必须插入一个条目 `?`，使其满足 $4 \times (?) = 5$，即右侧手写标注的 $5/4$ —— 这不是整数，因而在 $\mathbf{Tuple}$ 中不可能存在！
+
+因此，我们需要精确刻画**究竟哪些布局能由这一构造产生**。
+
+---
+
+### Slide 058 · 回顾可处理布局的定义
+
+![Slide 058：回顾可处理布局的定义](/assets/slides/lecture-103/slide-058.jpg)
+
+回顾**可处理布局**（tractable layout）的概念：
+
+**定义（Definition）**：我们称一个布局 $L$ 是**可处理的**（tractable），如果 $L$ 可以通过对某个列主序布局依次进行以下操作获得：
+
+1. 置换模态（permuting modes）；
+2. 删除模态（removing modes）；
+3. 插入步幅为 $0$ 的模态（inserting modes with stride 0）；
+4. 重新加括号（reparenthesizing）。
+
+---
+
+### Slide 059 · `Tuple` 对应定理
+
+![Slide 059：扁平可处理布局与标准型 Tuple 态射对应定理](/assets/slides/lecture-103/slide-059.jpg)
+
+**对应定理（Correspondence Theorem）**：
+
+1. 由 $\mathbf{Tuple}$ 态射产生的布局，**恰好就是全部扁平可处理布局**（flat tractable layouts）。
+2. 在以下两个集合之间存在**一一对应**（one-to-one correspondence）：
+
+$$\{\text{非退化的扁平可处理布局}\} \;\longleftrightarrow\; \{\text{标准型的非退化 } \mathbf{Tuple}\text{ 态射}\}$$
+
+**手写批注解析**：
+- **非退化（Non-degenerate）** 含义（右侧标注）：当某个模态的形状为 $1$ 时，其步幅必须规约为 $0$（`shape = 1 => stride = 0`），以消除长度为 $1$ 的冗余步幅歧义；
+- **标准型（Standard form）** 含义（底部手写示例）：对于布局 $(4, 6) : (1, 32)$，在陪域中插入单个 $8$ 的态射 $(4, 6) \to (4, 8, 6)$ 与插入三个 $2$ 的态射 $(4, 6) \to (4, 2, 2, 2, 6)$ 编码了完全相同的布局。要求“标准型”即把陪域中所有相邻未映射的间隔条目合并为单个乘积（如 $2 \cdot 2 \cdot 2 = 8$），从而保证表示的唯一性。
+
+---
+
+### Slide 060 · 三类经典布局与三类 `Tuple` 态射的对应
+
+![Slide 060：紧凑、跨步、广播布局对应的 Tuple 态射](/assets/slides/lecture-103/slide-060.jpg)
+
+本页对照列出了三类基本布局及其对应的标准型 $\mathbf{Tuple}$ 态射（右侧为讲者手绘态射图）：
+
+1. **紧凑布局 $\longleftrightarrow$ 置换（Compact layout $\leftrightarrow$ Permutation）**
+   - $L = (4, 6) : (6, 1) \;\longleftrightarrow\;$ 置换态射 $(4, 6) \to (6, 4)$（底层 $4 \mapsto$ 上层 $4$，上层 $6 \mapsto$ 底层 $6$）。
+2. **跨步布局 $\longleftrightarrow$ 插入（Strided layout $\leftrightarrow$ Insertion）**
+   - $L = (4, 6) : (2, 64) \;\longleftrightarrow\;$ 插入态射 $(4, 6) \to (2, 4, 8, 6)$（底层 $4 \mapsto$ 第 2 位 $4$，步幅 $2$；上层 $6 \mapsto$ 第 4 位 $6$，步幅 $2 \cdot 4 \cdot 8 = 64$）。
+3. **广播布局 $\longleftrightarrow$ 投影（Broadcast layout $\leftrightarrow$ Projection）**
+   - $L = (128, 128) : (128, 0) \;\longleftrightarrow\;$ 态射 $(128, 128) \to (128, 128)$，其中底层 $128 \mapsto$ 上层 $128$（步幅为底部未映射的 $128$），上层 $128$ 映向基点 $*$（步幅 $0$）。
+
+---
+
+### Slide 061 · 核心洞察：态射运算与布局运算的对应
+
+![Slide 061：Tuple 态射运算与布局运算的对应](/assets/slides/lecture-103/slide-061.jpg)
+
+我们为何如此关心这种对应关系？因为：
+
+$$\mathbf{Tuple}\text{ 态射上的运算} \;\leftrightsquigarrow\; \text{布局上的运算}$$
+
+---
+
+### Slide 062 · `Tuple` 态射复合定理与示例
+
+![Slide 062：Tuple 态射复合与布局复合的等价性](/assets/slides/lecture-103/slide-062.jpg)
+
+**示例（复合，Composition）**：
+- 态射 $f : (4, 6) \to (4, 2, 6)$（$4 \mapsto 4$，$6 \mapsto 6$，中间间隔 $2$）：编码布局 $L_f = (4, 6) : (1, 8)$；
+- 态射 $g : (4, 2, 6) \to (2, 4, 6)$（底层 $4 \mapsto$ 第 2 位 $4$，第 2 位 $2 \mapsto$ 底层 $2$，顶层 $6 \mapsto$ 顶层 $6$）：编码布局 $L_g = (4, 2, 6) : (2, 1, 8)$；
+- 粘贴连线图得到复合态射 $g \circ f : (4, 6) \to (2, 4, 6)$（底层 $4 \mapsto$ 第 2 位 $4$，上层 $6 \mapsto$ 顶层 $6$，底层 $2$ 无入边）：
+  编码布局为 $L_{g \circ f} = (4, 6) : (2, 8)$（讲者手写框出结果）。
+
+**定理（Theorem）**：若 $\mathbf{Tuple}$ 态射 $f$ 与 $g$ 可复合（即 $f$ 的陪域等于 $g$ 的定义域），则：
+
+$$L_{g \circ f} = L_g \circ L_f$$
+
+---
+
+### Slide 063 · 范畴论表述：扁平情形的实现函子
+
+![Slide 063：Tuple 到 Set 的实现函子](/assets/slides/lecture-103/slide-063.jpg)
+
+**范畴论表述（Categorical formulation）**：
+
+**定理（Theorem）**：存在一个**实现函子**（realization functor，讲者手写补充陪域亦可写作 $\mathbf{FinSet}$，并将态射箭头更明确地标注为布局函数 $\Phi_{L_f}$）：
+
+$$\mathbf{Tuple} \longrightarrow \mathbf{Set}$$
+
+- 对象映射：$S \longmapsto [0, \operatorname{size}(S))$，$T \longmapsto [0, \operatorname{size}(T))$；
+- 态射映射：$(S \xrightarrow{f} T) \longmapsto \bigl([0, \operatorname{size}(S)) \xrightarrow{\Phi_{L_f}} [0, \operatorname{size}(T))\bigr)$。
+
+手写补充展示了三元复合 $S \xrightarrow{f} T \xrightarrow{g} U$ 在实现函子下映为 $[0, \operatorname{size}(S)) \xrightarrow{\Phi_{L_f}} [0, \operatorname{size}(T)) \xrightarrow{\Phi_{L_g}} [0, \operatorname{size}(U))$，直接复合即为 $\Phi_{L_{g \circ f}}$。
+
+特别地，若 $f$ 与 $g$ 可复合，则有：
+
+$$L_g \circ L_f = L_{g \circ f}$$
+
+---
+
+### Slide 064 · `Tuple` 态射的补集定理与示例
+
+![Slide 064：Tuple 态射补集示例与定理](/assets/slides/lecture-103/slide-064.jpg)
+
+**示例（补集，Complement）**：
+- 给定单射态射 $f : (8, 8) \to (2, 8, 2, 8)$（底层 $8 \mapsto$ 第 2 位 $8$，上层 $8 \mapsto$ 第 4 位 $8$），其编码布局为（手写）：
+
+$$L_f = (8, 8) : (2, 32)$$
+
+- 取陪域 $(2, 8, 2, 8)$ 中所有**未被 $f$ 命中的条目**（即第 1 位 $2$ 与第 3 位 $2$），构造补态射 $f^c : (2, 2) \to (2, 8, 2, 8)$（底层 $2 \mapsto$ 第 1 位 $2$，上层 $2 \mapsto$ 第 3 位 $2$），其编码布局为（手写）：
+
+$$L_{f^c} = (2, 2) : (1, 16)$$
+
+**定理（Theorem）**：若 $f : S \to T$ 是一个单射（injective）$\mathbf{Tuple}$ 态射，则：
+
+$$L_{f^c} = \operatorname{comp}\bigl(L_f,\; \operatorname{size}(T)\bigr)$$
+
+---
+
+### Slide 065 · `Tuple` 态射的合并定理与示例
+
+![Slide 065：Tuple 态射合并示例与定理](/assets/slides/lecture-103/slide-065.jpg)
+
+**示例（合并，Coalesce）**：
+- 给定态射 $f : (2, 2, 5, 5) \to (2, 2, 2, 5, 5)$（底层两对 $2 \mapsto 2$ 相邻平行，顶层两对 $5 \mapsto 5$ 相邻平行，中间夹一个未映射的 $2$），其编码布局为（手写）：
+
+$$L_f = (2, 2, 5, 5) : (1, 2, 8, 40)$$
+
+- 将平行且在定义域与陪域均相邻的箭头束直接捆绑相乘（两束 $2 \mapsto 2$ 合并为 $4 \mapsto 4$，两束 $5 \mapsto 5$ 合并为 $25 \mapsto 25$），得到合并态射 $\operatorname{coal}(f) : (4, 25) \to (4, 2, 25)$，其编码布局为（手写）：
+
+$$L_{\operatorname{coal}(f)} = (4, 25) : (1, 8)$$
+
+**定理（Theorem）**：若 $f : S \to T$ 是一个 $\mathbf{Tuple}$ 态射，则：
+
+$$L_{\operatorname{coal}(f)} = \operatorname{coal}(L_f)$$
+
+---
+
+### Slide 066 · 推广至嵌套布局的记号
+
+![Slide 066：嵌套元组的展平与轮廓记号](/assets/slides/lecture-103/slide-066.jpg)
+
+我们同样希望表达**嵌套布局**（nested layouts）。
+
+**记号（Notation）**：若 $S$ 是一个嵌套元组，记作：
+
+$$S = (s_1, \dots, s_m)^P$$
+
+其中 $(s_1, \dots, s_m) = S^\flat$ 表示 $S$ 的**展平元组**（flattening of $S$），而 $P$ 表示 $S$ 的**轮廓**（profile of $S$，即嵌套括号树结构）。
+
+---
+
+### Slide 067 · 嵌套元组范畴 `Nest` 的定义
+
+![Slide 067：Nest 范畴的定义](/assets/slides/lecture-103/slide-067.jpg)
+
+**定义（Definition）**：在范畴 $\mathbf{Nest}$ 中：
+
+1. 一个对象是一个嵌套元组 $S = (s_1, \dots, s_m)^P$；
+2. 一个态射 $f : (s_1, \dots, s_m)^P \to (t_1, \dots, t_n)^Q$ 由一个函数：
+
+$$\alpha : \{*, 1, \dots, m\} \longrightarrow \{*, 1, \dots, n\}$$
+
+   指定，且满足与 $\mathbf{Tuple}$ 相同的三条公理：
+   1. $\alpha(*) = *$；
+   2. 若 $\alpha(i) = \alpha(i') \neq *$，则 $i = i'$；
+   3. 若 $\alpha(i) = j$，则 $s_i = t_j$。
+3. 复合即为底层映射的函数复合。
+
+---
+
+### Slide 068 · `Nest` 态射示例：一般示例与 `mma.sync` 布局
+
+![Slide 068：Nest 态射示例与 mma.sync 线程值布局](/assets/slides/lecture-103/slide-068.jpg)
+
+在 $\mathbf{Nest}$ 态射图示中，左侧的树枝表示定义域的括号嵌套轮廓（树根节点标注该子模态的总大小）。
+
+**示例 1（一般嵌套态射 $f$）**：
+- 手写标注：$((2, 3), 2, 3) \xrightarrow{f} (3, 2, 3, 2)$；
+- 左侧底部树节点 $6$ 分叉出叶子 $(2, 3)$，上方为独立叶子 $2, 3$；
+- 箭头将底部 $(2, 3)$ 交叉映向陪域底部的 $(3, 2)$，将顶部 $(2, 3)$ 交叉映向陪域顶部的 $(3, 2)$。
+
+**示例 2（`mma.sync` 累加器线程-值布局态射 $g$）**：
+- 手写标注：$((4, 8), (2, 2)) \xrightarrow{g} (8, 2, 2, 4)$；
+- 左侧底部树节点 $32$ 分叉出 $(4, 8)$，上部树节点 $4$ 分叉出 $(2, 2)$；
+- 四条叶子连线（自下而上按定义域条目编号 $1, 2, 3, 4$）：
+  - 第 1 条 $4 \mapsto$ 陪域第 4 位（顶层）$4$；
+  - 第 2 条 $8 \mapsto$ 陪域第 1 位（底层）$8$；
+  - 第 3 条 $2 \mapsto$ 陪域第 3 位 $2$；
+  - 第 4 条 $2 \mapsto$ 陪域第 2 位 $2$。
+
+---
+
+### Slide 069 · `Nest` 态射示例：`wgmma` 累加器线程-值布局
+
+![Slide 069：wgmma 累加器布局对应的 Nest 态射](/assets/slides/lecture-103/slide-069.jpg)
+
+**示例（`wgmma` 累加器线程-值布局，`wgmma` accumulator thread-value layout）**：
+
+图中展示了态射 $h : ((4, 8, 4), (2, 2, 8)) \longrightarrow (8, 2, 4, 2, 4, 8)$：
+- 左侧底部树节点 $128$（手写标注 `threads`）分叉出 $(4, 8, 4)$；上部树节点 $32$（手写标注 `values/thread`）分叉出 $(2, 2, 8)$；
+- 六条叶子连线（自下而上）：
+  - 线程模态：第 1 位 $4 \mapsto$ 陪域第 5 位 $4$；第 2 位 $8 \mapsto$ 陪域第 1 位 $8$；第 3 位 $4 \mapsto$ 陪域第 3 位 $4$；
+  - 值模态：第 4 位 $2 \mapsto$ 陪域第 4 位 $2$；第 5 位 $2 \mapsto$ 陪域第 2 位 $2$；第 6 位 $8 \mapsto$ 陪域第 6 位 $8$。
+
+---
+
+### Slide 070 · 由 `Nest` 态射编码嵌套布局
+
+![Slide 070：使用相同前缀积公式编码嵌套布局](/assets/slides/lecture-103/slide-070.jpg)
+
+我们可以使用与之前完全相同的（前缀积）公式来定义任意 $\mathbf{Nest}$ 态射所编码的布局（保持定义域原有的轮廓 $P$，并将各叶子步幅填回相同轮廓即可）。
+
+---
+
+### Slide 071 · `Nest` 态射编码示例 1
+
+![Slide 071：Nest 态射 f 编码的布局结果](/assets/slides/lecture-103/slide-071.jpg)
+
+**示例（Example）**：对 Slide 068 的态射 $f : ((2, 3), 2, 3) \to (3, 2, 3, 2)$ 计算各叶子前缀积：
+- 底部 $2$ 映向第 2 位 $2$，前缀积 $3$；
+- 第 2 位 $3$ 映向第 1 位 $3$，前缀积 $1$；
+- 第 3 位 $2$ 映向第 4 位 $2$，前缀积 $3 \cdot 2 \cdot 3 = 18$；
+- 顶部 $3$ 映向第 3 位 $3$，前缀积 $3 \cdot 2 = 6$。
+
+保留定义域轮廓后得到编码布局：
+
+$$L = ((2, 3), 2, 3) : ((3, 1), 18, 6)$$
+
+---
+
+### Slide 072 · `Nest` 态射编码示例 2：`mma.sync` 累加器布局
+
+![Slide 072：mma.sync 态射 g 编码的布局结果](/assets/slides/lecture-103/slide-072.jpg)
+
+**示例（`mma.sync` 累加器线程-值布局）**：对态射 $g : ((4, 8), (2, 2)) \to (8, 2, 2, 4)$ 计算各叶子前缀积：
+- 线程模态 $(4, 8)$：
+  - $4$ 映向第 4 位 $4$，步幅 $8 \cdot 2 \cdot 2 = 32$；
+  - $8$ 映向第 1 位 $8$，步幅 $1$；
+- 值模态 $(2, 2)$：
+  - 下层 $2$ 映向第 3 位 $2$，步幅 $8 \cdot 2 = 16$；
+  - 上层 $2$ 映向第 2 位 $2$，步幅 $8$。
+
+编码布局精确还原了 Slide 009 的硬件布局：
+
+$$L = ((4, 8), (2, 2)) : ((32, 1), (16, 8))$$
+
+---
+
+### Slide 073 · `Nest` 态射编码示例 3：`wgmma` 累加器布局
+
+![Slide 073：wgmma 态射 h 编码的布局结果](/assets/slides/lecture-103/slide-073.jpg)
+
+**示例（`wgmma` 累加器线程-值布局）**：对态射 $h : ((4, 8, 4), (2, 2, 8)) \to (8, 2, 4, 2, 4, 8)$ 计算各叶子前缀积：
+- 线程模态 $(4, 8, 4)$：
+  - $4 \mapsto$ 第 5 位 $4$，步幅 $8 \cdot 2 \cdot 4 \cdot 2 = 128$；
+  - $8 \mapsto$ 第 1 位 $8$，步幅 $1$；
+  - $4 \mapsto$ 第 3 位 $4$，步幅 $8 \cdot 2 = 16$；
+- 值模态 $(2, 2, 8)$：
+  - 下层 $2 \mapsto$ 第 4 位 $2$，步幅 $8 \cdot 2 \cdot 4 = 64$；
+  - 中层 $2 \mapsto$ 第 2 位 $2$，步幅 $8$；
+  - 上层 $8 \mapsto$ 第 6 位 $8$，步幅 $8 \cdot 2 \cdot 4 \cdot 2 \cdot 4 = 512$。
+
+编码布局精确还原了 Slide 010 的硬件布局：
+
+$$L = ((4, 8, 4), (2, 2, 8)) : ((128, 1, 16), (64, 8, 512))$$
+
+---
+
+### Slide 074 · `Nest` 对应定理
+
+![Slide 074：嵌套可处理布局与标准型 Nest 态射对应定理](/assets/slides/lecture-103/slide-074.jpg)
+
+**定理（Theorem）**：
+
+1. 由 $\mathbf{Nest}$ 态射产生的布局，**恰好就是全部可处理布局**（tractable layouts）。
+2. 在以下两个集合之间存在**一一对应**（one-to-one correspondence）：
+
+$$\{\text{非退化的可处理布局}\} \;\longleftrightarrow\; \{\text{标准型的非退化 } \mathbf{Nest}\text{ 态射}\}$$
+
+---
+
+### Slide 075 · `Nest` 态射复合示例
+
+![Slide 075：Nest 态射复合示例](/assets/slides/lecture-103/slide-075.jpg)
+
+**示例（复合，Composition）**：
+
+- 态射 $f : ((4, 2), (2, 4)) \to (2, 2, 4, 4)$（左侧两个树根 $8$ 分别分叉出 $(4, 2)$ 与 $(2, 4)$）：
+  - 第 1 位 $4 \mapsto$ 第 3 位 $4$（步幅 $2 \cdot 2 = 4$）；
+  - 第 2 位 $2 \mapsto$ 第 1 位 $2$（步幅 $1$）；
+  - 第 3 位 $2 \mapsto$ 第 2 位 $2$（步幅 $2$）；
+  - 第 4 位 $4 \mapsto$ 第 4 位 $4$（步幅 $2 \cdot 2 \cdot 4 = 16$）；
+  - 编码布局：$L_f = ((4, 2), (2, 4)) : ((4, 1), (2, 16))$。
+- 态射 $g : (2, 2, 4, 4) \to (2, 2, 3, 4, 4)$（在两个 $2$ 与两个 $4$ 之间插入未映射的条目 $3$）：
+  - 编码布局：$L_g = (2, 2, 4, 4) : (1, 2, 12, 48)$。
+- 粘贴连线图得到复合态射 $g \circ f : ((4, 2), (2, 4)) \to (2, 2, 3, 4, 4)$：
+  - $L_{g \circ f} = ((4, 2), (2, 4)) : ((12, 1), (2, 48))$。
+
+---
+
+### Slide 076 · `Nest` 态射复合定理
+
+![Slide 076：Nest 态射复合定理](/assets/slides/lecture-103/slide-076.jpg)
+
+本页在保留 Slide 075 复合态射示意图的基础上，给出嵌套情形下的复合定理：
+
+**定理（Theorem）**：若 $f : S \to T$ 与 $g : T \to U$ 是两个非退化的 $\mathbf{Nest}$ 态射，则：
+
+$$L_g \circ L_f = L_{g \circ f}$$
+
+---
+
+### Slide 077 · 范畴论表述：嵌套情形的实现函子
+
+![Slide 077：Nest 到 Set 的实现函子](/assets/slides/lecture-103/slide-077.jpg)
+
+**范畴论表述（Categorical formulation）**：
+
+**定理（Theorem）**：存在一个**实现函子**（realization functor）：
+
+$$\mathbf{Nest} \longrightarrow \mathbf{Set}$$
+
+- 对象映射：$S \longmapsto [0, \operatorname{size}(S))$，$T \longmapsto [0, \operatorname{size}(T))$；
+- 态射映射：$(S \xrightarrow{f} T) \longmapsto \bigl([0, \operatorname{size}(S)) \xrightarrow{\Phi_{L_f}} [0, \operatorname{size}(T))\bigr)$（注：原页箭头标注 $L_f$，讲者手写补充 $\Phi$ 明确为布局函数 $\Phi_{L_f}$）。
+
+特别地，若 $f$ 与 $g$ 可复合，则有：
+
+$$L_g \circ L_f = L_{g \circ f}$$
+
+---
+
+### Slide 078 · `Nest` 态射合并示例
+
+![Slide 078：Nest 态射合并示例](/assets/slides/lecture-103/slide-078.jpg)
+
+**示例（合并，Coalesce）**：
+
+- 态射 $f : ((2, 2, 2), 2) \to (2, 2, 2, 2)$（底部树节点 $8$ 分叉出 $(2, 2, 2)$，顶部为独立叶子 $2$）：
+  - 第 1 位 $2 \mapsto$ 第 4 位 $2$（步幅 $8$）；
+  - 第 2、3、4 位的三个 $2$ 依次平行映向第 1、2、3 位的三个 $2$（步幅分别为 $1, 2, 4$）；
+  - 编码布局：$L_f = ((2, 2, 2), 2) : ((8, 1, 2), 4)$。
+- 展平定义域并把上方三束连续平行的 $2 \mapsto 2$ 合并为单条 $8 \mapsto 8$，得到合并态射 $\operatorname{coal}(f) : (2, 8) \to (8, 2)$：
+  - $L_{\operatorname{coal}(f)} = (2, 8) : (8, 1)$。
+
+---
+
+### Slide 079 · `Nest` 态射合并定理
+
+![Slide 079：Nest 态射合并定理](/assets/slides/lecture-103/slide-079.jpg)
+
+本页在 Slide 078 合并态射示意图下方给出对应定理：
+
+**定理（Theorem）**：若 $f : S \to T$ 是一个 $\mathbf{Nest}$ 态射，则：
+
+$$L_{\operatorname{coal}(f)} = \operatorname{coal}(L_f)$$
+
+---
+
+### Slide 080 · `Nest` 态射补集示例
+
+![Slide 080：Nest 态射补集示例](/assets/slides/lecture-103/slide-080.jpg)
+
+**示例（补集，Complement）**：
+
+- 给定单射态射 $f : ((4, 4, 4), 5) \to (5, 2, 4, 4, 4)$（左侧树节点 $64$ 分叉出三个 $4$，上方为独立叶子 $5$）：
+  - 三个 $4$ 依次映向陪域顶部的三个 $4$（步幅分别为 $5 \cdot 2 = 10$、$40$、$160$）；
+  - 顶层 $5$ 映向陪域底部的 $5$（步幅 $1$）；
+  - 编码布局：$L_f = ((4, 4, 4), 5) : ((10, 40, 160), 1)$。
+- 陪域中唯一未被命中的条目是第 2 位的 $2$，因此补态射 $f^c : (2) \to (5, 2, 4, 4, 4)$ 将 $2$ 映向第 2 位 $2$，编码布局为：
+
+$$L_{f^c} = (2) : (5)$$
+
+---
+
+### Slide 081 · `Nest` 态射补集定理
+
+![Slide 081：Nest 态射补集定理](/assets/slides/lecture-103/slide-081.jpg)
+
+本页在 Slide 080 补集态射示意图下方给出嵌套情形下的补集定理：
+
+**定理（Theorem）**：若 $f : S \to T$ 是一个单射（injective）$\mathbf{Nest}$ 态射，且 $N = \operatorname{size}(T)$，则：
+
+$$\operatorname{coal}(L_{f^c}) = \operatorname{comp}(L_f, N)$$
+
+---
+
+### Slide 082 · `Nest` 态射拼接示例
+
+![Slide 082：Nest 态射拼接示例](/assets/slides/lecture-103/slide-082.jpg)
+
+**示例（拼接，Concatenation）**：
+
+- 态射 $f : (2, 2) \to (5, 2, 2, 3)$（映向第 2、3 位的两个 $2$）：
+  - $L_f = (2, 2) : (5, 10)$；
+- 态射 $g : (3, 5) \to (5, 2, 2, 3)$（$3$ 映向第 4 位 $3$，$5$ 映向第 1 位 $5$）：
+  - $L_g = (3, 5) : (20, 1)$；
+- 由于 $f$ 与 $g$ 在共同陪域 $(5, 2, 2, 3)$ 中的像互不相交，可直接拼接得到态射 $(f, g) : ((2, 2), (3, 5)) \to (5, 2, 2, 3)$（注：原页右侧树图中 $(2, 2)$ 的根节点大小误印为 $2$，实际乘积应为 $4$，顶部 $(3, 5)$ 的根节点标为 $15$）：
+
+$$L_{(f, g)} = ((2, 2), (3, 5)) : ((5, 10), (20, 1))$$
+
+---
+
+### Slide 083 · `Nest` 态射拼接定理
+
+![Slide 083：Nest 态射拼接定理](/assets/slides/lecture-103/slide-083.jpg)
+
+本页在 Slide 082 拼接态射示意图下方给出拼接定理：
+
+**定理（Theorem）**：若 $f : S \to T$ 与 $g : U \to T$ 是两个具有**不相交像**（disjoint images）的 $\mathbf{Nest}$ 态射，则：
+
+$$L_{(f, g)} = (L_f, L_g)$$
+
+---
+
+### Slide 084 · `Nest` 态射上的逻辑除法与逻辑乘法定理
+
+![Slide 084：Nest 态射上的逻辑除法与逻辑乘法定理](/assets/slides/lecture-103/slide-084.jpg)
+
+在运算有定义的情形下，可以直接在 $\mathbf{Nest}$ 态射层面上定义逻辑除法与逻辑乘法：
+
+$$f \oslash g = (f \circ g,\; f \circ g^c)$$
+
+$$f \otimes g = (f,\; f^c \circ g)$$
+
+**定理（逻辑除法）**：若 $f$ 与 $g$ 是非退化的 $\mathbf{Nest}$ 态射，且 $g$ 整除 $f$（$g$ divides $f$），则：
+
+$$\operatorname{coal}(L_{f \oslash g}) = \operatorname{coal}(L_f \oslash L_g)$$
+
+**定理（逻辑乘法）**：若 $f$ 与 $g$ 是非退化的 $\mathbf{Nest}$ 态射，且 $f$ 与 $g$ 满足乘积容许条件（product admissible），则：
+
+$$L_{f \otimes g} = L_f \otimes L_g$$
+
+---
+
+## 第五部分：布局复合算法与展望（The Composition Algorithm）
+
+### Slide 085 · 过渡：利用范畴论计算布局复合
+
+![Slide 085：利用范畴论计算可处理布局复合](/assets/slides/lecture-103/slide-085.jpg)
+
+现在，我们可以运用上述范畴理论，系统地计算任意两个可处理布局 $A$ 与 $B$ 的复合 $B \circ A$。
+
+---
+
+### Slide 086 · 复合算法示例 1：待复合的两个布局
+
+![Slide 086：复合算法示例 1 输入布局](/assets/slides/lecture-103/slide-086.jpg)
+
+**示例 1（复合算法，Composition Algorithm）**：考虑如下两个布局：
+
+$$A = (4, 6) : (6, 1), \qquad B = (12, 4) : (4, 1)$$
+
+---
+
+### Slide 087 · 复合算法示例 1：第一步——取标准态射表示
+
+![Slide 087：示例 1 取标准表示](/assets/slides/lecture-103/slide-087.jpg)
+
+**示例 1（复合算法）**：取它们的标准型态射表示（Take their standard representations）：
+
+$$A = (4, 6) : (6, 1), \qquad B = (12, 4) : (4, 1)$$
+
+- $f : (4, 6) \to (6, 4)$（底层 $4 \mapsto$ 上层 $4$，上层 $6 \mapsto$ 底层 $6$）；
+- $g : (12, 4) \to (4, 12)$（底层 $12 \mapsto$ 上层 $12$，上层 $4 \mapsto$ 底层 $4$）。
+
+此时 $f$ 的陪域 $(6, 4)$ 与 $g$ 的定义域 $(12, 4)$ 并不直接匹配，无法立刻粘贴复合。讲者用两个箭头指向 $(6, 4)$ 与 $(12, 4)$ 并手写批注：**以相容的方式分解它们**（`factor these compatibly`）。
+
+---
+
+### Slide 088 · 复合算法示例 1：第二步——公共细化陪域与定义域
+
+![Slide 088：示例 1 修改 f 的陪域与 g 的定义域](/assets/slides/lecture-103/slide-088.jpg)
+
+**示例 1（复合算法）**：对 $f$ 的陪域 $(6, 4)$ 与 $g$ 的定义域 $(12, 4)$ 进行相容细化修改（Modify the codomain of $f$ and domain of $g$）：
+
+居中构造公共细化元组 $(6, 2, 2, 2)$（自下而上）：
+- 对应左侧 $f$ 的陪域 $(6, 4)$（总大小 $24$）：$6$ 对应底部 $6$，$4$ 细化为中间的 $(2, 2)$，从而 $T' = (6, 2, 2)$ 嵌入为 $U' = (6, 2, 2, 2)$ 的前缀（顶部的 $2$ 在左侧无连接）；
+- 对应右侧 $g$ 的定义域 $(12, 4)$（总大小 $48$）：$12$ 细化为底部的 $(6, 2)$，$4$ 细化为顶部的 $(2, 2)$，形成 $U' = (6, 2, 2, 2)$。
+
+---
+
+### Slide 089 · 复合算法示例 1：第三步——拉回 $f$ 与推前 $g$
+
+![Slide 089：示例 1 同步修改 f 与 g](/assets/slides/lecture-103/slide-089.jpg)
+
+**示例 1（复合算法）**：对 $f$ 与 $g$ 做相应的同步修改（Make a corresponding modification to $f$ and $g$）：
+
+1. **上方（拉回 $f \leadsto f'$）**：
+   - 由于 $f$ 陪域中的 $4$ 被拆分为 $(2, 2)$，将其沿 $f$ 拉回到定义域，把定义域底层的 $4$ 同步拆分为嵌套模态 $(2, 2)$，并补上陪域顶层未映射的 $2$；
+   - 得到新态射 $f' : ((2, 2), 6) \to (6, 2, 2, 2)$：底层 $(2, 2)$ 依次映向陪域第 2、3 位的 $(2, 2)$，上层 $6$ 映向陪域第 1 位的 $6$，顶层 $2$ 无入边。
+2. **下方（推前 $g \leadsto g'$）**：
+   - 将定义域 $12 \leftarrow (6, 2)$ 与 $4 \leftarrow (2, 2)$ 沿 $g$ 推前到陪域 $(4, 12)$，使其陪域拆分为 $((2, 2), (6, 2))$，展平为 $(2, 2, 6, 2)$；
+   - 得到新态射 $g' : (6, 2, 2, 2) \to (2, 2, 6, 2)$：底部 $(6, 2)$ 映向顶部第 3、4 位的 $(6, 2)$，顶部 $(2, 2)$ 映向底部第 1、2 位的 $(2, 2)$。
+
+---
+
+### Slide 090 · 复合算法示例 1：第四步——复合读出结果
+
+![Slide 090：示例 1 复合 f' 与 g' 得到 B o A](/assets/slides/lecture-103/slide-090.jpg)
+
+**示例 1（复合算法）**：直接复合（Compose!）：
+
+此时 $f'$ 的陪域与 $g'$ 的定义域完全相同，均为 $(6, 2, 2, 2)$。粘贴连线图得到复合态射 $g' \circ f' : ((2, 2), 6) \to (2, 2, 6, 2)$：
+- 定义域底层 $4$ 的第一个分量 $2 \mapsto$ 中间第 2 位 $2 \mapsto$ 陪域第 4 位 $2$（前缀积 $2 \cdot 2 \cdot 6 = 24$）；
+- 定义域底层 $4$ 的第二个分量 $2 \mapsto$ 中间第 3 位 $2 \mapsto$ 陪域第 1 位 $2$（前缀积 $1$）；
+- 定义域上层 $6 \mapsto$ 中间第 1 位 $6 \mapsto$ 陪域第 3 位 $6$（前缀积 $2 \cdot 2 = 4$）；
+- 陪域第 2 位 $2$ 无入边。
+
+由此直接读出复合布局（讲者手写框出，与 Slide 029 验算结果完全一致）：
 
 $$B \circ A = L_{g' \circ f'} = ((2, 2), 6) : ((24, 1), 4)$$
 
-### 5.2 完整算例 2：$A = (6, 6) : (6, 1)$，$B = (12, 3, 6) : (1, 72, 12)$
+---
 
-**第 1 步：标准表示**
-- $f : (6, 6) \to (6, 6)$（交换两个 $6$）；
-- $g : (12, 3, 6) \to (12, 6, 3)$（步幅 $1, 12, 72$，故 $u_1=12 \mapsto v_1$，$u_2=3 \mapsto v_3$，$u_3=6 \mapsto v_2$）。
+### Slide 091 · 复合算法示例 2：待复合的两个布局
 
-**第 2 步：公共细化 $T = (6, 6)$ 与 $U = (12, 3, 6)$**
-- $t_1 = 6$ 拆解 $u_1 = 12 = 6 \cdot 2$；
-- 余下的 $2$ 拆解 $t_2 = 6 = 2 \cdot 3$；
-- 余下的 $3$ 恰好与 $u_2 = 3$ 匹配！
-- 得到公共细化前缀包含：
-  $$T' = (6, 2, 3) \;\hookrightarrow\; U' = (6, 2, 3, 6)$$
+![Slide 091：复合算法示例 2 输入布局](/assets/slides/lecture-103/slide-091.jpg)
 
-**第 3 步：拉回 $f$ 与推前 $g$**
-- **拉回 $f'$**：源对象 $s_1 = 6$ 拆分为 $(2, 3)$，得 $f' : ((2, 3), 6) \to (6, 2, 3, 6)$：
-  $s'_1=2 \mapsto u'_2=2$，$s'_2=3 \mapsto u'_3=3$，$s'_3=6 \mapsto u'_1=6$。
-- **推前 $g'$**：目标对象 $v_1 = 12$ 拆分为 $(6, 2)$，得 $V' = (6, 2, 6, 3)$（前缀积步幅 $1, 6, 12, 72$）：
-  $u'_1=6 \mapsto v'_1\,(1)$，$u'_2=2 \mapsto v'_2\,(6)$，$u'_3=3 \mapsto v'_4\,(72)$，$u'_4=6 \mapsto v'_3\,(12)$。
+**示例 2（复合算法，Composition Algorithm）**：考虑如下两个布局：
 
-**第 4 步：复合 $g' \circ f'$ 并编码回布局**
-- $s'_1 = 2 \mapsto u'_2 \mapsto v'_2$（步幅 $6$）
-- $s'_2 = 3 \mapsto u'_3 \mapsto v'_4$（步幅 $72$）
-- $s'_3 = 6 \mapsto u'_1 \mapsto v'_1$（步幅 $1$）
+$$A = (6, 6) : (6, 1), \qquad B = (12, 3, 6) : (1, 72, 12)$$
 
-最终结果：
+---
+
+### Slide 092 · 复合算法示例 2：第一步——取标准态射表示
+
+![Slide 092：示例 2 取标准表示](/assets/slides/lecture-103/slide-092.jpg)
+
+**示例 2（复合算法）**：取它们的标准型态射表示（Take the standard representations）：
+
+$$A = (6, 6) : (6, 1), \qquad B = (12, 3, 6) : (1, 72, 12)$$
+
+- $f : (6, 6) \to (6, 6)$（底层 $6 \mapsto$ 上层 $6$，上层 $6 \mapsto$ 底层 $6$）；
+- $g : (12, 3, 6) \to (12, 6, 3)$（底层 $12 \mapsto$ 底层 $12$，中层 $3 \mapsto$ 顶层 $3$，顶层 $6 \mapsto$ 中层 $6$；检验步幅：$1$、$12 \cdot 6 = 72$、$12$）。
+
+---
+
+### Slide 093 · 复合算法示例 2：第二步——公共细化陪域与定义域
+
+![Slide 093：示例 2 修改 f 的陪域与 g 的定义域](/assets/slides/lecture-103/slide-093.jpg)
+
+**示例 2（复合算法）**：修改 $f$ 的陪域 $(6, 6)$（总大小 $36$）与 $g$ 的定义域 $(12, 3, 6)$（总大小 $216$）：
+
+居中构造公共细化元组 $(6, 2, 3, 6)$（自下而上）：
+- 对应左侧 $f$ 的陪域 $(6, 6)$：底层 $6$ 匹配底部 $6$，上层 $6$ 细化为中间的 $(2, 3)$，顶部 $6$ 在左侧无连接（$T' = (6, 2, 3)$ 嵌入为 $U' = (6, 2, 3, 6)$ 的前缀）；
+- 对应右侧 $g$ 的定义域 $(12, 3, 6)$：底层 $12$ 细化为底部的 $(6, 2)$，中层 $3$ 匹配第 3 位 $3$，顶层 $6$ 匹配第 4 位 $6$。
+
+---
+
+### Slide 094 · 复合算法示例 2：第三步——拉回 $f$ 与推前 $g$
+
+![Slide 094：示例 2 同步修改 f 与 g](/assets/slides/lecture-103/slide-094.jpg)
+
+**示例 2（复合算法）**：对 $f$ 与 $g$ 做相应的同步修改（Make a corresponding modification to $f$ and $g$）：
+
+1. **上方（拉回 $f \leadsto f'$）**：
+   - 将 $f$ 陪域上层 $6 \leftarrow (2, 3)$ 沿 $f$ 拉回到定义域底层，把定义域底层 $6$ 拆分为嵌套模态 $(2, 3)$，并在陪域顶部补齐未映射的 $6$；
+   - 得到 $f' : ((2, 3), 6) \to (6, 2, 3, 6)$：底层 $(2, 3)$ 映向第 2、3 位 $(2, 3)$，上层 $6$ 映向第 1 位 $6$。
+2. **下方（推前 $g \leadsto g'$）**：
+   - 将 $g$ 定义域底层 $12 \leftarrow (6, 2)$ 沿 $g$ 推前到陪域底层，得到 $g' : (6, 2, 3, 6) \to (6, 2, 6, 3)$：底部 $6 \mapsto 6$、$2 \mapsto 2$，上部 $3 \mapsto$ 顶层 $3$、$6 \mapsto$ 第 3 位 $6$。
+
+---
+
+### Slide 095 · 复合算法示例 2：第四步——复合读出结果
+
+![Slide 095：示例 2 复合 f' 与 g' 得到 B o A](/assets/slides/lecture-103/slide-095.jpg)
+
+**示例 2（复合算法）**：直接复合（Compose!）：
+
+将 $f' : ((2, 3), 6) \to (6, 2, 3, 6)$ 与 $g' : (6, 2, 3, 6) \to (6, 2, 6, 3)$ 粘贴复合，得到 $g' \circ f' : ((2, 3), 6) \to (6, 2, 6, 3)$：
+- 底层 $6$ 拆分出的 $2 \mapsto$ 第 2 位 $2 \mapsto$ 第 2 位 $2$（前缀积 $6$）；
+- 底层 $6$ 拆分出的 $3 \mapsto$ 第 3 位 $3 \mapsto$ 第 4 位 $3$（前缀积 $6 \cdot 2 \cdot 6 = 72$）；
+- 上层 $6 \mapsto$ 第 1 位 $6 \mapsto$ 第 1 位 $6$（前缀积 $1$）；
+- 陪域第 3 位 $6$ 无入边。
+
+由此读出复合布局：
 
 $$B \circ A = L_{g' \circ f'} = ((2, 3), 6) : ((6, 72), 1)$$
 
-### 5.3 通用复合算法规范与正确性定理
+---
 
-将上述过程抽象为一般算法：
+### Slide 096 · 通用复合算法（一）：标准化、公共细化、拉回与推前
 
-```text
-算法：Tractable Layout Composition（可处理布局通用复合算法）
-输入：可处理布局 A 与 B
-步骤：
-  1. 分别取 A 与 coal(B) 的标准型 Nest-态射表示：
-         f : S -> T,     g : U -> V
-  2. 计算 T 与 U 的公共细化（Mutual Refinement）(T', U')，
-     使得 T' 规范嵌入 U'（当且仅当两者前缀乘积满足逐步整除条件时存在）；
-  3. 沿细化映射 T' -> T 拉回（Pull back）f，并复合嵌入 T' -> U'，得到：
-         f' : S' -> T' -> U'
-  4. 沿细化映射 U' -> U 推前（Push forward）g，得到：
-         g' : U' -> V'
-  5. 在 Nest 范畴中直接复合态射 f' 与 g'，得到：
-         g' ∘ f' : S' -> V'
-  6. 取出编码布局 C = L_{g' ∘ f'}。
-输出：布局 C = B ∘ A
-```
+![Slide 096：通用复合算法前半部分](/assets/slides/lecture-103/slide-096.jpg)
 
-> **推广注记（任意 $B$ 的情形）**：经过适当修改（允许目标侧在 $B$ 不可处理时直接用算术步幅推前，而不强制构造完整的 $V'$ 乘积塔），上述算法同样可以计算**当 $A$ 可处理且 $B$ 为任意布局**时的复合 $B \circ A$。
+前面两个具体算例都是一个更一般算法的特例。
 
-**定理（复合算法的完备性与正确性）**：
-上述算法是**良定义的（Well-defined）**，并且保证只要可处理布局 $A$ 与 $B$ 的复合 $B \circ A$ 存在，该算法必能精确计算出 $B \circ A$。
+**复合算法（Composition Algorithm）**
 
-### 5.4 未来研究方向与参考文献
+**输入**：两个可处理布局 $A$ 与 $B$。
 
-**前沿开放问题（Future Directions）**：
-1. **Span 范畴与 Operad 深化**：采用 Span 范畴（跨度范畴）重新表述细化与拉回/推前，进一步打通与高等 Operad 理论的联系；
-2. **代数恒等式公理化**：系统刻画逻辑除法 $\oslash$、逻辑乘法 $\otimes$、补集与复合之间满足的全部代数结合律/分配律关系（用于编译器等价重写与自动化优化）；
-3. **与其他布局抽象的统一**：研究 $\mathbf{Nest}$ 范畴如何与 **Swizzle 函数**、基于 $\mathbb{F}_2$ 线性代数的 **Linear Layouts（Triton）** 以及 **Integer Set Relations（ISR，多面体/整数集关系）** 协同交互。
+1. 取 $A$ 与 $\operatorname{coal}(B)$ 的标准型态射表示：
 
-**核心参考文献（References & Related Work）**：
-- **Cris Cecka**, *CuTe Layout Representation and Algebra* (`https://arxiv.org/abs/2603.02298`)
-- **Colfax Research (Jack Carlisle, Jay Shah, Reuben Stern, Paul VanKoughnett)**, *Categorical Foundations for CuTe Layouts* (`https://arxiv.org/abs/2601.05972`；博客：`https://research.colfax-intl.com/categorical-foundations-for-cute-layouts/`)
-- **Bhaskaracharya et al.**, *Modeling Layout Abstractions using Integer Set Relations* (`https://arxiv.org/html/2511.10374v1`)
-- **Zhou et al.**, *Linear Layouts: Robust Code Generation of Efficient Tensor Computation Using $\mathbb{F}_2$* (`https://arxiv.org/abs/2505.23819`)
-- **NVIDIA CUTLASS CuTe 官方文档**：`https://docs.nvidia.com/cutlass/latest/media/docs/cpp/cute/index.html`
-- **Cris Cecka 的 GPU MODE 讲座**（Lecture 57 / YouTube）：`https://www.youtube.com/watch?v=ufa4pmBOBT8`
+$$f : S \longrightarrow T, \qquad g : U \longrightarrow V$$
+
+2. 计算 $T$ 与 $U$ 的一个**公共细化**（mutual refinement）$(T', U')$；
+3. 沿 $T' \to T$ **拉回**（pull back）$f$，得到 $f' : S' \to T' \to U'$；
+4. 沿 $g$ **推前**（push forward）$U' \to U$，得到 $g' : U' \to V'$。
+
+（讲者手写下划线强调了三大核心步骤：`mutual refinement`、`Pull back`、`Push forward`。）
+
+---
+
+### Slide 097 · 通用复合算法（二）：复合、输出与一般性推广
+
+![Slide 097：通用复合算法后半部分与评注](/assets/slides/lecture-103/slide-097.jpg)
+
+**复合算法（续，Composition Algorithm cont.）**
+
+5. 复合 $f'$ 与 $g'$，得到：
+
+$$S' \xrightarrow{\;g' \circ f'\;} V'$$
+
+6. 读出该复合态射所编码的布局 $C = L_{g' \circ f'}$。
+
+**输出**：布局 $C = B \circ A$（讲者手写方框标出）。
+
+**评注（Remark）**：经过适当修改，同一个算法同样适用于计算 **$A$ 为可处理布局、而 $B$ 为任意布局** 时的复合 $B \circ A$。
+
+---
+
+### Slide 098 · 复合算法的正确性与良定义定理
+
+![Slide 098：复合算法正确性定理](/assets/slides/lecture-103/slide-098.jpg)
+
+**定理（复合算法，Composition algorithm）**：
+
+上述算法是**良定义的**（well-defined），并且只要两个可处理布局 $A$ 与 $B$ 的复合 $B \circ A$ 存在，该算法就**必然保证能精确产出 $B \circ A$**。
+
+---
+
+### Slide 099 · 未来研究方向
+
+![Slide 099：未来研究方向](/assets/slides/lecture-103/slide-099.jpg)
+
+**未来方向（Future directions）**：
+
+- 跨度范畴（Span category）形式化表述，以及与算子代数（operad）理论更深层的联系；
+- 系统刻画逻辑除法、逻辑乘法等运算所满足的代数恒等式与关系；
+- 与其他布局抽象体系的交互与统一：Swizzle、线性布局（linear layouts）、整数集合关系（integer set relations）。
+
+---
+
+### Slide 100 · 参考文献与相关工作
+
+![Slide 100：参考文献与相关工作](/assets/slides/lecture-103/slide-100.jpg)
+
+**参考文献与相关工作（References and related work）**：
+
+- *CuTe Layout Representation and Algebra*（Cecka）：https://arxiv.org/abs/2603.02298
+- *Categorical foundations for CuTe layouts*（Colfax）：https://arxiv.org/abs/2601.05972（配套博客文章：https://research.colfax-intl.com/categorical-foundations-for-cute-layouts/）
+- *Modeling Layout Abstractions using Integer Set Relations*（Bhaskaracharya et. al.）：https://arxiv.org/html/2511.10374v1
+- *Linear Layouts: Robust Code Generation of Efficient Tensor Computation Using $\mathbb{F}_2$*（Zhou et. al.）：https://arxiv.org/abs/2505.23819
+- CuTe 官方文档：https://docs.nvidia.com/cutlass/latest/media/docs/cpp/cute/index.html
+- Cris Cecka 的 GPU MODE 演讲视频：https://www.youtube.com/watch?v=ufa4pmBOBT8
+
+---
+
+### Slide 101 · 致谢页
+
+![Slide 101：感谢聆听](/assets/slides/lecture-103/slide-101.jpg)
+
+**感谢聆听**！（*Thanks for listening!*）
+
+Colfax Research：Jack Carlisle、Jay Shah、Reuben Stern、Paul VanKoughnett —— *Fundamentals of CuTe Layout Algebra and Category-theoretic Interpretation*
